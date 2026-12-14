@@ -29,6 +29,20 @@ export const LLM_GATES = ['daily', 'sleep', 'assistant']
 /** 每个闸的默认上限（调用次数/天）。0 = 不限。 */
 export const DEFAULT_LIMITS = { daily: 30, sleep: 10, assistant: 200 }
 
+/** 日常闸里的分桶（设置 bucketShares）：各类主动调用占日常额度的比例。
+ *  feel（读情绪）是被动的、每条消息都要，只计数不限流；sleep 有自己的独立闸；
+ *  真正按份额限流的是 muse（自主走神想事）和 speak（主动开口）——防止主动行为把日常额度烧干。 */
+export const LLM_BUCKETS = ['muse', 'speak', 'sleep', 'feel']
+export const DEFAULT_SHARES = { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 }
+const PURPOSE_BUCKET = {
+  judge: 'feel', related: 'feel', meaning: 'feel',
+  spontaneous: 'speak', speak: 'speak',
+  muse: 'muse', drift: 'muse',
+  retell: 'sleep', reframe: 'sleep', generalize: 'sleep', reflect: 'sleep',
+}
+/** 按份额限流的桶（主动行为）；feel/sleep 只计数。 */
+const CAPPED_BUCKETS = ['muse', 'speak']
+
 export function createLLM({
   limits = DEFAULT_LIMITS,
   dailyLimit = null,     // 旧参数，等价于 limits.daily（保留兼容）
@@ -36,6 +50,7 @@ export function createLLM({
   store = null,          // meta 表所在（node:sqlite）；不给就退回内存（测试可用，但重启会清零）
   timezone = null,
   now = Date.now,
+  bucketShares = DEFAULT_SHARES,   // 日常闸分桶比例（设置 bucketShares）
 } = {}) {
   let modelProvider = typeof provider === 'function' ? provider : null
   const cap = {}
@@ -47,9 +62,11 @@ export function createLLM({
   if (dailyLimit !== null && dailyLimit !== undefined && Number.isFinite(Number(dailyLimit)) && Number(dailyLimit) >= 0) {
     cap.daily = Math.floor(Number(dailyLimit))
   }
+  const shares = { ...DEFAULT_SHARES, ...(bucketShares && typeof bucketShares === 'object' ? bucketShares : {}) }
 
   // 内存里只做当天缓存；真正的数在 meta 表里
   const used = Object.fromEntries(LLM_GATES.map((g) => [g, 0]))
+  const bucketUsed = Object.fromEntries(LLM_BUCKETS.map((b) => [b, 0]))
   let day = localDayKey(now(), timezone)
 
   function localDayKey(ts, tz = timezone) {
@@ -92,6 +109,10 @@ export function createLLM({
       const stored = Number(getMeta(metaKey(g, day)))
       used[g] = Number.isFinite(stored) && stored > 0 ? stored : 0
     }
+    for (const b of LLM_BUCKETS) {
+      const stored = Number(getMeta(`llm:bucket:${b}:${day}`))
+      bucketUsed[b] = Number.isFinite(stored) && stored > 0 ? stored : 0
+    }
   }
 
   /** 从库里读回当天的用量（启动时调一次，重启不清零）。 */
@@ -100,6 +121,10 @@ export function createLLM({
     for (const g of LLM_GATES) {
       const stored = Number(getMeta(metaKey(g, day)))
       used[g] = Number.isFinite(stored) && stored > 0 ? stored : 0
+    }
+    for (const b of LLM_BUCKETS) {
+      const stored = Number(getMeta(`llm:bucket:${b}:${day}`))
+      bucketUsed[b] = Number.isFinite(stored) && stored > 0 ? stored : 0
     }
     return usage()
   }
@@ -119,6 +144,27 @@ export function createLLM({
     return used[gate]
   }
 
+  // ---- 分桶（bucketShares）：按用途归类计数；主动行为（muse/speak）按份额限流 ----
+  const bucketOf = (purpose) => PURPOSE_BUCKET[purpose] || null
+  /** 这个桶在日常闸里的份额上限；日常闸不限（0）时桶也不限。feel/sleep 不限流（返回 null）。 */
+  function bucketLimit(b) {
+    if (!CAPPED_BUCKETS.includes(b)) return null
+    if (cap.daily === 0) return null
+    const s = Number(shares[b])
+    if (!Number.isFinite(s) || s <= 0) return 0
+    return Math.max(1, Math.floor(s * cap.daily))
+  }
+  function checkBucket(b) {
+    const lim = bucketLimit(b)
+    if (lim === null) return true
+    return bucketUsed[b] < lim
+  }
+  function spendBucket(b) {
+    if (!b) return
+    bucketUsed[b] += 1
+    setMeta(`llm:bucket:${b}:${day}`, bucketUsed[b])
+  }
+
   /**
    * 调一次模型。闸满了就**不调**，返回 ok:false（fail-closed）。
    * @param {string} prompt
@@ -129,7 +175,13 @@ export function createLLM({
       // fail-closed：不调 provider，也不消耗额度
       return { ok: false, reason: 'budget_exceeded', gate, purpose }
     }
+    const bucket = bucketOf(purpose)
+    // 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep/assistant 有自己的闸
+    if (gate === 'daily' && !checkBucket(bucket)) {
+      return { ok: false, reason: 'bucket_exceeded', gate, purpose, bucket }
+    }
     spend(gate)
+    spendBucket(bucket)
     if (!modelProvider) {
       // 哑巴实现：不真调，返回占位（留接口）
       return { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
@@ -164,6 +216,13 @@ export function createLLM({
       limit: cap.daily,
       remaining: cap.daily === 0 ? null : Math.max(0, cap.daily - used.daily),
       gates,
+      // 分桶用量（bucketShares）：muse/speak 按份额限流，feel/sleep 只计数
+      buckets: Object.fromEntries(LLM_BUCKETS.map((b) => [b, {
+        used: bucketUsed[b],
+        limit: bucketLimit(b),
+        capped: CAPPED_BUCKETS.includes(b),
+        share: Number(shares[b]) || 0,
+      }])),
       // 三个闸里最紧的那个还剩多少（不限的闸不参与）
       tightest: limited.length === 0 ? null : Math.min(...limited.map((g) => Math.max(0, cap[g] - used[g]))),
       persisted: store !== null,
@@ -172,5 +231,6 @@ export function createLLM({
 
   return {
     call, checkBudget, usage, hydrate, useProvider, gates: LLM_GATES, limits: { ...cap },
+    buckets: LLM_BUCKETS, shares: { ...shares },
   }
 }

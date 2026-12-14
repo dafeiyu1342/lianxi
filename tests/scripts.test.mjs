@@ -37,6 +37,17 @@ test('版本一致时通过，并收集到每一处', () => {
   cleanup(r)
 })
 
+test('CHANGELOG 最前面有一节「未发布」时，比对的是第一节已发布的版本', () => {
+  const r = repo('1.2.3')
+  writeFileSync(join(r, 'CHANGELOG.md'), '# Changelog\n\n## [未发布]\n\n- 还没发版的工作\n\n## [1.2.3] - 2026-01-01\n\n- init\n')
+  const res = checkVersions(r)
+  assert.equal(res.ok, true, '未发布那节跳过，已发布的 1.2.3 对得上')
+  assert.equal(collectVersions(r).length, 6, '仍然只算一处 CHANGELOG 版本')
+  writeFileSync(join(r, 'CHANGELOG.md'), '# Changelog\n\n## [Unreleased]\n\n- wip\n\n## [9.9.9] - 2026-01-01\n\n- init\n')
+  assert.equal(checkVersions(r).ok, false, '已发布那节对不上照样要红')
+  cleanup(r)
+})
+
 test('任何一处对不上都会被指出来是哪一处', () => {
   for (const [key, where] of [['engine', 'engine/package.json'], ['panel', 'panel/package.json'], ['changelog', 'CHANGELOG.md'], ['readme', 'README.md'], ['install', 'docs/INSTALL.md']]) {
     const r = repo('1.2.3', { [key]: '9.9.9' })

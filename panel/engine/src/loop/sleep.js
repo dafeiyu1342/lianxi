@@ -122,22 +122,33 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   }
 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
-  // 规则版：没有 LLM 时，标记已复述；有 LLM 时用它「用自己的话重讲、保留大意、丢掉细节」
+  // 规则版：没有 LLM 时，标记已复述；有 LLM 时用它「用自己的话重讲、保留大意、丢掉细节」，
+  // 重讲的结果写回——但只能变短（和 retellNodes 同一条铁律：模型不能借复述往记忆里塞新东西）。
   async function retell({ llm = null } = {}) {
     const toRetell = memory.list({ layer: 'contextual', limit: 100 })
       .filter((m) => !(m.tags || []).includes('retold'))
-    if (toRetell.length === 0) return { retold: 0 }
+    if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0
+    let byModel = 0
     for (const item of toRetell) {
       if (llm) {
-        // 有模型：复述（这里留注入，规则版不真调）
-        try { await llm({ purpose: 'retell', content: item.content }) } catch { /* 降级 */ }
+        try {
+          const r = await llm({ purpose: 'retell', content: item.content })
+          const text = r && typeof r === 'object' ? (r.text ?? null) : (typeof r === 'string' ? r : null)
+          const orig = String(item.content || '')
+          const trimmed = typeof text === 'string' ? text.trim() : ''
+          // 只认「非空、且不比原文长」的重讲；回废话/变长了就保留原文（降级，不硬写）
+          if (trimmed && trimmed.length <= orig.length) {
+            memory.update(item.id, { content: trimmed })
+            byModel++
+          }
+        } catch { /* 模型不可用：降级到规则版（只标记） */ }
       }
       const cur = memory.get(item.id)
       if (cur) memory.update(item.id, { tags: [...(cur.tags || []), 'retold'] })
       retold++
     }
-    return { retold }
+    return { retold, byModel }
   }
 
   // ======== 离线整理：回放 → 定型 → REM（逐条对齐虚穹枢 memory.offline）========
@@ -168,7 +179,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     if (!tunnel) return replayed
     const want = _strongestWant()
     const wantTokens = want ? tokenize(want.text) : null
-    const today = tunnel.nodes.filter((n) => !n.copyOf && n.lastActive && n.lastActive >= since)   // 沉默的旧份不回放
+    const today = tunnel.nodes.filter((n) => !n.copyOf && !n.shell && n.lastActive && n.lastActive >= since)   // 沉默的旧份、空壳不回放
     const todaySet = new Set(today.map((n) => n.id))
     const captured = (n) => !!(n.captured && n.captured >= since)
     const priority = (n) => {
@@ -257,7 +268,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     const out = []
     if (!tunnel) return out
     const today = tunnel.nodes
-      .filter((n) => !n.copyOf && n.lastActive && n.lastActive >= since)
+      .filter((n) => !n.copyOf && !n.shell && n.lastActive && n.lastActive >= since)
       .map((n) => ({ n, w: (_tone(n) || { strength: 0 }).strength }))
       .sort((a, b) => b.w - a.w || b.n.lastActive - a.n.lastActive)
       .slice(0, SLEEP.remPairs)
@@ -267,7 +278,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const { hops } = tunnel._spread_map(active, { dream: true })
       const far = [...active]
         .filter(([id, v]) => id !== s.id && (hops.get(id) || 0) >= 3 && v >= SLEEP.remReach
-          && tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.edge(s.id, id) && !tunnel.touching(s.id, id))
+          && tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.node(id).shell && !tunnel.edge(s.id, id) && !tunnel.touching(s.id, id))
         .sort((a, b) => b[1] - a[1])[0]
       if (!far) continue
       const t = tunnel._grow(s.id, far[0], 9, 1, 'reach')

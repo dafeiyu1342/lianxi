@@ -21,7 +21,7 @@
 import { tokenize, similarity } from './tokens.js'
 import { dayKey } from '../core/day.js'
 import {
-  REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB,
+  REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL,
   regionFor, productRegion, cortexFor, growStability, initialStability,
 } from './regions.js'
 
@@ -48,6 +48,9 @@ const TUNNEL_C = {
   regrowShare: 0.5,
 }
 const SPROUT_C = { pruneDays: 7, links: 5 }   // links：新神经元最多伸出几条隧道（原版：最像的 2 条正式 + 试探的，共 5 条）
+const SHORTCUT_AFTER = 3   // 绕路（detours）：从一头到另一头常绕道经过中间的球，绕够这么多次，两头之间直接长出捷径（对齐原版 TUNNEL.shortcutAfter）
+const SCAR_KEEP = 300      // 疤最多留几条（对齐原版 scars 上限）：隧道褪断的地方留下疤，再连上时照着疤找回一部分原来的强度
+const SCAR_FORGET_DAYS = 90 // 沉睡的隧道这么久没再被走过，才算真忘了：删掉，但留一条疤（不然沉睡隧道只增不减，网会单调膨胀）
 const COMPETE_C = { share: 0.3 }
 const ORDER_C = { bias: 0.4 }
 const SURFACE_C = { minPass: 0.15, maxHops: 3, vivid: 0.5 }
@@ -145,6 +148,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   // 连成一片的就是一「团」（group），同一团里的互为对手（竞争抑制时先压相似的重复）。
   let contacts = []                        // [[a, b], …]
   let contactIndex = null                  // 懒建的索引：{ keys: Set, adj: Map }；contacts 变了置空
+  let scars = []                           // 疤：隧道褪断的地方留下的记录 {a,b,length,width,uses,at}；再连上时照着疤找回一部分原来的强度
+  const detours = {}                       // pairKey → 从一头绕道读到另一头的次数；绕够了两头之间直接长出捷径（对齐原版 detours）
   let usedTunnels = new Set()
   let firing = []                          // 最近兴奋过的（先后：隧道带方向）
   const development = { regions: {} }      // 脑区发育：{ key: { order, from, at, innate? } }，大脑的形状是长出来的
@@ -168,6 +173,18 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     const order = Object.keys(dev).length
     const from = neighbor ? neighbor.region : order ? Object.keys(dev).find((k) => dev[k].order === 0) : null
     dev[region] = { order, from, at: now() }
+  }
+
+  /** 补发育史（对齐原版 _backfillDevelopment）：旧数据里有神经元、但所在脑区没有发育记录的，补上。
+   *  补出来的标 backfilled:true——那是对数据的更正，不是它经历的事。 */
+  function backfillDevelopment() {
+    const dev = development.regions
+    const seen = [...new Set(nodes.map((n) => n.region).filter(Boolean))]
+    for (const r of seen) {
+      if (dev[r]) continue
+      const order = Object.keys(dev).length
+      dev[r] = { order, from: order ? Object.keys(dev).find((k) => dev[k].order === 0) || null : null, at: now(), backfilled: true }
+    }
   }
 
   // ---- 节点/隧道查找 ----
@@ -267,7 +284,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 把新内容装进空壳：重置可变字段，保留节点 id（神经元不消失）。返回装进去的节点和它以前装过什么。 */
   function reuseShell(shell, text, opts) {
-    const { at, emotion, practice, origin, kind, skill, semantic, important } = opts
+    const { id, at, emotion, practice, origin, kind, skill, semantic, important } = opts
     const was = shell.was
     shell.text = text
     shell.keep = 1
@@ -290,6 +307,18 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     delete shell.semantic
     delete shell.practice
     delete shell.emotion
+    // 旧内容留下的痕迹一律不带进新内容：旧情境、旧捕获标记、旧情绪淡化的起点、
+    // 旧的习惯化计数、「放下了」的标记——装进新东西就是从头开始记（和贴合放开同理）。
+    delete shell.ctx
+    delete shell.captured
+    delete shell.affectAt
+    delete shell.reevoked
+    delete shell.practiced
+    delete shell.letGo
+    // 记忆库关联：精神网保留神经元 id（不消失），但新内容在记忆库里的记录是另一个 id。
+    // 记下 memId，消费方（浮现/召回/面板）要回记忆库取原文时用它，而不是拿神经元 id 去查。
+    if (id && id !== shell.id) shell.memId = id
+    else delete shell.memId
     if (kind) shell.kind = kind
     if (skill) shell.skill = true
     if (semantic) shell.semantic = true
@@ -318,6 +347,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     const shell = findShell(region, near)
     if (shell) {
       m = reuseShell(shell, text, opts).shell
+      bornRegion(m.region, near.map((o) => o.id))   // 复用也可能把内容装进一块还没发育记录的区
     } else {
       const nid = id || `m_${nodes.length}`
       m = {
@@ -513,6 +543,20 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     const old = getTunnel(a, b)
     if (old && old.dormant) return _revive(old, from, length, width)
     if (a === b || old || touching(a, b)) return null
+    // 疤：以前连过、褪断了的两头又要连上——照着疤先恢复成沉睡的旧隧道，再按 _revive 亮回来，
+    // 找回一部分原来的深度和强度，比从零长一条快（对齐原版 scars 的恢复语义）。
+    const si = scars.findIndex((s) => pairKey(s.a, s.b) === pairKey(a, b))
+    if (si >= 0) {
+      const scar = scars[si]
+      scars.splice(si, 1)
+      const t = {
+        a, b, length: scar.length, width: RULES.minScale, uses: scar.uses || 0,
+        dormant: true, best: scar.length, peak: scar.width, born: scar.at, lastUsed: scar.at,
+        settled: true, labileLength: 0, tagged: now(),
+      }
+      tunnels.push(t)
+      return _revive(t, from, length, width)
+    }
     const nowMs = now()
     const growMs = TUNNEL_C.growMs[how] || TUNNEL_C.growMs.sprout
     const t = {
@@ -626,7 +670,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   // ---- 对外的扩散（日常召回，对齐 WANDER）----
   // k：这次算多强的提取（走神是弱提取）；够亮（≥ vivid）的算想起了：兴奋 + 推迟遗忘；不够亮的只是路过：活跃度升一点
   function spread(seeds, { at = now(), arousal = 0, use = WANDER_C.use, k = 1 } = {}) {
-    const live = seeds.filter((s) => !s.copyOf)
+    const live = seeds.filter((s) => !s.copyOf && !s.shell)   // 沉默的旧份、空壳都不浮现
     const seedIds = new Set(live.map((s) => s.id))
 
     // 种子间的隧道 use（同时想起两件事→强化连接）
@@ -638,14 +682,14 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
     // 越活跃越容易被一句话点亮
     const activeMap = new Map(live.map((s) => [s.id, 1 - VIGOR.seed + VIGOR.seed * vigorOf(s, at)]))
-    _spread_map(activeMap, { dream: false })
+    const { hops, via } = _spread_map(activeMap, { dream: false })
 
     // 对新激活的节点：更新节点状态 + use 到达隧道
     const touched = []
     for (const [id, activation] of activeMap) {
       if (seedIds.has(id)) continue
       const nd = getNode(id)
-      if (!nd || nd.copyOf) continue            // 沉默的旧份不浮现
+      if (!nd || nd.copyOf || nd.shell) continue            // 沉默的旧份、空壳不浮现
       nd.keep = Math.min(1, nd.keep + 0.05)
       if (activation >= SURFACE_C.vivid) {
         excite(nd, at)
@@ -660,7 +704,33 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
         if (t && !t.dormant) _use(t, use, arousal)
       }
     }
+    // 绕路：常常经过中间的球才读到另一头，两头之间直接长出捷径（对齐原版 _noteDetour）
+    for (const nd of touched) {
+      const hop = hops.get(nd.id) || 0
+      if (hop < 2) continue
+      let cur = nd.id, from = null, dist = 0, narrow = RULES.maxScale
+      for (let h = hop; h > 0; h--) {
+        const v = via.get(cur)
+        if (!v) break
+        const e = getTunnel(v.from, v.to)
+        if (e) { dist += e.length; narrow = Math.min(narrow, e.width) }
+        cur = v.from
+        if (seedIds.has(cur)) { from = cur; break }
+      }
+      if (from) noteDetour(from, nd.id, { distance: dist, narrowest: narrow })
+    }
     return touched
+  }
+
+  /** 绕路记一次：从 from 到 to 绕道经过中间的球，绕够 SHORTCUT_AFTER 次，两头之间直接长出捷径。 */
+  function noteDetour(from, to, { distance = 0, narrowest = RULES.minScale } = {}) {
+    if (!from || !to || from === to) return null
+    const key = pairKey(from, to)
+    detours[key] = (detours[key] || 0) + 1
+    if (detours[key] < SHORTCUT_AFTER) return null
+    delete detours[key]
+    const width = Number.isFinite(narrowest) ? narrowest : RULES.minScale
+    return _grow(from, to, Math.max(RULES.minScale, distance * 0.7), width, 'shortcut')
   }
 
   /**
@@ -698,9 +768,10 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     for (const m of nodes) {
       const speed = (linked.has(m.id) ? 1 : ISOLATED.speed) * (m.copyOf ? REGION.copyFade : 1)
       const halfDays = RULES.fadeDays * ((m.stability ?? STAB.stability) / STAB.stability) / speed
-      m.keep = Math.max(0.05, m.keep * Math.pow(0.5, days / halfDays))
+      // 视觉细节褪得快（VISUAL.detailFaster）：腹侧视觉区里的画面，细节比别的褪得快这么多倍，大意（gist）照常。
+      const detailHalf = m.region === 'occipital' ? halfDays / VISUAL.detailFaster : halfDays
+      m.keep = Math.max(0.05, m.keep * Math.pow(0.5, days / detailHalf))
       // 要旨（gist）比细节（detail=keep）慢 gistSlower 倍：两套保留度并行褪。
-      // 视觉细节褪得快（VISUAL.detailFaster），但鲢汐没有单独视觉层，这里用统一速度。
       if (m.gistKeep === undefined) m.gistKeep = m.keep
       m.gistKeep = Math.max(0.05, m.gistKeep * Math.pow(0.5, days / (halfDays * FADE_GIST_SLOWER)))
       // 三层褪光（对齐虚穹枢 _fadeFragments）：gist 褪到 gone → 空壳；gist 褪到 impression → 印象；
@@ -728,6 +799,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     for (const t of tunnels) {
       const idleMs = Math.max(0, at - (t.lastUsed != null ? t.lastUsed : at))
       const idleHours = idleMs / 3600e3
+      // 沉睡又很久没再被走过：真忘了，删掉留疤（再连上时照着疤找回一部分原来的强度）
+      if (t.dormant && idleHours >= SCAR_FORGET_DAYS * 24) { toRemove.push(t); continue }
       const ageHours = Math.max(hours, idleHours)
       if (ageHours <= 0) continue
       const alive = _age(t, ageHours, at)
@@ -736,6 +809,12 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     for (const t of toRemove) {
       const idx = tunnels.indexOf(t)
       if (idx >= 0) tunnels.splice(idx, 1)
+      // 疤（对齐原版 scars）：长通过、又不是试探的隧道褪断了，两头之间留一条疤。
+      // 以后再连上时照着疤找回一部分原来的强度（_grow），不是从零长一条全新的。
+      if (t.settled && !t.tentative) {
+        scars.push({ a: t.a, b: t.b, length: t.best || t.length, width: t.peak || t.width, uses: t.uses || 0, at })
+        if (scars.length > SCAR_KEEP) scars.shift()
+      }
     }
     bond()
     // 空壳保留在 nodes 里供复用，但不浮现（surface/recall 靠 !m.shell 排除）
@@ -868,7 +947,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 完整状态（崩溃恢复用）：节点、隧道、脑区发育、最近兴奋的先后。深拷贝，和运行中的对象不共享引用。 */
   function state() {
-    return JSON.parse(JSON.stringify({ nodes, tunnels, contacts, development: development.regions, firing }))
+    return JSON.parse(JSON.stringify({ nodes, tunnels, contacts, development: development.regions, firing, scars, detours }))
   }
 
   /** 恢复。坏数据不崩：缺字段的节点/隧道丢掉，天生的脑区补回来。 */
@@ -893,6 +972,17 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     for (const k of Object.keys(development.regions)) delete development.regions[k]
     Object.assign(development.regions, s.development && typeof s.development === 'object' ? s.development : {})
     innateRegions()                      // 天生的原型区一定在
+    backfillDevelopment()                // 旧数据：有神经元但没发育记录的区，补上
+    // 疤和绕路计数：老快照没有这两个字段就是没有（兼容）
+    scars = Array.isArray(s.scars)
+      ? s.scars.filter((x) => x && ids.has(x.a) && ids.has(x.b) && Number.isFinite(x.length) && Number.isFinite(x.width)).slice(-SCAR_KEEP)
+      : []
+    for (const k of Object.keys(detours)) delete detours[k]
+    if (s.detours && typeof s.detours === 'object') {
+      for (const [k, v] of Object.entries(s.detours)) {
+        if (Number.isFinite(Number(v)) && v > 0) detours[k] = Math.floor(Number(v))
+      }
+    }
     firing = Array.isArray(s.firing) ? s.firing.filter((f) => f && ids.has(f.id)) : []
     usedTunnels = new Set()
     return true
@@ -928,7 +1018,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     edge: getTunnel,
     node: getNode,
     touching, group, sameGroup, linked: linkedNow, bond, attach: addContact,
-    clearUsed, capture, fadeAffect,
+    clearUsed, capture, fadeAffect, noteDetour, backfillDevelopment,
     excite, energize, vigorOf, recollect, onRecollect, consolidation, move, relocate, regionsView, bornRegion,
     get development() { return development },
     RULES, clamp, round,
@@ -940,5 +1030,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     get contacts() { return contacts },
     get nodes() { return nodes },
     get usedTunnels() { return usedTunnels },
+    get scars() { return scars },
+    get detours() { return detours },
   }
 }

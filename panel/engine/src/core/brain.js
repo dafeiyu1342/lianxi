@@ -24,7 +24,7 @@ import { createAudit } from '../governance/audit.js'
 import { createReview } from '../governance/review.js'
 import { checkWrite } from '../governance/write-gate.js'
 import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOKE_BRAKE } from '../emotion/emotion.js'
-import { createSelf } from '../self/self.js'
+import { createSelf, FORESEE } from '../self/self.js'
 import { createRecall } from '../memory/recall.js'
 import { reconsolidate, settleIfLight } from '../memory/reconsolidate.js'
 import { createPsyche, coreAffect } from '../emotion/psyche.js'
@@ -35,6 +35,7 @@ import { tokenize, similarity } from '../memory/tokens.js'
 import { createNeurochem } from '../emotion/neurochem.js'
 import { createLoop } from '../loop/loop.js'
 import { createSleep } from '../loop/sleep.js'
+import { createSleepLlm, createSleepReframe } from '../loop/sleep-llm.js'
 import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
 import { createModel } from './model.js'
@@ -105,7 +106,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const loop = createLoop({ timezone: config.timezone })       // 每日 musing 计数按配置时区清零
   const clock = createClock({ timezone: config.timezone, now })
   // 自我模型（能动感/利害/知不知道）+ 扣带回的“不对劲”：感受和精神网通过回调接上
+  // now 跟随时钟注入（测试可拨钟）：预料自己的下达/到点核对用同一份时间，不另走真实墙钟。
   const self = createSelf({
+    now,
     onSurprise: (amount) => emotion.stir('惊', amount),
     // 多巴胺只跟着「比预期好多少」走；意外时去甲升起。明显冒出基线 = 要紧事 → 捕获
     onOutcome: ({ error, surprise }) => {
@@ -138,8 +141,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     limits: { daily: config.dailyLimit, ...(config.llmLimits || {}) },
     store,
     timezone: config.timezone,
+    bucketShares: config.bucketShares,
   })
   llm.hydrate()
+  // 别名：sleepCycle 的参数也叫 llm（复述/重评的模型函数），会遮住外面这个预算闸实例；
+  // 睡眠整理要拿它造 createSleepLlm，用别名引到。
+  const llmCore = llm
 
   // 真实模型（规格 2.5 / 2.6）：把 OpenAI 兼容的模型接到 llm 的 provider 上。
   // 没配好就什么都不挂，一切照旧走规则版——「接了模型」这件事由真调通说话，不由配置说话。
@@ -218,6 +225,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   let lastDeepTidy = null   // 深度整理日闸（每天只跑一次；闹钟兜底）
   let lastSleepAt = null    // 上次睡醒的时间：刚醒不会立刻又睡（规格 v1.3 G2）
+  let lastSelfReflectAt = 0 // 上次睡前自我反思的时刻：只拿这之后的新证据，不重复反思同一批
+  let lastForeseeAt = 0     // 上次生成「预料自己」的时刻：节流，不是每拍都下判断
+  let lastSpokeAt = 0       // 上次主动说话的时刻：冷却，不频繁打扰
+  let lastSpeakTryAt = 0    // 上次尝试主动说话（含失败）：失败了也别每拍重试
+  let promisedThing = null  // 答应过的事（最近一条命中共约定信号的话）：主动说话优先做它
   let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
   let lastReplyAt = 0       // 上次说话的时间（对方的反应算后果）
 
@@ -311,6 +323,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const text = String(payload ?? '')
     const external = normalizeJudged(judged)             // 外面传进来的不可信：只认已知情绪名、夹到 0~1
     const j = external || appraiseText(text)
+    // 情绪开关（设置 feelEnabled）：关着不对消息产生情绪反应——判定照样给下游（感染/联想用），但不动情绪。
+    if (config.feelEnabled === false) {
+      return { delta: {}, valence: 0, total: 0, care: null, judged: j, about: String(j.about || '') }
+    }
     if (external) modelUse.judge++; else modelUse.rules++
     const delta = { ...j.feelings }
     // 模型说「难受的我想藏着」：用现成的否决通路压抑难受的那几维（要花意志力，最低保留 30%，见下）
@@ -351,6 +367,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return serial.run(() => _receive(opts))
   }
   async function _receive({ windowId, type = 'window:message', payload, source, userFeels = null, vetoFeel = null, judged = null, meaning = null }) {
+    // 总开关（设置 engineEnabled）：关着大脑停摆——消息不进脑、不感受、不记（宿主 DSH 照常）。
+    if (config.engineEnabled === false) return { ok: true, disabled: true }
     // 来源分流（P2）：自动化的输入不是「有人在跟她说话」，不上舞台、不引起任何感受 / 说话习惯 / 亲近度 / 后果结算，
     // 也不把她叫醒——它进自己的通道（stage.lane('automation')），等小助手来取。没标来源就是真人（兼容）；标错的按自动化处理。
     const src = normalizeSource(source)
@@ -388,7 +406,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     rememberTurn('她', payload)
     // 用户此刻的情绪传过来一点（越熟越多）：宿主明确给的优先，否则用判断（规则或模型）读出来的
     const uf = userFeels || j.userFeels
-    if (uf && Object.keys(uf).length) feel(psyche.contagion(uf))
+    if (config.feelEnabled !== false && uf && Object.keys(uf).length) feel(psyche.contagion(uf))
     // 刚说完话对方的反应：被接住的程度（好受的反应 = 接住了）
     if (lastReplyAt && Date.now() - lastReplyAt <= 3600e3) self.needUnderstood(valence)
     // 后果学习：对方这句话就是它上一句做法的后果（valence 正 = 好受，负 = 难受）
@@ -405,8 +423,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     // 新一轮开始：本轮用过的隧道记录清空（竞争只在同一轮里分摊）
     tunnel.clearUsed()
+    // 意思相近（规格 2.6）：宿主显式给了 meaning 就用它；否则本地嵌入装好了就现算——
+    // near() 回的是记忆库 id → 相近度，映到精神网节点上（id 相同，或空壳复用留下的 memId 关联）。
+    // 算不出来（没装/失败）就退回字面起点，fail-open，绝不因为语义把浮现弄挂。
+    let semantic = meaning
+    if (!semantic && embedder) {
+      try {
+        const near = await embedder.near(String(payload ?? ''))
+        if (near && near.size) {
+          const byMem = new Map()
+          for (const n of tunnel.nodes) if (n.memId) byMem.set(n.memId, n.id)
+          const mapped = new Map()
+          for (const [memId, score] of near) {
+            const nid = tunnel.node(memId) ? memId : byMem.get(memId)
+            const node = nid ? tunnel.node(nid) : null
+            if (node && !node.shell && !node.copyOf) mapped.set(nid, score)
+          }
+          if (mapped.size) semantic = mapped
+        }
+      } catch { semantic = null }
+    }
     // 听到一句话：哪些记忆自己浮上来；没聊到正在反刍的那件事，有一半机会被打断
-    hear(payload, { related: j.cues, meaning })       // 联想/意思相近只有模型给得出；没接模型时只有字面起点
+    hear(payload, { related: j.cues, meaning: semantic })       // 联想由模型判定给；意思相近有本地嵌入兜底
     // 用户说话 = 见面，重置 gap 时间感知
     clock.meet()
     const fx = neurochem.effects()
@@ -463,12 +501,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       recaller.noteExcited(node.id)        // 新记下的事，也进入当下情境
       clock.exert(0.01)   // 处理一件事费一点脑子
       // 和什么都不像的新事：新奇感升、乙酰胆碱升（高时偏向记新的）
-      if (!tunnel.linked(r.id)) {                  // 没有隧道、也没贴着谁：和什么都不像
+      // 用种出来的节点 id 查（空壳复用时神经元保留旧 id，和记忆库的 r.id 不同——拿 r.id 查会永远查无此节点）
+      if (!tunnel.linked(node.id)) {                  // 没有隧道、也没贴着谁：和什么都不像
         self.noteNovel()
         neurochem.apply({ ach: 0.05 })
       }
       // 学习层：值得记的碎片进 jot（寒暄不记；当场不动因果边/心智模型）
       const retained = learn.retain(item.payload, { windowId: item.windowId })
+      // 答应过的事：命中共约定信号（答应/约定/别忘了/记得…）→ 内循环优先做它（主动说话时先说这件）。
+      if (retained && (retained.reasons || []).includes('约定过的事')) {
+        promisedThing = String(item.payload).slice(0, 120)
+        loop.setPromised(true)
+      }
       // 增量建向量：新记忆立即可语义召回（不等睡眠全量建）。单条失败不连累。
       if (retained?.id && embedder) {
         try {
@@ -494,6 +538,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const nowMs = at
     const dtMin = Math.max(0, (nowMs - lastTickAt) / 60e3)
     lastTickAt = nowMs
+    // 总开关（设置 engineEnabled）：关着整个大脑停摆——不驱动任何子系统演化。
+    // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
+    if (config.engineEnabled === false) return null
     // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：
     // 否则同一毫秒内被调用（进程刚起、测试紧贴创建）整段跳过，restless 永远停在旧值——面板和走神节奏都会拿到脏值。
     // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
@@ -517,21 +564,36 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       self.resolvePending(false)
     }
     const r = loop.tick()                              // 欲望按真实时间：求不得/放下/长回来
-    if (r && r.reason === 'urge' && !clock.snapshot().asleep   // 睡着不走神
-       && r.action && (r.action.type === 'muse' || r.action.type === 'desire')) {
-      drift({ about: r.action.type === 'desire' ? r.action.label : null })
-      loop.rest(30 * (5 / 30) ** loop.status().restless)   // 走神的节奏由心绪长出来：平静 30 分钟一次，最乱 5 分钟
+    if (r && r.reason === 'urge' && !clock.snapshot().asleep && r.action) {
+      if (r.action.type === 'promised' || r.action.type === 'desire') {
+        // 答应过的事 / 被欲望牵着走：先试主动开口（模型接通 + 可说话窗口 + 冷却到了才真说）；
+        // 说不出（没接模型/不在窗口/冷却中）就退回去走神想想，这股 urge 不白来。
+        const took = maybeSpeak(r.action)
+        if (!took && config.museEnabled !== false) drift({ about: r.action.label || null })
+        loop.rest(30 * (5 / 30) ** loop.status().restless)
+      } else if (r.action.type === 'muse' && config.museEnabled !== false) {
+        // 内循环开关（设置 museEnabled）：关着不再自主走神，只被动响应用户
+        drift({})
+        loop.rest(30 * (5 / 30) ** loop.status().restless)   // 走神的节奏由心绪长出来：平静 30 分钟一次，最乱 5 分钟
+      }
     }
     try { retention.maybeRun() } catch (cause) { console.error('[retention] 清理失败（不影响主循环）：', cause) }   // 到点（一天一次）才真的跑
     tunnel.fade(dtMin)                                 // 记忆网褪色（久不用沉睡）
     tunnel.fadeAffect(nowMs, { isNegative: (n) => (emotion.NATURE[n]?.v ?? 0) < 0, ...AFFECT, settle: (n) => settleIfLight(n, emotion.NATURE) })   // 记忆里的情绪也会自己淡
-    // 预料自己（规格 2.4）：到点的判断按真实状态核对，对了强化准头，错了会吃惊
+    // 预料自己（规格 2.4）：到点的判断按真实状态核对，对了强化准头，错了会吃惊。
+    // 「有没有去做」按经历流核对：那之后种下的神经元里，有一件和它说的事够像，就算做了（对齐原版 stream.since）。
     self.checkForesee({
       tired: () => clock.tired(),
       feelLevel: (name) => emotion.snapshot().dims[name] || 0,
       wants: () => loop.desire.snapshot(),
-      did: (text, since) => false,   // 「有没有去做」要接经历流，暂不判（不硬猜，宁可不算）
+      did: (text, since) => {
+        const probe = String(text || '')
+        if (!probe.trim()) return false
+        return tunnel.nodes.some((n) => !n.copyOf && !n.shell && (n.at || 0) >= since
+          && similarity({ text: probe }, tokenize(n.text)) >= FORESEE.sameAt)
+      },
     })
+    maybeForesee(nowMs)   // 有信号才下新的判断（节流），不是每拍都预料
     maybeSleep()        // 困了撑不住就睡（主要驱动）
     maybeDeepTidy()     // 一整天都没睡成，按闹钟兜底整理一次
     // 小助手把手边的自动化任务跑掉（不 await：它绝不拖住心跳；同一时刻只跑一波，见 assistant.pump）
@@ -667,11 +729,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 走神也是提取，只是弱一些（WANDER.recall=0.5）；反刍那件是真的在想。压着的情绪积多了，会在这时漏出来。
    */
   function drift({ random = Math.random, about = null } = {}) {
-    const nodes = tunnel.nodes.filter((n) => !n.copyOf)      // 职责变了留在原处的旧份很难再被想起
+    const nodes = tunnel.nodes.filter((n) => !n.copyOf && !n.shell)      // 职责变了留在原处的旧份、褪光的空壳，都很难再被想起
     if (!nodes.length) return null
     const WEAK = 0.5                                          // WANDER.recall
     const ht = neurochem.level('ht')
-    const exists = (id) => !!tunnel.node(id) && !tunnel.node(id).copyOf
+    const exists = (id) => { const n = tunnel.node(id); return !!n && !n.copyOf && !n.shell }
     const tone = (n) => (n.emotion ? { name: n.emotion.name, strength: Math.min(1, n.emotion.value) } : null)
     // 刚才卡在嘴边的，过了一阵自己冒出来
     const ripe = about ? null : recaller.ripeTip()
@@ -715,6 +777,89 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       seed: r.items.map((i) => i.id), items: r.items, ruminating: !!ruminating,
       touched: r.items.filter((i) => !seeds.has(i.id)).map((i) => i.id), leaked,
     }
+  }
+
+  // ---- 预料自己（规格 2.4）：有信号才下判断，节流；到点由 checkForesee 核对 ----
+  const FORESEE_COOLDOWN_MS = 2 * 3600e3   // 两次新判断之间至少隔这么久（不是每拍都预料）
+  function maybeForesee(nowMs) {
+    if (clock.snapshot().asleep) return
+    if (nowMs - lastForeseeAt < FORESEE_COOLDOWN_MS) return
+    const dims = emotion.snapshot().dims
+    const topFeel = Object.entries(dims).sort((a, b) => b[1] - a[1])[0]
+    const topWant = loop.desire.snapshot().filter((d) => d.strength > 0).sort((a, b) => b.strength - a.strength)[0]
+    const sleepiness = clock.snapshot().sleepiness
+    // 挑此刻信号最强的那一种下判断；都没信号就不预料（不为预料而硬猜）。把握 = 信号强度。
+    let p = null
+    if (topWant && topWant.strength >= 0.35) {
+      p = self.foresee({ kind: 'want', text: topWant.text, hours: 3, sure: Math.min(0.9, topWant.strength), yes: true })
+    } else if (topFeel && topFeel[1] >= 0.4) {
+      p = self.foresee({ kind: 'feel', emotion: topFeel[0], hours: 1, sure: Math.min(0.9, topFeel[1]), yes: true })
+    } else if (sleepiness >= 0.4) {
+      p = self.foresee({ kind: 'tired', hours: 2, sure: Math.min(0.9, sleepiness), yes: true })
+    }
+    if (p) { lastForeseeAt = nowMs; bus.emit('foresee', p) }
+  }
+
+  // ---- 主动说话（设置 speakEnabled / speakStart / speakEnd / 免打扰时段）----
+  // 原来这条通路只有「出口」（speakQueue → speakIntent → followup）没有「来源」：
+  // enqueueSpeak 生产路径从没人调，她永远不会主动开口。这里补上来源：
+  // 答应过的事 / 被欲望牵着走，且模型真接通、在可说话窗口、冷却到了，才生成一句自然的话排进去。
+  const SPEAK_COOLDOWN_MS = 4 * 3600e3   // 主动说过一次，至少隔这么久再说下一次（不频繁打扰）
+  const SPEAK_RETRY_MS = 30 * 60e3       // 试过但没说出（模型失败/闸满），隔这么久再试，不每拍重试
+  const hhmm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : 0 }
+  function inSpeakWindow() {
+    const m = clock.hourOf() * 60
+    const within = (start, end) => {
+      const s = hhmm(start), e = hhmm(end)
+      return s <= e ? (m >= s && m < e) : (m >= s || m < e)   // 跨午夜
+    }
+    // 可说话窗口里，且不在免打扰时段（免打扰：不主动说话、不搜网、不花钱）
+    return within(config.speakStart || '12:00', config.speakEnd || '19:00')
+      && !within(config.quietStart || '22:00', config.quietEnd || '07:00')
+  }
+  function buildSpontaneousPrompt(topic, reason) {
+    const state = cognition.render({ message: '' })
+    const why = reason === 'promised' ? '你答应过用户一件事，现在想起来了' : '有个念头牵着你，想跟用户聊聊'
+    return [
+      state,
+      '',
+      `${why}：「${String(topic || '').slice(0, 120)}」。`,
+      '现在主动跟用户说一句话：第一人称、自然、一两句话，像伴侣忽然想到什么就开口了。',
+      '只输出要说的话本身，不要前言、不要解释、不要复述上面的状态。',
+    ].join('\n')
+  }
+  /**
+   * 试主动开口。同步过闸（开关/工作模式/睡着/模型/冷却/窗口/预算），过了才异步生成。
+   * @returns {boolean} 是否接下了这次 urge（接下了就不必再退回去走神）
+   */
+  function maybeSpeak(action) {
+    if (config.speakEnabled === false) return false
+    if (config.workModeEnabled === true) return false
+    if (clock.snapshot().asleep) return false
+    if (!model.connected()) return false        // 没接模型不硬编台词：宁可不说，也不说假话
+    const nowMs = Date.now()
+    if (nowMs - lastSpokeAt < SPEAK_COOLDOWN_MS) return false
+    if (nowMs - lastSpeakTryAt < SPEAK_RETRY_MS) return false
+    if (!inSpeakWindow()) return false
+    if (!llm.checkBudget('daily')) return false
+    lastSpeakTryAt = nowMs
+    const reason = action && action.type === 'promised' ? 'promised' : 'desire'
+    const topic = reason === 'promised' ? (promisedThing || (action && action.label)) : (action && action.label)
+    const prompt = buildSpontaneousPrompt(topic, reason)
+    // 异步生成：绝不拖住心跳；失败接住，不排队、不崩。
+    void (async () => {
+      try {
+        const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily' })
+        if (!r.ok || !String(r.text || '').trim()) return
+        const text = String(r.text).trim().slice(0, 400)
+        enqueueSpeak(text, { kind: 'spontaneous', reason })
+        self.reachOut()                          // 能动感：主动找对方说话，成没成看对方回不回
+        lastSpokeAt = Date.now()
+        if (reason === 'promised') { promisedThing = null; loop.setPromised(false) }   // 答应的事说出去了，放下
+        bus.emit('spontaneous', { text, reason })
+      } catch (cause) { console.error('[speak] 主动说话生成失败（不影响心跳）：', cause) }
+    })()
+    return true
   }
 
   // 夜间深度整理：每天 deepTidyHour 只跑一次（config.sleepEnabled 关了就不跑）
@@ -788,19 +933,23 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false } = {}) {
     let finished = false
     clock.fallAsleep()                                          // 入睡：熬过头记成急债
-    if (llm) modelUse.retell++
-    if (reframe) modelUse.reframe++
+    // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
+    // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
+    const sleepLlm = llm || (model.connected() ? createSleepLlm(llmCore) : null)
+    const sleepReframe = reframe || (model.connected() ? createSleepReframe(llmCore) : null)
+    if (sleepLlm) modelUse.retell++
+    if (sleepReframe) modelUse.reframe++
     try {
       // 先全量建向量、再整理（用户要的顺序）：整理会把碎片沉寂/沉淀，等整理完 memory.all()
       // 已经不含那些碎片，就补不齐了。这里先把全库（含还没沉寂的碎片）一次性建成向量，
       // 语义召回不再受最近 200 条的限制；建不上只影响语义分，不影响字面兜底。
       const indexed = await learn.buildIndex(memory.all())
-      const generalized = await sleep.generalize({ llm: null })   // 同类经历 → 常识（先于 reflect 消费 jot）
+      const generalized = await sleep.generalize({ llm: sleepLlm })   // 同类经历 → 常识（先于 reflect 消费 jot）
       const reflected = learn.reflect()                           // jot 碎片 → 心智模型（过治理闸，随后沉寂）
-      const retold = await sleep.retell({ llm: null })            // 复述淡化情绪（趁记录还没被沉淀沉寂）
-      const retoldNodes = await sleep.retellNodes({ llm })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
+      const retold = await sleep.retell({ llm: sleepLlm })        // 复述淡化情绪（趁记录还没被沉淀沉寂）
+      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
-        reframe, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
+        reframe: sleepReframe, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       const consolidated = sleep.consolidate()                    // 其余情景记忆按来源分组沉淀
       const grown = plantProducts({ generalized, reflected, consolidated })   // 加工出来的东西长在加工它的脑区
@@ -811,8 +960,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const causeReflect = cause.reflect()                        // 因果证据 → 多次同向印证才提边（过治理闸）
       const causeFade = cause.fade(1)                             // 边每日衰减一步
       const consequenceFade = consequence.fade()                  // 做法的预期按真实时间淡化（很久没再印证的不焊死）
+      // 睡前认识自己（自我模型）：这一觉距上次反思之间，能动感比对落空的、预料自己猜错的，
+      // 都是「认识自己」的材料。有材料才反思，产物过治理闸（self 层）；没材料不硬写。
+      let selfReflected = null
+      const evidence = [...self.agencyEvidence(lastSelfReflectAt), ...self.foreseeEvidence(lastSelfReflectAt)]
+      if (evidence.length) {
+        selfReflected = reflectSelf(evidence.join('\n'))
+        lastSelfReflectAt = Date.now()
+      }
       finished = true
-      return { generalized, reflected, retold, retoldNodes, reappraised, consolidated, offline, causeReflect, causeFade, consequenceFade, grown, indexed }
+      return { generalized, reflected, retold, retoldNodes, reappraised, consolidated, offline, causeReflect, causeFade, consequenceFade, grown, indexed, selfReflected }
     } finally {
       // 整理出错了就醒（不能卡在睡着里）；整理完了：要保持睡着就留在睡着里，从此刻起算这一觉
       if (stayAsleep && finished) { sleepSince = Date.now(); sleepStats.slept++ } else clock.wakeUp()

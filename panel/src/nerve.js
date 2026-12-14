@@ -13,6 +13,10 @@
 
 export function createNerve({ ctx, brain, route, log = null }) {
   let off = null
+  let drainTimer = null
+  // 主动说话的出口：低频看一眼队列，有话就送。这不是 Q5 说的「独立 tick」（那指消息转发不建定时器）——
+  // 这里只 drain 说话队列，不碰传入；没有它，主动说的话要等下一条用户消息经过才送得出去，「没人说话时开口」就落空了。
+  const DRAIN_EVERY_MS = 60e3
 
   /** 从 DSH 消息里抽文本：content 是 [{type:'text',text}] 或纯字符串。 */
   function textOf(msg) {
@@ -26,6 +30,24 @@ export function createNerve({ ctx, brain, route, log = null }) {
 
   function handleEvent(subject, event) {
     try {
+      // 引擎总开关（设置 engineEnabled）：关着大脑停摆，消息不转发（宿主 DSH 照常）。
+      if (brain.config?.engineEnabled === false) return
+      // agent 的回复就是「她说的话」：记下这一句是怎么做的（后果学习等用户紧接着的反应来结算）、
+      // 更新习惯统计、上次说话时刻（能动感「被接住」）、对话上下文。原来这条没接——
+      // noteReply 生产路径从没人调，后果学习/习惯在真实运行里永远是空的。
+      // 工作模式她睡着，不记；只取 text 块（tool-call 这些中间产物不是说话）。
+      if (event?.type === 'assistant/message') {
+        if (brain.config?.workModeEnabled === true) return
+        const content = event.data?.message?.content
+        const text = Array.isArray(content)
+          ? content.filter((c) => c?.type === 'text').map((c) => c.text ?? '').join('').trim()
+          : (typeof content === 'string' ? content.trim() : '')
+        if (text) {
+          try { brain.noteReply(text) } catch (cause) { log?.warn?.(`[nerve] 记下回复失败：${cause?.message}`) }
+        }
+        void drainSpeak()   // 她刚说完一句，趁空档把想说的送出去
+        return
+      }
       if (event?.type !== 'user/message') return
       // 工作模式（面板总开关）：她「放假」，这些消息不进脑（不触发情绪/记忆/性格），
       // 她也不主动说话（drainSpeak 一并跳过）。DSH 的 agent 照常处理（写代码），只是她不「听到」。
@@ -86,11 +108,21 @@ export function createNerve({ ctx, brain, route, log = null }) {
       return
     }
     off = ctx.on('session/event', handleEvent)
+    if (drainTimer === null) {
+      drainTimer = setInterval(() => {
+        try {
+          if (brain.config?.workModeEnabled === true || brain.config?.engineEnabled === false) return
+          if (brain.pendingSpeak() > 0) void drainSpeak()
+        } catch (cause) { log?.warn?.(`[nerve] 主动说话检查失败：${cause?.message}`) }
+      }, DRAIN_EVERY_MS)
+      if (typeof drainTimer.unref === 'function') drainTimer.unref()   // 不拖住进程退出
+    }
   }
 
   function stop() {
     if (typeof off === 'function') off()
     off = null
+    if (drainTimer !== null) { clearInterval(drainTimer); drainTimer = null }
   }
 
   return { start, stop, handleEvent, drainSpeak }

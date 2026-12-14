@@ -22,8 +22,14 @@ export function collectVersions(root) {
     found.push({ where: rel, version: existsSync(p) ? readJson(p).version : undefined })
   }
   const cl = join(root, 'CHANGELOG.md')
-  const m = existsSync(cl) ? readFileSync(cl, 'utf8').match(/^## \[([^\]]+)\]/m) : null
-  found.push({ where: 'CHANGELOG.md（最新一节）', version: m ? m[1] : undefined })
+  // 允许最前面有一节「未发布 / Unreleased」（记录还没发版的工作，标准 changelog 惯例）；
+  // 版本号一致性比对的是第一节**已发布**的版本，未发布那节跳过。
+  let clVer
+  if (existsSync(cl)) {
+    const sections = [...readFileSync(cl, 'utf8').matchAll(/^## \[([^\]]+)\]/gm)].map((x) => x[1].trim())
+    clVer = sections.find((s) => !/^(未发布|unreleased)$/i.test(s))
+  }
+  found.push({ where: 'CHANGELOG.md（最新一节）', version: clVer })
   for (const rel of MARKED_FILES) {
     const p = join(root, rel)
     const marks = existsSync(p) ? [...readFileSync(p, 'utf8').matchAll(MARK)].map((x) => x[1]) : []

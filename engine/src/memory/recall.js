@@ -59,7 +59,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   let tips = []              // 话到嘴边：{ id, cue, at, ripe }
   let primed = new Map()     // 上一句的余温：id → 激活
 
-  const live = () => tunnel.nodes.filter((n) => !n.copyOf)
+  const live = () => tunnel.nodes.filter((n) => !n.copyOf && !n.shell)   // 沉默的旧份、空壳都不浮现（空壳留着复用，但想不起内容）
 
   // ---------- 清晰度 ----------
 
@@ -272,9 +272,9 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     if (tips.length > TIP.max) tips.shift()
   }
 
-  /** 该冒出来的那个。太久都没冒出来的，就真想不起来了。 */
+  /** 该冒出来的那个。太久都没冒出来的，就真想不起来了；内容褪成空壳的，也不再冒出来。 */
   function ripeTip(at = now()) {
-    tips = tips.filter((t) => tunnel.node(t.id) && at - t.at < TIP.keepHours * HOUR)
+    tips = tips.filter((t) => tunnel.node(t.id) && !tunnel.node(t.id).shell && at - t.at < TIP.keepHours * HOUR)
     const tip = tips.find((t) => at >= t.ripe)
     if (tip) tips = tips.filter((t) => t !== tip)
     return tip || null
@@ -297,7 +297,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     neGain(active)
     const fired = inhibit(active, { learn })
     const items = [...active]
-      .filter(([id]) => tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.node(id).skill)
+      .filter(([id]) => tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.node(id).shell && !tunnel.node(id).skill)
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
       .map(([id, value]) => ({
@@ -309,6 +309,23 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     for (const e of edges) {
       const t = tunnel.edge(e.from, e.to)
       if (t) tunnel._use(t, edgeUse, arousal())
+    }
+    // 绕路：常常经过中间的球才读到另一头，两头之间直接长出捷径（和 tunnel.spread 共用 noteDetour）
+    if (typeof tunnel.noteDetour === 'function') {
+      for (const i of items) {
+        const hop = hops.get(i.id) || 0
+        if (hop < 2) continue
+        let cur = i.id, from = null, dist = 0, narrow = Infinity
+        for (let h = hop; h > 0; h--) {
+          const v = via.get(cur)
+          if (!v) break
+          const e = tunnel.edge(v.from, v.to)
+          if (e) { dist += e.length; narrow = Math.min(narrow, e.width) }
+          cur = v.from
+          if ((hops.get(cur) || 0) === 0) { from = cur; break }
+        }
+        if (from) tunnel.noteDetour(from, i.id, { distance: dist, narrowest: Number.isFinite(narrow) ? narrow : undefined })
+      }
     }
     return { items, edges, fired, shown }
   }
@@ -322,7 +339,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     const vivid = []
     for (const i of items) {
       const n = tunnel.node(i.id)
-      if (!n) continue
+      if (!n || n.shell) continue      // 空壳没有内容可想起，不算一次回忆
       if (i.vivid) {
         tunnel.excite(n, at)
         tunnel.recollect(n, i.k ?? 1, at)
@@ -344,10 +361,11 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     const probe = tokenize(message)
     const near2 = tokenize((Array.isArray(related) ? related : []).join(' '))
     const active = new Map()
-    // 上一句的余温：刚聊过的话题还在脑子里
+    // 上一句的余温：刚聊过的话题还在脑子里（内容褪成空壳的除外）
     for (const [id, value] of primed) {
       const left = value * SURFACE.primedKeep
-      if (left >= SURFACE.minPass && tunnel.node(id)) active.set(id, left)
+      const n = tunnel.node(id)
+      if (left >= SURFACE.minPass && n && !n.shell) active.set(id, left)
     }
     const near = []
     for (const [id, score] of seedFromText(probe, { near, cue, related: near2, meaning })) {

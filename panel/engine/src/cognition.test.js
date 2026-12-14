@@ -186,3 +186,52 @@ test('cognition.attach：先建后接——拼好大脑再接上，立刻就能�
   cog.attach(null)
   assert.equal(cog.render({ message: 'x' }), '', '摘掉之后回到空串')
 })
+
+// ---- 说话方式 / 自我模型 / 心得 / 欲望 真喂进认知段（原来这些只算出来没人用） ----
+
+test('cognition：说话方式顺应——聊够了，把用户说话的样子和靠拢方向喂进去', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { voice: { turns: 8, style: '话很短，常常就几个字，爱说“哈哈”之类的笑' } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.match(text, /他说话的样子/, '要带上用户说话的样子')
+  assert.match(text, /哈哈/, '量出来的特征要带出来')
+  assert.match(text, /不.*学.*粗口|不要学他的粗口/, '靠拢的分寸要在')
+})
+
+test('cognition：聊得太少不硬说说话方式', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { voice: { turns: 1, style: '才聊了几句，还看不出对方怎么说话' } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.ok(!/他说话的样子/.test(text), '聊不够不下结论')
+})
+
+test('cognition：后果学习的心得喂进去——哪种做法多半让人满意/不快', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { consequence: { lessons: [{ tag: 'empathy', text: '先共情安慰多半让人满意（试过 5 回，3 天）' }] } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.match(text, /你的心得/, '心得要带出来')
+  assert.match(text, /共情安慰/, '具体心得要在')
+})
+
+test('cognition：欲望喂进去——此刻想要什么', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { loop: { desires: [{ text: '想陪他看展', strength: 0.6 }] } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.match(text, /你想要/, '欲望要带出来')
+  assert.match(text, /看展/)
+})
+
+test('cognition：自我模型喂进去——能做到什么、怎么看自己', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { self: { prompt: '我：\n- 做得到的：画画（3/4）\n- 你觉得自己是：一个会记事的人（挺确定）' } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.match(text, /自我/, '自我模型要带出来')
+  assert.match(text, /画画/, '能做到的事要在')
+})
+
+test('cognition：自我模型还没内容时不硬喂', () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { self: { prompt: '我：\n- 对自己还没什么了解，日子过下去就知道了' } } }) })
+  const text = cog.render({ message: 'x' })
+  assert.ok(!/自我：/.test(text), '没内容不占地方')
+})
+
+test('cognition：stateInjectEnabled 关着——整段不出（状态注入开关真生效）', async () => {
+  const cog = createCognition({ brain: fakeBrain({ status: { config: { stateInjectEnabled: false } } }) })
+  assert.equal(cog.render({ message: '今天好累' }), '', '关着同步版不注入')
+  assert.equal(await cog.build({ message: '今天好累' }), '', '关着完整版也不注入')
+})

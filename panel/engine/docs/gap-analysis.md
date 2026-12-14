@@ -1023,3 +1023,47 @@ true、nerve 不触发 goToSleep）都能红。
 - `judge` 的信号权重是拍脑袋定的、只在几十条样本上验过，真实聊天多了要校准。
 - 工具记忆只记「改了什么」，不记「为什么改」——为什么需要模型读代码 diff，没接。
 - **没动灵枢**：它的 30 个工具和 2907 个 md 节点还在原位，`disabled:true` 是用户之前自己关的。要不要彻底切到鲢汐、关掉灵枢，等用户点头再动。
+
+---
+
+## 二十五、空壳接线审计与修复（2026-12-14）：把「写好了但没真起作用」的接上
+
+这一轮的任务是用户提的：「完善还没完善的功能，同时完善空壳复用那些已经做好的、但其实没起到真正效果的」。
+做法是先做一次**接线审计**——逐个机制 grep 它的调用方，分清「只有测试在调 / 生产路径空转」和「真接上了」。
+二十三节抓过「`embedder.index()` 全仓只有测试在调」这一种；这一轮发现**同一形态的空壳还有一批**，逐条接上。
+
+### 审计抓出的空壳（写好了，生产路径没兑现）
+
+| 机制 | 空壳形态 | 修复 |
+|---|---|---|
+| 睡眠整理用模型（2.6） | `createSleepLlm`/`createSleepReframe` 全仓**零调用**；`sleepCycle` 恒以 `llm=null/reframe=null` 跑，接了模型也走规则版 | `sleepCycle` 在 `model.connected()` 时自动造适配器传进 generalize/retell/retellNodes/reappraiseNodes |
+| 复述写回 | `sleep.retell({llm})` 调了模型但**丢弃返回值**，只打 retold 标记 | 模型重讲写回 `memory.content`，**只能变短**（变长/回废话保留原文，模型不能借复述塞东西） |
+| 预料自己（2.4） | `self.foresee()` **只有测试调**；`checkForesee` 每拍空转（`me.foresee` 恒空）；`did` 探针恒 `false` | `tickAll` 里 `maybeForesee`：有强欲望/情绪/困意才下判断（节流 2h）；`did` 按经历流核对（那之后种下的神经元里有够像的事就算做了）；`want` 探针加文本相似匹配（对齐原版，不是有个强欲望就算「还想要那件事」） |
+| 睡前认识自己 | `reflectSelf`/`foreseeEvidence`/`agencyEvidence` 生产**从未被调** | `sleepCycle` 末尾拿「上次反思之后」的能动感落空 + 预料猜错当材料，有材料才 `reflectSelf`（过治理闸写 self 层） |
+| 后果学习（2.3） | `noteReply` 生产路径**无人调**（只有 bench/soak/测试）→ `consequence.act` 永不触发，习惯/心得恒空；`lastReplyAt` 不更新 → `needUnderstood` 不触发 | 面板 `nerve.js` 监听 `assistant/message` → `brain.noteReply(text)`（只取 text 块；工作模式不记） |
+| 说话方式顺应（2.2） | `voice.prompt`/`self.prompt`/`consequence.lessons` **无消费者**，量出来了喂不到模型眼前 | `cognition.compose` 接入：用户说话样子 + 靠拢分寸、自我模型、心得、欲望（`LIMITS.total` 1200→1500） |
+| 意思相近（2.6） | `hear` 的 `meaning` 参数生产恒 `null` | `_receive` 里本地嵌入装好就 `embedder.near` 现算，记忆库 id 映到精神网节点（id 相同或空壳复用的 `memId`），fail-open |
+| 主动说话 | `enqueueSpeak` 生产**零调用**，speakQueue 恒空，她永远不主动开口；`loop.setPromised` 无人调 | `maybeSpeak`：答应过的事/欲望牵动 + 模型接通 + 可说话窗口 + 冷却 + 预算 → 生成一句排进队列；`nerve` 加低频 drain 定时器（60s，只 drain 不转发）让它真送得出去；命中共约定信号 → `setPromised` |
+| 配置开关 | `engineEnabled`/`museEnabled`/`feelEnabled`/`speakEnabled`/`stateInjectEnabled`/`speakStart/End`/`quietStart/End`/`bucketShares` **只有面板 UI 和文档在用，引擎不读**——设置页一半开关是装饰 | 逐个接上：总开关停摆、内循环开关 gate 走神、情绪开关 gate 感受、说话开关+窗口+免打扰 gate 主动说话、状态注入开关 gate 认知段、分桶按份额限流主动行为（muse/speak），feel/sleep 只计数 |
+
+### 空壳复用本身的正确性（2.1，机制在但主路径没兑现）
+
+- **空壳不浮现**：注释承诺「surface/recall 靠 `!m.shell` 排除」，实际只有 `tunnel.recall`（字面搜索）排了；`recall.js` 的 `live()`/`resolve`/`touch`/`ripeTip`/余温、`tunnel.spread`、`brain.drift`、睡眠回放/REM **都没排**——空壳能被隧道扩散点亮、当成内容浮现。逐处补 `!shell`。
+- **复用不带旧痕迹**：`reuseShell` 重置了文本/三层/活跃度，但**旧情境 `ctx`、旧捕获 `captured`、旧「放下」`letGo`、旧习惯化 `reevoked` 等残留**会带进新内容。补清理。
+- **记忆库关联**：复用保留神经元旧 id，新内容的记忆库 id 被丢弃 → `brain.step` 拿 `r.id` 查 `tunnel.linked` 恒 false，每条复用记忆都被误判「和什么都不像」（新奇感/乙酰胆碱白升）。改为记 `memId`、用种出来的 `node.id` 查。
+- **视觉细节褪得快**：`VISUAL.detailFaster=3` 定义了但 `fade` 没用（注释还写「鲢汐没有视觉层」）。腹侧视觉区（occipital）的 `keep` 按 3 倍速褪，要旨照常。
+- **疤（scars）/ 绕路（detours）/ 补发育史**：原来完全没做。补上：沉睡隧道久不用（90 天）真忘掉、留疤，再连上照疤找回一部分强度（顺带解决沉睡隧道只增不减的膨胀）；绕道读够 3 次两头长捷径；`loadState` 给有神经元但没发育记录的区补史（标 `backfilled`）。
+
+### 验证
+
+- 引擎 **717 → 745**（新增 shell.test.js 8 + wiring.test.js 13 + cognition 7），连跑两遍全绿；e2e 12/12；面板 14 套件 660 项（nerve 新增 5）。
+- 变异验证思路：每条修复都有「锁住它真生效」的测试（如分桶超份额被挡、复述变长不写回、预料到点真核对、空壳不出现在浮现结果）。
+- 敏感扫描原来被本地评测目录 `bench/`（带本机绝对路径、非发布内容）绊红：`bench/` 进 `.gitignore` + 扫描 `SKIP_DIRS`，0 命中。
+
+### 还没做 / 边界（如实）
+
+- **没在真实 DSH 里跑过这一轮**：仍是进程内/假模型验证。线上运行实例的软链指向另一份面板拷贝（companion-analysis 目录下），本轮改的是仓库本体，**要不要热更到线上、何时重启，等用户拍板**。
+- 主动说话的台词由引擎侧模型生成、经 `followup` 注入会话再由宿主 agent 接话——这条端到端没在真宿主验过。
+- `scars`/`detours` 的时间常数（90 天忘掉、3 次绕路）对齐原版量级，但没在长期真实语料上校准。
+- 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep/assistant 有独立闸，这是有意的设计取舍，文档 settings.md 的「分桶比例」口径据此理解。
+- `engine/package.json` 被人加了 `optionalDependencies: @huggingface/transformers`（与二十三节「公开侧零依赖、不放 optional」的决定冲突）——**不是本轮改的，没动它**，留待用户定夺。

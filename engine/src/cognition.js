@@ -20,7 +20,7 @@ export const LIMITS = {
   memoryChars: 120,  // 每条记忆最多多少字
   cares: 3,          // 最多带几件她惦记的事
   dims: 4,           // 情绪最多报几个维度（挑最强的）
-  total: 1200,       // 整段最多多少字
+  total: 1500,       // 整段最多多少字（说话方式/自我模型/心得/欲望接进来后，从 1200 放宽到这）
   ttlMs: 30_000,     // 同一句话在这个时间内只召回一次
 }
 
@@ -132,6 +132,8 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
 
   function compose(st, message, seeds) {
     if (st === null) return ''
+    // 状态注入开关（设置 stateInjectEnabled）：关着就不把状态喂进对话上下文（整段不出）。
+    if (st.config?.stateInjectEnabled === false) return ''
     const said = clip(message, 200)
     const lines = []
     lines.push('【鲢汐此刻】')
@@ -184,6 +186,28 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     // —— 她最常用的做法（习惯会长成性格） ——
     const habits = (Array.isArray(psyche.habits) ? psyche.habits : []).filter(Boolean).slice(0, 2)
     if (habits.length) lines.push('- 你平时的做法：' + habits.map((h) => clip(typeof h === 'string' ? h : h.text, 40)).join('；'))
+
+    // —— 说话方式的顺应（规格 2.2）：量出来的用户说话样子 + 往哪边靠。聊够了才说，不硬学。 ——
+    const voice = st.voice || {}
+    if (voice.turns >= 3 && voice.style && !/还没|才聊/.test(voice.style)) {
+      lines.push('- 他说话的样子：' + voice.style + '。越熟越自然地贴近他的节奏、长短、语气词和分寸，不要一下子硬学，也不要学他的粗口。')
+    }
+
+    // —— 后果学习的心得（规格 2.3）：哪种做法多半让人满意 / 惹人不快，是她自己从反应里学出来的 ——
+    const lessons = (Array.isArray(st.consequence?.lessons) ? st.consequence.lessons : []).slice(0, 2)
+    if (lessons.length) lines.push('- 你的心得（做法的后果）：' + lessons.map((l) => clip(l.text, 50)).join('；'))
+
+    // —— 欲望：此刻想要什么（接多巴胺那层），说话时心里有着落 ——
+    const desires = (Array.isArray(st.loop?.desires) ? st.loop.desires : []).filter((d) => d && d.text && Number(d.strength) > 0.15).slice(0, 2)
+    if (desires.length) lines.push('- 你想要：' + desires.map((d) => clip(d.text, 40)).join('；'))
+
+    // —— 自我模型：能做到什么、缺什么、知不知道自己知道、怎么看自己（有内容才喂） ——
+    const selfPrompt = st.self?.prompt
+    if (selfPrompt && !/对自己还没什么了解/.test(String(selfPrompt))) {
+      for (const l of String(selfPrompt).split('\n')) {
+        lines.push(l.startsWith('我：') ? '- 自我：' : '  ' + l)
+      }
+    }
 
     // —— 舞台上此刻浮着的东西（感受 / 身体 / 没整理的念头） ——
     const stageItems = (Array.isArray(st.stage?.items) ? st.stage.items : []).filter((i) => i && i.text)

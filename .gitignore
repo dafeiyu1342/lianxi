@@ -9,3 +9,5 @@ snapshots/
 .lianxi-engine/
 # 私有的敏感词名单（scripts/check-sensitive.mjs 通过 SENSITIVE_DENYLIST 读取）——绝不提交
 .sensitive-denylist
+# 本地记忆评测的工作目录（数据集/输出带本机绝对路径，不是发布内容）——不提交、不进敏感扫描
+bench/

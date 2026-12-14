@@ -20,13 +20,15 @@ function mockBrain() {
   const queue = []
   const received = []
   const followed = []
+  const replied = []
   let putDown = null
   let slept = 0
   return {
-    received, followed, queue,
+    received, followed, queue, replied,
     get slept() { return slept },
     config: { workModeEnabled: false },
     receive: async (o) => { received.push(o) },
+    noteReply: (t) => { replied.push(t) },
     goToSleep: async () => { slept++; return true },
     pendingSpeak: () => queue.length,
     speakIntent: () => {
@@ -178,4 +180,60 @@ test('「还没睡」是否定 → 不触发入睡', async () => {
   nerve.start()
   await ctx.listeners['session/event']('sid', userMsg('我还没睡'))
   assert.equal(brain.slept, 0)
+})
+
+// ---- agent 回复 → noteReply（后果学习/习惯的生产接线，原来这条没接） ----
+
+const assistantMsg = (text) => ({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
+
+test('接线：agent 回复 → brain.noteReply（记下她是怎么做的）', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', assistantMsg('抱歉，是我弄错了'))
+  assert.equal(brain.replied.length, 1, 'noteReply 被调')
+  assert.equal(brain.replied[0], '抱歉，是我弄错了')
+  assert.equal(brain.received.length, 0, '回复不是用户消息，不进 receive')
+})
+
+test('接线：assistant/message 只取 text 块，tool-call 这些中间产物不算说话', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'bash' }, { type: 'text', text: '改好了' }] } } })
+  assert.equal(brain.replied.length, 1)
+  assert.equal(brain.replied[0], '改好了', '只取 text')
+})
+
+test('接线：工作模式睡着，agent 回复不记进她', async () => {
+  const brain = mockBrain()
+  brain.config.workModeEnabled = true
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', assistantMsg('写代码中'))
+  assert.equal(brain.replied.length, 0, '工作模式不记')
+})
+
+test('接线：engineEnabled 关着——user 消息和 agent 回复都不转发', async () => {
+  const brain = mockBrain()
+  brain.config.engineEnabled = false
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('你好'))
+  await ctx.listeners['session/event']('sid', assistantMsg('在的'))
+  assert.equal(brain.received.length, 0, '总开关关着不进脑')
+  assert.equal(brain.replied.length, 0, '总开关关着不记回复')
+})
+
+test('接线：空回复（没有 text）不调 noteReply', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'bash' }] } } })
+  assert.equal(brain.replied.length, 0, '没有话就不记')
 })

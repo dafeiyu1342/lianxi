@@ -14,6 +14,8 @@
 // 五、扣带回（察觉冲突）：想起的事互相对不上、预料落空、做了却没成、以为知道却想不起来、对方的反应出乎意料，
 //    都发出一个“不对劲”，去争舞台。不存内容。
 
+import { tokenize, similarity } from '../memory/tokens.js'
+
 const MIN = 60e3
 const HOUR = 60 * MIN
 
@@ -331,7 +333,10 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
       else if (p.kind === 'feel') happened = (probes.feelLevel ? Number(probes.feelLevel(p.emotion)) || 0 : 0) >= FORESEE.feelAt
       else if (p.kind === 'want') {
         const wants = probes.wants ? probes.wants() : []
-        happened = wants.some((w) => Number(w.strength ?? w.w ?? 0) >= FORESEE.wantAt)
+        const tokens = tokenize(p.text)
+        // 还想要「那件事」才算：不光要有够强的欲望，还得和预料说的是同一件事（对齐原版 similarity ≥ sameAt）
+        happened = wants.some((w) => Number(w.strength ?? w.w ?? 0) >= FORESEE.wantAt
+          && similarity({ text: String(w.text || '') }, tokens) >= FORESEE.sameAt)
       } else {
         happened = !!(probes.did ? probes.did(p.text, p.at) : false)
       }

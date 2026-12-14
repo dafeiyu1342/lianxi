@@ -10,7 +10,8 @@ import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const SKIP_DIRS = new Set(['.git', 'node_modules'])
+// bench/：本地记忆评测的工作目录（数据集/输出带本机绝对路径，不是发布内容），不扫
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'bench'])
 const TEXT = /\.(js|mjs|cjs|json|md|yml|yaml|svg|txt|html|css|sh)$|^(LICENSE|\.gitignore|\.nvmrc)$/
 const MAX_BYTES = 2 * 1024 * 1024
 

@@ -7,6 +7,7 @@
 // 前端的 fetch 直接转给真 Host 路由，Host 背后是真引擎：整条链路端到端走通。
 // 跑法：node test/panel-tools.mjs [引擎目录]
 
+import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -183,9 +184,11 @@ const t = ctx.locale.bind('lianxiPanel')
 const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
 const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).component
 
-// 前端的 fetch 直接转给真 Host 路由
+// 前端的 fetch（相对路径 /api/lianxi/*）直接转给真 Host 路由；后端引擎访问 http(s):// 上游网关走真实 fetch
+const realFetch = globalThis.fetch
 globalThis.fetch = async (url, init) => {
   const path = String(url)
+  if (/^https?:\/\//i.test(path)) return realFetch(url, init)
   const route = routes.get(path)
   if (route === undefined) return { json: async () => ({ ok: false, reason: 'no-route' }) }
   const { body } = await invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
@@ -311,6 +314,205 @@ await settle(60)
 const mainHtml = MiniReact.renderToMarkup(SettingsBody, { t })
 check('主密钥：保存后徽标立刻变成「已配置」', /data-lianxi-group="secret".{0,400}data-lianxi-secret-state="configured"/.test(mainHtml))
 check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
+
+// 模型接口工作台：自定义请求地址 + 自定义请求头 + SSE 推送不丢草稿 + 渠道切换/删除无残留 + 本地假网关端到端
+{
+  let tModel = MiniReact.renderToTree(SettingsBody, { t })
+  const modelGrp = group(tModel, 'model')
+  check('模型组含自定义请求地址输入框', textInput(modelGrp, '自定义请求地址（API 地址）') !== null)
+  textInput(modelGrp, '自定义请求地址（API 地址）').props.onChange({ target: { value: 'https://custom-gateway.example/v1' } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  textInput(group(tModel, 'model'), '自定义请求地址（API 地址）').props.onBlur()
+  await settle(40)
+  check('自定义请求地址失焦即写入引擎 config.chatApiEndpoint', (await call('/api/lianxi/config')).body.config.chatApiEndpoint === 'https://custom-gateway.example/v1')
+
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  const addHdrBtn = findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-add'] === true)
+  check('模型组含「+ 添加请求头」按钮', addHdrBtn !== null)
+  addHdrBtn.props.onClick()
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0).props.onChange({ target: { value: 'X-Custom-Token' } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'hdr-secret-val' } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onBlur()
+  await settle(40)
+  check('自定义请求头失焦即写入引擎 config.chatHeaders', (await call('/api/lianxi/config')).body.config.chatHeaders?.['X-Custom-Token'] === 'hdr-secret-val')
+
+  // 回归 1：用户正在编辑已有请求头的值（或新增行），尚未失焦提交时，SSE 推来同值但新对象引用的 config，草稿绝不丢失
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'draft-editing-not-blurred-yet' } })
+  const latestStatus = (await call('/api/lianxi/status')).body.status
+  // 模拟 SSE 推送一帧 JSON.parse 后的新对象引用（config.chatHeaders 是新引用但内容还是旧的 'hdr-secret-val'）
+  for (const es of FakeEventSource.instances) {
+    es.fire('message', { data: JSON.stringify({ type: 'status', status: JSON.parse(JSON.stringify(latestStatus)) }) })
+  }
+  await settle(25)
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  const currentDraftVal = findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value
+  check('SSE 推送同值新引用 config 不会覆盖正在编辑的自定义请求头草稿', currentDraftVal === 'draft-editing-not-blurred-yet', String(currentDraftVal))
+  // 失焦提交新草稿值
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onBlur()
+  await settle(40)
+  check('编辑后的请求头失焦正常提交', (await call('/api/lianxi/config')).body.config.chatHeaders?.['X-Custom-Token'] === 'draft-editing-not-blurred-yet')
+
+  // 回归 2：自定义渠道保存、切换回 custom 与删除已保存渠道不留状态残留
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-name'] === true).props.onChange({ target: { value: '测试渠道A' } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-add'] === true).props.onClick()
+  await settle(50)
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  const chSelect = findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true)
+  check('存为新渠道后自动选中 saved:ch_*', String(chSelect?.props?.value || '').startsWith('saved:'))
+  // 切回 custom，channelName 应清空不残留
+  chSelect.props.onChange({ target: { value: 'custom' } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  check('切回 custom 渠道时清空渠道名不残留', findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-name'] === true)?.props?.value === '')
+  // 切回刚存的 saved 渠道再点删除，应完整清空残留配置
+  const savedOpt = (await call('/api/lianxi/config')).body.config.chatChannels?.[0]?.id
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true).props.onChange({ target: { value: 'saved:' + savedOpt } })
+  tModel = MiniReact.renderToTree(SettingsBody, { t })
+  findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-delete'] === true).props.onClick()
+  await settle(50)
+  const cfgAfterDel = (await call('/api/lianxi/config')).body.config
+  check('删除自定义渠道后配置与草稿彻底重置无残留',
+    cfgAfterDel.chatChannel === 'custom'
+    && cfgAfterDel.chatChannelName === ''
+    && cfgAfterDel.chatApiEndpoint === ''
+    && Object.keys(cfgAfterDel.chatHeaders || {}).length === 0)
+
+  // 回归 2b：两个 headers 不同的已保存渠道 A/B，从 A 切换到 B 后发生无关 config 字段真实变化（SSE 推帧或点任意开关），B 的 headers 绝不被静默覆盖回 A
+  {
+    const chA = { id: 'ch_a', name: '渠道A', endpoint: 'https://a.example/v1', model: 'model-a', headers: { 'X-A': 'a' } }
+    const chB = { id: 'ch_b', name: '渠道B', endpoint: 'https://b.example/v1', model: 'model-b', headers: { 'X-B': 'b' } }
+    await post('/api/lianxi/config', {
+      patch: {
+        chatChannels: [chA, chB],
+        chatChannel: 'ch_a',
+        chatChannelName: '渠道A',
+        chatApiEndpoint: chA.endpoint,
+        chatModel: chA.model,
+        chatHeaders: chA.headers,
+      },
+    })
+    const st0 = (await call('/api/lianxi/status')).body.status
+    for (const es of FakeEventSource.instances) es.fire('message', { data: JSON.stringify({ type: 'status', status: JSON.parse(JSON.stringify(st0)) }) })
+    await settle(25)
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    // 在 UI 上把渠道从 saved:ch_a 切换到 saved:ch_b
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true).props.onChange({ target: { value: 'saved:ch_b' } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    check('切换到已保存渠道 B 后，表单显示 B 的请求头 X-B',
+      findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0)?.props?.value === 'X-B'
+      && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value === 'b')
+    // 模拟一次无关 config 字段的真实变化（dailyLimit 改变并通过 SSE 推帧）
+    const st1 = JSON.parse(JSON.stringify(st0))
+    st1.config.dailyLimit = (st1.config.dailyLimit ?? 30) + 1
+    for (const es of FakeEventSource.instances) es.fire('message', { data: JSON.stringify({ type: 'status', status: st1 }) })
+    await settle(25)
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    check('切换到已保存渠道 B 后遇到无关 config 变化（SSE 推帧），请求头与渠道仍保持为 B 的 X-B，不被覆盖回 A',
+      findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true)?.props?.value === 'saved:ch_b'
+      && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0)?.props?.value === 'X-B'
+      && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value === 'b')
+    // 清理测试渠道 A/B，通过删除按钮重置回 custom
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-delete'] === true).props.onClick()
+    await settle(40)
+    await post('/api/lianxi/config', {
+      patch: { chatChannels: [], chatChannel: 'custom', chatChannelName: '', chatApiEndpoint: '', chatModel: '', chatHeaders: {} },
+    })
+  }
+
+  // 回归 3：本地假网关端到端测试（/model-models、/model-test、/model-connect + 自定义请求头透传 + 未填草稿密钥回落已存 main 密钥）
+  const receivedHeaders = []
+  const gateway = createServer((req, res) => {
+    receivedHeaders.push({ url: req.url, auth: req.headers['authorization'], custom: req.headers['x-gateway-token'] })
+    const authOk = req.headers['authorization'] === 'Bearer main-FROM-PANEL-abcdefghijklmnop'
+    const hdrOk = req.headers['x-gateway-token'] === 'gw-pass-999'
+    if (!authOk || !hdrOk) {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'missing or wrong custom header / auth' } }))
+      return
+    }
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ id: 'custom-model-1', name: 'Custom Model 1' }, { id: 'custom-model-2', name: 'Custom Model 2' }] }))
+      return
+    }
+    if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '连接正常' } }] }))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve))
+  const gwPort = gateway.address().port
+  const gwBase = `http://127.0.0.1:${gwPort}/v1`
+
+  try {
+    // 在 UI 上填入自定义请求地址 gwBase，添加自定义请求头 X-Gateway-Token: gw-pass-999（不填草稿密钥，验证回落已保存的 main 密钥）
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    textInput(group(tModel, 'model'), '自定义请求地址（API 地址）').props.onChange({ target: { value: gwBase } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-add'] === true).props.onClick()
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0).props.onChange({ target: { value: 'X-Gateway-Token' } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'gw-pass-999' } })
+
+    // 1) 点击「↻ 获取模型列表」按钮 → 走 /api/lianxi/model-models → 透传自定义请求头 + 回落已保存 main 密钥
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-fetch-models'] === true).props.onClick()
+    await settle(80)
+    const afterFetchHtml = MiniReact.renderToMarkup(SettingsBody, { t })
+    check('端到端获取模型列表：透传自定义请求头与已存密钥，成功拉回 2 个模型并渲染到下拉列表',
+      afterFetchHtml.includes('已获取 2 个模型') && afterFetchHtml.includes('custom-model-1') && afterFetchHtml.includes('custom-model-2'))
+
+    // 2) 请求头不对时测试调用失败（证明真实校验而非空转）
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'wrong-token' } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true).props.onClick()
+    await settle(80)
+    check('端到端测试调用：错误自定义请求头被上游 401 拒绝并反馈错误',
+      MiniReact.renderToMarkup(SettingsBody, { t }).includes('data-lianxi-model-test-result="error"'))
+
+    // 3) 恢复正确自定义请求头，点击「⚡ 测试调用」→ 走 /api/lianxi/model-test → 调通上游
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'gw-pass-999' } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true).props.onClick()
+    await settle(80)
+    const afterTestHtml = MiniReact.renderToMarkup(SettingsBody, { t })
+    check('端到端测试调用：正确自定义请求头调通上游并显示回复「连接正常」',
+      afterTestHtml.includes('data-lianxi-model-test-result="ok"') && afterTestHtml.includes('连接正常'))
+
+    // 4) 点击「✓ 保存并立即连接」→ 走 /api/lianxi/model-connect → 写配置 + 引擎 brain.model.connect() 經 chatFetch 带自定义请求头真调通探针
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-connect'] === true).props.onClick()
+    await settle(100)
+    const afterConnHtml = MiniReact.renderToMarkup(SettingsBody, { t })
+    const liveStatusAfterConn = (await call('/api/lianxi/status')).body.status
+    const liveCfgAfterConn = (await call('/api/lianxi/config')).body
+    check('端到端保存并连接：UI 显示已接通且连接成功横幅',
+      afterConnHtml.includes('data-lianxi-model-conn="online"') && afterConnHtml.includes('模型已真实接通并保存'))
+    check('端到端保存并连接：引擎 status.model.connected 为 true（探针经 chatFetch 带自定义请求头真调通）',
+      liveStatusAfterConn.model?.connected === true && liveStatusAfterConn.model?.model === 'custom-model-1')
+    check('端到端保存并连接：上游网关确实收到了自定义请求头 x-gateway-token',
+      receivedHeaders.some((h) => h.url === '/v1/chat/completions' && h.custom === 'gw-pass-999'))
+    check('端到端保存并连接：密钥只回掩码绝不回明文，config.json 无明文密钥',
+      liveCfgAfterConn.secret?.configured === true
+      && liveCfgAfterConn.secret?.masked === 'mai********op'
+      && !JSON.stringify(liveCfgAfterConn).includes('FROM-PANEL')
+      && !readFileSync(join(freshRoot, 'config.json'), 'utf8').includes('FROM-PANEL'))
+  } finally {
+    await new Promise((resolve) => gateway.close(resolve))
+  }
+}
 
 // ============ [3] 状态页：本子 / 画册 / 工具 ============
 console.log('\n[3] 状态页：本子、画册、工具')

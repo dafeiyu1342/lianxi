@@ -12,7 +12,7 @@
 // 任何一个输入是 1，urge 就是 1（非常想醒来做事）。
 
 import { createDesire } from './desire.js'
-import { createBoredom } from './boredom.js'
+import { createBoredom, BORED } from './boredom.js'
 import { dayKey } from '../core/day.js'
 
 const URGE_THRESHOLD = 0.3   // urge 超过这个值，才"有可能"醒来
@@ -52,18 +52,38 @@ export function createLoop({ now = Date.now, random = Math.random, llm = null, t
     const d = desire.pulled(random)
     if (d) return { type: 'desire', label: d.text, desire: d }
     if (restless > 0.5) return { type: 'muse', label: '心里有事，走神想想' }
+    // 无聊到想找新鲜：这也是走神的一种——带着「找点新鲜的」这个念头去想，
+    // 不是干坐着（原来无聊把 urge 顶上来，醒来却选了 idle，这股 urge 白来）。
+    if (boredom.wantsNovelty()) return { type: 'muse', label: BORED.want }
     return { type: 'idle', label: '安静待着' }
   }
 
-  // 主循环一步：判断要不要醒来、醒来做什么
-  function tick() {
+  // 主循环一步：判断要不要醒来、醒来做什么。
+  // asleep：睡着只推进时间（无聊不长、欲望的求不得/放下照常），不掷骰子、不选动作、不累加 museCalls。
+  function tick({ asleep = false } = {}) {
     // 每日 musing 计数（对齐虚穹枢 noteMuse）
     const today = dayKey(now(), timezone)
     if (today !== lastMuseDay) { lastMuseDay = today; museCalls = 0 }
 
-    // 无聊随真实时间走一步（没被抓住就涨）
-    boredom.tick()
+    // 无聊随真实时间走一步（没被抓住就涨；睡着不长）
+    boredom.tick({ asleep })
     desire.tick()
+
+    // 睡着：到此为止。原来睡着也掷 urge 骰子，museCalls 空转狂涨还返回 awake/urge。
+    if (asleep) return { state: 'asleep', urge: urge() }
+
+    // 「找点新鲜的」闭环：被抓住（engagement 够高）或无聊退到阈值以下 → 这欲望算满足了，
+    // 别留着虚抬 desire.level/urge（原来只生不满足，无聊退了欲望还挂着、甚至在求不得窗口越长越高）。
+    const engaged = boredom.snapshot().engagement >= BORED.engagedAt
+    if ((engaged || boredom.level() < BORED.wantAt) && desire.has(BORED.want)) {
+      desire.satisfy(BORED.want)
+    }
+
+    // 无聊到阈值 → 生出「找点新鲜的」欲望（boredom.js 注释承诺的那条）。
+    // 已经有了就不重复生（want 会加深，每拍都调会把它一路喂到顶）；被抓住时不生（正忙着，不无聊）。
+    if (!engaged && boredom.wantsNovelty() && !desire.has(BORED.want)) {
+      desire.want(BORED.want, { amount: 0.5 })
+    }
 
     // 休息中：到点了吗？
     if (resting) {

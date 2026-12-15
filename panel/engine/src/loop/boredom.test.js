@@ -40,3 +40,29 @@ test('无聊：到阈值想找点新鲜的', () => {
   }
   assert.equal(b.wantsNovelty(), true, '无聊到阈值应想找点新鲜的')
 })
+
+test('无聊：睡着不长（asleep 传进来才守得住）', () => {
+  let t = 0
+  const b = createBoredom({ now: () => t })
+  b.setEngagement(0)
+  t = 3600e3
+  b.tick({ asleep: true })
+  assert.equal(b.snapshot().bored, 0, '睡着的一小时不该长无聊')
+  t += 3600e3
+  b.tick({ asleep: false })
+  assert.ok(b.snapshot().bored > 0, '醒着照常涨')
+})
+
+test('无聊：自己真做了件事（relief）——立刻退一截，不用等外部刺激', () => {
+  let t = 0
+  const b = createBoredom({ now: () => t })
+  b.setEngagement(0)
+  t = 3600e3
+  b.tick()
+  const before = b.snapshot().bored
+  assert.ok(before > 0.4)
+  b.relief()
+  const after = b.snapshot().bored
+  assert.ok(after <= before * 0.5 + 1e-9, `做了事无聊退一半（${before} → ${after}）`)
+  assert.equal(b.wantsNovelty(), after >= 0.3, '退到阈值以下就不再好新鲜')
+})

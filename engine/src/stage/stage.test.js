@@ -53,21 +53,7 @@ test('自动化占不满舞台：自动化每秒刷一条，真人说话照样�
     if (it) order.push(it.source === 'human' ? it.payload : it.label)
   }
   assert.deepEqual(order, ['话100', '不对劲：x'], '前 10 秒只有自动化：舞台一直空着；然后真人先、自己的念头后；自动化一件都不在里面')
-  assert.equal(stage.lane('automation').length, 30, '自动化一件没少，都在自己的通道里等小助手')
-})
-
-test('小助手取走自动化通道：先到先取、最多 n 件；别的通道不能这样取', () => {
-  const { stage } = rig()
-  for (let i = 0; i < 5; i++) stage.push(human(i, 'automation'))
-  const got = stage.take('automation', 2)
-  assert.deepEqual(got.map((x) => x.payload), ['话0', '话1'])
-  assert.equal(stage.lane('automation').length, 3)
-  assert.deepEqual(stage.take('automation', 0), [])
-  assert.deepEqual(stage.take('automation', -3), [])
-  assert.equal(stage.take('automation', 99).length, 3)
-  assert.throws(() => stage.take('human'), /只有自动化通道/)
-  assert.throws(() => stage.take('self'), /只有自动化通道/)
-  assert.throws(() => stage.lane('nope'), /没有这条通道/)
+  assert.equal(stage.lane('automation').length, 30, '自动化一件没少，都在自己的通道里，与真人对话分开')
 })
 
 test('来源标错不能冒充真人：不认识的标签（拼错、self、大小写不对）一律按自动化处理并计数', () => {
@@ -200,7 +186,7 @@ test('快照：各通道几件、各上过几次台、丢了几件、拒了几�
   assert.notEqual(stage.lane('automation')[0].payload, 'x')
 })
 
-test('性质测试：随机乱序的 push / offer / step / take，几条不变量始终成立', () => {
+test('性质测试：随机乱序的 push / offer / step / interrupt，几条不变量始终成立', () => {
   for (let seed = 1; seed <= 40; seed++) {
     let s = seed
     const rnd = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296 }
@@ -213,7 +199,7 @@ test('性质测试：随机乱序的 push / offer / step / take，几条不变�
       if (r < 0.3) { stage.push({ ...human(i), source: rnd() < 0.5 ? 'human' : 'automation', id: `p${i}` }); }
       else if (r < 0.4) { stage.push({ windowId: 'w', payload: 'p', id: `h${i}` }) }
       else if (r < 0.6) stage.offer({ key: `k${Math.floor(rnd() * 8)}`, label: 'L', pull: rnd() })
-      else if (r < 0.65) stage.take('automation', Math.floor(rnd() * 4))
+      else if (r < 0.65) stage.push({ windowId: 'a', payload: 'a', source: 'automation', id: `a${i}` })
       else if (r < 0.7) stage.interrupt({ windowId: 'i', payload: 'p', id: `i${i}` })
       else {
         const before = stage.snapshot().lanes.human

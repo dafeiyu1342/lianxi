@@ -47,13 +47,17 @@ const FIELD_RULES = {
   imageEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
   retentionEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
   retentionDays: (v) => retentionDaysError(v),
-  assistantEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  assistantPaused: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  assistant: (v) => assistantError(v),
   // 真实模型（规格 2.5 / 2.6）：接一个 OpenAI 兼容的 /chat/completions
   modelEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
+  chatChannel: (v) => (typeof v === 'string' && v.length <= 64 && !/[\r\n]/.test(v) ? null : '渠道标识最长 64 个字符，不能换行'),
+  chatChannelName: (v) => (typeof v === 'string' && v.length <= 80 && !/[\r\n]/.test(v) ? null : '渠道名称最长 80 个字符，不能换行'),
+  chatHostProvider: (v) => (typeof v === 'string' && v.length <= 80 && !/[\r\n]/.test(v) ? null : '宿主渠道名最长 80 个字符，不能换行'),
   chatApiEndpoint: (v) => endpointError(v),
   chatModel: (v) => (typeof v === 'string' && v.length <= 100 && !/[\r\n]/.test(v) ? null : '模型名最长 100 个字符，不能换行'),
+  chatHeaders: (v) => chatHeadersError(v),
+  chatChannels: (v) => chatChannelsError(v),
+  chatDiscoveredModels: (v) => chatDiscoveredModelsError(v),
+  chatAutoConnect: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
   modelTimeoutMs: (v) => (Number.isInteger(v) && v >= 1000 && v <= 600000 ? null : '超时必须是 1000~600000 的整数（毫秒）'),
   modelMaxTokens: (v) => (Number.isInteger(v) && v >= 16 && v <= 32000 ? null : '最大字数必须是 16~32000 的整数'),
   modelTemperature: (v) => (v === null || v === undefined || v === '' ? null : (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 2 ? null : '温度必须是 0~2 的数')),
@@ -64,46 +68,57 @@ const FIELD_RULES = {
   embedFloor: (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0.2 && v <= 0.95 ? null : '门槛必须是 0.2~0.95 的数'),
 }
 
-/**
- * 小助手的配置：结构洋葱式校验（限额 / 到顶行为 / 门槛 / 权限 / 修剪），再交给引擎自己的
- * normalizeAssistantConfig 收拾（它会补默认值、把 0 当「不限」、把坏值回退）。
- * 这里只挡住「明显不对」的东西，让面板当场能给出人话；引擎那边仍然兜底。
- */
-const ASSISTANT_LIMITS = ['taskPerDay', 'taskPerMonth', 'callPerTask', 'spendPerDay', 'spendPerMonth']
-const ASSISTANT_PERMS = ['query', 'notify', 'script', 'api']
-const ASSISTANT_ESCALATE = ['decision', 'failure', 'promise']
-const ASSISTANT_PRUNE = ['keepDays', 'keepRows']
-function assistantError(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '小助手配置必须是对象'
-  const numOrUnlimited = (v) => Number.isInteger(v) && v >= 0   // 0 = 不限
-  if (value.limits !== undefined) {
-    if (value.limits === null || typeof value.limits !== 'object' || Array.isArray(value.limits)) return 'limits 必须是对象'
-    for (const [k, v] of Object.entries(value.limits)) {
-      if (!ASSISTANT_LIMITS.includes(k)) return `不认识的额度：${k}（可选：${ASSISTANT_LIMITS.join(' / ')}）`
-      if (!numOrUnlimited(v)) return `${k} 必须是 ≥0 的整数（0 = 不限）`
+/** 自定义请求头校验：{ HeaderName: HeaderValue }，最多 20 项，键名符合 HTTP header token，值不含换行。 */
+function chatHeadersError(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '自定义请求头必须是键值对象'
+  const entries = Object.entries(value)
+  if (entries.length > 20) return '自定义请求头最多 20 项'
+  for (const [k, v] of entries) {
+    if (typeof k !== 'string' || k.trim().length === 0 || k.length > 100) return '请求头名称必须是 1~100 个字符'
+    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k.trim())) return `非法请求头名称：${k}`
+    if (typeof v !== 'string' || v.length > 1000 || /[\r\n]/.test(v)) return `请求头 ${k} 的值必须是文本（≤1000 字符且不含换行）`
+  }
+  return null
+}
+
+/** 已保存的自定义渠道预设列表校验：最多 20 个渠道，绝不含 apiKey 明文字段。 */
+function chatChannelsError(value) {
+  if (!Array.isArray(value)) return '自定义渠道列表必须是数组'
+  if (value.length > 20) return '自定义渠道最多保存 20 个'
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return '每个渠道项必须是对象'
+    if ('apiKey' in item || 'secret' in item || 'key' in item) return '渠道配置中禁止直接存放明文密钥'
+    if (typeof item.id !== 'string' || item.id.trim().length === 0 || item.id.length > 64 || /[\r\n]/.test(item.id)) return '渠道 id 必须是 1~64 个字符'
+    if (typeof item.name !== 'string' || item.name.trim().length === 0 || item.name.length > 80 || /[\r\n]/.test(item.name)) return '渠道名称必须是 1~80 个字符'
+    if (item.endpoint !== undefined && endpointError(item.endpoint)) return endpointError(item.endpoint)
+    if (item.model !== undefined && (typeof item.model !== 'string' || item.model.length > 100 || /[\r\n]/.test(item.model))) return '渠道默认模型名不合法'
+    if (item.hostProvider !== undefined && (typeof item.hostProvider !== 'string' || item.hostProvider.length > 80 || /[\r\n]/.test(item.hostProvider))) return '渠道宿主 provider 名不合法'
+    if (item.headers !== undefined) {
+      const hErr = chatHeadersError(item.headers)
+      if (hErr) return hErr
+    }
+    if (item.models !== undefined) {
+      const mErr = chatDiscoveredModelsError(item.models)
+      if (mErr) return mErr
     }
   }
-  if (value.onLimit !== undefined && !['reject', 'queue'].includes(value.onLimit)) return '到顶行为只能是 reject（拒绝并记账）/ queue（排队等额度）'
-  for (const field of ['escalate', 'perms']) {
-    if (value[field] === undefined) continue
-    const v = value[field]
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return `${field} 必须是对象`
-    const keys = field === 'escalate' ? ASSISTANT_ESCALATE : ASSISTANT_PERMS
-    for (const [k, x] of Object.entries(v)) {
-      if (!keys.includes(k)) return `不认识的 ${field}：${k}（可选：${keys.join(' / ')}）`
-      if (typeof x !== 'boolean') return `${field}.${k} 只能是 true / false`
+  return null
+}
+
+/** 已拉取/缓存的模型列表校验：最多 200 个模型。 */
+function chatDiscoveredModelsError(value) {
+  if (!Array.isArray(value)) return '已获取模型列表必须是数组'
+  if (value.length > 200) return '已获取模型列表最多保存 200 个'
+  for (const m of value) {
+    if (typeof m === 'string') {
+      if (m.length === 0 || m.length > 120 || /[\r\n]/.test(m)) return '模型 ID 不合法'
+    } else if (m && typeof m === 'object' && !Array.isArray(m)) {
+      if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120 || /[\r\n]/.test(m.id)) return '模型 ID 不合法'
+      if (m.name !== undefined && (typeof m.name !== 'string' || m.name.length > 160 || /[\r\n]/.test(m.name))) return '模型显示名称不合法'
+    } else {
+      return '模型项必须是字符串或 { id, name } 对象'
     }
   }
-  if (value.prune !== undefined) {
-    const v = value.prune
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return 'prune 必须是对象'
-    for (const [k, x] of Object.entries(v)) {
-      if (!ASSISTANT_PRUNE.includes(k)) return `不认识的修剪项：${k}`
-      if (!Number.isInteger(x) || x < 1) return `${k} 必须是 ≥1 的整数`
-    }
-  }
-  if (value.escalateUnknown !== undefined && typeof value.escalateUnknown !== 'boolean') return 'escalateUnknown 只能是 true / false'
-  if (value.escalatePull !== undefined && !(typeof value.escalatePull === 'number' && value.escalatePull >= 0 && value.escalatePull <= 1)) return 'escalatePull 必须是 0~1 的数'
   return null
 }
 
@@ -260,6 +275,7 @@ export async function apply(ctx, config) {
   const engine = new EngineHost({
     engineRoot: config.engineRoot || undefined,
     dataRoot: config.dataRoot || undefined,
+    hostLlm: ctx.llm || null,
   })
 
   // 引擎加载失败不是致命错误：面板照常打开，只是每块都显示「引擎未加载」。
@@ -503,19 +519,143 @@ export async function apply(ctx, config) {
     },
   }), 'lianxi-panel: 模型列表路由')
 
-  // 小助手（P3）：只读的运行状态 + 账本。写配置（开关 / 暂停 / 额度 / 门槛 / 权限）仍走 /config。
-  // 它和数据目录里那两张表是同一份东西，但接口只有「读」——它自己想改记忆和情绪也没有手可伸。
+  // 实时从指定渠道/端点获取模型列表（支持自定义渠道、自定义请求头、未保存的草稿密钥或已保存密钥）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
-    path: `${API_BASE}/assistant`,
-    resource: async (request) => {
-      if (request.method !== 'GET') return json({ ok: false, reason: 'method-not-allowed' }, 405)
-      if (engine.brain === null) return json({ ok: false, reason: 'engine-unavailable' }, 503)
-      const view = engine.assistantView(12)
-      if (view === null) return json({ ok: false, reason: 'assistant-unavailable', message: '这个引擎还没有小助手（旧版本）' })
-      return json({ ok: true, assistant: jsonSafe(view) })
+    path: `${API_BASE}/model-models`,
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch (cause) {
+        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
+      }
+      if (body?.headers !== undefined && body?.headers !== null) {
+        const hErr = chatHeadersError(body.headers)
+        if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
+      }
+      try {
+        const r = await engine.fetchModelsFromEndpoint({
+          channel: typeof body?.channel === 'string' ? body.channel : 'custom',
+          hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
+          endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
+          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+          headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
+          timeoutMs: Number(body?.timeoutMs) || 15000,
+        })
+        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'fetch-models-failed', message: r.reason })
+        return sendJson(res, 200, { ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
+      } catch (cause) {
+        return sendJson(res, 500, { ok: false, reason: 'fetch-models-failed', message: String(cause?.message ?? cause) })
+      }
     },
-  }), 'lianxi-panel: 小助手路由')
+  }), 'lianxi-panel: 远端获取模型路由')
+
+  // 真实测试调用模型（在保存前或保存时验证端点、密钥、自定义请求头与模型确实可以调通）。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/model-test`,
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch (cause) {
+        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
+      }
+      if (body?.headers !== undefined && body?.headers !== null) {
+        const hErr = chatHeadersError(body.headers)
+        if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
+      }
+      try {
+        const r = await engine.testModelCall({
+          channel: typeof body?.channel === 'string' ? body.channel : 'custom',
+          hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
+          endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
+          model: typeof body?.model === 'string' ? body.model : '',
+          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+          headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
+          timeoutMs: Number(body?.timeoutMs) || 30000,
+          maxTokens: Number(body?.maxTokens) || 64,
+          temperature: body?.temperature === null || body?.temperature === undefined || body?.temperature === '' ? null : Number(body.temperature),
+          prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
+        })
+        if (!r.ok) {
+          return sendJson(res, 200, { ok: false, reason: 'test-call-failed', message: r.reason, latencyMs: r.latencyMs ?? 0 })
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          reply: r.reply,
+          latencyMs: r.latencyMs,
+          model: r.model,
+          endpoint: r.endpoint,
+        })
+      } catch (cause) {
+        return sendJson(res, 500, { ok: false, reason: 'test-call-failed', message: String(cause?.message ?? cause) })
+      }
+    },
+  }), 'lianxi-panel: 模型测试调用路由')
+
+  // 保存模型 API 配置（含可选新密钥）并立即让引擎真正接通模型（connectModel）。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/model-connect`,
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch (cause) {
+        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
+      }
+      const rawPatch = body?.patch && typeof body.patch === 'object' && !Array.isArray(body.patch)
+        ? { ...body.patch, chatAutoConnect: body.patch.modelEnabled !== false }
+        : { chatAutoConnect: true }
+      const { status, body: cfgResp } = writeConfigFromBody(engine, { patch: rawPatch })
+      if (status !== 200) {
+        return sendJson(res, status, cfgResp)
+      }
+      const rawKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : ''
+      let secretState = engine.namedSecretState('main')
+      if (rawKey.length > 0) {
+        try {
+          secretState = engine.writeNamedSecret('main', rawKey)
+        } catch (cause) {
+          return sendJson(res, 500, { ok: false, reason: 'write-secret-failed', message: String(cause) })
+        }
+      }
+      if (rawPatch.modelEnabled === false) {
+        engine.disconnectModel()
+        const snap = engine.status()
+        return sendJson(res, 200, {
+          ok: true,
+          connected: false,
+          config: cfgResp.config,
+          secret: jsonSafe(secretState),
+          model: jsonSafe(snap?.model ?? null),
+        })
+      }
+      try {
+        const conn = await engine.connectModel()
+        const snap = engine.status()
+        return sendJson(res, 200, {
+          ok: conn.ok,
+          connected: conn.connected,
+          reason: conn.reason,
+          latencyMs: conn.latencyMs,
+          config: cfgResp.config,
+          secret: jsonSafe(engine.namedSecretState('main')),
+          model: jsonSafe(snap?.model ?? conn.modelStatus),
+        })
+      } catch (cause) {
+        return sendJson(res, 500, { ok: false, reason: 'connect-failed', message: String(cause?.message ?? cause) })
+      }
+    },
+  }), 'lianxi-panel: 模型保存并连接路由')
 
   // 密钥写入：明文只往里走，出来的是掩码。用 handler（POST 动作，resource 只应 GET）。
   ctx.effect(() => ctx.webServer.register({
@@ -601,8 +741,9 @@ function writeConfigFromBody(engine, body) {
     'imageEnabled', 'imageProvider', 'imageApiEndpoint', 'imageModel',
     'searchProvider', 'searchApiEndpoint',
     'retentionEnabled', 'retentionDays',
-    'assistantEnabled', 'assistantPaused', 'assistant',
-    'modelEnabled', 'chatApiEndpoint', 'chatModel',
+    'modelEnabled', 'chatChannel', 'chatChannelName', 'chatHostProvider',
+    'chatApiEndpoint', 'chatModel', 'chatHeaders', 'chatChannels',
+    'chatDiscoveredModels', 'chatAutoConnect',
     'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature',
     'workModeEnabled',
   ])

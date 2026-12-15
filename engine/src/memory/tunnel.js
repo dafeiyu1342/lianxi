@@ -21,7 +21,7 @@
 import { tokenize, similarity } from './tokens.js'
 import { dayKey } from '../core/day.js'
 import {
-  REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL,
+  REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL, SKILL,
   regionFor, productRegion, cortexFor, growStability, initialStability,
 } from './regions.js'
 
@@ -284,14 +284,16 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 把新内容装进空壳：重置可变字段，保留节点 id（神经元不消失）。返回装进去的节点和它以前装过什么。 */
   function reuseShell(shell, text, opts) {
-    const { id, at, emotion, practice, origin, kind, skill, semantic, important } = opts
+    const { id, at, emotion, practice, origin, kind, skill, semantic, important, recordType } = opts
     const was = shell.was
     shell.text = text
+    shell.at = at
     shell.keep = 1
     shell.gistKeep = 1
     shell.stage = 0
     shell.lastActive = at
     shell.origin = origin
+    shell.recordType = recordType
     shell.vigor = 1
     shell.vigorAt = at
     shell.lastUsed = at
@@ -326,12 +328,14 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (emotion && emotion.name) shell.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
     shell.stability = initialStability(shell.emotion, important)
     shell.region = regionFor(shell)
+    // id 还是那个 id，内容已经不是那件事了：按 id 记着旧事的地方要清掉（大脑接的外挂）。
+    if (reuseHook) { try { reuseHook(shell.id) } catch { /* 外挂失败不阻断种植 */ } }
     return { shell, was }
   }
 
   // joinAt：亲和度到这个程度就贴着长（默认 RULES.joinAt；惊让它更容易长出新球，调用方给）
-  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false, joinAt = RULES.joinAt } = {}) {
-    const opts = { id, at, emotion, practice, origin, kind, skill, semantic, important }
+  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false, joinAt = RULES.joinAt, recordType = kind || semantic ? 'derived' : 'speech' } = {}) {
+    const opts = { id, at, emotion, practice, origin, kind, skill, semantic, important, recordType }
     const region = regionFor({ text, origin, kind, skill, semantic })
     // 和谁连（不连沉默的旧份、也不连空壳）：最像的排前面
     const near = []
@@ -351,7 +355,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     } else {
       const nid = id || `m_${nodes.length}`
       m = {
-        id: nid, text, keep: 1, gistKeep: 1, stage: 0, lastActive: at, origin, at,
+        id: nid, text, keep: 1, gistKeep: 1, stage: 0, lastActive: at, origin, at, recordType,
         vigor: 1, vigorAt: at, lastUsed: at, recalls: 0, replays: 0, practiceDays: 0,
       }
       if (kind) m.kind = kind
@@ -371,16 +375,24 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       addContact(best.id, m.id)
       return m
     }
-    // 连隧道（复用空壳也重连；跳过已存在的一对，避免和旧隧道重复）。一个神经元最多伸出 SPROUT_C.links 条，最像的优先
+    // 连隧道（复用空壳也重连）。一个神经元最多伸出 SPROUT_C.links 条，最像的优先。
+    // 已存在的一对不重复长；但若是沉寂的旧隧道（空壳复用优先挑的就是和邻居有沉寂旧隧道的），
+    // 要唤醒它（对齐 _grow 里的 _revive），不能跳过留断连——不然「挑中谁就和谁断连」。
     let grown = 0
     for (const other of near) {
       if (grown >= SPROUT_C.links) break
       if (other.id === m.id) continue
       if (touching(m.id, other.id)) continue
-      const exists = tunnels.some((t) => (t.a === m.id && t.b === other.id) || (t.b === m.id && t.a === other.id))
-      if (exists) continue
-      grown++
       const aff = affOf.get(other.id)
+      const existing = getTunnel(m.id, other.id)
+      if (existing) {
+        if (existing.dormant) {
+          _revive(existing, m.id, round(clamp(affinityToLength(aff))), RULES.minScale)
+          grown++
+        }
+        continue
+      }
+      grown++
       tunnels.push({
         a: m.id, b: other.id,
         length: round(clamp(affinityToLength(aff))),
@@ -432,6 +444,10 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   let recollectHook = null
   /** 想起时的外挂：提取即再巩固（此刻的感受和记忆里的差多少，决定会不会改写它）。由大脑接上，精神网自己不知道感受。 */
   function onRecollect(fn) { recollectHook = typeof fn === 'function' ? fn : null }
+
+  let reuseHook = null
+  /** 空壳复用时的外挂：神经元 id 没变，装的内容换了——按 id 记着旧事的地方（话到嘴边/余温/抑制/反刍）要清掉。由大脑接上。 */
+  function onReuse(fn) { reuseHook = typeof fn === 'function' ? fn : null }
 
   /** 想起一次照常推迟遗忘，隔开想起涨得多；海马里的长不过上限；按天记练习（隔开练才算）。 */
   function recollect(n, k = 1, at = now()) {
@@ -857,6 +873,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     const home = {
       ...s,
       id: `${s.id}>${region}`,
+      memId: s.memId || s.id,
       region,
       keep: s.keep,
       emotion: s.emotion ? { ...s.emotion } : undefined,
@@ -871,6 +888,44 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     _grow(home.id, s.id, REGION.bridgeLength, REGION.bridgeWidth, 'learn', s.id)
     for (const { x } of kin) _grow(home.id, x.id, REGION.bridgeLength, 2, 'learn')
     return home
+  }
+
+  /**
+   * 睡觉时：在很多个日子里反复用过的事练熟了（程序性记忆）。返回这次新练熟的节点。
+   * 练熟后 skill=true，随后的 relocate 会把它搬去纹状体；太久没用（rustDays 天）的熟练会生疏回普通记忆。
+   */
+  function automate(at = now()) {
+    const learned = []
+    for (const n of nodes) {
+      if (n.copyOf || n.shell) continue
+      if (n.skill) {
+        if (n.lastUsed && at - n.lastUsed > SKILL.rustDays * 86400e3) {
+          n.skill = false
+          n.rusty = true
+          // 生疏回普通记忆：清掉练熟时的练习证据，必须重新隔开练够天数/次数才可能再熟
+          n.practiceDays = 0
+          n.recalls = 0
+          delete n.practiced
+          delete n.practice
+          n.stability = initialStability(n.emotion, !!n.important)
+          // 不再算纹状体里的熟练记忆：退回对应皮层（看到的→视觉区、自己想的→前额叶、别的→颞叶）
+          if (n.region === 'striatum') {
+            const back = cortexFor(n)
+            n.region = back
+            bornRegion(back, [])
+          }
+        }
+        continue
+      }
+      if (n.kind || n.semantic || (n.stage || 0) > 0) continue
+      if ((n.practiceDays || 0) < SKILL.days || (n.recalls || 0) < SKILL.recalls) continue
+      n.skill = true
+      delete n.rusty
+      delete n.practice
+      n.stability = STAB.maxStability
+      learned.push(n)
+    }
+    return learned
   }
 
   /**
@@ -1019,7 +1074,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     node: getNode,
     touching, group, sameGroup, linked: linkedNow, bond, attach: addContact,
     clearUsed, capture, fadeAffect, noteDetour, backfillDevelopment,
-    excite, energize, vigorOf, recollect, onRecollect, consolidation, move, relocate, regionsView, bornRegion,
+    excite, energize, vigorOf, recollect, onRecollect, onReuse, consolidation, move, relocate, automate, regionsView, bornRegion,
     get development() { return development },
     RULES, clamp, round,
     // 供 sleep 回放调用的内部方法

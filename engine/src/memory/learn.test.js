@@ -172,3 +172,45 @@ test('judge：再重要也夹在 0~1 之间（重要度是个概率，不能超�
   assert.ok(v.importance <= 1, `重要度不该超过 1，实际 ${v.importance}`)
   assert.ok(v.importance >= 0.9, `这种高度重要的该接近 1，实际 ${v.importance}`)
 })
+
+test('retain/recall：原始时间和来源保留，同来源去重但跨来源不互相遮蔽', async (t) => {
+  const { root, memory, audit } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  let at = 0
+  const learn = createLearn({ memory, audit, now: () => at })
+  const text = '我答应下周三陪你去看展'
+  const user = learn.retain(text)
+  assert.equal(user.createdAt, 0)
+  at = 86400e3
+  const self = learn.retain(text, { origin: 'self' })
+  assert.ok(self)
+  assert.equal(self.createdAt, at)
+  assert.equal(learn.retain(text), null)
+  assert.equal(learn.retain(text, { origin: 'self' }), null)
+  assert.equal(memory.count(), 2)
+  at += 86400e3
+  const hits = await learn.recall('看展')
+  assert.deepEqual(hits.map(({ at, origin }) => ({ at, origin })).sort((a, b) => a.at - b.at), [
+    { at: 0, origin: 'user' }, { at: 86400e3, origin: 'self' },
+  ])
+  assert.ok(hits.every((h) => h.content === text), '不改写人称或主体')
+  const legacy = '我喜欢吃鱼'
+  memory.add({ layer: 'contextual', content: legacy, createdAt: 0 })
+  assert.equal(learn.retain(legacy), null, '无来源旧记录沿用 user 去重语义')
+  assert.ok(learn.retain(legacy, { origin: 'self' }))
+  assert.equal((await learn.recall('鱼')).find((h) => h.content === legacy && h.origin === null).at, 0)
+})
+
+test('reflect：只处理 user 碎片，助手原文不进用户画像、不被消化', (t) => {
+  const { root, memory, learn } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  learn.retain('我喜欢吃鱼')
+  learn.retain('我喜欢喝鱼汤')
+  const self = learn.retain('我讨厌芹菜', { origin: 'self' })
+  const result = learn.reflect()
+  assert.equal(result.reflected, 2)
+  assert.doesNotMatch(memory.get(result.node).content, /讨厌/)
+  const kept = memory.list({ layer: 'contextual' }).find((m) => m.id === self.id)
+  assert.ok(kept)
+  assert.ok(!kept.tags.includes('reflected'))
+})

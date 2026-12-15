@@ -5,11 +5,12 @@
 // 不判断、不感受（G1 神经守门：脑自驱，神经只转发）。
 //
 // 传入：session/event 的 user/message → routeIncoming(source.kind) →
-//        receive → brain.receive；assistant/drop → 丢弃（小助手 P2 再接）。
+//        receive → brain.receive；其余来源 → 丢弃。
 // 传出：趁有消息经过，顺手 drain brain 的 speakQueue → speakIntent（经 G6 否决闸）
 //        → pickOutgoing（lastActiveAt 优先 + disposed fallback）→ agent.followup。
 //        挑不到目标 → putDownSpeak 放回（V9），不丢话。
-// 无独立 tick（Q5）：只在 session/event 到来时转发，不自己开定时器。
+// 传入无独立 tick（Q5）：只在 session/event 到来时转发，不自己开定时器。
+// 传出例外：speakQueue 有低频 drain 定时器（60s）——主动说的话不能等下一条用户消息才送得出去。
 
 export function createNerve({ ctx, brain, route, log = null }) {
   let off = null
@@ -69,12 +70,25 @@ export function createNerve({ ctx, brain, route, log = null }) {
           if (route.detectBedtime?.(text)) void brain.goToSleep?.()
         }
       }
-      // action === 'assistant' / 'drop'：小助手未实现，丢弃（V11 schedule 不进 stage）
+      // action === 'drop'：不认识的来源丢弃（V11 schedule 不进 stage）
       // 传出：趁有消息经过，顺手把脑想说的话送出去（Q5 神经不建独立 tick）
       void drainSpeak()
     } catch (cause) {
       log?.warn?.(`[nerve] 消息处理失败：${cause?.message}`)
     }
+  }
+
+  /**
+   * 她想说的话，包一层「这是你自己的时间」再进会话。
+   * 宿主 agent 也是她（人设同一人）：不包这层，宿主会把这句话当成用户发来的话去「回复」它——
+   * 出来的是镜像答话，不是她主动开口（对齐 companion-core speak.wrapPrompt 的既定做法）。
+   */
+  function wrapSelfSpeech(text, reason) {
+    return [
+      '（这是你自己的时间，不是对方发来的话。）',
+      reason === 'promised' ? '你答应过对方一件事，现在主动提起来。' : '你想跟对方说点什么，就说了。',
+      text,
+    ].join('\n')
   }
 
   async function drainSpeak() {
@@ -92,7 +106,7 @@ export function createNerve({ ctx, brain, route, log = null }) {
         target.followup({
           role: 'user',
           source: { kind: 'companion-self' },
-          content: [{ type: 'text', text: r.intent.text }],
+          content: [{ type: 'text', text: wrapSelfSpeech(r.intent.text, r.intent.reason) }],
         })
       }
     } catch (cause) {

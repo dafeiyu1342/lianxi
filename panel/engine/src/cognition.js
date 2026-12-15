@@ -216,7 +216,17 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     // —— 记忆：她想起的事 ——
     if (seeds.length) {
       lines.push('- 这句话让你想起（这是你的记忆，不是他刚才说的；用得着就用，用不着别提）：')
-      for (const s of seeds) lines.push('  · ' + clip(s.content, LIMITS.memoryChars))
+      lines.push('  发言时间是理解相对日期的锚，不等于事件发生日期；助手说过的话不代表用户确认，承诺不代表已经履行。')
+      const dates = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: st.config?.timezone || 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+        weekday: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      })
+      for (const s of seeds) {
+        const source = s.origin === 'user' ? '用户发言' : s.origin === 'self' ? '助手发言' : '来源未知'
+        const date = Number.isFinite(s.at) ? new Date(s.at) : null
+        const time = date && Number.isFinite(date.getTime()) ? dates.format(date) : '时间未知'
+        lines.push(`  · [${source}；发言时间：${time}] ` + clip(s.content, LIMITS.memoryChars))
+      }
     }
 
     let text = lines.join('\n')

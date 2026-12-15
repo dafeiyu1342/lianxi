@@ -90,8 +90,24 @@ test('V7 传出：speakIntent 放行 → pickOutgoing → followup', async () =>
   await nerve.drainSpeak()
   assert.equal(followed.length, 1, 'followup 被调')
   assert.equal(followed[0].source.kind, 'companion-self')
-  assert.equal(followed[0].content[0].text, '想跟你说句话')
+  assert.ok(followed[0].content[0].text.includes('想跟你说句话'), '台词本身在里面')
+  assert.ok(followed[0].content[0].text.startsWith('（这是你自己的时间，不是对方发来的话。）'), '包了「自己的时间」——宿主不会把它当成用户的话去回复')
   assert.equal(brain.queue.length, 0, '意图已消费')
+})
+
+test('传出：主动说话包「自己的时间」——答应过的事用对应的引导语', async () => {
+  const followed = []
+  const agent = { id: 'a', followup: (m) => followed.push(m) }
+  const brain = mockBrain()
+  brain.queue.push({ id: 's1', text: '上次答应你的那件事，我记着呢', reason: 'promised' })
+  brain.queue.push({ id: 's2', text: '忽然想到一个好玩的事', reason: 'desire' })
+  const ctx = mockCtx([agent])
+  const nerve = createNerve({ ctx, brain, route })
+  await nerve.drainSpeak()
+  assert.equal(followed.length, 2)
+  assert.ok(followed[0].content[0].text.includes('你答应过对方一件事'), 'promised 用答应事的引导语')
+  assert.ok(followed[1].content[0].text.includes('你想跟对方说点什么'), 'desire 用想说话的引导语')
+  assert.ok(followed.every((m) => m.content[0].text.startsWith('（这是你自己的时间，不是对方发来的话。）')), '两条都包了自己的时间')
 })
 
 test('V9 传出：挑不到目标 → putDownSpeak 放回，不丢话', async () => {

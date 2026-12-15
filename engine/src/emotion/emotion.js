@@ -271,6 +271,12 @@ export function createEmotion() {
     return false
   }
 
+  /** 那件记忆已经不是那件事了（神经元被空壳复用）：反刍的若是它，放下——别拿旧怨继续想新内容。 */
+  function forget(id) {
+    if (rumination === id) { rumination = null; return true }
+    return false
+  }
+
   /** 偏离设定点难受：把心境往下拉一点（利害，self.js）。 */
   function pullMood(amount) {
     mood = round2(Math.max(-1, mood - Math.abs(Number(amount) || 0)))
@@ -316,7 +322,7 @@ export function createEmotion() {
   return {
     apply, tick, snapshot, loadState, NATURE, DAMPEN,
     stir, care, reevoke, endSleep, leak, blends, moodText, moodFit, moodBase,
-    ruminate, fixate, interrupt, releaseIfLight, ruminateFrom, retarget, pullMood,
+    ruminate, fixate, interrupt, forget, releaseIfLight, ruminateFrom, retarget, pullMood,
   }
 }
 

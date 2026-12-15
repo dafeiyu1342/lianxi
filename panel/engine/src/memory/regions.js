@@ -34,6 +34,9 @@ export const CLS = { consolidateDays: 3, hippoMaxDays: 90 }
 // 看到的画面：细节比别的褪得快这么多倍，大意照常
 export const VISUAL = { detailFaster: 3 }
 
+// 练熟（程序性记忆）：隔开练够 days 天、想起够 recalls 次，睡觉时变成「不用想就会」的（skill），搬去纹状体
+export const SKILL = { days: 7, recalls: 12, rustDays: 30 }
+
 // 保持度（稳定度，单位：天）：想起一次照常推迟遗忘，隔开想起（≥ spacedHours）涨得多
 export const FADE = { stability: 30, emotionBoost: 2, importantBoost: 2, maxStability: 3650, spacedHours: 6, spacedGrowth: 1.6, massedGrowth: 1.1 }
 

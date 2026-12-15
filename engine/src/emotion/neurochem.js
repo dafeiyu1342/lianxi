@@ -112,6 +112,9 @@ export function createNeurochem() {
   //   ne 去甲肾上腺素 → 选择性增益（高时强者更强弱者更弱，太高倒U全变差）
   //   ach 乙酰胆碱 → 记新倾向（高时偏向记新的，旧联想被压）
   //   ht 血清素 → 忍/反刍（低时难受来得猛、易反刍；高时更能忍）
+  // 慢激素也接进下游（只影响行为调制，不改 face.js 的 4 递质契约）：
+  //   cortisol 皮质醇 → 压力 stress（长期偏高：反刍风险上升、忍耐力下降）
+  //   oxytocin 催产素 → 联结 bonding（高时更容易被对方情绪感染、想要更足）
   function effects() {
     const base = 0.5
     // 其他规则都看「感受到的水平」（浓度减去受体适应），不是原始浓度
@@ -119,9 +122,16 @@ export function createNeurochem() {
     const ne = level('ne')
     const ach = level('ach')
     const ht = level('ht')
+    const cortisol = level('cortisol')
+    const oxytocin = level('oxytocin')
+
+    // 慢激素相对各自基线的偏离：基线时 stress=0、bonding=1，不改变原有递质行为
+    const stress = Math.min(1, Math.max(0, (cortisol - HORMONES.cortisol.base) / (1 - HORMONES.cortisol.base)))
+    const oxytocinTone = (oxytocin - HORMONES.oxytocin.base) / (1 - HORMONES.oxytocin.base)
+    const bonding = Math.max(0.5, Math.min(1.5, 1 + 0.5 * oxytocinTone))
 
     // 想要靠多巴胺（对齐虚穹枢 chemEffect(da, CHEM.daWant=0.5)）：高时欲望生出来、被再触动时长得多；基线是 1
-    const wanting = Math.max(0, 1 + 0.5 * (da - base) / base)
+    const wanting = Math.max(0, (1 + 0.5 * (da - base) / base) * (1 + 0.15 * Math.max(0, oxytocinTone)))
 
     // 选择性增益：ne 高时强更强弱更弱；>0.7 倒U（全面变差）
     const neTone = ne - base
@@ -130,10 +140,10 @@ export function createNeurochem() {
     // 记新倾向：ach 高时偏向记新的
     const novelBias = 1 + Math.max(0, ach - base) * 2
 
-    // 忍/反刍：ht 低时难受来得猛（易反刍）、忍耐力下降；高时更能忍
+    // 忍/反刍：ht 低时难受来得猛（易反刍）、忍耐力下降；高时更能忍。皮质醇高时压力把这两条再推一把
     const htTone = ht - base
-    const ruminationRisk = Math.max(0, -htTone) * 2   // ht 低 → 反刍风险高
-    const tolerance = 1 + htTone * 2                  // ht 低 → <1，ht 高 → >1
+    const ruminationRisk = Math.max(0, -htTone) * 2 + stress   // ht 低 / 皮质醇高 → 反刍风险高
+    const tolerance = Math.max(0.2, (1 + htTone * 2) * (1 - 0.25 * stress))   // ht 低 / 皮质醇高 → <1
 
     return {
       wanting,           // 想要倍率（欲望生出/加深时乘上）
@@ -141,6 +151,8 @@ export function createNeurochem() {
       novelBias,         // 记新倾向
       ruminationRisk,    // 反刍风险
       tolerance,         // 忍耐力
+      stress,            // 压力（皮质醇高出基线多少，0~1）
+      bonding,           // 联结（催产素偏离基线后的倍率，基线 1）
     }
   }
 

@@ -80,3 +80,19 @@ test('S7：retell 标记已复述（无模型时只标记，不丢内容）', as
   const item = memory.list({ layer: 'contextual', limit: 1 })[0]
   assert.ok((item.tags || []).includes('retold'), '应标记已复述')
 })
+
+test('generalize：混合来源不合并为用户常识，self 碎片保持未泛化', async (t) => {
+  const { root, memory, sleep } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  memory.add({ layer: 'contextual', content: '我喜欢吃鱼', tags: ['jot', 'origin:user'] })
+  const self = memory.add({ layer: 'contextual', content: '鱼汤很好喝', tags: ['jot', 'origin:self'] })
+  assert.equal((await sleep.generalize()).generalized, 0, '不能拿助手发言凑用户的重复经历')
+  memory.add({ layer: 'contextual', content: '鱼很好吃', tags: ['jot', 'origin:user'] })
+  const result = await sleep.generalize({ llm: async (prompt) => {
+    assert.doesNotMatch(prompt.content.join('\n'), /鱼汤很好喝/)
+    return '用户喜欢吃鱼'
+  } })
+  assert.ok(result.generalized > 0)
+  assert.ok(!memory.get(self.id).tags.includes('generalized'))
+  assert.ok(memory.list({ layer: 'contextual' }).some((m) => m.id === self.id))
+})

@@ -24,8 +24,8 @@ export const DEFAULT_CONFIG = {
   speakEnd: '19:00',
   deepTidyHour: 4,
   dailyLimit: 30,               // 日常闸（对话/反思/整理）
-  // 另外两个独立闸（规格 v1.3 Q2）。0 = 不限。小助手是外置执行体，不占鲢汐的额度
-  llmLimits: { sleep: 10, assistant: 200 },
+  // 另一个独立闸（规格 v1.3 Q2）。0 = 不限。睡眠整理不占鲢汐的日常额度
+  llmLimits: { sleep: 10 },
   // 真实模型（规格 2.5 / 2.6）：接上一个 OpenAI 兼容的 /chat/completions。
   //   modelEnabled  开关；关着就一律走规则版，不调任何接口
   //   chatApiEndpoint 留空 = 用内置默认端点（见 core/chat.js 的 DEFAULT_CHAT_ENDPOINT）
@@ -76,21 +76,6 @@ export const DEFAULT_CONFIG = {
   // 独立配置，不跟主对话模型共用密钥。'free' = 不用 Tavily。
   searchProvider: 'tavily',     // tavily | free
   searchApiEndpoint: '',
-  // 小助手（P3）：把自动化任务（定时 / 心跳 / 轮询脚本）从舞台分流出去，由它跑、由它记账，只把需要她本人的事交回。
-  // 细节和校验见 src/assistant/assistant.js（normalizeAssistantConfig）；这里只放开关和它的那份配置。
-  //   limits 里的 0 一律表示「不限」（显式选择，不是默认值）
-  //   spend 的单位由宿主定义；任务跑完可以报 cost
-  assistantEnabled: false,   // 小助手：默认关（对外上架就装上不能失控；要开由用户显式拍板）
-  assistantPaused: false,
-  assistant: {
-    limits: { taskPerDay: 200, taskPerMonth: 4000, callPerTask: 3, spendPerDay: 200, spendPerMonth: 4000 },
-    onLimit: 'reject',                 // reject（拒绝并记账）/ queue（排队等额度）
-    escalate: { decision: true, failure: true, promise: true },
-    escalateUnknown: false,
-    perms: { query: true, notify: false, script: false, api: false },
-    escalatePull: 0.7,
-    prune: { keepDays: 90, keepRows: 2000 },
-  },
 }
 
 export function defaultDataRoot() {
@@ -125,30 +110,21 @@ export function loadConfig(dataRoot = defaultDataRoot()) {
 
 /**
  * 有一层嵌套的配置：改其中一个子字段时，其余子字段必须留着。
- * 浅合并（`{...current, ...patch}`）会把整个 `assistant` 换掉——面板上只改「每天任务数」，
- * 结果每月任务数、门槛、权限全被清回默认，等于没声没响地丢了配置。
- * 这里只对登记过的这几个（它们的子字段是「各自独立的设置」）做一层深度合并；别的字段仍是浅合并。
+ * 浅合并（`{...current, ...patch}`）会把整个字典换掉，等于没声没响地丢了别的子字段。
+ * 这里只对登记过的键做一层合并（它们的子字段是「各自独立的设置」）；别的字段仍是浅合并。
  */
 export const NESTED_CONFIG = {
-  assistant: ['limits', 'escalate', 'perms', 'prune'],
   retentionDays: null,        // 本身就是一层字典：{ 类别: 天数 }，合并即可
 }
 
-/** 把 patch 里那几个嵌套字段和现在的值合起来（只合并一层，只认登记过的子字段）。 */
+/** 把 patch 里那几个嵌套字段和现在的值合起来（只合并一层，只认登记过的键）。 */
 export function mergeNested(current, patch) {
   const out = { ...patch }
-  for (const [key, groups] of Object.entries(NESTED_CONFIG)) {
+  for (const key of Object.keys(NESTED_CONFIG)) {
     const pv = patch[key]
     if (pv === undefined || pv === null || typeof pv !== 'object' || Array.isArray(pv)) continue   // 不是对象：交给调用方自己的校验去拦
     const cv = current[key] && typeof current[key] === 'object' && !Array.isArray(current[key]) ? current[key] : {}
-    const merged = { ...cv, ...pv }
-    for (const g of groups || []) {
-      const pg = pv[g]
-      if (pg === undefined || pg === null || typeof pg !== 'object' || Array.isArray(pg)) continue
-      const cg = cv[g] && typeof cv[g] === 'object' && !Array.isArray(cv[g]) ? cv[g] : {}
-      merged[g] = { ...cg, ...pg }
-    }
-    out[key] = merged
+    out[key] = { ...cv, ...pv }
   }
   return out
 }

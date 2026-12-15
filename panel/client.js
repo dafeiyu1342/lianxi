@@ -29,13 +29,16 @@ window.__ModuleLoader__.load({
     // 命名空间 key 集以 zh 为准，en 是必备的第二语言。
     const NS = 'lianxiPanel'
 
-    // ---- 脸：虚穹枢的像素灯屏（照抄 xuqiongshu-src/public/face.js，MIT） ----
+    // ---- 脸：基于虚穹枢 xuqiongshu-src/public/face.js（MIT）的像素灯屏 ----
     // 输入是真实状态（情绪 13 维 + 心境 + 精力/困意 + 递质 + 睡着/说话/想事/打字），
-    // 输出是 80×54 个灯的脸，rAF 循环。自包含，只依赖浏览器 API。
-    // 注意：它读 CSS 变量 --face-*（背景/四档灯色/三种点缀色），面板的样式里要定义。
-const R = 2; // 每个“格”拆成 R×R 个灯：五官的位置还按 40×27 的格来定，线条、弧度按细灯画
-const FACE_W = 40 * R, FACE_H = 27 * R, CELL = 8; // 脸本身占的灯数
-const FACE_OX = 4, FACE_OY = 1; // 五官按 48×28 的格定位，裁掉四周空着的
+    // 正脸平视半身（参照开屏动画形象）：女仆荷叶边发箍、斜刘海、双侧蝴蝶结与鲸鱼鳍耳、
+    // 飘逸长发、纤细脖颈、白褶立领与蓝宝石领结、露肩荷叶边背带、百褶衬衣与泡泡袖、身后鲸尾，与五官共用灯阵。
+    // 注意：它读 CSS 变量 --face-*（背景/四档灯色/点缀色），面板的样式里要定义。
+const R = 2; // 每个“格”拆成 R×R 个灯
+const FACE_W = 54 * R, FACE_H = 44 * R, CELL = 8;
+const FACE_OX = -3, FACE_OY = -5;
+const FACE_X = FACE_OX + FACE_W / (2 * R), MOUTH_Y = 21.5;
+const EYE_OFFSET = 6, EYE_Y = 14;
 
 const OFF = 0, DIM = 1, MID = 2, ON = 3;
 
@@ -57,6 +60,8 @@ function createFace(canvas, wordEl, whyEl) {
   let plain = false; // 通话时铺满全屏：不闪边框、不故障、四角不压暗（只留扫描线）
   // 待机小动作
   let idle = null; // { kind, start, until }
+  let touch = null; // 独立于待机和状态推送，连点只替换当前动作
+  let scene = 'idle';
   let nextIdle = performance.now() + 4000;
   let tilt = 0, bob = 0; // 歪头（剪切）、呼吸起伏（格）
   let colors = null; let colorsAt = 0;
@@ -91,14 +96,15 @@ function createFace(canvas, wordEl, whyEl) {
     // 阴影：难过、孤单、困的时候眼下发暗
     t.shade = clamp(sad * 0.9 + data.sleepy * 0.6 + e('孤单') * 0.5, 0, 1);
     // 看哪：你在打字 → 往下看你写；它在想事 → 往上看；孤单、内疚 → 往下；不然偶尔瞟一下
-    if (now > nextWander) {
+    if (!reduce.matches && now > nextWander) {
       nextWander = now + 1800 + Math.random() * 3200;
       const big = Math.random() < 0.35;
       wanderX = big ? (Math.random() < 0.5 ? -1 : 1) : 0;
       wanderY = big && Math.random() < 0.3 ? -1 : 0;
     }
     // 待机小动作：能做的时候隔几秒挑一个；一有事（说话、想事、听你说、睡着）马上停
-    const free = !data.asleep && !data.talking && !data.busy && !data.listening && !reduce.matches;
+    if (touch && now >= touch.until) { touch = null; describe(); }
+    const free = !touch && !data.asleep && !data.talking && !data.busy && !data.listening && !reduce.matches;
     if (!free) idle = null;
     else if (idle && now > idle.until) { idle = null; nextIdle = now + 4500 + Math.random() * 6500; }
     else if (!idle && now > nextIdle) idle = pickIdle(now, { bored, joy, sad, anger, fear });
@@ -108,7 +114,7 @@ function createFace(canvas, wordEl, whyEl) {
     else if (data.talking) { t.lookX = 0; t.lookY = 0; }
     else if (e('孤单') > 0.4 || e('内疚') > 0.4 || shame > 0.5) { t.lookX = -0.7; t.lookY = 1; }
     else if (bored > 0.4) { t.lookX = 1; t.lookY = 0; }
-    else { t.lookX = wanderX; t.lookY = wanderY + (think > 0.4 ? -1 : 0); }
+    else { t.lookX = reduce.matches ? 0 : wanderX; t.lookY = (reduce.matches ? 0 : wanderY) + (think > 0.4 ? -1 : 0); }
     tilt = 0;
     if (idle) {
       const ph = (now - idle.start) / (idle.until - idle.start); // 0 → 1
@@ -133,7 +139,31 @@ function createFace(canvas, wordEl, whyEl) {
       }
     }
     bob = reduce.matches || data.asleep ? 0 : Math.sin(now / 1700) * 0.5; // 呼吸：上下一格细灯
+    if (scene === 'listen') t.browY = Math.max(t.browY, 0.35);
+    if (scene === 'think') t.browTilt = Math.max(t.browTilt, 0.75);
+    if (scene === 'rest' || scene === 'drowsy') t.open *= 0.7;
+    if (scene === 'eager' && !reduce.matches) bob -= Math.abs(Math.sin(now / 380)) * 0.65;
+    if (touch) {
+      const p = touchProgress(now);
+      const wave = Math.sin(Math.PI * p);
+      t.lookX = 0; t.lookY = 0; t.side = 0;
+      if (touch.kind === 'pat') {
+        tilt = 0.055 * Math.sin(p * Math.PI * 3); bob += wave;
+        t.joy = 1; t.smile = 0.85; t.blush = 1; t.mouthO = 0;
+      } else if (touch.kind === 'poke') {
+        tilt = -touch.side * 0.08 * wave; t.lookX = touch.side;
+        t.joy = 0; t.wide = 1; t.mouthO = 0.95; t.browY = 1;
+      } else {
+        t.lookY = 1; t.mouthO = p < 0.55 ? 1 : 0; t.smile = 0.8;
+        if (p > 0.55) bob += 0.5 * Math.sin(p * 12 * Math.PI);
+        t.joy = p > 0.5 ? 1 : 0; t.blush = 0.65;
+      }
+    }
     return t;
+  }
+
+  function touchProgress(now) {
+    return reduce.matches ? 0.4 : clamp((now - touch.start) / (touch.until - touch.start), 0, 1);
   }
 
   // 挑一个待机小动作。能挑哪些看真实状态
@@ -159,6 +189,7 @@ function createFace(canvas, wordEl, whyEl) {
       bg: v('--face-bg', '#050505'),
       levels: [v('--face-off', '#141414'), v('--face-dim', '#3c3c3c'), v('--face-mid', '#8e8e8e'), v('--face-on', '#f2f2f2')],
       red: v('--face-hot', '#ff5c8a'), amber: v('--face-warn', '#ffc857'), pass: v('--face-ok', '#5cffa3'),
+      sea: v('--face-sea', '#729eff'), deep: v('--face-deep', '#465a9a'), aqua: v('--face-aqua', '#63e5ee'),
       glint: '#ffffff',
     };
   }
@@ -235,12 +266,141 @@ function createFace(canvas, wordEl, whyEl) {
     return base;
   }
 
+  // 轮廓（头部、鲸鳍耳、长发、脖颈、领结胸针、露肩女仆上半身、身后鲸尾）与五官共用灯阵。
+  // useTilt=false 用于脖颈、上半身与背景鲸尾，使头部歪头时身体稳住、只随呼吸轻柔起伏。
+  function drawSilhouette(put, now) {
+    const { sea, deep, aqua, glint, amber } = colors;
+    const stroke = (color, points, useTilt = true) => {
+      for (let i = 2; i < points.length; i += 2) {
+        const x = points[i - 2], y = points[i - 1];
+        const dx = points[i] - x, dy = points[i + 1] - y;
+        const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * R));
+        for (let k = 0; k <= n; k++) put(x + dx * k / n, y + dy * k / n, color, useTilt);
+      }
+    };
+    const wave = reduce.matches ? 0 : Math.sin(now / (scene === 'eager' || cur.joy > 0.5 ? 190 : 730));
+    const sway = reduce.matches ? 0 : Math.sin(now / 1100) * 0.7 + tilt * 9;
+    const lift = (data.listening ? 1.2 : 0) + cur.joy * 0.9 - cur.shade * 0.8 + wave * 0.45;
+    const tailSway = reduce.matches ? 0 : Math.sin(now / 1350) * 0.8;
+
+    // 1. 身后右侧探出的鲸鱼尾鳍（呼应开屏动画右下角分叉带白浪花边的蓝色鲸尾）
+    stroke(deep, [35, 38, 37, 34, 39, 30, 41 + tailSway * 0.5, 26], false);
+    stroke(sea, [41 + tailSway * 0.5, 26, 39 + tailSway, 22, 37 + tailSway, 19, 39 + tailSway, 18, 42 + tailSway, 20, 44 + tailSway * 0.6, 24], false);
+    stroke(sea, [44 + tailSway * 0.6, 24, 47 + tailSway, 20, 49.5 + tailSway, 19, 50 + tailSway, 22, 48 + tailSway * 0.7, 26, 44, 31, 40, 37], false);
+    stroke(aqua, [37 + tailSway, 19, 39 + tailSway, 18, 41 + tailSway, 19.5, 43 + tailSway * 0.7, 22, 44 + tailSway * 0.6, 24, 46 + tailSway * 0.8, 21, 48 + tailSway, 19.5, 49.5 + tailSway, 19], false);
+    stroke(deep, [41, 28, 40 + tailSway * 0.6, 23], false);
+    stroke(deep, [43, 28, 46 + tailSway * 0.6, 23], false);
+
+    // 2. 两侧对称的发箍、蝴蝶结、鲸鳍耳、长发、下颌、脖颈、白褶立领、领结、露肩、荷叶边背带、泡泡袖与胸口
+    for (const side of [-1, 1]) {
+      const edge = (color, points, useTilt = true) => stroke(color, points.map((v, i) => i % 2 ? v : FACE_X + side * v), useTilt);
+
+      // 白色荷叶边女仆发箍（顶部波浪褶边 + 折痕）
+      edge(ON, [0, -1.8, 1.5, -2.5, 3, -1.8, 4.5, -2.4, 6, -1.5, 7.5, -2.0, 9, -0.8, 10.5, -1.1, 11.8, 0.4, 13, 0.3, 14, 2.0, 14.8, 3.8, 14.8, 6.0]);
+      edge(MID, [0, -0.3, 4, 0.1, 8, 1.3, 11, 3.2, 13.5, 6.0]);
+      edge(MID, [3, -1.8, 2.8, -0.5]);
+      edge(MID, [6, -1.5, 5.6, 0.0]);
+      edge(MID, [9, -0.8, 8.4, 0.8]);
+      edge(MID, [11.8, 0.4, 11.0, 2.0]);
+
+      // 太阳穴旁的水蓝色蝴蝶结发饰（位于鳍耳根部上方）
+      edge(aqua, [14.2, 6.5, 16.8, 5.2, 17.2, 7.2, 14.2, 7.2]);
+      edge(aqua, [14.2, 7.2, 16.5, 9.0, 14.8, 9.5, 13.8, 7.5]);
+      put(FACE_X + side * 14.2, 7.0, glint);
+
+      // 横向舒展的鲸鱼鳍状耳（上沿深海蓝、下沿白色与亮青羽毛浪花边，随情绪与倾听微微扇动）
+      const finY = 12.5 - lift * 0.9;
+      edge(sea, [13.5, 8.5, 16.5, 9.2, 20.0, 10.5, 23.5, finY - 0.5, 24.8, finY]);
+      edge(deep, [14.0, 9.5, 17.5, 10.5, 21.0, finY - 0.2]);
+      edge(ON, [24.8, finY, 22.8, finY + 1.2, 21.2, finY + 0.6, 19.5, finY + 1.6, 17.8, finY + 0.9, 16.0, finY + 1.7, 14.2, finY + 0.8, 12.8, 13.0]);
+      edge(aqua, [23.5, finY + 0.4, 20.2, finY + 0.8, 16.8, finY + 1.0, 13.5, 12.2]);
+
+      // 头顶圆润发冠与贴着脸颊内扣的鬓发
+      edge(deep, [0, -0.8, 5, 0.0, 9.5, 1.8, 12.8, 5.0, 13.8, 8.5]);
+      edge(sea, [12.5, 8.5, 13.2, 12.5, 12.8, 16.5, 11.2, 20.0, 9.0, 22.5, 7.5, 23.5]);
+      edge(aqua, [11.8, 13.0, 11.5, 17.5, 9.8, 21.0]);
+      edge(deep, [10.2, 21.5, 9.2, 24.5, 7.8, 26.5]);
+
+      // 披散到肩臂外侧的波浪长发（随海流轻轻摇曳）
+      const hairSway = side * sway * 0.6;
+      edge(deep, [15.0, 13.5, 18.0, 16.5, 20.5 + hairSway, 20.5, 22.0 + hairSway, 25.0, 23.0 + hairSway, 30.0, 21.5 + hairSway, 34.5], false);
+      edge(sea, [13.8, 15.0, 16.2, 19.0, 18.0 + hairSway, 23.5, 19.5 + hairSway, 28.5, 20.5 + hairSway, 33.5, 19.0 + hairSway, 37.0], false);
+      edge(aqua, [14.5, 18.0, 16.0 + hairSway * 0.5, 22.5, 16.8 + hairSway * 0.5, 27.0], false);
+
+      // 收窄的日漫下颌与精致尖下巴
+      edge(MID, [11.2, 15.5, 10.4, 19.0, 8.2, 22.0, 4.2, 24.4, 1.2, 25.2, 0, 25.3]);
+
+      // ---- 脖颈与女仆装上半身 ----
+      // 纤细脖颈与锁骨微影
+      edge(MID, [3.2, 24.8, 3.0, 26.2, 3.3, 27.5], false);
+      edge(DIM, [3.8, 28.2, 6.8, 28.6], false);
+
+      // 白色木耳褶高立领
+      edge(ON, [0, 27.2, 1.8, 26.7, 3.5, 27.3, 4.8, 26.6, 5.2, 27.8, 3.2, 28.2, 0, 28.3], false);
+
+      // 颈前蝴蝶结领结与垂带
+      edge(ON, [1.2, 28.2, 4.8, 27.2, 6.0, 28.5, 5.2, 30.5, 1.2, 29.3], false);
+      edge(MID, [1.5, 28.6, 4.2, 28.0, 4.6, 29.6, 1.5, 29.0], false);
+      edge(ON, [1.2, 29.5, 3.5, 32.5, 1.8, 32.8, 0.6, 29.8], false);
+
+      // 露肩圆润肩线与上臂
+      edge(MID, [5.2, 27.8, 8.5, 28.3, 11.8, 29.2, 13.8, 30.8, 14.5, 32.8], false);
+
+      // 胸前两侧竖向白色荷叶边 + 深色背带
+      edge(ON, [7.8, 28.2, 9.2, 29.0, 8.2, 30.2, 9.5, 31.4, 8.4, 32.6, 9.6, 33.8, 8.5, 35.0, 9.4, 36.2], false);
+      edge(MID, [7.0, 28.2, 7.6, 32.0, 7.2, 36.0, 6.5, 38.0], false);
+
+      // 白色百褶衬衣胸口轮廓与竖褶纹
+      edge(ON, [6.8, 30.5, 8.2, 33.0, 8.0, 35.8, 6.2, 37.2, 2.5, 37.6, 0, 37.6], false);
+      edge(DIM, [3.2, 31.5, 3.6, 34.5, 3.0, 36.8], false);
+      edge(DIM, [5.4, 31.0, 6.0, 34.2, 5.2, 36.8], false);
+
+      // 上臂黑色分离式泡泡袖 + 袖口小蝴蝶结
+      edge(ON, [12.2, 32.8, 14.8, 32.2, 16.8, 33.5, 17.2, 36.0, 15.8, 38.0], false);
+      edge(MID, [12.5, 33.5, 12.0, 36.0, 12.8, 38.0], false);
+      edge(sea, [14.2, 32.2, 15.5, 31.4, 15.8, 32.8, 14.2, 32.5, 13.0, 31.6, 12.8, 32.8, 14.2, 32.5], false);
+
+      // 底部深色束腰马甲上沿
+      edge(MID, [0, 37.6, 6.2, 37.2, 6.8, 38.5], false);
+    }
+
+    // 领结正中的发光蓝宝石胸针（左上带白高光）
+    for (const dx of [-0.5, 0, 0.5]) {
+      for (const dy of [-0.5, 0, 0.5]) put(FACE_X + dx, 28.8 + dy, aqua, false);
+    }
+    put(FACE_X - 0.5, 28.3, glint, false);
+    put(FACE_X, 28.8, sea, false);
+
+    // 胸前中线门襟、三颗扣子与底部束腰双金扣
+    stroke(DIM, [FACE_X, 31.5, FACE_X, 37.5], false);
+    for (const by of [32.8, 34.6, 36.4]) put(FACE_X, by, ON, false);
+    put(FACE_X - 2.8, 38.2, amber, false);
+    put(FACE_X + 2.8, 38.2, amber, false);
+
+    // 额前自然分层的齐刘海与头顶呆毛，眉眼正对屏幕
+    stroke(sea, [24, -0.8, 22.5, -2.8, 24.0, -4.0, 26.5 + sway, -3.8]);
+    stroke(sea, [22, 0.2, 18, 2.2, 14.5, 5.8, 12.5, 10.5, 15.5, 7.2, 18.5, 4.5]);
+    stroke(sea, [23, 0.5, 20.5, 4.5, 19.2, 9.5, 21.5, 6.5, 23.2, 3.0]);
+    stroke(sea, [24, 0.5, 23.2, 5.5, 24.0, 10.8, 25.0, 5.8, 24.2, 1.0]);
+    stroke(aqua, [24.0, 6.5, 24.0, 9.8]);
+    stroke(sea, [25, 0.5, 27.5, 4.5, 28.8, 9.5, 26.5, 6.5, 25.0, 3.0]);
+    stroke(sea, [26, 0.2, 30, 2.2, 33.5, 5.8, 35.5, 10.5, 32.5, 7.2, 29.5, 4.5]);
+
+    // 身周轻盈上浮的深海气泡微粒（呼应开屏动画里的气泡光点）
+    const bShift = reduce.matches ? 0 : ((now / 2600) % 1) * 2.5;
+    for (const [bx, by] of [[1.5, 6.5], [0.5, 16.5], [46.5, 7.5], [47.5, 14.5]]) {
+      const yy = by - bShift;
+      put(bx, yy, aqua, false); put(bx + 0.5, yy, deep, false);
+      put(bx, yy + 0.5, deep, false); put(bx + 0.5, yy + 0.5, aqua, false);
+    }
+  }
+
   function draw(now) {
     if (!colors || now - colorsAt > 1500) { readColors(); colorsAt = now; }
     const px = new Map(); // "x,y"（细灯）→ 档位（数字）或颜色（字符串）
-    // 坐标都按“格”给（可以带小数），落到最近的细灯上
-    const put = (x, y, c = ON) => {
-      y += (x - 24) * tilt + bob; // 歪头（以脸中间为轴剪切）、呼吸起伏
+    // 坐标都按“格”给（可以带小数），落到最近的细灯上；useTilt=false 时不随歪头剪切
+    const put = (x, y, c = ON, useTilt = true) => {
+      y += useTilt ? (x - FACE_X) * tilt + bob : bob * 0.6;
       x = Math.round((x - OX) * R); y = Math.round((y - OY) * R);
       if (x < 0 || x >= W || y < 0 || y >= H) return;
       const k = x + ',' + y;
@@ -264,6 +424,7 @@ function createFace(canvas, wordEl, whyEl) {
       }
     };
     const line = (x0, x1, y, c) => { for (let x = x0; x <= x1 + 1e-6; x += STEP) put(x, y, c); };
+    drawSilhouette(put, now);
 
     // 眨眼：困了眨得慢、眨得久；去甲肾上腺素高时眨得少
     if (!data.asleep && !reduce.matches && now > nextBlink) {
@@ -272,12 +433,11 @@ function createFace(canvas, wordEl, whyEl) {
       if (idle && idle.kind === 'yawn') blinkUntil = now; // 打哈欠时不眨
     }
     const blinking = now < blinkUntil;
-    const open = blinking ? 0 : cur.open;
 
-    const yMid = 13; // 眼睛的中线
-    const A = 3.4; // 眼睛半宽（格）
     const bowl = (x, cx, half) => Math.max(0, 1 - ((x - cx) / half) ** 2); // 中间 1、两头 0
-    for (const [cx, side] of [[16, -1], [31, 1]]) {
+    for (const side of [-1, 1]) {
+      const cx = FACE_X + side * EYE_OFFSET, yMid = EYE_Y, A = 3.25;
+      const open = blinking || (touch?.kind === 'poke' && touch.side === side) ? 0 : cur.open;
       const outer = side; // 左眼外侧在左边
       // 眼下的阴影：两道弧
       if (cur.shade > 0.25) {
@@ -297,13 +457,13 @@ function createFace(canvas, wordEl, whyEl) {
       } else {
         // 日漫的眼：上沿平一些、下沿圆；眼白暗灰；大眼珠占大半个眼：
         //   上半被睫毛压着发暗，中间中灰，下沿一道亮的反光，正中一个深的瞳孔，左上一块白高光、右下一点小高光
-        const b = 1.3 + open * 1.9 + cur.wide * 0.8; // 半高（格）
+        const b = 1.25 + open * 1.25 + cur.wide * 0.5; // 半高（格）
         const ey = yMid + 2.4 - b; // 底边大致不动，睁大往上长
         const topAt = (x) => ey - b * Math.max(0, 1 - Math.abs((x - cx) / A) ** 2.4) ** 0.45;
         const botAt = (x) => ey + b * Math.sqrt(Math.max(0, 1 - ((x - cx) / A) ** 2));
         const lidY = ey - b + (1 - open) * 2 * b * 0.55;
         const small = cur.wide > 0.6; // 吓到了：眼珠、瞳孔缩小
-        const rx = small ? 1.2 : 2.1, ry = small ? 1.5 : 2.6;
+        const rx = small ? 1.1 : A * 0.65, ry = small ? 1.4 : 2.1;
         const ix = cx + clamp(cur.lookX, -1, 1) * (small ? 1.5 : 1.0);
         const iy = ey + 0.4 + cur.lookY * 0.6;
         for (let y = ey - b; y <= ey + b + 1e-6; y += STEP) for (let x = cx - A; x <= cx + A + 1e-6; x += STEP) {
@@ -312,9 +472,9 @@ function createFace(canvas, wordEl, whyEl) {
           if (d > 1) { put(x, y, MID); continue; } // 眼白
           const pd = ((x - ix) / (rx * 0.42)) ** 2 + ((y - iy - 0.2) / (ry * 0.45)) ** 2;
           if (pd <= 1) put(x, y, OFF); // 瞳孔：全黑
-          else if (d > 0.62 && ny > 0.3) put(x, y, ON); // 下沿一弯亮的反光
-          else if (ny > 0.05) put(x, y, d > 0.35 ? MID : DIM); // 下半透亮一些
-          else put(x, y, DIM); // 上半被睫毛压暗
+          else if (d > 0.62 && ny > 0.3) put(x, y, colors.aqua); // 下沿一弯亮海蓝反光
+          else if (ny > 0.05) put(x, y, d > 0.35 ? colors.sea : colors.deep); // 宝蓝渐变虹膜
+          else put(x, y, colors.deep); // 上半深海蓝被睫毛压暗
         }
         // 高光：白的，被眼皮挡住就不画；多巴胺高时多一点
         const glint = (x, y) => { if (y >= lidY && y >= topAt(x)) put(x, y, colors.glint); };
@@ -340,51 +500,46 @@ function createFace(canvas, wordEl, whyEl) {
       const fIn = (x) => ((x - cx) * inner + 3) / 6; // 0 外头 → 1 里头
       const browY = (x) => {
         const droop = cur.brow > -0.3 ? Math.max(0, Math.abs(x - cx) - 2) * 0.5 : 0; // 眉梢往下收
-        return 6.2 - raise - cur.brow * (fIn(x) - 0.5) * 3.2 - bowl(x, cx, 3) * 0.5 + droop;
+        return yMid - 4.5 - raise - cur.brow * (fIn(x) - 0.5) * 3.2 - bowl(x, cx, 3) * 0.5 + droop;
       };
       curve(cx - 3, cx + 3, browY, ON, (x) => (cur.anger > 0.4 && fIn(x) > 0.4 ? 2 : 1));
     }
     // 生气：眉心两道皱纹（往里收的 ︶ 形）
     if (cur.anger > 0.55) {
-      put(23, 7, DIM); put(23, 7.5, DIM); put(23.5, 8, DIM);
-      put(24.5, 7, DIM); put(24.5, 7.5, DIM); put(24, 8, DIM);
+      for (const side of [-1, 1]) {
+        put(FACE_X + side, 11, DIM); put(FACE_X + side * 0.5, 11.5, DIM);
+      }
     }
     // 鼻子：日漫只点一下：一小撇暗灰
-    put(24, 18, DIM); put(23.5, 18.5, DIM);
+    put(FACE_X, 18, DIM); put(FACE_X, 18.5, DIM);
     // 生气：额角一个“井”字形的青筋记号（红）
-    if (cur.anger > 0.6) {
-      const ax = 9.5, ay = 4.5;
+    if (cur.anger > 0.6 && !touch && !data.asleep) {
+      const ax = 3, ay = 1.5;
       for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         const kx = ax + sx * 0.5, ky = ay + sy * 0.5;
         put(kx, ky, colors.red); put(kx + sx * 0.5, ky, colors.red); put(kx + sx, ky, colors.red);
         put(kx, ky + sy * 0.5, colors.red); put(kx, ky + sy, colors.red);
       }
     }
-    // 脸红：几道斜线，红；外面一道暗灰
-    if (cur.blush > 0.15) for (const bx of [10, 35]) {
-      const n = cur.blush > 0.7 ? 4 : cur.blush > 0.4 ? 3 : 2;
-      for (let i = 0; i < n; i++) { const x = bx + i * 1.5; put(x, 19, colors.red); put(x + 0.5, 18.5, colors.red); put(x + 1, 18, colors.red); }
-      curve(bx - 0.5, bx + n * 1.5 + 0.5, (x) => 20 - bowl(x, bx + n * 0.75, n * 0.75 + 1) * 0.3, DIM);
+    // 两边脸颊对称泛红。
+    if (cur.blush > 0.15) for (const side of [-1, 1]) {
+      const n = cur.blush > 0.4 ? 3 : 2;
+      for (let i = 0; i < n; i++) {
+        const x = FACE_X + side * (5 + i * 1.25);
+        put(x, 18.5, colors.red); put(x + side * 0.5, 18, colors.red);
+      }
     }
     // 眼泪：从左眼外角往下流，一道中灰，末端亮的一滴（上尖下圆）
     if (cur.tear > 0.1) {
-      const n = 2 + cur.tear * 5;
-      for (let i = 0; i <= n * R; i++) { const y = 15.5 + i / R; put(13 - Math.max(0, y - 18) * 0.15, y, MID); }
-      const dy = 15.5 + n + 0.5, dx = 13 - Math.max(0, dy - 18) * 0.15;
-      put(dx, dy, ON); put(dx - 0.5, dy + 0.5, ON); put(dx, dy + 0.5, ON); put(dx + 0.5, dy + 0.5, ON);
+      const n = 1 + cur.tear * (reduce.matches ? 1.5 : 1.5 * ((now / 1800) % 1));
+      const dx = FACE_X - EYE_OFFSET - 1, dy = EYE_Y + 2.5 + n;
+      for (let i = 0; i <= n * R; i++) put(dx, EYE_Y + 2.5 + i / R, colors.sea);
+      put(dx, dy, colors.aqua); put(dx - 0.5, dy + 0.5, colors.aqua); put(dx, dy + 0.5, ON); put(dx + 0.5, dy + 0.5, colors.aqua);
       put(dx - 0.5, dy + 1, ON); put(dx, dy + 1, colors.glint); put(dx + 0.5, dy + 1, ON); put(dx, dy + 1.5, ON);
     }
-    // 冷汗：右额角一滴（上尖下圆，带一点高光）
-    if (cur.sweat > 0.2) {
-      put(40, 3.5, MID); put(40, 4, MID); put(40, 4.5, MID);
-      put(39.5, 5, ON); put(40, 5, ON); put(40.5, 5, ON);
-      put(39, 5.5, ON); put(39.5, 5.5, colors.glint); put(40, 5.5, ON); put(40.5, 5.5, ON); put(41, 5.5, ON);
-      put(39, 6, ON); put(39.5, 6, ON); put(40, 6, ON); put(40.5, 6, ON); put(41, 6, ON);
-      put(39.5, 6.5, ON); put(40, 6.5, ON); put(40.5, 6.5, ON);
-    }
     // 嘴：日漫的小嘴
-    const my = 23.5, mx = 23.75;
-    const shift = cur.side * 2; // 嘴歪向一边
+    const my = MOUTH_Y, mx = FACE_X;
+    const shift = cur.side; // 嘴歪向一边
     // 张开的小嘴：上沿 yTop，下沿往下鼓 depth；轮廓亮，嘴里暗灰
     const openMouth = (half, yTop, depth, flatTop = true) => {
       const lo = (x) => yTop + depth * Math.sqrt(bowl(x, mx + shift, half));
@@ -405,12 +560,13 @@ function createFace(canvas, wordEl, whyEl) {
       const d = yawning ? 2.2 : cur.mouthO > 0.7 ? 1.3 : 0.9;
       openMouth(yawning ? 1.4 : cur.mouthO > 0.7 ? 0.9 : 1.1, my - d * 0.3, d, false);
     } else if (cur.smile > 0.45 && cur.joy > 0.3) {
-      // 很开心：张开笑（上沿平、下沿圆），嘴里靠下一点舌头
+      // 很开心：张开笑（上沿平、下沿圆），嘴里靠下一点粉舌头，右上唇角露出小虎牙（参照开屏图）
       openMouth(1.8, my - 0.5, 1.2 + cur.smile * 0.4);
-      put(mx + shift - 0.25, my + 0.6, MID); put(mx + shift + 0.25, my + 0.6, MID);
+      put(mx + shift - 0.25, my + 0.6, colors.red); put(mx + shift + 0.25, my + 0.6, colors.red);
+      put(mx + shift + 0.85, my, colors.glint);
     } else {
       // 一小条线，两头按 smile 往上（笑）或往下（难过，成“へ”）弯；歪嘴时一边高一边低
-      const half = cur.anger > 0.5 ? 1.4 : 1.9;
+      const half = cur.anger > 0.5 ? 1.1 : 1.5;
       const bend = cur.smile * 1.4;
       const tilt = cur.side > 0.3 ? -cur.side * 1.2 : 0;
       const mouthY = (x) => { const d = (x - mx - shift) / half; return my - bend * d * d + d * tilt; };
@@ -419,42 +575,80 @@ function createFace(canvas, wordEl, whyEl) {
       if (cur.smile > 0.3) { put(xl - 0.5, mouthY(xl) - 0.5, MID); put(xr + 0.5, mouthY(xr) - 0.5, MID); } // 嘴角翘
       else if (cur.smile < -0.4) { put(xl - 0.5, mouthY(xl) + 0.5, MID); put(xr + 0.5, mouthY(xr) + 0.5, MID); }
     }
+    const glyph = (rows, gx, gy, color) => rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') put(gx + i * STEP, gy + j * STEP, color); }));
     // 待机小动作的点缀（琥珀色）：问号、音符；叹气呼出的一小团气是灰的
     if (idle) {
       const ph = (now - idle.start) / (idle.until - idle.start);
-      const glyph = (rows, gx, gy, color) => rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') put(gx + i * STEP, gy + j * STEP, color); }));
-      const side = idle.dir > 0 ? 38 : 6;
+      const side = idle.dir > 0 ? 44 : 1;
       if (idle.kind === 'curious' && ph > 0.2 && ph < 0.92) {
         glyph(['.###.', '#...#', '....#', '...#.', '..#..', '.....', '..#..'], side, 4 - Math.min(1, ph * 3) * 0.5, colors.amber);
       } else if (idle.kind === 'hum') {
         for (let i = 0; i < 2; i++) {
           const q = (ph * 1.6 + i * 0.5) % 1; // 每个音符往上斜着飘
           if (q > 0.9) continue;
-          const nx = 37 + i * 2.5 + q * 2, ny = 10 - q * 6;
+          const nx = 41 + i * 2.5 + q * 2, ny = 6 - q * 6;
           glyph(['..##', '..#.#', '..#..', '..#..', '###..', '###..'], nx, ny, colors.amber);
         }
       } else if (idle.kind === 'yawn' && ph > 0.45 && ph < 0.85) { // 眼角挤出一点泪光
-        put(12, 15, colors.glint); put(12.5, 15.5, MID); put(35.5, 15, colors.glint); put(35, 15.5, MID);
+        for (const side of [-1, 1]) put(FACE_X + side * (EYE_OFFSET + 3), EYE_Y + 2.5, colors.glint);
       } else if (idle.kind === 'sigh' && ph > 0.3 && ph < 0.95) { // 叹气：嘴边呼出一小团气，往外飘、慢慢散
         const q = (ph - 0.3) / 0.65, d = idle.dir;
-        const px0 = 23.75 + d * (3 + q * 4), py0 = 23 - q * 1.5;
+        const px0 = mx + d * (3 + q * 4), py0 = my - q * 1.5;
         const col = q < 0.6 ? MID : DIM;
         glyph(['.##.', '#..#', '.##.'], px0 - 1, py0 - 0.75, col);
         if (q > 0.3) glyph(['.#.', '#.#', '.#.'], px0 + d * 2.2 - 0.5, py0 - 1.2, DIM);
       }
     }
-    // 睡着：Zz 慢慢往上飘（细线写的 Z）
-    if (data.asleep) {
+    // 点击只暂时盖住场景特效，SSE 在动作期间照常改变底层情绪。
+    const phase = reduce.matches ? 0.5 : (now / 1500) % 1;
+    const star = ['..#..', '..#..', '#####', '..#..', '..#..'];
+    if (touch) {
+      const p = touchProgress(now);
+      if (touch.kind === 'pat') {
+        for (const x of [1, 43]) glyph(['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'], x, 5 - 6 * p, colors.red);
+      } else if (touch.kind === 'poke') {
+        const x = touch.side > 0 ? 44 : 2;
+        glyph(['#...#', '.#.#.', '.....', '.#.#.', '#...#'], x, 8 - 3 * p, colors.amber);
+        glyph(star, x - touch.side * 2, 2 - p * 2, colors.glint);
+      } else if (p < 0.56) {
+        const y = my + 4 - 10 * p;
+        glyph(['...##...', '..####..', '.######.', '########', '##....##', '##....##'], mx - 1.75, y, colors.glint);
+      } else {
+        for (const x of [2, 44]) glyph(star, x, 7 - p * 6, colors.amber);
+      }
+    } else if (data.asleep) {
       const t = reduce.matches ? 0 : (now / 1400) % 1;
-      [[36, 11, 3], [39, 6, 4]].forEach(([zx, zy, s], i) => {
+      [[41, 5, 2.5], [44, 1, 3.5]].forEach(([zx, zy, s], i) => {
         const yy = zy - ((t + i * 0.5) % 1) * 3;
         const e = s - 0.5;
         line(zx, zx + e, yy, colors.amber);
         line(zx, zx + e, yy + e, colors.amber);
         for (let k = STEP; k < e; k += STEP) put(zx + e - k, yy + k, colors.amber);
       });
+    } else if (cur.sweat > 0.2) {
+      glyph(['..#..', '..#..', '.###.', '.###.', '#####', '#####', '.###.'], 44, phase * 2, colors.aqua);
+      put(44.5, phase * 2 + 2, colors.glint);
+    } else if (scene === 'listen') {
+      for (const x of cur.anger > 0.6 ? [45] : [0, 45]) {
+        for (let i = 0; i < 4; i++) {
+          const height = 0.5 + Math.abs(Math.sin(phase * Math.PI * 4 + i)) * 1.5;
+          for (let y = 0; y <= height; y += STEP) { put(x + i, 3 + y, colors.sea); put(x + i, 3 - y, colors.sea); }
+        }
+      }
+    } else if (scene === 'think') {
+      for (let i = 0; i < 3; i++) glyph(['.##.', '#..#', '.##.'], 40 + 2.5 * i, 4 - i * 2, Math.floor(phase * 3) === i ? colors.amber : MID);
+    } else if (!idle && e('惊') > 0.4) {
+      glyph(['##', '##', '##', '##', '.#', '..', '##'], 44, 1, colors.amber);
+    } else if (!idle && e('感激') > 0.35) {
+      glyph(['.##.##.', '#..#..#', '#.....#', '.#...#.', '..#.#..', '...#...'], 43, 4 - phase * 3, colors.red);
+    } else if (!idle && (scene === 'eager' || cur.joy > 0.5)) {
+      glyph(star, 44, 1 + phase * 2, colors.amber);
+      glyph(star, 2, 4 - phase * 2, colors.glint);
+    } else if (!idle && scene === 'drowsy') {
+      glyph(['#####', '...#.', '..#..', '.#...', '#####'], 44, 3 - phase * 2, colors.amber);
+    } else if (!idle && scene === 'rest') {
+      glyph(['.##.', '#..#', '.##.'], 44, 5 - phase * 4, MID);
     }
-    // 在想事：不另外画点（右上角三个点看着像“无语”），眼睛往右上看就够了
 
     // 画：灭的灯是缓存好的底；亮的灯先整体晕开一层光，再一个个画成红绿蓝三根竖条
     g.globalCompositeOperation = 'source-over';
@@ -474,7 +668,8 @@ function createFace(canvas, wordEl, whyEl) {
       g.filter = 'none'; g.globalAlpha = 1;
     }
     g.globalCompositeOperation = 'lighter';
-    for (const [x, y, color] of lit) subpixels(g, x, y, color, 1, 0.25);
+    // 窄屏下每个灯只剩约两个 CSS 像素，保留整色底，避免 RGB 条纹采样盖过蓝色发丝。
+    for (const [x, y, color] of lit) subpixels(g, x, y, color, 0.48, 0.52);
     g.globalCompositeOperation = 'source-over';
     // 真发生了什么：边框闪一下，同时几条横带错开几格（画面“故障”一下）
     if (flash && now < flash.until && !plain) {
@@ -521,7 +716,13 @@ function createFace(canvas, wordEl, whyEl) {
     const top = list[0] && list[0][1] >= 0.3 ? list[0] : null;
     let word;
     if (data.asleep) word = '睡着了';
+    else if (touch) word = { pat: '摸头', poke: '戳脸', feed: '喂饭团' }[touch.kind];
     else if (data.talking) word = '在说话';
+    else if (scene === 'listen') word = '在听你说';
+    else if (scene === 'think') word = '在想事';
+    else if (scene === 'drowsy') word = '困了';
+    else if (scene === 'rest') word = '休息中';
+    else if (scene === 'eager') word = '跃跃欲试';
     else if (top) word = top[0];
     else if (data.sleepy > 0.7) word = '困了';
     else word = data.mood > 0.25 ? '心情不错' : data.mood < -0.25 ? '有点低落' : '平静';
@@ -531,8 +732,9 @@ function createFace(canvas, wordEl, whyEl) {
     bits.push(`困意 ${data.sleepy.toFixed(2)}`);
     if (wordEl) wordEl.textContent = word;
     if (whyEl) whyEl.textContent = bits.join(' · ');
-    canvas.title = `它的脸：${word}（${bits.join(' · ')}）`;
-    canvas.setAttribute('aria-label', `它的表情：${word}`);
+    const hint = data.asleep ? '' : ' · 1 摸头 / 2 戳脸 / 3 喂饭团';
+    canvas.title = `它的脸：${word}（${bits.join(' · ')}）${hint}`;
+    canvas.setAttribute('aria-label', `它的表情：${word}${hint}`);
   }
   describe();
 
@@ -545,15 +747,28 @@ function createFace(canvas, wordEl, whyEl) {
       if (p.chem) data.chem = { ...data.chem, ...p.chem };
       describe();
     },
-    setAsleep(v) { data.asleep = !!v; describe(); },
+    setScene(next) {
+      scene = next;
+      data.asleep = scene === 'sleep';
+      data.listening = scene === 'listen';
+      data.busy = scene === 'think' ? 'busy' : '';
+      if (data.asleep) touch = null;
+      describe();
+    },
     setTalking(v) { data.talking = !!v; describe(); },
-    setBusy(text) { data.busy = text || ''; },
-    setListening(v) { data.listening = !!v; },
+    interact(kind, side = 1) {
+      if (data.asleep) return;
+      const start = performance.now();
+      touch = { kind, side, start, until: start + (kind === 'feed' ? 2100 : 1650) };
+      idle = null;
+      nextIdle = touch.until + 3500;
+      describe();
+    },
     /** 通话时铺满全屏：不要边上的特效（闪边框、故障、四角暗角） */
     setPlain(v) { plain = !!v; if (plain) flash = null; },
     /**
      * 把灯屏铺满 boxW×boxH（CSS 像素）的地方：灯的大小按“整张脸放得下、占高度约六成”来定，
-     * 剩下的地方补上更多的灯（宽高都加），脸在正中。返回画布该显示的大小；不传就回到原来的 80×54。
+     * 剩下的地方补上更多的灯（宽高都加），脸在正中。返回画布该显示的大小；不传就回到默认尺寸。
      */
     fit(boxW, boxH) {
       let cols = FACE_W, rows = FACE_H, lamp = 0;
@@ -593,7 +808,6 @@ function createFace(canvas, wordEl, whyEl) {
 
       'head.sub.status': 'STATE / 状态',
       'head.sub.settings': 'SETTINGS / 设置',
-      'head.sub.assistant': 'ASSISTANT / 小助手',
       'head.sub.work': 'WORKSPACE / 工作',
       'head.online': '实时',
       'head.loading': '连接中',
@@ -769,9 +983,6 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
       'settings.governance.encryption': '加密',
-      'type.assistant.label': '鲢汐 · 小助手',
-      'guide.assistant.title': '鲢汐小助手',
-      'guide.assistant.description': '替她盯自动化任务（定时 / 心跳 / 轮询）的执行者：独立账本、额度上限、交回门槛；它不能改她的记忆和情绪',
       'type.work.label': '鲢汐 · 工作',
       'guide.work.title': '鲢汐工作模式',
       'guide.work.description': '不参与情绪系统的编码工作区：写代码、让模型干活，不惊动她的情绪、记忆和性格',
@@ -789,67 +1000,6 @@ function createFace(canvas, wordEl, whyEl) {
       'work.switch.hint': '开着：她在放假，DSH 的对话不进她的情绪、记忆、性格，她也不主动说话；关着：恢复普通，会动情。',
       'work.switch.on': '工作模式开着：她在放假，这些对话不惊动她。',
       'work.switch.off': '工作模式关着：恢复普通，她会听到、会动情。',
-      'assistant.loading': '正在读取小助手…',
-      'assistant.unavailable': '引擎未加载，面板暂时读不到小助手。',
-      'assistant.missing': '这个引擎还没有小助手（旧版本）。',
-      'assistant.title': '小助手',
-      'assistant.note': '它不是另一个她，是替她跑腿的伴儿：跑自动化任务、自己记账，只把需要她本人的事交回；它的账和她的记忆、情绪、对话额度分开。',
-      'assistant.state': '状态',
-      'assistant.paused': '已暂停',
-      'assistant.off': '总开关关着',
-      'assistant.running': '在工作',
-      'assistant.enabled': '启用小助手',
-      'assistant.pausedSwitch': '暂停（东西留着，不丢）',
-      'assistant.usage.title': '用量与账本',
-      'assistant.usage.today': '今天跑了',
-      'assistant.usage.month': '本月跑了',
-      'assistant.usage.left': '今天还剩',
-      'assistant.usage.spendToday': '今天花的',
-      'assistant.usage.spendLeft': '今天还剩（花费）',
-      'assistant.usage.unlimited': '不限',
-      'assistant.usage.queue': '排队等额度',
-      'assistant.usage.inStage': '通道里等着',
-      'assistant.ledger.title': '最近的账',
-      'assistant.ledger.none': '还没有记录。',
-      'assistant.ledger.kind.task': '跑了',
-      'assistant.ledger.kind.call': '问了模型',
-      'assistant.ledger.kind.limit': '到上限',
-      'assistant.ledger.kind.escalate': '交回',
-      'assistant.ledger.kind.unknown': '不认识',
-      'assistant.ledger.kind.control': '控制',
-      'assistant.ledger.ok': '成',
-      'assistant.ledger.fail': '没成',
-      'assistant.lastError': '最近一次出错',
-      'assistant.lastLimit': '最近一次到上限',
-      'assistant.lastUnknown': '最近一次不认识的任务',
-      'assistant.lastNotice': '她最近注意到的事',
-      'assistant.limits.title': '额度上限',
-      'assistant.limits.hint': '0 = 不限（显式选择，不是默认值）',
-      'assistant.limits.taskPerDay': '每天任务数',
-      'assistant.limits.taskPerMonth': '每月任务数',
-      'assistant.limits.callPerTask': '单个任务里调模型次数',
-      'assistant.limits.spendPerDay': '每天花费',
-      'assistant.limits.spendPerMonth': '每月花费',
-      'assistant.onLimit': '到上限后',
-      'assistant.onLimit.reject': 'reject（拒绝并记账）',
-      'assistant.onLimit.queue': 'queue（排队等额度）',
-      'assistant.escalate.title': '交回门槛',
-      'assistant.escalate.hint': '只有这些情况会打扰她；其余只记账',
-      'assistant.escalate.decision': '要她拿主意',
-      'assistant.escalate.failure': '没成（失败 / 抛错 / 超时）',
-      'assistant.escalate.promise': '和她惦记的事有关',
-      'assistant.escalate.unknown': '不认识的任务',
-      'assistant.perms.title': '允许它做哪类事',
-      'assistant.perms.hint': '只读默认开；跑脚本 / 发通知 / 调接口默认关——没开的那类不执行，会交回给她定',
-      'assistant.perms.query': '查状态（只读）',
-      'assistant.perms.notify': '发通知',
-      'assistant.perms.script': '跑脚本',
-      'assistant.perms.api': '调接口',
-      'assistant.handlers.title': '认识的任务',
-      'assistant.handlers.none': '（还没有登记任务）',
-      'assistant.handlers.allowed': '允许',
-      'assistant.handlers.notAllowed': '没开权限',
-      'assistant.saved': '已保存。',
       'settings.secret.title': '密钥',
       'settings.secret.label': 'API 密钥',
       'settings.secret.configured': '已配置',
@@ -911,9 +1061,9 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.search.key': '搜索密钥',
       'settings.model.title': '模型（读情绪的脑子）',
       'settings.model.enabled': '接上模型',
-      'settings.model.hint': '接上后，反话、试探、言外之意由模型读；没接 / 连不上就退回规则版，不报错。密钥是下面的「主密钥」。',
-      'settings.model.endpoint': 'API 地址（留空用默认）',
-      'settings.model.endpointPlaceholder': 'https://…/v1',
+      'settings.model.hint': '接上后，反话、试探、言外之意由模型读；支持自定义渠道、自定义请求地址与自定义请求头，可获取模型并测试调用后再保存连接。',
+      'settings.model.endpoint': '自定义请求地址（API 地址）',
+      'settings.model.endpointPlaceholder': 'https://…/v1（留空用默认）',
       'settings.model.name': '模型名',
       'settings.model.namePlaceholder': '例如 claude-sonnet-5.5',
       'settings.model.pick': '从已配置的模型里选…',
@@ -922,6 +1072,40 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.model.timeout': '超时（毫秒）',
       'settings.model.maxTokens': '单次最大输出（字）',
       'settings.model.temperature': '温度（0~2）',
+      'settings.model.conn.online': '已接通 · 正在使用模型',
+      'settings.model.conn.offline': '未接通 · 当前走规则版',
+      'settings.model.channel': '接口渠道',
+      'settings.model.channel.custom': '自定义 API 渠道',
+      'settings.model.channel.hostPrefix': '宿主渠道 · ',
+      'settings.model.channel.savedPrefix': '自定义 · ',
+      'settings.model.channel.name': '渠道名称',
+      'settings.model.channel.namePlaceholder': '例如 OpenCode Go 2号 / 自建网关',
+      'settings.model.channel.add': '+ 存为新渠道',
+      'settings.model.channel.remove': '删除该渠道',
+      'settings.model.apiKey': 'API 密钥（主密钥）',
+      'settings.model.apiKeyPlaceholder': '粘贴新密钥（留空则沿用已保存密钥）',
+      'settings.model.headers': '自定义请求头 (Headers)',
+      'settings.model.headers.add': '+ 添加请求头',
+      'settings.model.headers.batch': '批量粘贴',
+      'settings.model.headers.batchApply': '解析填入',
+      'settings.model.headers.batchHint': '每行一条 Header: Value，或直接粘贴 JSON 对象',
+      'settings.model.headers.keyPlaceholder': 'Header 名 (如 X-Custom-Auth)',
+      'settings.model.headers.valPlaceholder': 'Header 值',
+      'settings.model.headers.empty': '未配置额外请求头（默认发送 Content-Type 与 Authorization）',
+      'settings.model.fetchModels': '↻ 获取模型列表',
+      'settings.model.fetchingModels': '获取中…',
+      'settings.model.fetchedCount': '已获取 {n} 个模型',
+      'settings.model.group.fetched': '── 当前接口获取的模型 ──',
+      'settings.model.group.host': '── 宿主当前已有的模型 ──',
+      'settings.model.testCall': '⚡ 测试调用',
+      'settings.model.testingCall': '测试中…',
+      'settings.model.testOk': '测试通过 ({ms}ms) · 回复：「{reply}」',
+      'settings.model.testFail': '测试调用失败：{reason}',
+      'settings.model.saveConnect': '✓ 测试并保存连接',
+      'settings.model.saveConnectReady': '✓ 保存并立即连接',
+      'settings.model.connecting': '正在连接…',
+      'settings.model.connectedOk': '模型已真实接通并保存（耗时 {ms}ms）！',
+      'settings.model.connectFail': '配置已保存，但接通失败：{reason}',
       'settings.field.save': '保存',
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
@@ -931,6 +1115,25 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.confirm.reviewEnabled.body': '关掉后，记忆写入不再经过复核，治理链会变弱。确认关闭？',
       'settings.confirm.auditEnabled.title': '关闭审计链？',
       'settings.confirm.auditEnabled.body': '关掉后，变更不再留下可验签的记录，出问题无法回溯。确认关闭？',
+      'tab.status.vitals': '体征·心情',
+      'tab.status.brain': '脑区·网络',
+      'tab.status.self': '心智·自我',
+      'tab.status.vault': '本子·治理',
+      'tab.settings.core': '核心·节律',
+      'tab.settings.ai': '模型·工具',
+      'tab.settings.gov': '治理·清理',
+      'tab.settings.keys': '密钥·凭据',
+      'hud.pulse': 'PULSE / 脉搏',
+      'hud.matrix': 'NEURON MATRIX / 神经阵列',
+      'hud.ring.energy': '精力',
+      'hud.ring.sleepy': '困意',
+      'hud.ring.strain': '脑疲劳',
+      'hud.ring.mood': '心境',
+      'hud.QuickSleep': '哄睡',
+      'hud.QuickWake': '叫醒',
+      'hud.act.pat': '摸头',
+      'hud.act.poke': '戳脸',
+      'hud.act.feed': '投喂',
     }
 
     const en = {
@@ -940,10 +1143,6 @@ function createFace(canvas, wordEl, whyEl) {
       'guide.status.description': 'Live view of her emotions and mood, body, wants, brain regions, character, self, notebook and paintings',
       'guide.settings.title': 'Lianxi settings',
       'guide.settings.description': 'Toggle features, set windows and budget, set up drawing and search, manage keys',
-
-      'type.assistant.label': 'Lianxi · Assistant',
-      'guide.assistant.title': 'Lianxi assistant',
-      'guide.assistant.description': 'The runner that watches automation tasks (timers, heartbeats, polling) for her: its own ledger, quotas and escalation rules; it cannot touch her memory or emotions',
       'type.work.label': 'Lianxi · Work',
       'guide.work.title': 'Lianxi work mode',
       'guide.work.description': 'A coding workspace outside the emotion system: write code and run the model without touching her emotions, memory or personality',
@@ -961,71 +1160,9 @@ function createFace(canvas, wordEl, whyEl) {
       'work.switch.hint': 'On: she is off duty, DSH chat does not enter her emotions, memory or personality, and she does not speak up. Off: back to normal, she reacts.',
       'work.switch.on': 'Work mode on: she is off duty, these chats do not reach her.',
       'work.switch.off': 'Work mode off: back to normal, she listens and reacts.',
-      'assistant.loading': 'Reading assistant…',
-      'assistant.unavailable': 'The engine is not loaded, so there is no assistant to show.',
-      'assistant.missing': 'This engine has no assistant (older version).',
-      'assistant.title': 'Assistant',
-      'assistant.note': 'Not another her — a helper that runs errands for her: it executes automation tasks and keeps its own books, and only hands back what needs her. Its ledger is kept apart from her memory, emotions and chat budget.',
-      'assistant.state': 'State',
-      'assistant.paused': 'Paused',
-      'assistant.off': 'Master switch off',
-      'assistant.running': 'Working',
-      'assistant.enabled': 'Enable assistant',
-      'assistant.pausedSwitch': 'Pause (work is kept, not dropped)',
-      'assistant.usage.title': 'Usage and ledger',
-      'assistant.usage.today': 'Ran today',
-      'assistant.usage.month': 'Ran this month',
-      'assistant.usage.left': 'Left today',
-      'assistant.usage.spendToday': 'Spent today',
-      'assistant.usage.spendLeft': 'Left today (spend)',
-      'assistant.usage.unlimited': 'unlimited',
-      'assistant.usage.queue': 'Queued for quota',
-      'assistant.usage.inStage': 'Waiting in lane',
-      'assistant.ledger.title': 'Recent ledger',
-      'assistant.ledger.none': 'No entries yet.',
-      'assistant.ledger.kind.task': 'Ran',
-      'assistant.ledger.kind.call': 'Asked model',
-      'assistant.ledger.kind.limit': 'Hit limit',
-      'assistant.ledger.kind.escalate': 'Handed back',
-      'assistant.ledger.kind.unknown': 'Unknown',
-      'assistant.ledger.kind.control': 'Control',
-      'assistant.ledger.ok': 'ok',
-      'assistant.ledger.fail': 'failed',
-      'assistant.lastError': 'Last error',
-      'assistant.lastLimit': 'Last limit hit',
-      'assistant.lastUnknown': 'Last unknown task',
-      'assistant.lastNotice': 'What she last noticed',
-      'assistant.limits.title': 'Quotas',
-      'assistant.limits.hint': '0 = unlimited (an explicit choice, not a default)',
-      'assistant.limits.taskPerDay': 'Tasks per day',
-      'assistant.limits.taskPerMonth': 'Tasks per month',
-      'assistant.limits.callPerTask': 'Model calls per task',
-      'assistant.limits.spendPerDay': 'Spend per day',
-      'assistant.limits.spendPerMonth': 'Spend per month',
-      'assistant.onLimit': 'When the quota is hit',
-      'assistant.onLimit.reject': 'reject (and log it)',
-      'assistant.onLimit.queue': 'queue (wait for quota)',
-      'assistant.escalate.title': 'Escalation rules',
-      'assistant.escalate.hint': 'Only these interrupt her; everything else is just logged',
-      'assistant.escalate.decision': 'Needs her decision',
-      'assistant.escalate.failure': 'Failed (error or timeout)',
-      'assistant.escalate.promise': 'Relates to what she cares about',
-      'assistant.escalate.unknown': 'Unknown tasks',
-      'assistant.perms.title': 'What it may do',
-      'assistant.perms.hint': 'Read-only is on by default; scripts / notifications / APIs are off — a denied task is not run and is handed back to her',
-      'assistant.perms.query': 'Query status (read-only)',
-      'assistant.perms.notify': 'Send notifications',
-      'assistant.perms.script': 'Run scripts',
-      'assistant.perms.api': 'Call APIs',
-      'assistant.handlers.title': 'Known tasks',
-      'assistant.handlers.none': '(no task registered)',
-      'assistant.handlers.allowed': 'allowed',
-      'assistant.handlers.notAllowed': 'no permission',
-      'assistant.saved': 'Saved.',
 
       'head.sub.status': 'STATE / status',
       'head.sub.settings': 'SETTINGS / settings',
-      'head.sub.assistant': 'ASSISTANT / assistant',
       'head.sub.work': 'WORKSPACE / work',
       'head.online': 'live',
       'head.loading': 'connecting',
@@ -1262,9 +1399,9 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.search.key': 'Search key',
       'settings.model.title': 'Model (the mind that reads feelings)',
       'settings.model.enabled': 'Connect the model',
-      'settings.model.hint': 'When connected, sarcasm, probing and subtext are read by the model; if absent or unreachable it falls back to rules, no errors. Its key is the "main key" below.',
-      'settings.model.endpoint': 'API endpoint (blank = default)',
-      'settings.model.endpointPlaceholder': 'https://…/v1',
+      'settings.model.hint': 'When connected, sarcasm, probing and subtext are read by the model; supports custom channels, custom request URLs and headers, model discovery, and test calls before saving.',
+      'settings.model.endpoint': 'Custom request URL (API endpoint)',
+      'settings.model.endpointPlaceholder': 'https://…/v1 (blank = default)',
       'settings.model.name': 'Model name',
       'settings.model.namePlaceholder': 'e.g. claude-sonnet-5.5',
       'settings.model.pick': 'Pick from configured models…',
@@ -1273,6 +1410,40 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.model.timeout': 'Timeout (ms)',
       'settings.model.maxTokens': 'Max output per call (tokens)',
       'settings.model.temperature': 'Temperature (0–2)',
+      'settings.model.conn.online': 'Connected · Model active',
+      'settings.model.conn.offline': 'Disconnected · Rules only',
+      'settings.model.channel': 'API channel',
+      'settings.model.channel.custom': 'Custom API channel',
+      'settings.model.channel.hostPrefix': 'Host · ',
+      'settings.model.channel.savedPrefix': 'Custom · ',
+      'settings.model.channel.name': 'Channel name',
+      'settings.model.channel.namePlaceholder': 'e.g. OpenCode Go #2 / Custom Gateway',
+      'settings.model.channel.add': '+ Save as channel',
+      'settings.model.channel.remove': 'Delete channel',
+      'settings.model.apiKey': 'API key (main key)',
+      'settings.model.apiKeyPlaceholder': 'Paste new key (leave blank to keep saved key)',
+      'settings.model.headers': 'Custom headers',
+      'settings.model.headers.add': '+ Add header',
+      'settings.model.headers.batch': 'Batch paste',
+      'settings.model.headers.batchApply': 'Parse & apply',
+      'settings.model.headers.batchHint': 'One Header: Value per line, or paste a JSON object',
+      'settings.model.headers.keyPlaceholder': 'Header name (e.g. X-Custom-Auth)',
+      'settings.model.headers.valPlaceholder': 'Header value',
+      'settings.model.headers.empty': 'No extra headers (sends Content-Type and Authorization by default)',
+      'settings.model.fetchModels': '↻ Fetch models',
+      'settings.model.fetchingModels': 'Fetching…',
+      'settings.model.fetchedCount': 'Fetched {n} models',
+      'settings.model.group.fetched': '── Fetched from current endpoint ──',
+      'settings.model.group.host': '── Existing host models ──',
+      'settings.model.testCall': '⚡ Test call',
+      'settings.model.testingCall': 'Testing…',
+      'settings.model.testOk': 'Test passed ({ms}ms) · Reply: "{reply}"',
+      'settings.model.testFail': 'Test call failed: {reason}',
+      'settings.model.saveConnect': '✓ Test & Save Connection',
+      'settings.model.saveConnectReady': '✓ Save & Connect Now',
+      'settings.model.connecting': 'Connecting…',
+      'settings.model.connectedOk': 'Model connected and saved ({ms}ms)!',
+      'settings.model.connectFail': 'Saved, but connection failed: {reason}',
       'settings.field.save': 'Save',
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
@@ -1282,6 +1453,25 @@ function createFace(canvas, wordEl, whyEl) {
       'settings.confirm.reviewEnabled.body': 'Memory writes stop being checked by a reviewer, so the governance chain weakens. Turn it off?',
       'settings.confirm.auditEnabled.title': 'Turn off the audit chain?',
       'settings.confirm.auditEnabled.body': 'Changes leave no verifiable record, so mistakes cannot be traced back. Turn it off?',
+      'tab.status.vitals': 'Vitals & Mood',
+      'tab.status.brain': 'Brain & Net',
+      'tab.status.self': 'Mind & Self',
+      'tab.status.vault': 'Vault & Log',
+      'tab.settings.core': 'Core & Clock',
+      'tab.settings.ai': 'Model & Tools',
+      'tab.settings.gov': 'Gov & Cleanup',
+      'tab.settings.keys': 'Keys & Secrets',
+      'hud.pulse': 'PULSE / activity',
+      'hud.matrix': 'NEURON MATRIX / array',
+      'hud.ring.energy': 'Energy',
+      'hud.ring.sleepy': 'Sleepy',
+      'hud.ring.strain': 'Strain',
+      'hud.ring.mood': 'Mood',
+      'hud.QuickSleep': 'Sleep',
+      'hud.QuickWake': 'Wake',
+      'hud.act.pat': 'Pat',
+      'hud.act.poke': 'Poke',
+      'hud.act.feed': 'Feed',
     }
 
     // ---- 样式 ----
@@ -1289,44 +1479,131 @@ function createFace(canvas, wordEl, whyEl) {
     // 类名统一 lx- 前缀，避免和宿主、别的插件撞名。
     const STYLE_ID = 'lianxi-panel-styles'
     const CSS = `
-/* 鲢汐面板样式：照虚穹枢那套——黑底、细边框、琥珀红主色、白字；像素灯屏脸。
+/* 鲢汐面板样式：仿生遥测仪 + 情绪主题联动（--lx-mood-hue 动态共振）+ 分屏按钮矩阵。
    不用 CSS module：没有构建期换类名这一步。类名统一 lx- 前缀，避免和宿主、别的插件撞名。 */
 /* 像素灯屏脸的灯色（照虚穹枢 face.js 的四档 + 三种点缀色）。定义在 :root 上，face.js 从 documentElement 读。 */
 :root{
   --face-bg:#050505; --face-off:#141414; --face-dim:#3c3c3c; --face-mid:#8e8e8e; --face-on:#f2f2f2;
   --face-hot:#ff5c8a; --face-warn:#ffc857; --face-ok:#5cffa3;
+  --face-sea:#729eff; --face-deep:#465a9a; --face-aqua:#63e5ee;
 }
-.lx-face-canvas{display:block;width:100%;height:auto;image-rendering:pixelated;border-radius:10px;background:var(--face-bg)}
-.lx-face-box{display:flex;flex-direction:column;gap:8px}
 .lx-main,.lx-page{
-  --lx-bg:#f8f9f7; --lx-surface:#fff; --lx-ink:#252d29; --lx-muted:#7e8780; --lx-line:#e7ebe7;
-  --lx-soft:#eff3ef; --lx-accent:#426a55; --lx-accent-soft:#edf3ee; --lx-danger:#a44c4c;
-  --lx-warn:#a4762c; --lx-shadow:0 18px 65px #17221b12;
-  --lx-scrim:#17221b66; --lx-thumb-shadow:0 1px 2px #0002;
+  --lx-bg:#f8f9f7; --lx-surface:#ffffff; --lx-ink:#1e2622; --lx-muted:#6c7770; --lx-line:#e2e8e3;
+  --lx-soft:#edf2ee; --lx-accent:#2e6b4e; --lx-accent-soft:#e6f0ea; --lx-danger:#c2453a;
+  --lx-warn:#c87a1c; --lx-shadow:0 18px 65px #17221b14;
+  --lx-scrim:#121b1570; --lx-thumb-shadow:0 1px 3px #0003;
+  --lx-well:#0b0e0c; --lx-well-line:#222a25; --lx-well-dim:#242c27; --lx-well-mid:#54635a;
+  --lx-well-hi:#5cffa3; --lx-well-warn:#ffc857; --lx-well-hot:#ff5c8a; --lx-well-text:#d8e2dc;
+  --lx-mood-color:#2e6b4e; --lx-mood-soft:#e6f0ea; --lx-mood-glow:#2e6b4e26;
+  --lx-cut-mask:repeating-linear-gradient(to right,#000 0 5px,transparent 5px 7px);
 }
+/* 情绪主题联动：整个面板的主色、光晕、选中胶囊随她此刻主导情绪/心境/睡眠状态实时共振 */
+.lx-page[data-lianxi-mood=joy]{--lx-mood-color:#1e8a5e;--lx-mood-soft:#e2f5ec;--lx-mood-glow:#1e8a5e2e;--lx-accent:#1e8a5e;--lx-accent-soft:#e2f5ec}
+.lx-page[data-lianxi-mood=warm]{--lx-mood-color:#c46238;--lx-mood-soft:#faece6;--lx-mood-glow:#c462382e;--lx-accent:#c46238;--lx-accent-soft:#faece6}
+.lx-page[data-lianxi-mood=hot]{--lx-mood-color:#c24136;--lx-mood-soft:#fae8e6;--lx-mood-glow:#c241362e;--lx-accent:#c24136;--lx-accent-soft:#fae8e6}
+.lx-page[data-lianxi-mood=sad]{--lx-mood-color:#3b6e8c;--lx-mood-soft:#e6eff5;--lx-mood-glow:#3b6e8c2e;--lx-accent:#3b6e8c;--lx-accent-soft:#e6eff5}
+.lx-page[data-lianxi-mood=think]{--lx-mood-color:#5b548a;--lx-mood-soft:#eceaf6;--lx-mood-glow:#5b548a2e;--lx-accent:#5b548a;--lx-accent-soft:#eceaf6}
+.lx-page[data-lianxi-mood=asleep]{--lx-mood-color:#5c6670;--lx-mood-soft:#ebedef;--lx-mood-glow:#5c667024;--lx-accent:#5c6670;--lx-accent-soft:#ebedef}
+
+@keyframes lxPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.88)}}
+@keyframes lxSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes lxFadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+
 .lx-page{
-  display:flex;flex-direction:column;gap:18px;padding:20px 22px 40px;
-  background:var(--lx-bg);color:var(--lx-ink);
-  font-family:Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
-  font-size:13px;line-height:1.6;color-scheme:light;
+  display:flex;flex-direction:column;gap:12px;padding:14px 16px 28px;
+  background:radial-gradient(120% 240px at 50% 0%,var(--lx-mood-soft),transparent 72%),var(--lx-bg);
+  color:var(--lx-ink);
+  font-family:Inter,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  font-size:13px;line-height:1.55;color-scheme:light;
   min-height:100%;box-sizing:border-box;
+  transition:background .45s ease;
 }
 .lx-main{height:100%;overflow:auto;background:var(--lx-bg)}
-.lx-main .lx-page{max-width:920px;margin:0 auto;padding:26px 28px 48px}
+.lx-main .lx-page{max-width:880px;margin:0 auto;padding:22px 26px 40px}
 
-/* 顶部 */
-.lx-page-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:14px;border-bottom:1px solid var(--lx-line)}
-.lx-topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--lx-line);border-radius:10px;background:var(--lx-surface)}
-.lx-topbar .lx-chip b{color:var(--lx-muted);font-weight:600;letter-spacing:.5px;font-family:ui-monospace,Consolas,monospace}
-.lx-topbar .lx-chip{font-family:ui-monospace,Consolas,monospace}
-.lx-dot{width:7px;height:7px;border-radius:50%;background:var(--lx-accent);box-shadow:0 0 6px var(--lx-accent)}
-.lx-chip[data-state=asleep] .lx-dot{background:var(--lx-muted);box-shadow:none}
-.lx-clock{margin-left:auto;font-family:ui-monospace,Consolas,monospace;font-size:13px;color:var(--lx-ink)}
+/* 顶部抬头与状态芯片条 */
+.lx-page-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:1px solid var(--lx-line)}
+.lx-page-title{display:flex;align-items:baseline;gap:8px;min-width:0}
+.lx-page-title h1{margin:0;font-size:17px;font-weight:700;letter-spacing:-.3px;color:var(--lx-ink)}
+.lx-page-title small{color:var(--lx-mood-color);font-size:10px;font-weight:600;letter-spacing:1.4px;text-transform:uppercase;font-family:ui-monospace,Consolas,monospace}
+.lx-conn{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:500;color:var(--lx-muted);padding:2px 8px;border-radius:99px;background:var(--lx-surface);border:1px solid var(--lx-line)}
+.lx-conn:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lx-muted)}
+.lx-conn[data-lianxi-conn=online]{color:var(--lx-mood-color);border-color:var(--lx-mood-color)}
+.lx-conn[data-lianxi-conn=online]:before{background:var(--lx-mood-color);animation:lxPulse 2.4s ease-in-out infinite}
+.lx-conn[data-lianxi-conn=offline]{color:var(--lx-danger);border-color:var(--lx-danger)}
+.lx-conn[data-lianxi-conn=offline]:before{background:var(--lx-danger)}
+
+.lx-topbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--lx-line);border-radius:8px;background:var(--lx-surface);box-shadow:0 2px 10px var(--lx-mood-glow)}
+.lx-topbar .lx-chip{padding:2px 7px;font-family:ui-monospace,Consolas,monospace;font-size:10.5px;border-radius:4px;background:var(--lx-bg)}
+.lx-topbar .lx-chip b{color:var(--lx-muted);font-weight:600;letter-spacing:.4px}
+.lx-dot{width:7px;height:7px;border-radius:50%;background:var(--lx-mood-color);box-shadow:0 0 6px var(--lx-mood-color);animation:lxPulse 2.2s infinite}
+.lx-chip[data-state=asleep] .lx-dot{background:var(--lx-muted);box-shadow:none;animation:none}
+.lx-clock{margin-left:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:600;color:var(--lx-ink);font-variant-numeric:tabular-nums}
+
+/* 像素灯屏脸 + FUI 微切角 + 实时生命脉搏波形条 */
+.lx-face-stage{position:relative;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;border:1px solid var(--lx-well-line);background:var(--lx-well);box-shadow:0 8px 24px var(--lx-mood-glow)}
+.lx-face-stage:before,.lx-face-stage:after{content:"";position:absolute;width:8px;height:8px;pointer-events:none;z-index:2;border:1.5px solid var(--lx-well-warn)}
+.lx-face-stage:before{left:6px;top:6px;border-right:0;border-bottom:0}
+.lx-face-stage:after{right:6px;top:6px;border-left:0;border-bottom:0}
+.lx-face-canvas{display:block;width:100%;height:auto;max-height:220px;object-fit:contain;image-rendering:pixelated;background:var(--face-bg)}
+.lx-face-canvas[aria-disabled=false]{cursor:pointer;touch-action:manipulation}
+.lx-face-canvas:focus-visible{outline:2px solid var(--face-aqua);outline-offset:-3px}
+.lx-face-box{display:flex;flex-direction:column;gap:0}
+.lx-face-hud{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;background:var(--lx-well);border-top:1px solid var(--lx-well-line);color:var(--lx-well-text)}
+.lx-face-caption{margin:0;color:var(--lx-well-text);font-size:11.5px;font-weight:500;display:flex;align-items:center;gap:6px}
+.lx-face-mood-pill{display:inline-flex;align-items:center;padding:1px 7px;border-radius:4px;font-size:10.5px;font-family:ui-monospace,Consolas,monospace;background:var(--lx-well-dim);color:var(--lx-well-hi);border:1px solid var(--lx-well-line)}
+.lx-wave-bar{display:flex;align-items:center;gap:8px;height:24px;padding:0 11px;background:var(--lx-well);border-top:1px solid var(--lx-well-line)}
+.lx-wave-label{flex:0 0 auto;font-family:ui-monospace,Consolas,monospace;font-size:9px;letter-spacing:1.2px;color:var(--lx-well-mid);text-transform:uppercase}
+.lx-wave-canvas{flex:1;min-width:0;height:15px;display:block}
+.lx-face-actions{display:flex;align-items:center;gap:5px}
+.lx-mini-btn{border:1px solid var(--lx-well-line);background:var(--lx-well-dim);color:var(--lx-well-text);border-radius:4px;padding:2px 7px;font-size:10px;cursor:pointer;font-family:inherit;transition:border-color .15s,color .15s}
+.lx-mini-btn:hover{border-color:var(--lx-well-hi);color:var(--lx-well-hi)}
+
+/* 分屏切换导航按钮条（告别长墙上下滑动，点按钮直接切屏） */
+.lx-deck-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:4px;padding:4px;background:var(--lx-soft);border:1px solid var(--lx-line);border-radius:9px;position:sticky;top:4px;z-index:4;box-shadow:0 2px 8px var(--lx-mood-glow)}
+.lx-deck-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:6px 4px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--lx-muted);cursor:pointer;font:inherit;transition:all .16s ease}
+.lx-deck-btn:hover{color:var(--lx-ink);background:var(--lx-surface)}
+.lx-deck-btn[aria-selected=true]{background:var(--lx-surface);color:var(--lx-mood-color);border-color:var(--lx-mood-color);box-shadow:0 1px 4px var(--lx-mood-glow);font-weight:600}
+.lx-deck-no{font-family:ui-monospace,Consolas,monospace;font-size:9.5px;letter-spacing:.8px;opacity:.75}
+.lx-deck-label{font-size:11.5px;line-height:1.2;white-space:nowrap}
+.lx-deck-pane{display:flex;flex-direction:column;gap:11px;animation:lxFadeIn .18s ease-out}
+.lx-deck-pane[hidden]{display:none !important}
+
+/* 四圆环动态仪表盘（精力、困意、脑疲劳、心境，照虚穹枢 SVG 分段切口环） */
+.lx-rings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px 8px;background:var(--lx-surface);border:1px solid var(--lx-line);border-radius:9px}
+.lx-ring{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.lx-ring-dial{position:relative;width:100%;max-width:56px;aspect-ratio:1}
+.lx-ring-dial:before{content:"";position:absolute;inset:-3px;border-radius:50%;border:1px dashed var(--lx-line);pointer-events:none;animation:lxSpin 38s linear infinite}
+.lx-ring[data-tone=warn] .lx-ring-dial:before{border-color:var(--lx-warn)}
+.lx-ring[data-tone=danger] .lx-ring-dial:before{border-color:var(--lx-danger)}
+.lx-ring-svg{width:100%;height:100%;display:block;transform:rotate(-90deg)}
+.lx-ring-svg circle{fill:none;stroke-width:4.5}
+.lx-ring-trk{stroke:var(--lx-soft)}
+.lx-ring-arc{stroke:var(--lx-mood-color);transition:stroke-dasharray .55s cubic-bezier(.2,.8,.2,1),stroke .3s}
+.lx-ring[data-tone=ok] .lx-ring-arc{stroke:var(--lx-accent)}
+.lx-ring[data-tone=warn] .lx-ring-arc{stroke:var(--lx-warn)}
+.lx-ring[data-tone=danger] .lx-ring-arc{stroke:var(--lx-danger)}
+.lx-ring-cut{stroke:var(--lx-surface);stroke-width:6;stroke-dasharray:.9 4.1}
+.lx-ring-val{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:600;color:var(--lx-ink);font-variant-numeric:tabular-nums}
+.lx-ring-val small{font-size:8.5px;color:var(--lx-muted);margin-left:1px}
+.lx-ring-key{font-size:10.5px;color:var(--lx-muted);letter-spacing:.3px;white-space:nowrap}
+
+/* 神经元 24 列动态闪烁矩阵（照虚穹枢 .grid-act） */
+.lx-matrix-box{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:var(--lx-well);border:1px solid var(--lx-well-line);color:var(--lx-well-text)}
+.lx-matrix-head{display:flex;align-items:center;justify-content:space-between;font-family:ui-monospace,Consolas,monospace;font-size:10px;letter-spacing:.8px;color:var(--lx-well-mid)}
+.lx-matrix-head b{color:var(--lx-well-text);font-weight:600}
+.lx-matrix-grid{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;padding:4px 0}
+.lx-matrix-cell{aspect-ratio:1;border-radius:1px;background:var(--lx-well-dim);transition:background .35s ease,transform .2s ease}
+.lx-matrix-cell[data-lv="1"]{background:var(--lx-well-mid)}
+.lx-matrix-cell[data-lv="2"]{background:var(--lx-well-hi);box-shadow:0 0 4px var(--lx-well-hi)}
+.lx-matrix-cell[data-lv="3"]{background:var(--lx-well-warn);box-shadow:0 0 5px var(--lx-well-warn);animation:lxPulse 1.6s infinite}
+.lx-matrix-cell[data-lv="4"]{background:var(--lx-well-hot);box-shadow:0 0 6px var(--lx-well-hot);animation:lxPulse 1.1s infinite}
+
 /* 鲢汐外壳：虚穹枢那样的自包含排布（顶栏 + 编号左导航 + 主区） */
 .lx-shell-root{height:100%;overflow:auto;background:var(--lx-bg)}
 .lx-shell{display:flex;flex-direction:column;min-height:100%}
 .lx-shell-top{display:flex;align-items:center;gap:16px;padding:12px 16px;border-bottom:1px solid var(--lx-line);background:var(--lx-surface);position:sticky;top:0;z-index:5}
-.lx-shell-top .lx-topbar{border:0;background:transparent;padding:0;flex:1}
+.lx-shell-top .lx-topbar{border:0;background:transparent;padding:0;flex:1;box-shadow:none}
 .lx-shell-brand{display:flex;align-items:baseline;gap:8px;font-size:16px;font-weight:600;white-space:nowrap;color:var(--lx-ink)}
 .lx-shell-brand i{font-style:normal;color:var(--lx-muted);font-size:11px;letter-spacing:1px}
 .lx-shell-body{display:flex;flex:1;min-height:0}
@@ -1335,120 +1612,153 @@ function createFace(canvas, wordEl, whyEl) {
 .lx-shell-nav-label span{color:var(--lx-ink);font-weight:600}
 .lx-shell-nav-item{display:flex;align-items:baseline;gap:8px;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--lx-muted);cursor:pointer;text-align:left;font:inherit}
 .lx-shell-nav-item:hover{background:var(--lx-soft);color:var(--lx-ink)}
-.lx-shell-nav-item.lx-is-active{background:var(--lx-accent-soft);color:var(--lx-accent)}
+.lx-shell-nav-item.lx-is-active{background:var(--lx-mood-soft);color:var(--lx-mood-color)}
 .lx-shell-nav-item .lx-no{font-family:ui-monospace,Consolas,monospace;font-size:11px;opacity:.65}
 .lx-shell-nav-item .lx-en{font-size:11px;letter-spacing:.6px;font-weight:600}
 .lx-shell-nav-item small{font-size:11px;opacity:.85}
 .lx-shell-main{flex:1;min-width:0;overflow:auto;background:var(--lx-bg)}
-.lx-page-title{display:flex;align-items:baseline;gap:10px}
-.lx-page-title h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.3px}
-.lx-page-title small{color:var(--lx-muted);font-size:10px;letter-spacing:1.6px;text-transform:uppercase}
-.lx-conn{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--lx-muted)}
-.lx-conn:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lx-muted)}
-.lx-conn[data-lianxi-conn=online]:before{background:var(--lx-accent)}
-.lx-conn[data-lianxi-conn=offline]:before{background:var(--lx-danger)}
 
-/* 分区 = 一张卡片 */
-.lx-section{display:flex;flex-direction:column;gap:10px;background:var(--lx-surface);border:1px solid var(--lx-line);border-radius:10px;padding:18px 20px}
-.lx-section-title{margin:0;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--lx-ink)}
-.lx-sub{margin:0;color:var(--lx-muted);font-size:11.5px;line-height:1.8}
-.lx-prose{margin:0;font-size:12px;line-height:1.9;color:var(--lx-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+/* 分区：紧凑仪器板，左侧带情绪联动细标尺 */
+.lx-section{display:flex;flex-direction:column;gap:8px;background:var(--lx-surface);border:1px solid var(--lx-line);border-left:2.5px solid var(--lx-mood-color);border-radius:8px;padding:12px 14px;transition:border-color .35s ease}
+.lx-section-title{margin:0;font-size:12.5px;font-weight:600;letter-spacing:.03em;color:var(--lx-ink);display:flex;align-items:center;justify-content:space-between}
+.lx-sub{margin:0;color:var(--lx-muted);font-size:11.5px;line-height:1.65}
+.lx-prose{margin:0;padding:8px 10px;border-radius:6px;background:var(--lx-bg);border:1px solid var(--lx-line);font-size:11.5px;line-height:1.75;color:var(--lx-ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-hint{color:var(--lx-muted);font-size:11px}
-.lx-warn{color:var(--lx-warn);font-size:11.5px}
+.lx-warn{color:var(--lx-warn);font-size:11.5px;font-weight:600}
 
 /* 数字卡 */
-.lx-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:0;border:1px solid var(--lx-line);border-radius:9px;overflow:hidden;background:var(--lx-surface)}
-.lx-card{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-right:1px solid var(--lx-line);min-width:0}
+.lx-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:0;border:1px solid var(--lx-line);border-radius:7px;overflow:hidden;background:var(--lx-bg)}
+.lx-card{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-right:1px solid var(--lx-line);min-width:0}
 .lx-card:last-child{border-right:0}
-.lx-card-value{font-size:24px;font-weight:400;letter-spacing:-.5px;line-height:1.1;color:var(--lx-ink)}
+.lx-card-value{font-family:ui-monospace,Consolas,monospace;font-size:20px;font-weight:600;letter-spacing:-.5px;line-height:1.1;color:var(--lx-mood-color);font-variant-numeric:tabular-nums}
 .lx-card-label{font-size:10px;color:var(--lx-muted)}
 
 /* 一行状态 */
-.lx-stat-line{display:flex;align-items:center;gap:8px;font-size:12px;padding:7px 0;border-bottom:1px solid var(--lx-line)}
+.lx-stat-line{display:flex;align-items:center;gap:8px;font-size:12px;padding:5px 0;border-bottom:1px dashed var(--lx-line)}
 .lx-stat-line:last-child{border-bottom:0}
 .lx-stat-label{color:var(--lx-muted)}
-.lx-stat-value{color:var(--lx-ink);overflow-wrap:anywhere}
+.lx-stat-value{color:var(--lx-ink);font-weight:500;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .lx-stat-value:not(:last-child){margin-right:6px}
 
 /* 列表项 */
 .lx-list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
-.lx-item{display:flex;flex-direction:column;gap:6px;padding:11px 0;border-bottom:1px solid var(--lx-line)}
+.lx-item{display:flex;flex-direction:column;gap:5px;padding:8px 0;border-bottom:1px dashed var(--lx-line)}
 .lx-item:last-child{border-bottom:0}
-.lx-item-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-.lx-item-text{font-size:12px;line-height:1.75;overflow-wrap:anywhere}
-.lx-item-meta{flex:0 0 auto;color:var(--lx-muted);font-size:10px;font-variant-numeric:tabular-nums}
-.lx-item-dim{opacity:.55}
+.lx-item-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.lx-item-text{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.lx-item-meta{flex:0 0 auto;color:var(--lx-muted);font-family:ui-monospace,Consolas,monospace;font-size:10px;font-variant-numeric:tabular-nums}
+.lx-item-dim{opacity:.52}
 
-/* 进度条 */
-.lx-bars{display:flex;flex-direction:column;gap:7px;margin:0;padding:0;list-style:none}
-.lx-bar-row{display:grid;grid-template-columns:76px 1fr 44px;align-items:center;gap:10px}
-.lx-bar-label{font-size:11.5px;color:var(--lx-muted);overflow-wrap:anywhere}
-.lx-bar-track{position:relative;display:block;height:5px;border-radius:3px;background:var(--lx-soft);overflow:hidden}
-.lx-bar-fill{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--lx-accent)}
-.lx-bar-value{text-align:right;font-size:10.5px;color:var(--lx-muted);font-variant-numeric:tabular-nums}
-.lx-meter{display:grid;grid-template-columns:76px 1fr 44px;align-items:center;gap:10px}
+/* 分段刻度条（照虚穹枢 5px 实 / 2px 虚 mask 精密刻度读数） */
+.lx-bars{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.lx-bar-row{display:grid;grid-template-columns:72px 1fr 42px;align-items:center;gap:8px}
+.lx-bar-label{font-size:11.5px;color:var(--lx-ink);font-weight:500;overflow-wrap:anywhere}
+.lx-bar-track{position:relative;display:block;height:6px;border-radius:1px;background:var(--lx-soft);-webkit-mask-image:var(--lx-cut-mask);mask-image:var(--lx-cut-mask);overflow:hidden}
+.lx-bar-fill{position:absolute;inset:0 auto 0 0;background:var(--lx-mood-color);transition:width .4s cubic-bezier(.2,.8,.2,1),background .3s}
+.lx-bar-fill[data-tone=ok]{background:var(--lx-accent)}
+.lx-bar-fill[data-tone=warn]{background:var(--lx-warn)}
+.lx-bar-fill[data-tone=danger]{background:var(--lx-danger)}
+.lx-bar-fill[data-tone=muted]{background:var(--lx-muted)}
+.lx-bar-value{text-align:right;font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:var(--lx-muted);font-variant-numeric:tabular-nums}
+.lx-meter{display:grid;grid-template-columns:72px 1fr 42px;align-items:center;gap:8px}
 .lx-meter-label{font-size:11.5px;color:var(--lx-muted);overflow-wrap:anywhere}
-.lx-bipolar{position:relative;display:block;height:5px;border-radius:3px;background:var(--lx-soft);overflow:hidden}
-.lx-bipolar-fill{position:absolute;top:0;bottom:0}
+.lx-bipolar{position:relative;display:block;height:6px;border-radius:1px;background:var(--lx-soft);overflow:hidden}
+.lx-bipolar:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1.5px;background:var(--lx-ink);opacity:.45}
+.lx-bipolar-fill{position:absolute;top:0;bottom:0;background:var(--lx-mood-color);-webkit-mask-image:var(--lx-cut-mask);mask-image:var(--lx-cut-mask);transition:width .4s,left .4s}
+.lx-bipolar-fill[data-tone=ok]{background:var(--lx-accent)}
+.lx-bipolar-fill[data-tone=danger]{background:var(--lx-danger)}
 .lx-face{display:flex;align-items:center;justify-content:center;width:76px;height:76px;border-radius:50%;margin:0 auto;background:var(--lx-soft);border:1px solid var(--lx-line)}
 .lx-face-glyph{font-size:34px;line-height:1}
-.lx-face-caption{text-align:center;color:var(--lx-muted);font-size:11.5px;margin-top:8px}
 
-/* 标签 */
-.lx-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
-.lx-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--lx-line);border-radius:4px;background:var(--lx-surface);font-size:10.5px;color:var(--lx-muted)}
-.lx-chip-count{color:var(--lx-ink)}
-.lx-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border:1px solid var(--lx-line);border-radius:4px;font-size:10px;color:var(--lx-ink);background:var(--lx-surface)}
+/* 标签与状态徽标 */
+.lx-chips{display:flex;flex-wrap:wrap;gap:5px;margin:0;padding:0;list-style:none}
+.lx-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1px solid var(--lx-line);border-radius:4px;background:var(--lx-bg);font-size:10.5px;color:var(--lx-muted)}
+.lx-chip[data-tone=warn]{color:var(--lx-warn);border-color:var(--lx-warn);background:var(--lx-surface)}
+.lx-chip[data-tone=danger]{color:var(--lx-danger);border-color:var(--lx-danger)}
+.lx-chip[data-tone=ok]{color:var(--lx-accent);border-color:var(--lx-accent)}
+.lx-chip-count{color:var(--lx-ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+.lx-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--lx-line);border-radius:4px;font-size:10.5px;font-weight:600;color:var(--lx-ink);background:var(--lx-soft)}
+.lx-badge[data-tone=ok]{background:var(--lx-accent-soft);color:var(--lx-accent);border-color:var(--lx-accent)}
+.lx-badge[data-tone=warn]{background:var(--lx-surface);color:var(--lx-warn);border-color:var(--lx-warn)}
+.lx-badge[data-tone=danger]{background:var(--lx-surface);color:var(--lx-danger);border-color:var(--lx-danger)}
+.lx-badge[data-tone=idle]{background:var(--lx-soft);color:var(--lx-muted);border-color:var(--lx-line)}
 
 /* 提示块 */
-.lx-notice{margin:0;padding:11px 14px;border-radius:7px;background:var(--lx-accent-soft);color:var(--lx-accent);font-size:11.5px;line-height:1.8;border:1px solid var(--lx-line)}
+.lx-notice{margin:0;padding:9px 12px;border-radius:6px;background:var(--lx-mood-soft);color:var(--lx-mood-color);font-size:11.5px;line-height:1.65;border:1px solid var(--lx-line)}
 .lx-notice[data-lianxi-notice=error]{background:transparent;color:var(--lx-danger);border-color:var(--lx-danger)}
-.lx-notice-detail{margin:0;color:var(--lx-muted);font-size:10.5px;line-height:1.8;overflow-wrap:anywhere}
+.lx-notice-detail{margin:0;color:var(--lx-muted);font-size:10.5px;line-height:1.7;overflow-wrap:anywhere}
 
 /* 开关 / 行 */
-.lx-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--lx-line)}
+.lx-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--lx-line)}
 .lx-row:last-child{border-bottom:0}
-.lx-row-label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--lx-ink);min-width:0}
-.lx-row-hint{color:var(--lx-muted);font-size:10.5px;line-height:1.7}
-.lx-switch{position:relative;flex:0 0 auto;width:38px;height:21px;border-radius:11px;border:1px solid var(--lx-line);background:var(--lx-soft);padding:0;cursor:pointer;transition:background .15s ease}
-.lx-switch[aria-checked=true]{background:var(--lx-accent);border-color:var(--lx-accent)}
+.lx-row-label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--lx-ink);min-width:0}
+.lx-row-hint{color:var(--lx-muted);font-size:10.5px;line-height:1.55}
+.lx-row-note{margin:2px 0 0;font-size:10.5px;color:var(--lx-mood-color);font-family:ui-monospace,Consolas,monospace}
+.lx-switch{position:relative;flex:0 0 auto;width:36px;height:20px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-soft);padding:0;cursor:pointer;transition:background .15s ease,border-color .15s ease}
+.lx-switch[aria-checked=true]{background:var(--lx-mood-color);border-color:var(--lx-mood-color)}
 .lx-switch[data-lianxi-switch=danger][aria-checked=true]{background:var(--lx-danger);border-color:var(--lx-danger)}
 .lx-switch:disabled{opacity:.45;cursor:wait}
-.lx-switch-thumb{position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--lx-surface);transition:transform .15s ease;box-shadow:var(--lx-thumb-shadow)}
-.lx-switch[aria-checked=true] .lx-switch-thumb{transform:translateX(17px)}
-.lx-time-value{font-size:12px;color:var(--lx-muted);font-variant-numeric:tabular-nums}
+.lx-switch-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--lx-surface);transition:transform .15s ease;box-shadow:var(--lx-thumb-shadow)}
+.lx-switch[aria-checked=true] .lx-switch-thumb{transform:translateX(16px)}
+.lx-time-value{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--lx-ink);font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:4px;background:var(--lx-bg);border:1px solid var(--lx-line)}
 
 /* 输入 */
-.lx-input,.lx-text,.lx-select,.lx-secret-input{border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink);border-radius:6px;padding:7px 10px;font:inherit;font-size:12px;outline:none}
-.lx-input{width:96px;text-align:right}
-.lx-text{flex:1 1 auto;min-width:0;max-width:190px}
-.lx-secret-input{flex:1 1 auto;min-width:0}
-.lx-input:focus,.lx-text:focus,.lx-select:focus,.lx-secret-input:focus{border-color:var(--lx-accent)}
-.lx-masked{font-family:Consolas,monospace;font-size:11px;color:var(--lx-muted)}
-.lx-button{border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink);border-radius:6px;padding:7px 13px;font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
-.lx-button:hover{border-color:var(--lx-accent)}
-.lx-button:disabled{opacity:.5;cursor:wait}
+.lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
+.lx-input{width:88px;text-align:right;font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.lx-text{flex:1 1 auto;min-width:0;max-width:180px}
+.lx-select{max-width:180px}
+.lx-secret-input{display:flex;align-items:center;gap:8px;margin-top:4px}
+.lx-secret-input .lx-input{flex:1 1 auto;width:auto;text-align:left}
+.lx-input:focus,.lx-text:focus,.lx-select:focus{border-color:var(--lx-mood-color);background:var(--lx-surface)}
+.lx-masked{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--lx-muted);padding:1px 6px;border-radius:4px;background:var(--lx-bg)}
+.lx-button,.lx-button-danger,.lx-button-primary{border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink);border-radius:5px;padding:5px 12px;font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:all .15s}
+.lx-button:hover{border-color:var(--lx-mood-color);color:var(--lx-mood-color)}
+.lx-button:disabled,.lx-button-primary:disabled{opacity:.45;cursor:wait}
+.lx-button-primary{background:var(--lx-mood-color);color:var(--lx-surface);border-color:var(--lx-mood-color);font-weight:600}
+.lx-button-primary:hover{opacity:.92}
 .lx-button-danger{color:var(--lx-danger);border-color:var(--lx-danger)}
+.lx-button-danger:hover{background:var(--lx-danger);color:var(--lx-surface)}
+.lx-btn-xs{padding:3px 8px;font-size:10.5px;border-radius:4px}
 
-/* 折叠 */
-.lx-fold{display:block;background:var(--lx-surface);border:1px solid var(--lx-line);border-radius:10px;padding:0}
-.lx-fold>.lx-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;margin:0;cursor:pointer;list-style:none}
+/* 模型 API 渠道与请求头工作台 */
+.lx-model-conn{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:6px;background:var(--lx-bg);border:1px solid var(--lx-line);font-size:11.5px}
+.lx-model-conn[data-conn=online]{background:var(--lx-mood-soft);border-color:var(--lx-mood-color);color:var(--lx-mood-color)}
+.lx-model-conn-dot{width:7px;height:7px;border-radius:50%;background:var(--lx-muted);flex:0 0 auto}
+.lx-model-conn[data-conn=online] .lx-model-conn-dot{background:var(--lx-mood-color);box-shadow:0 0 6px var(--lx-mood-color);animation:lxPulse 2.2s infinite}
+.lx-channel-bar{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:6px;background:var(--lx-bg);border:1px solid var(--lx-line)}
+.lx-channel-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.lx-channel-actions{display:flex;align-items:center;gap:5px}
+.lx-headers-box{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:6px;background:var(--lx-bg);border:1px solid var(--lx-line)}
+.lx-headers-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.lx-header-row{display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:center}
+.lx-header-row .lx-text{max-width:none;width:100%;padding:4px 7px;font-size:11px;font-family:ui-monospace,Consolas,monospace}
+.lx-header-textarea{width:100%;min-height:62px;border:1px solid var(--lx-line);border-radius:5px;background:var(--lx-surface);color:var(--lx-ink);padding:6px 8px;font-family:ui-monospace,Consolas,monospace;font-size:11px;resize:vertical;box-sizing:border-box}
+.lx-model-picker-bar{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:6px;background:var(--lx-bg);border:1px solid var(--lx-line)}
+.lx-model-picker-bar .lx-select{max-width:none;width:100%}
+.lx-model-actions{display:flex;align-items:center;justify-content: flex-end;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--lx-line)}
+.lx-test-banner{margin:0;padding:8px 10px;border-radius:6px;font-size:11.5px;line-height:1.6;border:1px solid var(--lx-line);background:var(--lx-bg);overflow-wrap:anywhere}
+.lx-test-banner[data-test-state=ok]{background:var(--lx-mood-soft);border-color:var(--lx-mood-color);color:var(--lx-mood-color)}
+.lx-test-banner[data-test-state=error]{background:transparent;border-color:var(--lx-danger);color:var(--lx-danger)}
+
+/* 折叠（保留 <details> 契约，但做成紧凑无套娃感面板） */
+.lx-fold{display:block;background:var(--lx-surface);border:1px solid var(--lx-line);border-left:2.5px solid var(--lx-mood-color);border-radius:8px;padding:0}
+.lx-fold>.lx-section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;margin:0;cursor:pointer;list-style:none}
 .lx-fold>.lx-section-title::-webkit-details-marker{display:none}
-.lx-fold-body{display:flex;flex-direction:column;gap:10px;padding:0 20px 18px}
-.lx-fold[open]>.lx-section-title{border-bottom:1px solid var(--lx-line)}
+.lx-fold-body{display:flex;flex-direction:column;gap:8px;padding:10px 14px 12px}
+.lx-fold[open]>.lx-section-title{border-bottom:1px solid var(--lx-line);background:var(--lx-bg)}
 
 /* 画册 */
-.lx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;margin:0;padding:0;list-style:none}
-.lx-thumb{display:block;width:100%;aspect-ratio:1;border-radius:7px;object-fit:cover;background:var(--lx-soft);border:1px solid var(--lx-line)}
-.lx-thumb-empty{display:flex;align-items:center;justify-content:center;aspect-ratio:1;border-radius:7px;font-size:20px;background:var(--lx-soft);color:var(--lx-muted);border:1px solid var(--lx-line)}
-.lx-voice-style{margin:2px 0 6px;font-size:12px;color:var(--lx-ink);opacity:.85}
+.lx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:7px;margin:0;padding:0;list-style:none}
+.lx-thumb{display:block;width:100%;aspect-ratio:1;border-radius:6px;object-fit:cover;background:var(--lx-soft);border:1px solid var(--lx-line)}
+.lx-thumb-empty{display:flex;align-items:center;justify-content:center;aspect-ratio:1;border-radius:6px;font-size:18px;background:var(--lx-soft);color:var(--lx-muted);border:1px solid var(--lx-line)}
+.lx-voice-style{margin:2px 0 6px;padding:6px 9px;border-radius:5px;background:var(--lx-bg);border-left:2px solid var(--lx-mood-color);font-size:11.5px;color:var(--lx-ink)}
 
 /* 对话框 */
 .lx-dialog-backdrop{position:fixed;inset:0;background:var(--lx-scrim);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:40;padding:20px}
-.lx-dialog{background:var(--lx-surface);border:1px solid var(--lx-line);border-radius:12px;box-shadow:var(--lx-shadow);padding:24px;width:min(460px,92vw);display:flex;flex-direction:column;gap:12px}
-.lx-dialog-title{margin:0;font-size:15px;font-weight:600}
-.lx-dialog-body{margin:0;color:var(--lx-muted);font-size:12px;line-height:1.9}
-.lx-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.lx-dialog{background:var(--lx-surface);border:1px solid var(--lx-line);border-top:3px solid var(--lx-danger);border-radius:10px;box-shadow:var(--lx-shadow);padding:20px;width:min(420px,92vw);display:flex;flex-direction:column;gap:10px}
+.lx-dialog-title{margin:0;font-size:14.5px;font-weight:700}
+.lx-dialog-body{margin:0;color:var(--lx-muted);font-size:12px;line-height:1.75}
+.lx-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 `
 
     function injectStyles() {
@@ -1460,22 +1770,45 @@ function createFace(canvas, wordEl, whyEl) {
       document.head.appendChild(tag)
     }
 
-    // ---- 情绪映射 ----
-    // 13 维情绪（中文键）的表情和主色 token。
+    // ---- 情绪映射 & 主题联动 ----
+    // 13 维情绪（中文键）的表情、语义色档与联动主题模式。
     const EMOTION_META = {
-      喜: { face: '😊', token: 'state-success-primary' },
-      怒: { face: '😠', token: 'state-error-primary' },
-      忧: { face: '😟', token: 'state-warn-primary' },
-      思: { face: '🤔', token: 'label-secondary' },
-      悲: { face: '😢', token: 'state-error-primary' },
-      恐: { face: '😨', token: 'state-error-primary' },
-      惊: { face: '😲', token: 'state-warn-primary' },
-      羞愧: { face: '😳', token: 'state-warn-primary' },
-      内疚: { face: '😔', token: 'state-warn-primary' },
-      自豪: { face: '😌', token: 'state-success-primary' },
-      感激: { face: '🥰', token: 'state-success-primary' },
-      孤单: { face: '🥺', token: 'label-secondary' },
-      无聊: { face: '😶', token: 'label-secondary' },
+      喜: { face: '😊', tone: 'ok', mood: 'joy' },
+      怒: { face: '😠', tone: 'danger', mood: 'hot' },
+      忧: { face: '😟', tone: 'warn', mood: 'sad' },
+      思: { face: '🤔', tone: 'muted', mood: 'think' },
+      悲: { face: '😢', tone: 'danger', mood: 'sad' },
+      恐: { face: '😨', tone: 'danger', mood: 'hot' },
+      惊: { face: '😲', tone: 'warn', mood: 'warm' },
+      羞愧: { face: '😳', tone: 'warn', mood: 'warm' },
+      内疚: { face: '😔', tone: 'warn', mood: 'sad' },
+      自豪: { face: '😌', tone: 'ok', mood: 'joy' },
+      感激: { face: '🥰', tone: 'ok', mood: 'warm' },
+      孤单: { face: '🥺', tone: 'muted', mood: 'sad' },
+      无聊: { face: '😶', tone: 'muted', mood: 'calm' },
+    }
+
+    /** 把旧的 token 名或语义名统一映成面板自己的 data-tone（不再散落 --dsw-alias-*）。 */
+    function resolveTone(token) {
+      if (!token) return 'brand'
+      if (token === 'ok' || token === 'warn' || token === 'danger' || token === 'muted' || token === 'idle') return token
+      if (token.includes('success')) return 'ok'
+      if (token.includes('warn') || token.includes('warning')) return 'warn'
+      if (token.includes('error') || token.includes('danger')) return 'danger'
+      if (token.includes('idle')) return 'idle'
+      if (token.includes('secondary')) return 'muted'
+      return 'brand'
+    }
+
+    /** 根据当前状态算出整页联动的主题色情绪档位（joy / warm / hot / sad / think / asleep / calm）。 */
+    function moodThemeOf(status, top) {
+      if (!status) return 'calm'
+      if (status.clock?.asleep === true) return 'asleep'
+      if (top && top.value >= 0.12 && top.meta?.mood) return top.meta.mood
+      const moodVal = Number(status.emotion?.mood) || 0
+      if (moodVal > 0.25) return 'joy'
+      if (moodVal < -0.25) return 'sad'
+      return 'calm'
     }
 
     function activeEmotions(dims) {
@@ -1501,42 +1834,260 @@ function createFace(canvas, wordEl, whyEl) {
         mood: Number(status?.emotion?.mood) || 0,
         body: {
           // 鲢汐没有直接的「精力 0~1」字段：用专注度 focus 近似（1 = 有精神，影响眼皮耷不耷）
-          energy: Number(clock.focus ?? 1) || 1,
+          energy: Number(clock.focus ?? 1),
           sleepiness: Number(clock.sleepiness) || 0,
         },
         chem: { da: chem.da ?? 0.5, ne: chem.ne ?? 0.5, ach: chem.ach ?? 0.5, ht: chem.ht ?? 0.5 },
       }
     }
 
-    /** 脸：虚穹枢的像素灯屏（canvas），情绪/心境/困意/递质从真实状态来。 */
+    /** 实时生命脉搏波形条（照虚穹枢 hud.js 的 wave 频谱，随她的冲动 urge / 情绪 / 睡眠实时跳动）。 */
+    function createPulseWave(canvas) {
+      if (!canvas || typeof canvas.getContext !== 'function') return { update() {}, destroy() {} }
+      const g = canvas.getContext('2d')
+      if (!g) return { update() {}, destroy() {} }
+      const BARS = 36
+      const amp = new Float32Array(BARS)
+      const st = { asleep: false, urge: 0.2, mood: 0, busy: false, hot: false }
+      let stopped = false
+      let last = 0
+      const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false }
+
+      function tick(now) {
+        if (stopped) return
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick)
+        if (now - last < 45) return
+        const dt = Math.min(0.2, (now - last) / 1000 || 0.045)
+        last = now
+        const w = canvas.width || 220
+        const h = canvas.height || 18
+        g.clearRect(0, 0, w, h)
+        const baseLevel = st.asleep ? 0.06 : Math.min(1, 0.18 + st.urge * 0.65 + (st.busy ? 0.35 : 0))
+        const gap = 2
+        const bw = Math.max(1.5, (w - gap * (BARS - 1)) / BARS)
+        const mid = h / 2
+        for (let i = 0; i < BARS; i++) {
+          const x = i / (BARS - 1)
+          const env = Math.sin(Math.PI * x) ** 0.65
+          const osc = 0.5 + 0.5 * Math.sin(now / (st.busy ? 65 : 110) + i * 0.75) * Math.cos(now / 170 - i * 0.35)
+          const target = reduce.matches ? baseLevel * env * 0.6 : baseLevel * env * (0.25 + 0.75 * osc)
+          amp[i] += (target - amp[i]) * Math.min(1, dt * 14)
+          const bh = Math.max(1.5, amp[i] * (h - 2))
+          const peak = !st.asleep && amp[i] > 0.55
+          g.fillStyle = st.asleep ? '#54635a' : peak ? (st.hot ? '#ff5c8a' : '#ffc857') : '#5cffa3'
+          g.globalAlpha = st.asleep ? 0.45 : (0.45 + Math.min(0.55, amp[i]))
+          g.fillRect(i * (bw + gap), mid - bh / 2, bw, bh)
+        }
+        g.globalAlpha = 1
+      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick)
+      return {
+        update(next) { Object.assign(st, next) },
+        destroy() { stopped = true },
+      }
+    }
+
+    function faceScene({ clock, stage, loop }) {
+      if (clock?.asleep) return 'sleep'
+      if (stage?.pending > 0 || stage?.current?.source === 'human') return 'listen'
+      if (stage?.current) return 'think'
+      if (clock?.sleepiness >= 0.7 || (clock?.focus ?? 1) < 0.2) return 'drowsy'
+      if (loop?.resting) return 'rest'
+      if (loop?.urge >= 0.7) return 'eager'
+      return 'idle'
+    }
+
+    /** 脸：虚穹枢的像素灯屏（canvas）+ 实时脉搏频谱条 + 哄睡/叫醒快捷交互。 */
     function FacePanel({ status, top, t }) {
       const canvasRef = useRef(null)
+      const waveRef = useRef(null)
       const faceRef = useRef(null)
+      const pulseRef = useRef(null)
+      const prevTopRef = useRef(null)
 
       useEffect(() => {
         const canvas = canvasRef.current
-        if (!canvas) return
+        if (!canvas || typeof canvas.getContext !== 'function') return
         const face = createFace(canvas, null, null)
         faceRef.current = face
-        return () => { if (faceRef.current) { faceRef.current.destroy(); faceRef.current = null } }
+        const pulse = createPulseWave(waveRef.current)
+        pulseRef.current = pulse
+        return () => {
+          if (faceRef.current) { faceRef.current.destroy(); faceRef.current = null }
+          if (pulseRef.current) { pulseRef.current.destroy(); pulseRef.current = null }
+        }
       }, [])
 
       useEffect(() => {
         const face = faceRef.current
         if (!face || !status) return
         face.setPsyche(facePsyche(status))
-        face.setAsleep(!!status.clock?.asleep)
-        // 鲢汐没有实时「正在说话」字段；嘴的开合随情绪/心境走，不靠 talking
-        face.setTalking(false)
-        face.setBusy(status.stage?.current ? 'busy' : '')
-      }, [status])
+        const asleep = !!status.clock?.asleep
+        face.setScene(faceScene(status))
+        const curKey = top ? `${top.dim}:${asleep}` : `calm:${asleep}`
+        if (prevTopRef.current !== null && prevTopRef.current !== curKey) {
+          face.flash(top?.meta?.tone === 'danger' ? 'error' : asleep ? 'recall' : 'wake')
+        }
+        prevTopRef.current = curKey
+        if (pulseRef.current) {
+          pulseRef.current.update({
+            asleep,
+            urge: Number(status.loop?.urge) || 0.15,
+            mood: Number(status.emotion?.mood) || 0,
+            busy: !!status.stage?.current,
+            hot: top?.meta?.tone === 'danger',
+          })
+        }
+      }, [status, top])
 
-      return h('div', { className: 'lx-face-box' },
-        h('canvas', { ref: canvasRef, className: 'lx-face-canvas', 'aria-label': '它的脸' }),
-        h('div', { className: 'lx-face-caption' },
-          top === null
-            ? t('status.face.calm')
-            : t('status.face.dominant', { dim: top.dim, value: top.value.toFixed(2) })),
+      const asleep = status?.clock?.asleep === true
+      const toggleSleep = () => { postJson('/sleep', { asleep: !asleep }) }
+      const pokeFace = (event) => {
+        if (asleep || !faceRef.current) return
+        // object-fit:contain 在宽主区会留黑边。先还原实际灯阵内的相对坐标。
+        const canvas = event.currentTarget
+        const box = canvas.getBoundingClientRect()
+        const scale = Math.min(box.width / canvas.width, box.height / canvas.height)
+        if (!scale) return
+        const x = (event.clientX - box.left - box.width / 2) / (canvas.width * scale)
+        const y = (event.clientY - box.top - box.height / 2) / (canvas.height * scale) + 0.5
+        if (Math.abs(x) > 0.5 || y < 0 || y > 1) return
+        const gridX = FACE_OX + (x + 0.5) * FACE_W / R
+        const gridY = FACE_OY + y * FACE_H / R
+        const kind = gridY < 8 ? 'pat' : (Math.abs(gridY - MOUTH_Y) < 3.5 && Math.abs(gridX - FACE_X) < 3.5) || (gridY >= 26.5 && gridY <= 33 && Math.abs(gridX - FACE_X) < 5) ? 'feed' : 'poke'
+        faceRef.current.interact(kind, gridX < FACE_X ? -1 : 1)
+      }
+      const keyFace = (event) => {
+        if (asleep || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+        const kind = { '1': 'pat', '2': 'poke', '3': 'feed', Enter: 'poke', ' ': 'poke' }[event.key]
+        if (kind) { event.preventDefault(); faceRef.current?.interact(kind) }
+      }
+
+      return h('div', { className: 'lx-face-stage' },
+        h('div', { className: 'lx-face-box' },
+          h('canvas', {
+            ref: canvasRef,
+            className: 'lx-face-canvas',
+            'aria-label': '它的脸',
+            role: 'button', tabIndex: asleep ? -1 : 0, 'aria-disabled': asleep,
+            'aria-keyshortcuts': '1 2 3', onKeyDown: keyFace,
+            onClick: pokeFace,
+          }),
+          h('div', { className: 'lx-face-hud' },
+            h('div', { className: 'lx-face-caption' },
+              top === null
+                ? t('status.face.calm')
+                : t('status.face.dominant', { dim: top.dim, value: top.value.toFixed(2) })),
+            h('div', { className: 'lx-face-actions' },
+              status?.emotion?.moodText && h('span', { className: 'lx-face-mood-pill' }, status.emotion.moodText),
+              !asleep && h('button', {
+                type: 'button',
+                className: 'lx-mini-btn',
+                'data-lianxi-interact': 'pat',
+                onClick: () => faceRef.current?.interact('pat', 1),
+              }, t('hud.act.pat')),
+              !asleep && h('button', {
+                type: 'button',
+                className: 'lx-mini-btn',
+                'data-lianxi-interact': 'poke',
+                onClick: () => faceRef.current?.interact('poke', 1),
+              }, t('hud.act.poke')),
+              !asleep && h('button', {
+                type: 'button',
+                className: 'lx-mini-btn',
+                'data-lianxi-interact': 'feed',
+                onClick: () => faceRef.current?.interact('feed', 1),
+              }, t('hud.act.feed')),
+              h('button', {
+                type: 'button',
+                className: 'lx-mini-btn',
+                onClick: toggleSleep,
+              }, asleep ? t('hud.QuickWake') : t('hud.QuickSleep')),
+            ),
+          ),
+          h('div', { className: 'lx-wave-bar' },
+            h('span', { className: 'lx-wave-label' }, t('hud.pulse')),
+            h('canvas', { ref: waveRef, className: 'lx-wave-canvas', width: 220, height: 16, 'aria-hidden': 'true' }),
+          ),
+        ),
+      )
+    }
+
+    /** 四个 SVG 分段切口圆环仪表（精力、困意、脑疲劳、心境，照虚穹枢 ring 系统）。 */
+    function VitalRings({ clock, emotion, t }) {
+      const focus = clamp01(clock?.focus ?? 1)
+      const sleepy = clamp01(clock?.pressure ?? clock?.sleepiness ?? 0)
+      const strain = clamp01(clock?.strain ?? clock?.fatigue ?? 0)
+      const moodRaw = Math.min(1, Math.max(-1, Number(emotion?.mood) || 0))
+      const moodPct = Math.round(((moodRaw + 1) / 2) * 100)
+      const items = [
+        { key: 'energy', label: t('hud.ring.energy'), pct: Math.round(focus * 100), disp: Math.round(focus * 100), unit: '%', tone: focus < 0.35 ? 'warn' : 'ok' },
+        { key: 'sleepy', label: t('hud.ring.sleepy'), pct: Math.round(sleepy * 100), disp: Math.round(sleepy * 100), unit: '%', tone: sleepy > 0.75 ? 'danger' : sleepy > 0.45 ? 'warn' : 'ok' },
+        { key: 'strain', label: t('hud.ring.strain'), pct: Math.round(strain * 100), disp: Math.round(strain * 100), unit: '%', tone: strain > 0.7 ? 'danger' : strain > 0.4 ? 'warn' : 'ok' },
+        { key: 'mood', label: t('hud.ring.mood'), pct: moodPct, disp: (moodRaw >= 0 ? '+' : '') + moodRaw.toFixed(1), unit: '', tone: moodRaw < -0.25 ? 'danger' : moodRaw > 0.2 ? 'ok' : 'brand' },
+      ]
+      return h('div', { className: 'lx-rings', 'data-lianxi-rings': true },
+        items.map((it) => h('div', { className: 'lx-ring', key: it.key, 'data-tone': it.tone },
+          h('div', { className: 'lx-ring-dial' },
+            h('svg', { className: 'lx-ring-svg', viewBox: '0 0 48 48', 'aria-hidden': 'true' },
+              h('circle', { className: 'lx-ring-trk', cx: 24, cy: 24, r: 20, pathLength: 100 }),
+              h('circle', {
+                className: 'lx-ring-arc',
+                cx: 24, cy: 24, r: 20, pathLength: 100,
+                style: { strokeDasharray: `${Math.max(2, it.pct)} 100` },
+              }),
+              h('circle', { className: 'lx-ring-cut', cx: 24, cy: 24, r: 20, pathLength: 100 }),
+            ),
+            h('b', { className: 'lx-ring-val' }, String(it.disp), it.unit && h('small', null, it.unit)),
+          ),
+          h('span', { className: 'lx-ring-key' }, it.label),
+        )),
+      )
+    }
+
+    /** 24 列神经元活跃度动态点阵（照虚穹枢 .grid-act，反映脑区真实发育与热度）。 */
+    function NeuronMatrix({ brain, t }) {
+      const total = Number(brain?.nodes) || 0
+      const tunnels = Number(brain?.tunnels) || 0
+      const regions = Array.isArray(brain?.regions) ? brain.regions : []
+      const hot = Array.isArray(brain?.hot) ? brain.hot : []
+      const CELLS = 48
+      const cells = []
+      const activeCount = regions.reduce((acc, r) => acc + (r.developed ? (r.count || 1) : 0), 0)
+      for (let i = 0; i < CELLS; i++) {
+        let lv = 0
+        if (i < hot.length * 2) {
+          const hNode = hot[Math.floor(i / 2)]
+          lv = (hNode?.vigor ?? 0.5) > 0.75 ? 4 : 3
+        } else if (total > 0 && i < Math.min(CELLS, Math.max(6, Math.round((activeCount / Math.max(1, total)) * CELLS)))) {
+          const r = regions[i % Math.max(1, regions.length)]
+          lv = r && r.developed ? ((r.vigor ?? 0.4) > 0.55 ? 2 : 1) : 0
+        }
+        cells.push(h('i', { key: i, className: 'lx-matrix-cell', 'data-lv': String(lv) }))
+      }
+      return h('div', { className: 'lx-matrix-box', 'data-lianxi-matrix': true },
+        h('div', { className: 'lx-matrix-head' },
+          h('span', null, t('hud.matrix')),
+          h('b', null, `${total} N · ${tunnels} T`),
+        ),
+        h('div', { className: 'lx-matrix-grid' }, cells),
+      )
+    }
+
+    /** 分屏切换按钮栏：每个子界面一个按钮，点击直接切屏，不再长墙上下滑。 */
+    function DeckTabs({ tabs, active, onSelect }) {
+      return h('nav', { className: 'lx-deck-nav', role: 'tablist' },
+        tabs.map((tab, idx) => h('button', {
+          key: tab.id,
+          type: 'button',
+          role: 'tab',
+          className: 'lx-deck-btn',
+          'aria-selected': active === tab.id,
+          'data-lianxi-subtab': tab.id,
+          onClick: () => onSelect(tab.id),
+        },
+        h('span', { className: 'lx-deck-no' }, String(idx + 1).padStart(2, '0')),
+        h('span', { className: 'lx-deck-label' }, tab.label))),
       )
     }
 
@@ -1569,7 +2120,6 @@ function createFace(canvas, wordEl, whyEl) {
       const VIEWS = [
         { id: 'work', en: 'WORK', zh: t('type.work.label'), body: WorkBody },
         { id: 'status', en: 'STATE', zh: t('type.status.label'), body: StatusBody },
-        { id: 'assistant', en: 'ASSISTANT', zh: t('type.assistant.label'), body: AssistantBody },
         { id: 'settings', en: 'SETTINGS', zh: t('type.settings.label'), body: SettingsBody },
       ]
       const current = VIEWS.find((v) => v.id === view) || VIEWS[0]
@@ -1867,13 +2417,14 @@ function createFace(canvas, wordEl, whyEl) {
 
     function Meter({ label, value, token }) {
       const clamped = Math.min(1, Math.max(0, Number(value) || 0))
+      const tone = resolveTone(token)
       return h('div', { className: 'lx-meter' },
         h('span', { className: 'lx-meter-label' }, label),
         h('span', { className: 'lx-bar-track' }, h('span', {
           className: 'lx-bar-fill',
+          'data-tone': tone,
           style: {
             width: Math.max(2, clamped * 100) + '%',
-            background: 'var(--dsw-alias-' + token + ')',
           },
         })),
         h('span', { className: 'lx-bar-value' }, clamped.toFixed(2)),
@@ -1891,7 +2442,7 @@ function createFace(canvas, wordEl, whyEl) {
     }
 
     function Chip({ children, title, tone }) {
-      return h('li', { className: 'lx-chip', title, style: tone === undefined ? undefined : { color: 'var(--dsw-alias-' + tone + ')' } }, children)
+      return h('li', { className: 'lx-chip', title, 'data-tone': tone === undefined ? undefined : resolveTone(tone) }, children)
     }
 
     /** 有正有负的量（-1 ~ 1）：从中线往两边长。心境用它。 */
@@ -1902,10 +2453,10 @@ function createFace(canvas, wordEl, whyEl) {
         h('span', { className: 'lx-meter-label' }, label),
         h('span', { className: 'lx-bipolar' }, h('span', {
           className: 'lx-bipolar-fill',
+          'data-tone': v >= 0 ? 'ok' : 'danger',
           style: {
             left: (v >= 0 ? 50 : 50 - width) + '%',
             width: Math.max(1, width) + '%',
-            background: 'var(--dsw-alias-' + (v >= 0 ? 'state-success-primary' : 'state-error-primary') + ')',
           },
         })),
         h('span', { className: 'lx-bar-value' }, text === undefined ? v.toFixed(2) : text),
@@ -1920,7 +2471,8 @@ function createFace(canvas, wordEl, whyEl) {
           meta !== undefined && h('span', { className: 'lx-item-meta' }, meta)),
         value !== undefined && h('span', { className: 'lx-bar-track' }, h('span', {
           className: 'lx-bar-fill',
-          style: { width: Math.max(2, clamp01(value) * 100) + '%', background: 'var(--dsw-alias-' + (token || 'brand-primary') + ')' },
+          'data-tone': resolveTone(token || 'brand'),
+          style: { width: Math.max(2, clamp01(value) * 100) + '%' },
         })),
       )
     }
@@ -1938,6 +2490,7 @@ function createFace(canvas, wordEl, whyEl) {
     function StatusBody({ t }) {
       const [snapshot, setSnapshot] = useState(null)
       const [error, setError] = useState(null)
+      const [subTab, setSubTab] = useState('vitals')
 
       useEffect(() => statusHub.subscribe(
         (status) => {
@@ -1969,6 +2522,7 @@ function createFace(canvas, wordEl, whyEl) {
       const dims = emotion.dims || {}
       const active = activeEmotions(dims)
       const top = dominantEmotion(dims)
+      const moodTheme = moodThemeOf(snapshot, top)
       const hour = clock.hour === undefined ? 0 : clock.hour
       const phase = dayPhase(hour)
       const resting = loop.resting === true
@@ -2000,392 +2554,419 @@ function createFace(canvas, wordEl, whyEl) {
       const retention = snapshot.retention || null
       const recallState = snapshot.recall || null
 
-      return h('div', { className: 'lx-page', 'data-lianxi-status': 'ready' },
+      const STATUS_TABS = [
+        { id: 'vitals', label: t('tab.status.vitals') },
+        { id: 'brain', label: t('tab.status.brain') },
+        { id: 'self', label: t('tab.status.self') },
+        { id: 'vault', label: t('tab.status.vault') },
+      ]
+
+      return h('div', { className: 'lx-page', 'data-lianxi-status': 'ready', 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'status', conn: 'online' }),
         h(TopBar, { status: snapshot, t }),
-        // 脸（虚穹枢的像素灯屏）
-        h('section', { className: 'lx-section', 'data-lianxi-face': true },
+        // 脸（虚穹枢的像素灯屏 + 实时生命脉搏波形 + 哄睡/叫醒）常驻首屏
+        h('section', { className: 'lx-section', 'data-lianxi-face': true, style: { padding: 0, border: 0, background: 'transparent' } },
           h(FacePanel, { status: snapshot, top, t })),
 
-        // 情绪条 + 心境 / 混合 / 压着 / 反刍
-        h('section', { className: 'lx-section', 'data-lianxi-emotions': true },
-          h('h3', { className: 'lx-section-title' }, t('status.emotion.title')),
-          active.length === 0
-            ? h('p', { className: 'lx-notice' }, t('status.emotion.none'))
-            : h('ul', { className: 'lx-bars' }, active.map((item) => h('li', {
-              className: 'lx-bar-row',
-              key: item.dim,
-            },
-              h('span', { className: 'lx-bar-label' }, item.dim),
-              h('span', { className: 'lx-bar-track' }, h('span', {
-                className: 'lx-bar-fill',
-                style: {
-                  width: Math.min(100, Math.max(2, item.value * 100)) + '%',
-                  background: 'var(--dsw-alias-' + item.meta.token + ')',
-                },
-              })),
-              h('span', { className: 'lx-bar-value' }, item.value.toFixed(2)),
-            ))),
-          emotion.mood !== undefined && h(Bipolar, {
-            label: t('status.emotion.mood'),
-            value: emotion.mood,
-            text: emotion.moodText,
-          }),
-          blends.length > 0 && h('div', { 'data-lianxi-blends': true },
-            h('p', { className: 'lx-sub' }, t('status.emotion.blends')),
-            h('ul', { className: 'lx-chips' }, blends.map((b) => h(Chip, { key: b.name }, b.name)))),
-          pent.length > 0 && h('div', { 'data-lianxi-pent': true },
-            h('p', { className: 'lx-sub' }, t('status.emotion.pent')),
-            h('ul', { className: 'lx-chips' }, pent.map(([name, value]) => h(Chip, { key: name, tone: 'state-warn-primary' },
-              name, h('span', { className: 'lx-chip-count' }, Number(value).toFixed(2)))))),
-          emotion.rumination && h('p', { className: 'lx-notice', 'data-lianxi-rumination': true },
-            ruminationNode === undefined
-              ? t('status.emotion.ruminationUnknown')
-              : t('status.emotion.rumination', { text: ruminationNode.text })),
-        ),
+        // 分屏切换按钮栏：每个子界面一个按钮，点击直接切过去，告别上下滑长墙
+        h(DeckTabs, { tabs: STATUS_TABS, active: subTab, onSelect: setSubTab }),
 
-        // 身体时钟
-        h('section', { className: 'lx-section', 'data-lianxi-clock': true },
-          h('h3', { className: 'lx-section-title' }, t('status.clock.title')),
-          h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-value' }, formatHour(hour)),
-            h('span', { className: 'lx-stat-label' }, t('status.clock.phase.' + phase)),
-            h('span', {
-              className: 'lx-badge',
-              'data-lianxi-sleep-state': asleep ? 'asleep' : 'awake',
-              style: { background: 'var(--dsw-alias-state-' + (asleep ? 'idle' : 'success') + '-primary)' },
-            }, asleep ? t('status.clock.asleep') : t('status.clock.awakeNow')),
-            clock.tired === true && h('span', {
-              className: 'lx-badge',
-              'data-lianxi-tired': true,
-              style: { background: 'var(--dsw-alias-state-warn-primary)' },
-            }, t('status.clock.sleepy')),
-          ),
-          h(Meter, { label: t('status.clock.pressure'), value: pressure, token: 'state-warn-primary' }),
-          h(Meter, { label: t('status.clock.strain'), value: clock.strain ?? clock.fatigue ?? 0, token: 'state-error-primary' }),
-          clock.focus !== undefined && h(Meter, { label: t('status.clock.focus'), value: clock.focus, token: 'brand-primary' }),
-          h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-label' }, t('status.clock.awakeFor')),
-            h('span', { className: 'lx-stat-value' }, formatDuration((clock.awakeHours || 0) * 3600)),
-          ),
-          (clock.debtHours || 0) > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-debt': true },
-            h('span', { className: 'lx-stat-label' }, t('status.clock.debt')),
-            h('span', { className: 'lx-stat-value lx-warn' }, formatDuration((clock.debtHours || 0) * 3600))),
-          (clock.slowHours || 0) > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-slow-debt': true },
-            h('span', { className: 'lx-stat-label' }, t('status.clock.slow')),
-            h('span', { className: 'lx-stat-value lx-warn' }, formatDuration((clock.slowHours || 0) * 3600))),
-          h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-label' }, t('status.clock.gap')),
-            h('span', { className: 'lx-stat-value' }, formatDuration((clock.gapHours || 0) * 3600)),
-          ),
-          psyche.coreAffect && h('div', { className: 'lx-stat-line', 'data-lianxi-core-affect': true },
-            h('span', { className: 'lx-stat-label' }, t('status.clock.feel')),
-            h('span', { className: 'lx-stat-value' }, psyche.coreAffect.text)),
-        ),
+        // ─── 子界面 01：体征·心情（四圆环仪表 + 情绪刻度 + 身体时钟 + 内循环） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vitals', hidden: subTab !== 'vitals' },
+          h(VitalRings, { clock, emotion, t }),
 
-        // 内循环 + 想要的 + 无聊
-        h('section', { className: 'lx-section', 'data-lianxi-loop': true },
-          h('h3', { className: 'lx-section-title' }, t('status.loop.title')),
-          h('div', { className: 'lx-stat-line' },
-            h('span', {
-              className: 'lx-badge',
-              'data-lianxi-loop-state': resting ? 'resting' : 'awake',
-              style: {
-                background: resting
-                  ? 'var(--dsw-alias-state-idle-primary)'
-                  : 'var(--dsw-alias-state-success-primary)',
+          // 情绪条 + 心境 / 混合 / 压着 / 反刍
+          h('section', { className: 'lx-section', 'data-lianxi-emotions': true },
+            h('h3', { className: 'lx-section-title' }, t('status.emotion.title')),
+            active.length === 0
+              ? h('p', { className: 'lx-notice' }, t('status.emotion.none'))
+              : h('ul', { className: 'lx-bars' }, active.map((item) => h('li', {
+                className: 'lx-bar-row',
+                key: item.dim,
               },
-            }, resting ? t('status.loop.resting') : t('status.loop.awake')),
-            h('span', { className: 'lx-stat-label' }, t('status.loop.stage')),
-            h('span', { className: 'lx-stat-value' }, String(stage.pending || 0)),
+                h('span', { className: 'lx-bar-label' }, item.dim),
+                h('span', { className: 'lx-bar-track' }, h('span', {
+                  className: 'lx-bar-fill',
+                  'data-tone': item.meta.tone,
+                  style: {
+                    width: Math.min(100, Math.max(2, item.value * 100)) + '%',
+                  },
+                })),
+                h('span', { className: 'lx-bar-value' }, item.value.toFixed(2)),
+              ))),
+            emotion.mood !== undefined && h(Bipolar, {
+              label: t('status.emotion.mood'),
+              value: emotion.mood,
+              text: emotion.moodText,
+            }),
+            blends.length > 0 && h('div', { 'data-lianxi-blends': true },
+              h('p', { className: 'lx-sub' }, t('status.emotion.blends')),
+              h('ul', { className: 'lx-chips' }, blends.map((b) => h(Chip, { key: b.name }, b.name)))),
+            pent.length > 0 && h('div', { 'data-lianxi-pent': true },
+              h('p', { className: 'lx-sub' }, t('status.emotion.pent')),
+              h('ul', { className: 'lx-chips' }, pent.map(([name, value]) => h(Chip, { key: name, tone: 'warn' },
+                name, h('span', { className: 'lx-chip-count' }, Number(value).toFixed(2)))))),
+            emotion.rumination && h('p', { className: 'lx-notice', 'data-lianxi-rumination': true },
+              ruminationNode === undefined
+                ? t('status.emotion.ruminationUnknown')
+                : t('status.emotion.rumination', { text: ruminationNode.text })),
           ),
-          h(Meter, { label: t('status.loop.urge'), value: loop.urge || 0, token: 'brand-primary' }),
-          loop.boredom && h(Meter, { label: t('status.loop.boredom'), value: loop.boredom.bored || 0, token: 'label-secondary' }),
-          resting && loop.nextWake > 0 && h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-label' }, t('status.loop.nextWake')),
-            h('span', { className: 'lx-stat-value' },
-              formatDuration((loop.nextWake - Date.now()) / 1000)),
+
+          // 身体时钟
+          h('section', { className: 'lx-section', 'data-lianxi-clock': true },
+            h('h3', { className: 'lx-section-title' }, t('status.clock.title')),
+            h('div', { className: 'lx-stat-line' },
+              h('span', { className: 'lx-stat-value' }, formatHour(hour)),
+              h('span', { className: 'lx-stat-label' }, t('status.clock.phase.' + phase)),
+              h('span', {
+                className: 'lx-badge',
+                'data-lianxi-sleep-state': asleep ? 'asleep' : 'awake',
+                'data-tone': asleep ? 'idle' : 'ok',
+              }, asleep ? t('status.clock.asleep') : t('status.clock.awakeNow')),
+              clock.tired === true && h('span', {
+                className: 'lx-badge',
+                'data-lianxi-tired': true,
+                'data-tone': 'warn',
+              }, t('status.clock.sleepy')),
+            ),
+            h(Meter, { label: t('status.clock.pressure'), value: pressure, token: 'warn' }),
+            h(Meter, { label: t('status.clock.strain'), value: clock.strain ?? clock.fatigue ?? 0, token: 'danger' }),
+            clock.focus !== undefined && h(Meter, { label: t('status.clock.focus'), value: clock.focus, token: 'brand' }),
+            h('div', { className: 'lx-stat-line' },
+              h('span', { className: 'lx-stat-label' }, t('status.clock.awakeFor')),
+              h('span', { className: 'lx-stat-value' }, formatDuration((clock.awakeHours || 0) * 3600)),
+            ),
+            (clock.debtHours || 0) > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-debt': true },
+              h('span', { className: 'lx-stat-label' }, t('status.clock.debt')),
+              h('span', { className: 'lx-stat-value lx-warn' }, formatDuration((clock.debtHours || 0) * 3600))),
+            (clock.slowHours || 0) > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-slow-debt': true },
+              h('span', { className: 'lx-stat-label' }, t('status.clock.slow')),
+              h('span', { className: 'lx-stat-value lx-warn' }, formatDuration((clock.slowHours || 0) * 3600))),
+            h('div', { className: 'lx-stat-line' },
+              h('span', { className: 'lx-stat-label' }, t('status.clock.gap')),
+              h('span', { className: 'lx-stat-value' }, formatDuration((clock.gapHours || 0) * 3600)),
+            ),
+            psyche.coreAffect && h('div', { className: 'lx-stat-line', 'data-lianxi-core-affect': true },
+              h('span', { className: 'lx-stat-label' }, t('status.clock.feel')),
+              h('span', { className: 'lx-stat-value' }, psyche.coreAffect.text)),
           ),
-          h('div', { 'data-lianxi-desires': true },
-            h('p', { className: 'lx-sub' }, t('status.loop.desires')),
-            desires.length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.loop.desiresNone'))
-              : h('ul', { className: 'lx-list' }, desires.map((d) => h(Item, {
-                key: d.id,
-                text: d.word + ' ' + d.text,
-                meta: Number(d.strength).toFixed(2),
-                value: d.strength,
-                token: d.sign < 0 ? 'state-error-primary' : 'brand-primary',
-              }))),
+
+          // 内循环 + 想要的 + 无聊
+          h('section', { className: 'lx-section', 'data-lianxi-loop': true },
+            h('h3', { className: 'lx-section-title' }, t('status.loop.title')),
+            h('div', { className: 'lx-stat-line' },
+              h('span', {
+                className: 'lx-badge',
+                'data-lianxi-loop-state': resting ? 'resting' : 'awake',
+                'data-tone': resting ? 'idle' : 'ok',
+              }, resting ? t('status.loop.resting') : t('status.loop.awake')),
+              h('span', { className: 'lx-stat-label' }, t('status.loop.stage')),
+              h('span', { className: 'lx-stat-value' }, String(stage.pending || 0)),
+            ),
+            h(Meter, { label: t('status.loop.urge'), value: loop.urge || 0, token: 'brand' }),
+            loop.boredom && h(Meter, { label: t('status.loop.boredom'), value: loop.boredom.bored || 0, token: 'muted' }),
+            resting && loop.nextWake > 0 && h('div', { className: 'lx-stat-line' },
+              h('span', { className: 'lx-stat-label' }, t('status.loop.nextWake')),
+              h('span', { className: 'lx-stat-value' },
+                formatDuration((loop.nextWake - Date.now()) / 1000)),
+            ),
+            h('div', { 'data-lianxi-desires': true },
+              h('p', { className: 'lx-sub' }, t('status.loop.desires')),
+              desires.length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.loop.desiresNone'))
+                : h('ul', { className: 'lx-list' }, desires.map((d) => h(Item, {
+                  key: d.id,
+                  text: d.word + ' ' + d.text,
+                  meta: Number(d.strength).toFixed(2),
+                  value: d.strength,
+                  token: d.sign < 0 ? 'danger' : 'brand',
+                }))),
+            ),
           ),
         ),
 
-        // 记忆 & 治理
-        h('section', { className: 'lx-section', 'data-lianxi-memory': true },
-          h('h3', { className: 'lx-section-title' }, t('status.memory.title')),
-          h('div', { className: 'lx-cards' },
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'memory' },
-              h('span', { className: 'lx-card-value' }, String(snapshot.memory || 0)),
-              h('span', { className: 'lx-card-label' }, t('status.memory.nodes'))),
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'review' },
-              h('span', { className: 'lx-card-value' }, String(snapshot.reviewPending || 0)),
-              h('span', { className: 'lx-card-label' }, t('status.memory.review'))),
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'audit' },
-              h('span', { className: 'lx-card-value' }, String(snapshot.auditCount || 0)),
-              h('span', { className: 'lx-card-label' }, t('status.memory.audit'))),
-          ),
-        ),
+        // ─── 子界面 02：脑区·网络（24列神经元动态闪烁点阵 + 脑区发育 + 神经化学 + 嵌入/模型） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'brain', hidden: subTab !== 'brain' },
+          h(NeuronMatrix, { brain, t }),
 
-        // 脑区
-        regions.length > 0 && h(Fold, {
-          id: 'regions',
-          title: t('status.regions.title'),
-          meta: t('status.regions.summary', { nodes: brain.nodes || 0, tunnels: brain.tunnels || 0 }),
-          open: true,
-        },
-          h('ul', { className: 'lx-list', 'data-lianxi-regions': true }, regions.map((r) => h(Item, {
-            key: r.key,
-            dim: !r.developed,
-            text: regionName(r),
-            meta: !r.developed
-              ? t('status.regions.undeveloped')
-              : !r.stores
-                ? t('status.regions.noStore')
-                : r.count + (r.silent > 0 ? ' · ' + t('status.regions.silent', { n: r.silent }) : ''),
-            value: r.developed && r.stores ? r.vigor : undefined,
-            token: 'brand-primary',
-          }))),
-          // 发育：大脑的形状是长出来的，不是画好的
-          h('ul', { className: 'lx-chips', 'data-lianxi-development': true }, regions
-            .filter((r) => r.developed)
-            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-            .map((r) => h(Chip, {
+          // 脑区
+          regions.length > 0 && h(Fold, {
+            id: 'regions',
+            title: t('status.regions.title'),
+            meta: t('status.regions.summary', { nodes: brain.nodes || 0, tunnels: brain.tunnels || 0 }),
+            open: true,
+          },
+            h('ul', { className: 'lx-list', 'data-lianxi-regions': true }, regions.map((r) => h(Item, {
               key: r.key,
-              title: r.innate ? t('status.regions.innate') : t('status.regions.from', { from: regionNameByKey(r.from) }),
-            }, (r.order + 1) + ' ' + regionName(r)))),
-          // 浮现：当下情境、抑制连接（竞争/纠正）、话到嘴边
-          recallState && h('ul', { className: 'lx-chips', 'data-lianxi-recall': true },
-            h(Chip, { key: 'context', title: t('status.recall.context.hint') }, t('status.recall.context', { n: recallState.context || 0 })),
-            h(Chip, { key: 'compete', title: t('status.recall.compete.hint') }, t('status.recall.compete', { n: recallState.compete || 0 })),
-            h(Chip, { key: 'correct', title: t('status.recall.correct.hint') }, t('status.recall.correct', { n: recallState.correct || 0 })),
-            h(Chip, { key: 'tips', title: t('status.recall.tips.hint') }, t('status.recall.tips', { n: recallState.tips || 0 }))),
-          hot.length > 0 && h('div', { 'data-lianxi-hot': true },
-            h('p', { className: 'lx-sub' }, t('status.regions.hot')),
-            h('ul', { className: 'lx-list' }, hot.slice(0, 5).map((n) => h(Item, {
-              key: n.id,
-              text: n.text,
-              meta: regionNameByKey(n.region),
-              value: n.vigor,
-              token: 'state-success-primary',
-            })))),
-        ),
-
-        // 神经化学
-        neuro.transmitters && h(Fold, { id: 'neuro', title: t('status.neuro.title') },
-          h('p', { className: 'lx-sub' }, t('status.neuro.transmitters')),
-          Object.entries(neuro.transmitters).map(([key, value]) => h(Meter, {
-            key, label: t('status.neuro.' + key), value, token: 'brand-primary',
-          })),
-          neuro.hormones && h('p', { className: 'lx-sub' }, t('status.neuro.hormones')),
-          neuro.hormones && Object.entries(neuro.hormones).map(([key, value]) => h(Meter, {
-            key, label: t('status.neuro.' + key), value, token: 'state-warn-primary',
-          })),
-        ),
-
-        // 性格：没有预设的轴，从在乎和习惯里长出来
-        snapshot.psyche && h(Fold, {
-          id: 'psyche',
-          title: t('status.psyche.title'),
-          meta: t('status.psyche.closeness') + ' ' + (psyche.closenessText || ''),
-        },
-          h('p', { className: 'lx-sub' }, t('status.psyche.note')),
-          h('div', { 'data-lianxi-cares': true },
-            h('p', { className: 'lx-sub' }, t('status.psyche.cares')),
-            cares.length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.psyche.caresNone'))
-              : h('ul', { className: 'lx-list' }, cares.map((c) => h(Item, {
-                key: c.text,
-                text: c.text,
-                meta: c.valence > 0.3 ? t('status.psyche.good') : c.valence < -0.3 ? t('status.psyche.bad') : t('status.psyche.mixed'),
-                value: c.weight,
-                token: c.valence < -0.3 ? 'state-error-primary' : 'state-success-primary',
+              dim: !r.developed,
+              text: regionName(r),
+              meta: !r.developed
+                ? t('status.regions.undeveloped')
+                : !r.stores
+                  ? t('status.regions.noStore')
+                  : r.count + (r.silent > 0 ? ' · ' + t('status.regions.silent', { n: r.silent }) : ''),
+              value: r.developed && r.stores ? r.vigor : undefined,
+              token: 'brand',
+            }))),
+            // 发育：大脑的形状是长出来的，不是画好的
+            h('ul', { className: 'lx-chips', 'data-lianxi-development': true }, regions
+              .filter((r) => r.developed)
+              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+              .map((r) => h(Chip, {
+                key: r.key,
+                title: r.innate ? t('status.regions.innate') : t('status.regions.from', { from: regionNameByKey(r.from) }),
+              }, (r.order + 1) + ' ' + regionName(r)))),
+            // 浮现：当下情境、抑制连接（竞争/纠正）、话到嘴边
+            recallState && h('ul', { className: 'lx-chips', 'data-lianxi-recall': true },
+              h(Chip, { key: 'context', title: t('status.recall.context.hint') }, t('status.recall.context', { n: recallState.context || 0 })),
+              h(Chip, { key: 'compete', title: t('status.recall.compete.hint') }, t('status.recall.compete', { n: recallState.compete || 0 })),
+              h(Chip, { key: 'correct', title: t('status.recall.correct.hint') }, t('status.recall.correct', { n: recallState.correct || 0 })),
+              h(Chip, { key: 'tips', title: t('status.recall.tips.hint') }, t('status.recall.tips', { n: recallState.tips || 0 }))),
+            hot.length > 0 && h('div', { 'data-lianxi-hot': true },
+              h('p', { className: 'lx-sub' }, t('status.regions.hot')),
+              h('ul', { className: 'lx-list' }, hot.slice(0, 5).map((n) => h(Item, {
+                key: n.id,
+                text: n.text,
+                meta: regionNameByKey(n.region),
+                value: n.vigor,
+                token: 'ok',
               })))),
-          psyche.reframeSkill !== undefined && h(Meter, { label: t('status.psyche.reframe'), value: psyche.reframeSkill, token: 'state-success-primary' }),
-          h('div', { 'data-lianxi-habits': true },
-            h('p', { className: 'lx-sub' }, t('status.psyche.habits')),
-            habits.length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.psyche.habitsNone'))
-              : h('ul', { className: 'lx-chips' }, habits.map((x) => h(Chip, { key: x.tag },
-                x.name, h('span', { className: 'lx-chip-count' }, '×' + x.times))))),
-        ),
+          ),
 
-        // 自我：能动感 / 利害 / 知不知道 / 不对劲
-        snapshot.self && h(Fold, { id: 'self', title: t('status.self.title'), meta: t('status.self.novelty') + ' ' + Number(me.novelty || 0).toFixed(2) },
-          h('p', { className: 'lx-sub' }, t('status.self.prompt')),
-          h('pre', { className: 'lx-prose', 'data-lianxi-self-prompt': true }, me.prompt || ''),
-          h('div', { 'data-lianxi-agency': true },
-            h('p', { className: 'lx-sub' }, t('status.self.agency')),
-            agency.length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.self.agencyNone'))
-              : h('ul', { className: 'lx-list' }, agency.slice(0, 4).map((a) => h(Item, {
-                key: a.name, text: a.label, meta: a.hit + '/' + a.n, value: a.exp,
-                token: a.exp >= 0.5 ? 'state-success-primary' : 'state-error-primary',
-              })))),
-          h('div', { 'data-lianxi-needs': true },
-            h('p', { className: 'lx-sub' }, t('status.self.needs')),
-            needs.filter((n) => n.felt).length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.self.needsNone'))
-              : h('ul', { className: 'lx-list' }, needs.filter((n) => n.felt).map((n) => h(Item, {
-                key: n.key, text: n.text || t('status.self.need.' + n.key), meta: n.level.toFixed(2) + ' / ' + n.set.toFixed(2),
-                value: n.level, token: n.off < 0 ? 'state-warn-primary' : 'state-error-primary',
-              })))),
-          h('div', { 'data-lianxi-know': true },
-            h('p', { className: 'lx-sub' }, t('status.self.know')),
-            (know.n || 0) === 0
-              ? h('p', { className: 'lx-notice' }, t('status.self.knowNone'))
-              : h('p', { className: 'lx-notice' }, t('status.self.knowLine', { right: know.right, n: know.n }))),
-          h('div', { 'data-lianxi-conflicts': true },
-            h('p', { className: 'lx-sub' }, t('status.self.conflicts')),
-            conflicts.length === 0
-              ? h('p', { className: 'lx-notice' }, t('status.self.conflictsNone'))
-              : h('ul', { className: 'lx-list' }, conflicts.slice(-4).reverse().map((c) => h(Item, {
-                key: c.label, text: c.label.replace(/^不对劲：/, ''), meta: Number(c.pull).toFixed(2), value: c.pull, token: 'state-warn-primary',
-              })))),
-        ),
-
-        // 本子：她自己写下来的（和记忆是两回事）
-        notebook && h(Fold, { id: 'notebook', title: t('status.notebook.title'), meta: String(notebook.count || 0) },
-          notes.length === 0
-            ? h('p', { className: 'lx-notice', 'data-lianxi-notebook-empty': true }, t('status.notebook.none'))
-            : h('ul', { className: 'lx-list', 'data-lianxi-notebook': true }, notes.map((n) => h('li', { className: 'lx-item', key: n.id },
-              h('div', { className: 'lx-item-head' },
-                h('span', { className: 'lx-item-text', title: n.title }, n.title),
-                h('span', { className: 'lx-item-meta' }, t('status.notebook.chars', { n: n.chars }))),
-              h('span', { className: 'lx-sub' }, n.preview)))),
-        ),
-
-        // 画册：她画的画
-        paintings && h(Fold, { id: 'paintings', title: t('status.paintings.title'), meta: String(paintings.count || 0) },
-          pictures.length === 0
-            ? h('p', { className: 'lx-notice', 'data-lianxi-paintings-empty': true }, t('status.paintings.none'))
-            : h('ul', { className: 'lx-grid', 'data-lianxi-paintings': true }, pictures.map((p) => {
-              const src = safeImageUrl(p.url)
-              return h('li', { key: p.id, title: p.prompt },
-                src === null
-                  ? h('span', { className: 'lx-thumb-empty', title: p.hasImage ? t('status.paintings.noPreview') : p.prompt, 'aria-label': p.prompt }, '🖼')
-                  : h('img', { className: 'lx-thumb', src, alt: p.prompt, loading: 'lazy', referrerPolicy: 'no-referrer' }))
+          // 神经化学
+          neuro.transmitters && h(Fold, { id: 'neuro', title: t('status.neuro.title'), open: true },
+            h('p', { className: 'lx-sub' }, t('status.neuro.transmitters')),
+            Object.entries(neuro.transmitters).map(([key, value]) => h(Meter, {
+              key, label: t('status.neuro.' + key), value, token: 'brand',
             })),
-          tools && h('div', { 'data-lianxi-tools': true },
-            h('p', { className: 'lx-sub' }, t('status.tools.title')),
-            h('div', { className: 'lx-stat-line' },
-              h('span', { className: 'lx-stat-label' }, t('status.tools.image')),
-              h('span', { className: 'lx-stat-value', 'data-lianxi-tool-image': tools.image && tools.image.configured ? 'ready' : 'off' },
-                !tools.image ? '—' : !tools.image.enabled ? t('status.tools.imageOff') : tools.image.configured ? t('status.tools.imageReady') : t('status.tools.imageMissing'))),
-            h('div', { className: 'lx-stat-line' },
-              h('span', { className: 'lx-stat-label' }, t('status.tools.search')),
-              h('span', { className: 'lx-stat-value', 'data-lianxi-tool-search': tools.search && tools.search.configured ? 'ready' : 'free' },
-                !tools.search ? '—' : tools.search.provider === 'tavily' && tools.search.configured ? t('status.tools.searchTavily') : t('status.tools.searchFree')))),
-        ),
-
-        // 说话方式（规格 2.2）：量出来的是事实，往哪边靠由熟悉程度决定
-        snapshot.voice && h(Fold, {
-          id: 'voice',
-          title: t('status.voice.title'),
-          meta: t('status.voice.closeness') + ' ' + Number(voice.closeness || 0).toFixed(2) + (voice.closenessText ? '（' + voice.closenessText + '）' : ''),
-        },
-          h('div', { className: 'lx-stat-line', 'data-lianxi-voice': true },
-            h('span', { className: 'lx-stat-label' }, t('status.voice.turns')),
-            h('span', { className: 'lx-stat-value' }, String(voice.turns || 0)),
+            neuro.hormones && h('p', { className: 'lx-sub' }, t('status.neuro.hormones')),
+            neuro.hormones && Object.entries(neuro.hormones).map(([key, value]) => h(Meter, {
+              key, label: t('status.neuro.' + key), value, token: 'warn',
+            })),
           ),
-          h('p', { className: 'lx-sub' }, t('status.voice.style')),
-          h('p', { className: 'lx-voice-style', 'data-lianxi-voice-style': true }, String(voice.style || '—')),
-          voice.avg && h('div', { 'data-lianxi-voice-avg': true },
-            h('p', { className: 'lx-sub' }, t('status.voice.avg')),
-            h('ul', { className: 'lx-chips' }, Object.entries(voice.avg)
-              .filter(([k, v]) => k !== 'length' && Number(v) > 0.05)
-              .sort((a, b) => Number(b[1]) - Number(a[1]))
-              .map(([k, v]) => h(Chip, { key: k, title: t('status.voice.mark.' + k) || k }, (t('status.voice.mark.' + k) || k) + ' ' + Number(v).toFixed(2)))),
-            h('div', { className: 'lx-stat-line' },
-              h('span', { className: 'lx-stat-label' }, t('status.voice.length')),
-              h('span', { className: 'lx-stat-value' }, t('status.voice.lengthValue', { n: Math.round(Number(voice.avg.length) || 0) })))),
-        ),
 
-        // 哪条通路在用规则、哪条在用模型（规格 2.5 / 2.6）：没接模型时一眼看得出来「只有入口」
-        snapshot.model && h(Fold, {
-          id: 'model',
-          title: t('status.model.title'),
-          meta: model.connected ? t('status.model.connected') : t('status.model.rulesOnly'),
-        },
-          h('p', { className: 'lx-sub' }, model.connected ? t('status.model.connectedHint') : t('status.model.rulesOnlyHint')),
-          h('div', { className: 'lx-stat-line', 'data-lianxi-model-judge': true },
-            h('span', { className: 'lx-stat-label' }, t('status.model.judge')),
-            h('span', { className: 'lx-stat-value' }, model.judge > 0 ? t('status.model.byModel', { n: model.judge }) : t('status.model.byRules', { n: model.rules || 0 })),
+          // 哪条通路在用规则、哪条在用模型（规格 2.5 / 2.6）
+          snapshot.model && h(Fold, {
+            id: 'model',
+            title: t('status.model.title'),
+            meta: model.connected ? t('status.model.connected') : t('status.model.rulesOnly'),
+            open: true,
+          },
+            h('p', { className: 'lx-sub' }, model.connected ? t('status.model.connectedHint') : t('status.model.rulesOnlyHint')),
+            h('div', { className: 'lx-stat-line', 'data-lianxi-model-judge': true },
+              h('span', { className: 'lx-stat-label' }, t('status.model.judge')),
+              h('span', { className: 'lx-stat-value' }, model.judge > 0 ? t('status.model.byModel', { n: model.judge }) : t('status.model.byRules', { n: model.rules || 0 })),
+            ),
+            h('ul', { className: 'lx-list' }, [
+              ['related', t('status.model.related')],
+              ['meaning', t('status.model.meaning')],
+              ['retell', t('status.model.retell')],
+              ['reframe', t('status.model.reframe')],
+            ].map(([k, label]) => h(Item, {
+              key: k,
+              text: label,
+              meta: Number(model[k] || 0) > 0 ? t('status.model.byModel', { n: model[k] }) : t('status.model.byRules', { n: 0 }),
+              token: Number(model[k] || 0) > 0 ? 'ok' : 'muted',
+              dim: !(Number(model[k] || 0) > 0),
+            }))),
           ),
-          h('ul', { className: 'lx-list' }, [
-            ['related', t('status.model.related')],
-            ['meaning', t('status.model.meaning')],
-            ['retell', t('status.model.retell')],
-            ['reframe', t('status.model.reframe')],
-          ].map(([k, label]) => h(Item, {
-            key: k,
-            text: label,
-            meta: Number(model[k] || 0) > 0 ? t('status.model.byModel', { n: model[k] }) : t('status.model.byRules', { n: 0 }),
-            token: Number(model[k] || 0) > 0 ? 'state-success-primary' : 'label-secondary',
-            dim: !(Number(model[k] || 0) > 0),
-          }))),
+
+          // 本地嵌入（语义召回）
+          embed && h(Fold, {
+            id: 'embed',
+            title: t('status.embed.title'),
+            meta: embed.mode === 'off'
+              ? t('status.embed.off')
+              : embed.ready
+                ? t('status.embed.ready', { n: embed.vectors || 0 })
+                : t('status.embed.cold'),
+            open: true,
+          },
+            h('p', { className: 'lx-sub' }, embed.mode === 'off'
+              ? t('status.embed.offHint')
+              : embed.ready
+                ? t('status.embed.readyHint')
+                : t('status.embed.coldHint')),
+            h('div', { className: 'lx-stat-line', 'data-lianxi-embed-mode': true },
+              h('span', { className: 'lx-stat-label' }, t('status.embed.mode')),
+              h('span', { className: 'lx-stat-value' }, t('status.embed.mode.' + (embed.mode || 'local')))),
+            h('div', { className: 'lx-stat-line', 'data-lianxi-embed-floor': true },
+              h('span', { className: 'lx-stat-label' }, t('status.embed.floor')),
+              h('span', { className: 'lx-stat-value' }, embed.floor === undefined ? '—' : Number(embed.floor).toFixed(2))),
+            embed.broken && h('p', { className: 'lx-sub', 'data-lianxi-embed-broken': true }, t('status.embed.broken', { why: String(embed.broken).slice(0, 160) })),
+          ),
         ),
 
-        // 本地嵌入（语义召回）：装没装、什么模式、门槛多少、建了多少条向量
-        embed && h(Fold, {
-          id: 'embed',
-          title: t('status.embed.title'),
-          meta: embed.mode === 'off'
-            ? t('status.embed.off')
-            : embed.ready
-              ? t('status.embed.ready', { n: embed.vectors || 0 })
-              : t('status.embed.cold'),
-        },
-          h('p', { className: 'lx-sub' }, embed.mode === 'off'
-            ? t('status.embed.offHint')
-            : embed.ready
-              ? t('status.embed.readyHint')
-              : t('status.embed.coldHint')),
-          h('div', { className: 'lx-stat-line', 'data-lianxi-embed-mode': true },
-            h('span', { className: 'lx-stat-label' }, t('status.embed.mode')),
-            h('span', { className: 'lx-stat-value' }, t('status.embed.mode.' + (embed.mode || 'local')))),
-          h('div', { className: 'lx-stat-line', 'data-lianxi-embed-floor': true },
-            h('span', { className: 'lx-stat-label' }, t('status.embed.floor')),
-            h('span', { className: 'lx-stat-value' }, embed.floor === undefined ? '—' : Number(embed.floor).toFixed(2))),
-          embed.broken && h('p', { className: 'lx-sub', 'data-lianxi-embed-broken': true }, t('status.embed.broken', { why: String(embed.broken).slice(0, 160) })),
+        // ─── 子界面 03：心智·自我（性格 + 自我 + 说话方式） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'self', hidden: subTab !== 'self' },
+          // 性格：没有预设的轴，从在乎和习惯里长出来
+          snapshot.psyche && h(Fold, {
+            id: 'psyche',
+            title: t('status.psyche.title'),
+            meta: t('status.psyche.closeness') + ' ' + (psyche.closenessText || ''),
+            open: true,
+          },
+            h('p', { className: 'lx-sub' }, t('status.psyche.note')),
+            h('div', { 'data-lianxi-cares': true },
+              h('p', { className: 'lx-sub' }, t('status.psyche.cares')),
+              cares.length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.psyche.caresNone'))
+                : h('ul', { className: 'lx-list' }, cares.map((c) => h(Item, {
+                  key: c.text,
+                  text: c.text,
+                  meta: c.valence > 0.3 ? t('status.psyche.good') : c.valence < -0.3 ? t('status.psyche.bad') : t('status.psyche.mixed'),
+                  value: c.weight,
+                  token: c.valence < -0.3 ? 'danger' : 'ok',
+                })))),
+            psyche.reframeSkill !== undefined && h(Meter, { label: t('status.psyche.reframe'), value: psyche.reframeSkill, token: 'ok' }),
+            h('div', { 'data-lianxi-habits': true },
+              h('p', { className: 'lx-sub' }, t('status.psyche.habits')),
+              habits.length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.psyche.habitsNone'))
+                : h('ul', { className: 'lx-chips' }, habits.map((x) => h(Chip, { key: x.tag },
+                  x.name, h('span', { className: 'lx-chip-count' }, '×' + x.times))))),
+          ),
+
+          // 自我：能动感 / 利害 / 知不知道 / 不对劲
+          snapshot.self && h(Fold, { id: 'self', title: t('status.self.title'), meta: t('status.self.novelty') + ' ' + Number(me.novelty || 0).toFixed(2), open: true },
+            h('p', { className: 'lx-sub' }, t('status.self.prompt')),
+            h('pre', { className: 'lx-prose', 'data-lianxi-self-prompt': true }, me.prompt || ''),
+            h('div', { 'data-lianxi-agency': true },
+              h('p', { className: 'lx-sub' }, t('status.self.agency')),
+              agency.length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.self.agencyNone'))
+                : h('ul', { className: 'lx-list' }, agency.slice(0, 4).map((a) => h(Item, {
+                  key: a.name, text: a.label, meta: a.hit + '/' + a.n, value: a.exp,
+                  token: a.exp >= 0.5 ? 'ok' : 'danger',
+                })))),
+            h('div', { 'data-lianxi-needs': true },
+              h('p', { className: 'lx-sub' }, t('status.self.needs')),
+              needs.filter((n) => n.felt).length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.self.needsNone'))
+                : h('ul', { className: 'lx-list' }, needs.filter((n) => n.felt).map((n) => h(Item, {
+                  key: n.key, text: n.text || t('status.self.need.' + n.key), meta: n.level.toFixed(2) + ' / ' + n.set.toFixed(2),
+                  value: n.level, token: n.off < 0 ? 'warn' : 'danger',
+                })))),
+            h('div', { 'data-lianxi-know': true },
+              h('p', { className: 'lx-sub' }, t('status.self.know')),
+              (know.n || 0) === 0
+                ? h('p', { className: 'lx-notice' }, t('status.self.knowNone'))
+                : h('p', { className: 'lx-notice' }, t('status.self.knowLine', { right: know.right, n: know.n }))),
+            h('div', { 'data-lianxi-conflicts': true },
+              h('p', { className: 'lx-sub' }, t('status.self.conflicts')),
+              conflicts.length === 0
+                ? h('p', { className: 'lx-notice' }, t('status.self.conflictsNone'))
+                : h('ul', { className: 'lx-list' }, conflicts.slice(-4).reverse().map((c) => h(Item, {
+                  key: c.label, text: c.label.replace(/^不对劲：/, ''), meta: Number(c.pull).toFixed(2), value: c.pull, token: 'warn',
+                })))),
+          ),
+
+          // 说话方式（规格 2.2）
+          snapshot.voice && h(Fold, {
+            id: 'voice',
+            title: t('status.voice.title'),
+            meta: t('status.voice.closeness') + ' ' + Number(voice.closeness || 0).toFixed(2) + (voice.closenessText ? '（' + voice.closenessText + '）' : ''),
+            open: true,
+          },
+            h('div', { className: 'lx-stat-line', 'data-lianxi-voice': true },
+              h('span', { className: 'lx-stat-label' }, t('status.voice.turns')),
+              h('span', { className: 'lx-stat-value' }, String(voice.turns || 0)),
+            ),
+            h('p', { className: 'lx-sub' }, t('status.voice.style')),
+            h('p', { className: 'lx-voice-style', 'data-lianxi-voice-style': true }, String(voice.style || '—')),
+            voice.avg && h('div', { 'data-lianxi-voice-avg': true },
+              h('p', { className: 'lx-sub' }, t('status.voice.avg')),
+              h('ul', { className: 'lx-chips' }, Object.entries(voice.avg)
+                .filter(([k, v]) => k !== 'length' && Number(v) > 0.05)
+                .sort((a, b) => Number(b[1]) - Number(a[1]))
+                .map(([k, v]) => h(Chip, { key: k, title: t('status.voice.mark.' + k) || k }, (t('status.voice.mark.' + k) || k) + ' ' + Number(v).toFixed(2)))),
+              h('div', { className: 'lx-stat-line' },
+                h('span', { className: 'lx-stat-label' }, t('status.voice.length')),
+                h('span', { className: 'lx-stat-value' }, t('status.voice.lengthValue', { n: Math.round(Number(voice.avg.length) || 0) })))),
+          ),
         ),
 
-        // 日志清理：实时显示、主循环每秒写审计，长期会让库膨胀；这里看清理状况
-        retention && h(Fold, {
-          id: 'retention',
-          title: t('status.retention.title'),
-          meta: retention.enabled ? t('status.retention.on') : t('status.retention.off'),
-        },
-          h('div', { className: 'lx-stat-line', 'data-lianxi-retention-last': true },
-            h('span', { className: 'lx-stat-label' }, t('status.retention.last')),
-            h('span', { className: 'lx-stat-value' },
-              !retention.last
-                ? t('status.retention.never')
-                : t('status.retention.ago', { t: formatDuration((Date.now() - retention.last.at) / 1000) })
-                  + ' · ' + (retention.last.total > 0 ? t('status.retention.purged', { n: retention.last.total }) : t('status.retention.nothing')))),
-          h('ul', { className: 'lx-list', 'data-lianxi-retention-kinds': true }, RETENTION_KINDS.map((kind) => {
-            const days = retention.days ? retention.days[kind] : undefined
-            return h('li', { className: 'lx-item', key: kind },
-              h('div', { className: 'lx-item-head' },
-                h('span', { className: 'lx-item-text' }, t('status.retention.kind.' + kind)),
-                h('span', { className: 'lx-item-meta' }, String((retention.counts && retention.counts[kind]) ?? 0))),
-              h('span', { className: 'lx-sub' }, days === 0 ? t('status.retention.forever') : t('status.retention.keep', { d: days })))
-          })),
-          h('div', { className: 'lx-stat-line', 'data-lianxi-retention-size': true },
-            h('span', { className: 'lx-stat-label' }, t('status.retention.size')),
-            h('span', { className: 'lx-stat-value' }, formatBytes(retention.bytes))),
-          retention.snapshots && h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-label' }, t('status.retention.snapshots')),
-            h('span', { className: 'lx-stat-value' }, retention.snapshots.count + ' · ' + formatBytes(retention.snapshots.bytes))),
+        // ─── 子界面 04：本子·治理（记忆&治理 + 本子 + 画册 + 日志清理） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vault', hidden: subTab !== 'vault' },
+          // 记忆 & 治理
+          h('section', { className: 'lx-section', 'data-lianxi-memory': true },
+            h('h3', { className: 'lx-section-title' }, t('status.memory.title')),
+            h('div', { className: 'lx-cards' },
+              h('div', { className: 'lx-card', 'data-lianxi-card': 'memory' },
+                h('span', { className: 'lx-card-value' }, String(snapshot.memory || 0)),
+                h('span', { className: 'lx-card-label' }, t('status.memory.nodes'))),
+              h('div', { className: 'lx-card', 'data-lianxi-card': 'review' },
+                h('span', { className: 'lx-card-value' }, String(snapshot.reviewPending || 0)),
+                h('span', { className: 'lx-card-label' }, t('status.memory.review'))),
+              h('div', { className: 'lx-card', 'data-lianxi-card': 'audit' },
+                h('span', { className: 'lx-card-value' }, String(snapshot.auditCount || 0)),
+                h('span', { className: 'lx-card-label' }, t('status.memory.audit'))),
+            ),
+          ),
+
+          // 本子：她自己写下来的
+          notebook && h(Fold, { id: 'notebook', title: t('status.notebook.title'), meta: String(notebook.count || 0), open: true },
+            notes.length === 0
+              ? h('p', { className: 'lx-notice', 'data-lianxi-notebook-empty': true }, t('status.notebook.none'))
+              : h('ul', { className: 'lx-list', 'data-lianxi-notebook': true }, notes.map((n) => h('li', { className: 'lx-item', key: n.id },
+                h('div', { className: 'lx-item-head' },
+                  h('span', { className: 'lx-item-text', title: n.title }, n.title),
+                  h('span', { className: 'lx-item-meta' }, t('status.notebook.chars', { n: n.chars }))),
+                h('span', { className: 'lx-sub' }, n.preview)))),
+          ),
+
+          // 画册：她画的画
+          paintings && h(Fold, { id: 'paintings', title: t('status.paintings.title'), meta: String(paintings.count || 0), open: true },
+            pictures.length === 0
+              ? h('p', { className: 'lx-notice', 'data-lianxi-paintings-empty': true }, t('status.paintings.none'))
+              : h('ul', { className: 'lx-grid', 'data-lianxi-paintings': true }, pictures.map((p) => {
+                const src = safeImageUrl(p.url)
+                return h('li', { key: p.id, title: p.prompt },
+                  src === null
+                    ? h('span', { className: 'lx-thumb-empty', title: p.hasImage ? t('status.paintings.noPreview') : p.prompt, 'aria-label': p.prompt }, '🖼')
+                    : h('img', { className: 'lx-thumb', src, alt: p.prompt, loading: 'lazy', referrerPolicy: 'no-referrer' }))
+              })),
+            tools && h('div', { 'data-lianxi-tools': true },
+              h('p', { className: 'lx-sub' }, t('status.tools.title')),
+              h('div', { className: 'lx-stat-line' },
+                h('span', { className: 'lx-stat-label' }, t('status.tools.image')),
+                h('span', { className: 'lx-stat-value', 'data-lianxi-tool-image': tools.image && tools.image.configured ? 'ready' : 'off' },
+                  !tools.image ? '—' : !tools.image.enabled ? t('status.tools.imageOff') : tools.image.configured ? t('status.tools.imageReady') : t('status.tools.imageMissing'))),
+              h('div', { className: 'lx-stat-line' },
+                h('span', { className: 'lx-stat-label' }, t('status.tools.search')),
+                h('span', { className: 'lx-stat-value', 'data-lianxi-tool-search': tools.search && tools.search.configured ? 'ready' : 'free' },
+                  !tools.search ? '—' : tools.search.provider === 'tavily' && tools.search.configured ? t('status.tools.searchTavily') : t('status.tools.searchFree')))),
+          ),
+
+          // 日志清理
+          retention && h(Fold, {
+            id: 'retention',
+            title: t('status.retention.title'),
+            meta: retention.enabled ? t('status.retention.on') : t('status.retention.off'),
+            open: true,
+          },
+            h('div', { className: 'lx-stat-line', 'data-lianxi-retention-last': true },
+              h('span', { className: 'lx-stat-label' }, t('status.retention.last')),
+              h('span', { className: 'lx-stat-value' },
+                !retention.last
+                  ? t('status.retention.never')
+                  : t('status.retention.ago', { t: formatDuration((Date.now() - retention.last.at) / 1000) })
+                    + ' · ' + (retention.last.total > 0 ? t('status.retention.purged', { n: retention.last.total }) : t('status.retention.nothing')))),
+            h('ul', { className: 'lx-list', 'data-lianxi-retention-kinds': true }, RETENTION_KINDS.map((kind) => {
+              const days = retention.days ? retention.days[kind] : undefined
+              return h('li', { className: 'lx-item', key: kind },
+                h('div', { className: 'lx-item-head' },
+                  h('span', { className: 'lx-item-text' }, t('status.retention.kind.' + kind)),
+                  h('span', { className: 'lx-item-meta' }, String((retention.counts && retention.counts[kind]) ?? 0))),
+                h('span', { className: 'lx-sub' }, days === 0 ? t('status.retention.forever') : t('status.retention.keep', { d: days })))
+            })),
+            h('div', { className: 'lx-stat-line', 'data-lianxi-retention-size': true },
+              h('span', { className: 'lx-stat-label' }, t('status.retention.size')),
+              h('span', { className: 'lx-stat-value' }, formatBytes(retention.bytes))),
+            retention.snapshots && h('div', { className: 'lx-stat-line' },
+              h('span', { className: 'lx-stat-label' }, t('status.retention.snapshots')),
+              h('span', { className: 'lx-stat-value' }, retention.snapshots.count + ' · ' + formatBytes(retention.snapshots.bytes))),
+          ),
         ),
       )
     }
@@ -2457,43 +3038,814 @@ function createFace(canvas, wordEl, whyEl) {
       )
     }
 
-    /** 模型选择器：拉取 DSH 已配置的模型，下拉选（和网页版模型选择器同源 /api/lianxi/models）。 */
-    function ModelPicker({ t, pending, apply, currentModel }) {
+    /** 把 headers 对象转换成可编辑行数组 [{ key, value }]。 */
+    function headersToRows(headersObj) {
+      if (!headersObj || typeof headersObj !== 'object' || Array.isArray(headersObj)) return []
+      return Object.entries(headersObj).map(([k, v]) => ({ key: String(k), value: String(v ?? '') }))
+    }
+
+    /** 把可编辑行数组 [{ key, value }] 规整回普通对象。 */
+    function rowsToHeaders(rows) {
+      const out = {}
+      for (const r of rows || []) {
+        const k = String(r?.key ?? '').trim()
+        if (!k) continue
+        out[k] = String(r?.value ?? '').replace(/[\r\n]+/g, ' ').trim()
+      }
+      return out
+    }
+
+    /** 解析批量粘贴的请求头文本（支持 JSON 对象或每行 Key: Value）。 */
+    function parseBatchHeadersText(rawText) {
+      const text = String(rawText ?? '').trim()
+      if (!text) return []
+      if (text.startsWith('{')) {
+        try {
+          const obj = JSON.parse(text)
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            return headersToRows(obj)
+          }
+        } catch { /* 退回按行解析 */ }
+      }
+      const rows = []
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) continue
+        const idx = trimmed.indexOf(':')
+        if (idx <= 0) continue
+        const key = trimmed.slice(0, idx).trim()
+        const value = trimmed.slice(idx + 1).trim()
+        if (key) rows.push({ key, value })
+      }
+      return rows
+    }
+
+    /**
+     * 模型 API 接口设置工作台（规格 2.5 / 2.6 + 自定义渠道 + 自定义请求地址 + 自定义请求头 + 获取模型 + 已有模型选择 + 测试调用再保存连接）。
+     */
+    function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onSecretSaved, onConnected }) {
       const [providers, setProviders] = useState(null)
+      const [channelSelect, setChannelSelect] = useState(() => {
+        if (config.chatChannel === 'host' && config.chatHostProvider) return 'host:' + config.chatHostProvider
+        if (config.chatChannel && config.chatChannel !== 'custom' && config.chatChannel !== 'host') return 'saved:' + config.chatChannel
+        return 'custom'
+      })
+      const [channelName, setChannelName] = useState(String(config.chatChannelName || ''))
+      const [hostProvider, setHostProvider] = useState(String(config.chatHostProvider || ''))
+      const [endpointDraft, setEndpointDraft] = useState(String(config.chatApiEndpoint || ''))
+      const [modelDraft, setModelDraft] = useState(String(config.chatModel || ''))
+      const [apiKeyDraft, setApiKeyDraft] = useState('')
+      const [secretBusy, setSecretBusy] = useState(false)
+      const [secretResult, setSecretResult] = useState(null)
+      const [headerRows, setHeaderRows] = useState(() => headersToRows(config.chatHeaders))
+      const [showBatchPaste, setShowBatchPaste] = useState(false)
+      const [batchText, setBatchText] = useState('')
+      const [discoveredModels, setDiscoveredModels] = useState(() => Array.isArray(config.chatDiscoveredModels) ? config.chatDiscoveredModels : [])
+      const [fetchingModels, setFetchingModels] = useState(false)
+      const [fetchNotice, setFetchNotice] = useState(null)
+      const [testingCall, setTestingCall] = useState(false)
+      const [connectingCall, setConnectingCall] = useState(false)
+      const [testResult, setTestResult] = useState(null)
+      const [testPassed, setTestPassed] = useState(false)
+      const lastSyncedHeadersRef = useRef(JSON.stringify(rowsToHeaders(headersToRows(config.chatHeaders))))
+      const lastSyncedChannelRef = useRef(`${config.chatChannel || ''}|${config.chatHostProvider || ''}|${config.chatChannelName || ''}`)
+      const lastSyncedEndpointRef = useRef(String(config.chatApiEndpoint || ''))
+      const lastSyncedModelRef = useRef(String(config.chatModel || ''))
+      const editingHeadersRef = useRef(false)
+      const channelDraftRef = useRef(false)
+
       useEffect(() => {
         let alive = true
         getJson('/models').then((r) => { if (alive) setProviders(r.ok === true ? (r.providers || []) : []) })
         return () => { alive = false }
       }, [])
 
-      const flat = []
-      for (const p of providers ?? []) for (const m of p.models ?? []) flat.push({ provider: p, model: m })
+      useEffect(() => {
+        const nextEp = String(config.chatApiEndpoint || '')
+        if (nextEp === lastSyncedEndpointRef.current) return
+        lastSyncedEndpointRef.current = nextEp
+        if (channelDraftRef.current) return
+        setEndpointDraft(nextEp)
+      }, [config.chatApiEndpoint])
 
-      return h('div', { className: 'lx-row', 'data-lianxi-row': 'model-picker' },
-        h('span', { className: 'lx-row-label' }, t('settings.model.pick')),
-        h('select', {
-          className: 'lx-select',
-          value: '',
-          disabled: pending,
-          'aria-label': t('settings.model.pick'),
-          onChange: (event) => {
-            const pick = flat[Number(event.target.value)]
-            if (!pick) return
-            const patch = { chatModel: pick.model.id }
-            if (pick.provider.baseURL) {
-              // 各 provider 的 baseURL 有的带 /v1 有的不带（modelgo 不带）：chat 端点统一补 /v1
-              let ep = String(pick.provider.baseURL).replace(/\/+$/, '')
+      useEffect(() => {
+        const nextMod = String(config.chatModel || '')
+        if (nextMod === lastSyncedModelRef.current) return
+        lastSyncedModelRef.current = nextMod
+        if (channelDraftRef.current) return
+        setModelDraft(nextMod)
+      }, [config.chatModel])
+
+      useEffect(() => {
+        const nextChKey = `${config.chatChannel || ''}|${config.chatHostProvider || ''}|${config.chatChannelName || ''}`
+        if (nextChKey === lastSyncedChannelRef.current) return
+        lastSyncedChannelRef.current = nextChKey
+        if (channelDraftRef.current) return
+        if (config.chatChannel === 'host' && config.chatHostProvider) {
+          setChannelSelect('host:' + config.chatHostProvider)
+          setHostProvider(String(config.chatHostProvider))
+        } else if (config.chatChannel && config.chatChannel !== 'custom' && config.chatChannel !== 'host') {
+          setChannelSelect('saved:' + config.chatChannel)
+        } else {
+          setChannelSelect('custom')
+          setHostProvider('')
+        }
+        setChannelName(String(config.chatChannelName || ''))
+      }, [config.chatChannel, config.chatHostProvider, config.chatChannelName])
+
+      useEffect(() => {
+        const incomingObj = rowsToHeaders(headersToRows(config.chatHeaders))
+        const incomingJson = JSON.stringify(incomingObj)
+        if (incomingJson === lastSyncedHeadersRef.current) return
+        lastSyncedHeadersRef.current = incomingJson
+        if (editingHeadersRef.current || channelDraftRef.current) return
+        setHeaderRows(headersToRows(config.chatHeaders))
+      }, [config.chatHeaders])
+
+      const commitHeaders = (nextRows) => {
+        editingHeadersRef.current = false
+        const nextObj = rowsToHeaders(nextRows)
+        const nextJson = JSON.stringify(nextObj)
+        lastSyncedHeadersRef.current = nextJson
+        const curObj = rowsToHeaders(headersToRows(config.chatHeaders))
+        if (nextJson !== JSON.stringify(curObj)) {
+          apply({ chatHeaders: nextObj })
+        }
+      }
+
+      const handleSaveMainSecret = async () => {
+        const raw = apiKeyDraft.trim()
+        if (raw.length === 0) return
+        setSecretBusy(true)
+        setSecretResult(null)
+        const answer = await postJson('/secret', { value: raw })
+        setSecretBusy(false)
+        if (answer.ok === true) {
+          setApiKeyDraft('')
+          setSecretResult({ kind: 'ok', text: t('settings.secret.saved') })
+          if (typeof onSecretSaved === 'function' && answer.secret !== undefined) {
+            onSecretSaved(answer.secret)
+          }
+        } else {
+          setSecretResult({ kind: 'error', text: answer.message || answer.reason || 'unknown' })
+        }
+      }
+
+      const savedChannels = Array.isArray(config.chatChannels) ? config.chatChannels : []
+      const hostFlat = []
+      for (const p of providers ?? []) {
+        for (const m of p.models ?? []) {
+          hostFlat.push({ provider: p, model: m })
+        }
+      }
+
+      const normalizedDiscovered = (discoveredModels || []).map((m) => (
+        typeof m === 'string' ? { id: m, name: m } : { id: String(m?.id || ''), name: String(m?.name || m?.id || '') }
+      )).filter((m) => m.id)
+
+      const keyConfigured = secret !== null && secret !== undefined && secret.configured === true
+      const isOnline = modelStatus?.connected === true
+      const isHostMode = channelSelect.startsWith('host:')
+      const activeSavedId = channelSelect.startsWith('saved:') ? channelSelect.slice(6) : null
+
+      // 切换渠道（自定义渠道 / 已保存自定义渠道 / DSH 宿主已有渠道）：只修改本地草稿，不污染服务端基线
+      const handleChannelChange = (val) => {
+        channelDraftRef.current = true
+        setChannelSelect(val)
+        setTestPassed(false)
+        setTestResult(null)
+        setFetchNotice(null)
+        if (val === 'custom') {
+          setHostProvider('')
+          setChannelName('')
+          return
+        }
+        if (val.startsWith('saved:')) {
+          const cid = val.slice(6)
+          const found = savedChannels.find((c) => c.id === cid)
+          if (found) {
+            setChannelName(found.name || '')
+            setHostProvider(found.hostProvider || '')
+            setEndpointDraft(found.endpoint || '')
+            if (found.model) setModelDraft(found.model)
+            const nextHdrs = headersToRows(found.headers)
+            editingHeadersRef.current = true
+            setHeaderRows(nextHdrs)
+            if (Array.isArray(found.models) && found.models.length > 0) setDiscoveredModels(found.models)
+          }
+          return
+        }
+        if (val.startsWith('host:')) {
+          const pid = val.slice(5)
+          setHostProvider(pid)
+          const p = (providers || []).find((x) => x.provider === pid)
+          if (p) {
+            setChannelName(p.displayName || pid)
+            if (p.baseURL) {
+              let ep = String(p.baseURL).replace(/\/+$/, '')
               if (!/\/v\d+$/i.test(ep)) ep += '/v1'
-              patch.chatApiEndpoint = ep
+              setEndpointDraft(ep)
             }
-            apply(patch)
-          },
+            if (Array.isArray(p.models) && p.models.length > 0) {
+              setDiscoveredModels(p.models)
+              if (!modelDraft) setModelDraft(p.models[0].id)
+            }
+          }
+        }
+      }
+
+      // 存为新的自定义渠道预设
+      const handleAddCustomChannel = async () => {
+        const newId = 'ch_' + Date.now().toString(36)
+        const name = channelName.trim() || (`自定义渠道 ${savedChannels.length + 1}`)
+        const entry = {
+          id: newId,
+          name,
+          endpoint: endpointDraft.trim(),
+          model: modelDraft.trim(),
+          headers: rowsToHeaders(headerRows),
+          ...(hostProvider ? { hostProvider } : {}),
+          ...(normalizedDiscovered.length > 0 ? { models: normalizedDiscovered.slice(0, 100) } : {}),
+        }
+        const nextList = [...savedChannels.filter((c) => c.id !== newId), entry].slice(-20)
+        setChannelName(name)
+        setChannelSelect('saved:' + newId)
+        channelDraftRef.current = false
+        editingHeadersRef.current = false
+        lastSyncedHeadersRef.current = JSON.stringify(entry.headers)
+        lastSyncedChannelRef.current = `${newId}|${hostProvider || ''}|${name}`
+        lastSyncedEndpointRef.current = entry.endpoint
+        lastSyncedModelRef.current = entry.model
+        await apply({
+          chatChannels: nextList,
+          chatChannel: newId,
+          chatChannelName: name,
+          chatApiEndpoint: entry.endpoint,
+          chatModel: entry.model,
+          chatHeaders: entry.headers,
+        })
+      }
+
+      // 删除已保存的自定义渠道预设
+      const handleRemoveCustomChannel = async () => {
+        if (!activeSavedId) return
+        const nextList = savedChannels.filter((c) => c.id !== activeSavedId)
+        setChannelSelect('custom')
+        setChannelName('')
+        setHostProvider('')
+        setEndpointDraft('')
+        setModelDraft('')
+        setHeaderRows([])
+        setDiscoveredModels([])
+        setTestPassed(false)
+        setTestResult(null)
+        setFetchNotice(null)
+        channelDraftRef.current = false
+        editingHeadersRef.current = false
+        lastSyncedHeadersRef.current = JSON.stringify({})
+        lastSyncedChannelRef.current = 'custom||'
+        lastSyncedEndpointRef.current = ''
+        lastSyncedModelRef.current = ''
+        await apply({
+          chatChannels: nextList,
+          chatChannel: 'custom',
+          chatChannelName: '',
+          chatHostProvider: '',
+          chatApiEndpoint: '',
+          chatModel: '',
+          chatHeaders: {},
+          chatDiscoveredModels: [],
+        })
+      }
+
+      // 从当前填写的接口地址 + 密钥 + 自定义请求头实时获取模型列表
+      const handleFetchModels = async () => {
+        setFetchingModels(true)
+        setFetchNotice(null)
+        const r = await postJson('/model-models', {
+          channel: isHostMode ? 'host' : 'custom',
+          hostProvider: isHostMode ? hostProvider : '',
+          endpoint: endpointDraft.trim(),
+          apiKey: apiKeyDraft.trim(),
+          headers: rowsToHeaders(headerRows),
+        })
+        setFetchingModels(false)
+        if (r.ok === true && Array.isArray(r.models)) {
+          setDiscoveredModels(r.models)
+          if (r.endpoint && /^https?:\/\//i.test(r.endpoint) && !endpointDraft.trim()) {
+            setEndpointDraft(r.endpoint)
+          }
+          if (!modelDraft.trim() && r.models.length > 0 && r.models[0].id) {
+            setModelDraft(r.models[0].id)
+          }
+          setFetchNotice({ kind: 'ok', text: t('settings.model.fetchedCount', { n: r.models.length }) })
+        } else {
+          setFetchNotice({ kind: 'error', text: r.message || r.reason || 'fetch-models-failed' })
+        }
+      }
+
+      // 真实测试调用一次模型
+      const handleTestCall = async () => {
+        setTestingCall(true)
+        setTestResult(null)
+        const r = await postJson('/model-test', {
+          channel: isHostMode ? 'host' : 'custom',
+          hostProvider: isHostMode ? hostProvider : '',
+          endpoint: endpointDraft.trim(),
+          model: modelDraft.trim(),
+          apiKey: apiKeyDraft.trim(),
+          headers: rowsToHeaders(headerRows),
+          timeoutMs: config.modelTimeoutMs ?? 30000,
+          maxTokens: 64,
+          temperature: config.modelTemperature ?? null,
+        })
+        setTestingCall(false)
+        if (r.ok === true) {
+          setTestPassed(true)
+          setTestResult({
+            kind: 'ok',
+            text: t('settings.model.testOk', { ms: r.latencyMs ?? 1, reply: r.reply || 'OK' }),
+          })
+          return true
+        }
+        setTestPassed(false)
+        setTestResult({
+          kind: 'error',
+          text: t('settings.model.testFail', { reason: r.message || r.reason || 'unknown' }),
+        })
+        return false
+      }
+
+      // 测试并保存连接（真正写配置 + 写密钥 + 触发引擎 connectModel）
+      const handleSaveAndConnect = async () => {
+        setConnectingCall(true)
+        setTestResult(null)
+        const cleanHeaders = rowsToHeaders(headerRows)
+        const cleanEp = endpointDraft.trim()
+        const cleanModel = modelDraft.trim()
+        const cleanName = channelName.trim()
+        let nextChannels = savedChannels
+        if (activeSavedId) {
+          nextChannels = savedChannels.map((c) => (c.id === activeSavedId ? {
+            ...c,
+            name: cleanName || c.name,
+            endpoint: cleanEp,
+            model: cleanModel,
+            headers: cleanHeaders,
+            models: normalizedDiscovered.slice(0, 100),
+          } : c))
+        }
+        const patch = {
+          modelEnabled: true,
+          chatChannel: isHostMode ? 'host' : (activeSavedId || 'custom'),
+          chatChannelName: cleanName,
+          chatHostProvider: isHostMode ? hostProvider : '',
+          chatApiEndpoint: cleanEp,
+          chatModel: cleanModel,
+          chatHeaders: cleanHeaders,
+          chatChannels: nextChannels,
+          chatDiscoveredModels: normalizedDiscovered.slice(0, 200),
+        }
+        const r = await postJson('/model-connect', {
+          apiKey: apiKeyDraft.trim(),
+          patch,
+        })
+        setConnectingCall(false)
+        if (r.config !== undefined) {
+          channelDraftRef.current = false
+          editingHeadersRef.current = false
+          lastSyncedHeadersRef.current = JSON.stringify(cleanHeaders)
+          lastSyncedChannelRef.current = `${patch.chatChannel || ''}|${patch.chatHostProvider || ''}|${cleanName}`
+          lastSyncedEndpointRef.current = cleanEp
+          lastSyncedModelRef.current = cleanModel
+          if (typeof onConnected === 'function') {
+            onConnected(r.config, r.secret, r.model)
+          }
+        }
+        if (apiKeyDraft.trim().length > 0 && r.secret?.configured) {
+          setApiKeyDraft('')
+        }
+        if (r.ok === true && r.connected === true) {
+          setTestPassed(true)
+          setTestResult({
+            kind: 'ok',
+            text: t('settings.model.connectedOk', { ms: r.latencyMs ?? 1 }),
+          })
+        } else {
+          setTestPassed(false)
+          setTestResult({
+            kind: 'error',
+            text: t('settings.model.connectFail', { reason: r.reason || r.message || 'unknown' }),
+          })
+        }
+      }
+
+      const totalModelOptions = normalizedDiscovered.length + hostFlat.length
+
+      return h('section', { className: 'lx-section', 'data-lianxi-group': 'model' },
+        h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
+        h('p', { className: 'lx-sub' }, t('settings.model.hint')),
+
+        // 实时模型接通状态指示条
+        h('div', {
+          className: 'lx-model-conn',
+          'data-lianxi-model-conn': isOnline ? 'online' : 'offline',
+          'data-conn': isOnline ? 'online' : 'offline',
         },
-        h('option', { value: '', key: '' }, flat.length === 0 ? t('settings.model.none') : t('settings.model.pick')),
-        ...(flat.map((o, i) => h('option', { key: i, value: String(i) }, `${o.provider.displayName} · ${o.model.name}`)))),
-        typeof currentModel === 'string' && currentModel !== ''
-          ? h('p', { className: 'lx-row-note' }, t('settings.model.current', { model: currentModel }))
-          : null,
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 } },
+            h('span', { className: 'lx-model-conn-dot' }),
+            isOnline ? t('settings.model.conn.online') : t('settings.model.conn.offline'),
+          ),
+          h('span', { className: 'lx-item-meta' },
+            isOnline
+              ? (modelStatus?.model || config.chatModel || '')
+              : (modelStatus?.lastError ? String(modelStatus.lastError).slice(0, 38) : (config.chatModel || '')),
+          ),
+        ),
+
+        h(SwitchRow, {
+          label: t('settings.model.enabled'),
+          checked: config.modelEnabled === true,
+          disabled: pending,
+          onChange: (next) => toggle('modelEnabled', next),
+        }),
+
+        // 渠道选择与自定义渠道管理栏
+        h('div', { className: 'lx-channel-bar', 'data-lianxi-channel-bar': true },
+          h('div', { className: 'lx-channel-top' },
+            h('span', { className: 'lx-row-label' }, t('settings.model.channel')),
+            h('div', { className: 'lx-channel-actions' },
+              h('button', {
+                type: 'button',
+                className: 'lx-button lx-btn-xs',
+                disabled: pending,
+                'data-lianxi-channel-add': true,
+                onClick: handleAddCustomChannel,
+              }, t('settings.model.channel.add')),
+              activeSavedId !== null && h('button', {
+                type: 'button',
+                className: 'lx-button-danger lx-btn-xs',
+                disabled: pending,
+                'data-lianxi-channel-delete': true,
+                onClick: handleRemoveCustomChannel,
+              }, t('settings.model.channel.remove')),
+            ),
+          ),
+          h('select', {
+            className: 'lx-select',
+            style: { maxWidth: 'none', width: '100%' },
+            value: channelSelect,
+            disabled: pending,
+            'aria-label': t('settings.model.channel'),
+            'data-lianxi-channel-select': true,
+            onChange: (e) => handleChannelChange(e.target.value),
+          },
+            h('option', { value: 'custom', key: 'custom' }, t('settings.model.channel.custom')),
+            ...savedChannels.map((c) => h('option', { key: 'saved:' + c.id, value: 'saved:' + c.id },
+              t('settings.model.channel.savedPrefix') + c.name + (c.model ? ` (${c.model})` : ''),
+            )),
+            ...(providers ?? []).map((p) => h('option', { key: 'host:' + p.provider, value: 'host:' + p.provider },
+              t('settings.model.channel.hostPrefix') + p.displayName + ` (${(p.models || []).length})`,
+            )),
+          ),
+          h('div', { className: 'lx-row', style: { padding: '4px 0 0', borderBottom: 0 } },
+            h('span', { className: 'lx-row-label' }, t('settings.model.channel.name')),
+            h('input', {
+              type: 'text',
+              className: 'lx-text',
+              value: channelName,
+              placeholder: t('settings.model.channel.namePlaceholder'),
+              disabled: pending,
+              'aria-label': t('settings.model.channel.name'),
+              'data-lianxi-channel-name': true,
+              onChange: (e) => setChannelName(e.target.value),
+              onBlur: () => {
+                if (channelName.trim() !== String(config.chatChannelName || '')) {
+                  apply({ chatChannelName: channelName.trim() })
+                }
+              },
+            }),
+          ),
+        ),
+
+        // API 接口地址（兼容原有 aria-label 与 onBlur 提交）
+        h('div', { className: 'lx-row', 'data-lianxi-row': 'text' },
+          h('span', { className: 'lx-row-label' }, t('settings.model.endpoint')),
+          h('input', {
+            type: 'text',
+            className: 'lx-text',
+            value: endpointDraft,
+            placeholder: t('settings.model.endpointPlaceholder'),
+            disabled: pending,
+            autoComplete: 'off',
+            spellCheck: false,
+            'aria-label': t('settings.model.endpoint'),
+            onChange: (e) => {
+              setEndpointDraft(e.target.value)
+              setTestPassed(false)
+            },
+            onBlur: () => {
+              const next = endpointDraft.trim()
+              if (next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
+            },
+            onKeyDown: (e) => {
+              if (e.key === 'Enter') {
+                const next = endpointDraft.trim()
+                if (next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
+              }
+            },
+          }),
+        ),
+
+        // 内联 API 密钥输入（主密钥 secret:main，直接集成在模型卡片内，去掉独立密钥页的功能重叠）
+        h('div', { className: 'lx-channel-bar', 'data-lianxi-group': 'secret', 'data-lianxi-model-key-box': true },
+          h('div', { className: 'lx-channel-top' },
+            h('span', { className: 'lx-row-label' }, t('settings.model.apiKey')),
+            h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+              keyConfigured && secret.masked ? h('code', { className: 'lx-masked' }, secret.masked) : null,
+              h('span', {
+                className: 'lx-badge',
+                'data-lianxi-secret-state': keyConfigured ? 'configured' : 'missing',
+                'data-tone': keyConfigured ? 'ok' : 'warn',
+              }, keyConfigured ? t('settings.secret.configured') : t('settings.secret.missing')),
+            ),
+          ),
+          h('div', { className: 'lx-secret-input' },
+            h('input', {
+              type: 'password',
+              className: 'lx-input',
+              value: apiKeyDraft,
+              placeholder: t('settings.model.apiKeyPlaceholder'),
+              autoComplete: 'off',
+              'data-lianxi-secret-input': true,
+              'data-lianxi-model-key-input': true,
+              onChange: (e) => {
+                setApiKeyDraft(e.target.value)
+                setTestPassed(false)
+              },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'lx-button',
+              disabled: secretBusy || apiKeyDraft.trim().length === 0,
+              'data-lianxi-secret-submit': true,
+              onClick: handleSaveMainSecret,
+            }, t('settings.secret.submit')),
+          ),
+          secretResult !== null && h('p', {
+            className: 'lx-notice',
+            'data-lianxi-notice': secretResult.kind,
+          }, secretResult.text),
+        ),
+
+        // 自定义请求头 (Custom Headers) 编辑器
+        h('div', { className: 'lx-headers-box', 'data-lianxi-custom-headers': true },
+          h('div', { className: 'lx-headers-head' },
+            h('span', { className: 'lx-row-label' },
+              t('settings.model.headers'),
+              headerRows.length > 0 ? ` (${headerRows.length})` : '',
+            ),
+            h('div', { className: 'lx-channel-actions' },
+              h('button', {
+                type: 'button',
+                className: 'lx-button lx-btn-xs',
+                'data-lianxi-header-batch-toggle': true,
+                onClick: () => setShowBatchPaste(!showBatchPaste),
+              }, t('settings.model.headers.batch')),
+              h('button', {
+                type: 'button',
+                className: 'lx-button lx-btn-xs',
+                'data-lianxi-header-add': true,
+                onClick: () => {
+                  editingHeadersRef.current = true
+                  setHeaderRows([...headerRows, { key: '', value: '' }])
+                  setTestPassed(false)
+                },
+              }, t('settings.model.headers.add')),
+            ),
+          ),
+          showBatchPaste && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+            h('textarea', {
+              className: 'lx-header-textarea',
+              value: batchText,
+              placeholder: t('settings.model.headers.batchHint'),
+              'data-lianxi-header-batch-input': true,
+              onChange: (e) => setBatchText(e.target.value),
+            }),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
+              h('button', {
+                type: 'button',
+                className: 'lx-button lx-btn-xs',
+                'data-lianxi-header-batch-apply': true,
+                onClick: () => {
+                  const parsed = parseBatchHeadersText(batchText)
+                  if (parsed.length > 0) {
+                    const mergedRows = [...headerRows.filter((r) => r.key.trim()), ...parsed]
+                    setHeaderRows(mergedRows)
+                    setBatchText('')
+                    setShowBatchPaste(false)
+                    setTestPassed(false)
+                    commitHeaders(mergedRows)
+                  }
+                },
+              }, t('settings.model.headers.batchApply')),
+            ),
+          ),
+          headerRows.length === 0
+            ? h('span', { className: 'lx-hint' }, t('settings.model.headers.empty'))
+            : headerRows.map((row, idx) => h('div', { className: 'lx-header-row', key: idx },
+              h('input', {
+                type: 'text',
+                className: 'lx-text',
+                value: row.key,
+                placeholder: t('settings.model.headers.keyPlaceholder'),
+                'data-lianxi-header-key': idx,
+                onChange: (e) => {
+                  editingHeadersRef.current = true
+                  const next = headerRows.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r))
+                  setHeaderRows(next)
+                  setTestPassed(false)
+                },
+                onBlur: () => commitHeaders(headerRows),
+              }),
+              h('input', {
+                type: 'text',
+                className: 'lx-text',
+                value: row.value,
+                placeholder: t('settings.model.headers.valPlaceholder'),
+                'data-lianxi-header-val': idx,
+                onChange: (e) => {
+                  editingHeadersRef.current = true
+                  const next = headerRows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                  setHeaderRows(next)
+                  setTestPassed(false)
+                },
+                onBlur: () => commitHeaders(headerRows),
+              }),
+              h('button', {
+                type: 'button',
+                className: 'lx-button-danger lx-btn-xs',
+                'data-lianxi-header-del': idx,
+                onClick: () => {
+                  const next = headerRows.filter((_, i) => i !== idx)
+                  setHeaderRows(next)
+                  setTestPassed(false)
+                  commitHeaders(next)
+                },
+              }, '×'),
+            )),
+        ),
+
+        // 获取模型列表 + 选择已有模型列表（当前渠道拉取到的模型 + DSH 宿主已有模型列表）
+        h('div', { className: 'lx-model-picker-bar', 'data-lianxi-row': 'model-picker' },
+          h('div', { className: 'lx-headers-head' },
+            h('span', { className: 'lx-row-label' }, t('settings.model.pick')),
+            h('button', {
+              type: 'button',
+              className: 'lx-button lx-btn-xs',
+              disabled: fetchingModels || pending,
+              'data-lianxi-fetch-models': true,
+              onClick: handleFetchModels,
+            }, fetchingModels ? t('settings.model.fetchingModels') : t('settings.model.fetchModels')),
+          ),
+          fetchNotice !== null && h('p', {
+            className: 'lx-test-banner',
+            'data-test-state': fetchNotice.kind,
+            'data-lianxi-fetch-models-result': fetchNotice.kind,
+          }, fetchNotice.text),
+          h('select', {
+            className: 'lx-select',
+            value: '',
+            disabled: pending,
+            'aria-label': t('settings.model.pick'),
+            onChange: (event) => {
+              const rawVal = String(event.target.value)
+              if (!rawVal) return
+              setTestPassed(false)
+              if (rawVal.startsWith('fetched:')) {
+                const idx = Number(rawVal.slice(8))
+                const picked = normalizedDiscovered[idx]
+                if (!picked) return
+                setModelDraft(picked.id)
+                apply({ chatModel: picked.id })
+                return
+              }
+              const pick = hostFlat[Number(rawVal)]
+              if (!pick) return
+              setModelDraft(pick.model.id)
+              const patch = { chatModel: pick.model.id }
+              if (pick.provider.baseURL) {
+                let ep = String(pick.provider.baseURL).replace(/\/+$/, '')
+                if (!/\/v\d+$/i.test(ep)) ep += '/v1'
+                setEndpointDraft(ep)
+                patch.chatApiEndpoint = ep
+              }
+              apply(patch)
+            },
+          },
+            h('option', { value: '', key: '' }, totalModelOptions === 0 ? t('settings.model.none') : t('settings.model.pick')),
+            ...(normalizedDiscovered.length > 0
+              ? [
+                h('option', { value: '', key: 'grp-fetched', disabled: true }, t('settings.model.group.fetched')),
+                ...normalizedDiscovered.map((m, i) => h('option', { key: 'f-' + i, value: 'fetched:' + i },
+                  m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
+                )),
+              ]
+              : []),
+            ...(hostFlat.length > 0
+              ? [
+                h('option', { value: '', key: 'grp-host', disabled: true }, t('settings.model.group.host')),
+                ...hostFlat.map((o, i) => h('option', { key: 'h-' + i, value: String(i) },
+                  `${o.provider.displayName} · ${o.model.name}`,
+                )),
+              ]
+              : []),
+          ),
+        ),
+
+        // 模型名称（支持从上面下拉框选，也支持手动输入）
+        h('div', { className: 'lx-row', 'data-lianxi-row': 'text' },
+          h('span', { className: 'lx-row-label' }, t('settings.model.name')),
+          h('input', {
+            type: 'text',
+            className: 'lx-text',
+            value: modelDraft,
+            placeholder: t('settings.model.namePlaceholder'),
+            disabled: pending,
+            autoComplete: 'off',
+            spellCheck: false,
+            'aria-label': t('settings.model.name'),
+            onChange: (e) => {
+              setModelDraft(e.target.value)
+              setTestPassed(false)
+            },
+            onBlur: () => {
+              const next = modelDraft.trim()
+              if (next !== String(config.chatModel || '')) apply({ chatModel: next })
+            },
+            onKeyDown: (e) => {
+              if (e.key === 'Enter') {
+                const next = modelDraft.trim()
+                if (next !== String(config.chatModel || '')) apply({ chatModel: next })
+              }
+            },
+          }),
+        ),
+
+        h(NumberRow, {
+          label: t('settings.model.timeout'),
+          value: config.modelTimeoutMs ?? 60000,
+          min: 1000,
+          max: 600000,
+          disabled: pending,
+          onCommit: (next) => apply({ modelTimeoutMs: next }),
+        }),
+        h(NumberRow, {
+          label: t('settings.model.maxTokens'),
+          value: config.modelMaxTokens ?? 800,
+          min: 16,
+          max: 32000,
+          disabled: pending,
+          onCommit: (next) => apply({ modelMaxTokens: next }),
+        }),
+        h(NumberRow, {
+          label: t('settings.model.temperature'),
+          value: config.modelTemperature ?? null,
+          min: 0,
+          max: 2,
+          float: true,
+          step: 0.1,
+          nullable: true,
+          disabled: pending,
+          onCommit: (next) => apply({ modelTemperature: next }),
+        }),
+
+        // 测试调用结果反馈横幅
+        testResult !== null && h('p', {
+          className: 'lx-test-banner',
+          'data-test-state': testResult.kind,
+          'data-lianxi-model-test-result': testResult.kind,
+        }, testResult.text),
+
+        // 底部操作按钮：测试调用 + 保存并立即接通
+        h('div', { className: 'lx-model-actions' },
+          h('button', {
+            type: 'button',
+            className: 'lx-button',
+            disabled: testingCall || connectingCall || pending,
+            'data-lianxi-model-test': true,
+            onClick: handleTestCall,
+          }, testingCall ? t('settings.model.testingCall') : t('settings.model.testCall')),
+          h('button', {
+            type: 'button',
+            className: 'lx-button-primary',
+            disabled: connectingCall || testingCall || pending,
+            'data-lianxi-model-connect': true,
+            onClick: handleSaveAndConnect,
+          }, connectingCall
+            ? t('settings.model.connecting')
+            : (testPassed ? t('settings.model.saveConnectReady') : t('settings.model.saveConnect'))),
+        ),
       )
     }
 
@@ -2583,7 +3935,7 @@ function createFace(canvas, wordEl, whyEl) {
       )
     }
 
-    function SecretBlock({ secret, t, name, title, label, onSaved }) {
+    function SecretBlock({ secret, t, name, label, onSaved }) {
       const [value, setValue] = useState('')
       const [busy, setBusy] = useState(false)
       const [result, setResult] = useState(null)
@@ -2605,23 +3957,17 @@ function createFace(canvas, wordEl, whyEl) {
         }
       }, [value, t, name, onSaved])
 
-      return h('section', { className: 'lx-section', 'data-lianxi-group': name === undefined ? 'secret' : 'secret-' + name },
-        h('h3', { className: 'lx-section-title' }, title === undefined ? t('settings.secret.title') : title),
-        h('div', { className: 'lx-stat-line' },
-          h('span', { className: 'lx-stat-label' }, label === undefined ? t('settings.secret.label') : label),
-          h('span', {
-            className: 'lx-badge',
-            'data-lianxi-secret-state': configured ? 'configured' : 'missing',
-            style: {
-              background: configured
-                ? 'var(--dsw-alias-state-success-primary)'
-                : 'var(--dsw-alias-state-warn-primary)',
-            },
-          }, configured ? t('settings.secret.configured') : t('settings.secret.missing')),
-        ),
-        configured && secret.masked && h('div', { className: 'lx-stat-line' },
-          h('span', { className: 'lx-stat-label' }, t('settings.secret.masked')),
-          h('code', { className: 'lx-masked' }, secret.masked),
+      return h('div', { className: 'lx-channel-bar', 'data-lianxi-group': name === undefined ? 'secret' : 'secret-' + name },
+        h('div', { className: 'lx-channel-top' },
+          h('span', { className: 'lx-row-label' }, label === undefined ? t('settings.secret.label') : label),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+            configured && secret.masked ? h('code', { className: 'lx-masked' }, secret.masked) : null,
+            h('span', {
+              className: 'lx-badge',
+              'data-lianxi-secret-state': configured ? 'configured' : 'missing',
+              'data-tone': configured ? 'ok' : 'warn',
+            }, configured ? t('settings.secret.configured') : t('settings.secret.missing')),
+          ),
         ),
         h('div', { className: 'lx-secret-input' },
           h('input', {
@@ -2652,9 +3998,12 @@ function createFace(canvas, wordEl, whyEl) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
       const [secrets, setSecrets] = useState({})
+      const [modelStatus, setModelStatus] = useState(null)
       const [notice, setNotice] = useState(null)
       const [pending, setPending] = useState(false)
       const [confirming, setConfirming] = useState(null)
+      const [subTab, setSubTab] = useState('core')
+      const [moodTheme, setMoodTheme] = useState('calm')
 
       const load = useCallback(async () => {
         const result = await getJson('/config')
@@ -2672,20 +4021,27 @@ function createFace(canvas, wordEl, whyEl) {
       }, [load])
 
       // 配置被别人改了（比如直接编辑 config.json、另一个窗口的设置面板）时，
-      // 这里的开关跟着变，不用刷新页面。
-      // 只在用户没在提交时才覆盖，免得把刚点的开关弹回去。
+      // 这里的开关跟着变，不用刷新页面；同时跟随她的实时情绪主题色。
       useEffect(() => statusHub.subscribe(
         (status) => {
-          if (status === null || status === undefined || status.config === undefined) return
+          if (status === null || status === undefined) return
+          setMoodTheme(moodThemeOf(status, dominantEmotion(status.emotion?.dims)))
+          if (status.model !== undefined) setModelStatus(status.model)
+          if (status.config === undefined) return
           setConfig((previous) => {
             if (previous === null) return status.config
-            // 逐字段比：真变了才换引用，避免无谓重渲染。
+            // 逐字段比（对象/数组按内容序列化比，避免 SSE 每帧 JSON.parse 产生新对象引用导致无谓重渲染与草稿丢失）。
             let changed = false
-            for (const key of Object.keys(status.config)) {
-              if (previous[key] !== status.config[key]) {
-                changed = true
-                break
+            const allKeys = new Set([...Object.keys(previous), ...Object.keys(status.config)])
+            for (const key of allKeys) {
+              const a = previous[key]
+              const b = status.config[key]
+              if (a === b) continue
+              if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
+                if (JSON.stringify(a) === JSON.stringify(b)) continue
               }
+              changed = true
+              break
             }
             return changed ? status.config : previous
           })
@@ -2739,7 +4095,13 @@ function createFace(canvas, wordEl, whyEl) {
         )
       }
 
-      return h('div', { className: 'lx-page', 'data-lianxi-settings': 'ready' },
+      const SETTINGS_TABS = [
+        { id: 'core', label: t('tab.settings.core') },
+        { id: 'ai', label: t('tab.settings.ai') },
+        { id: 'gov', label: t('tab.settings.gov') },
+      ]
+
+      return h('div', { className: 'lx-page', 'data-lianxi-settings': 'ready', 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'settings', conn: 'online' }),
         confirming !== null && h(ConfirmDialog, {
           key: confirming.key,
@@ -2751,460 +4113,247 @@ function createFace(canvas, wordEl, whyEl) {
           onCancel: () => setConfirming(null),
         }),
 
+        h(DeckTabs, {
+          tabs: SETTINGS_TABS,
+          active: subTab,
+          onSelect: (id) => {
+            setSubTab(id)
+            setNotice(null)
+          },
+        }),
+
         notice !== null && h('p', {
           className: 'lx-notice',
           'data-lianxi-notice': notice.kind,
         }, notice.text),
 
-        // 功能开关
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'features' },
-          h('h3', { className: 'lx-section-title' }, t('settings.features.title')),
-          h(SwitchRow, {
-            label: t('settings.features.engine'),
-            checked: config.engineEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('engineEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.muse'),
-            checked: config.museEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('museEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.speak'),
-            checked: config.speakEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('speakEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.sleep'),
-            checked: config.sleepEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('sleepEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.feel'),
-            checked: config.feelEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('feelEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.inject'),
-            checked: config.stateInjectEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('stateInjectEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.features.evolution'),
-            hint: t('settings.features.evolution.hint'),
-            danger: true,
-            checked: config.selfEvolutionEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('selfEvolutionEnabled', next),
-          }),
-        ),
-
-        // 时段
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'windows' },
-          h('h3', { className: 'lx-section-title' }, t('settings.windows.title')),
-          h(TimeRow, {
-            label: t('settings.windows.quiet'),
-            value: formatClockTime(config.quietStart),
-            end: formatClockTime(config.quietEnd),
-          }),
-          h(TimeRow, {
-            label: t('settings.windows.speak'),
-            value: formatClockTime(config.speakStart),
-            end: formatClockTime(config.speakEnd),
-          }),
-          h(NumberRow, {
-            label: t('settings.windows.deepTidy'),
-            value: config.deepTidyHour,
-            min: 0,
-            max: 23,
-            disabled: pending,
-            onCommit: (next) => apply({ deepTidyHour: next }),
-          }),
-        ),
-
-        // 预算
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'budget' },
-          h('h3', { className: 'lx-section-title' }, t('settings.budget.title')),
-          h(NumberRow, {
-            label: t('settings.budget.dailyLimit'),
-            value: config.dailyLimit,
-            min: 1,
-            max: 999,
-            disabled: pending,
-            onCommit: (next) => apply({ dailyLimit: next }),
-          }),
-          h(SelectRow, {
-            label: t('settings.budget.writeGate'),
-            value: config.writeGate,
-            options: ['warn', 'enforce', 'off'],
-            disabled: pending,
-            onCommit: (next) => apply({ writeGate: next }),
-          }),
-        ),
-
-        // 治理
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'governance' },
-          h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),
-          h(SwitchRow, {
-            label: t('settings.governance.review'),
-            checked: config.reviewEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('reviewEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.governance.audit'),
-            checked: config.auditEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('auditEnabled', next),
-          }),
-          h(SwitchRow, {
-            label: t('settings.governance.encryption'),
-            checked: config.encryptionEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('encryptionEnabled', next),
-          }),
-        ),
-
-        // 日志清理：每类单独设保留天数，0 = 这一类永不清理
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'retention' },
-          h('h3', { className: 'lx-section-title' }, t('settings.retention.title')),
-          h('p', { className: 'lx-sub' }, t('settings.retention.hint')),
-          h(SwitchRow, {
-            label: t('settings.retention.enabled'),
-            checked: config.retentionEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('retentionEnabled', next),
-          }),
-          RETENTION_KINDS.map((kind) => h(NumberRow, {
-            key: kind,
-            label: t('settings.retention.days', { kind: t('status.retention.kind.' + kind) }),
-            value: (config.retentionDays && config.retentionDays[kind]) ?? RETENTION_DEFAULT_DAYS[kind],
-            min: 0,
-            max: 3650,
-            disabled: pending || config.retentionEnabled !== true,
-            // 配置是浅合并：要带上整个对象，不然别的类别会丢
-            onCommit: (next) => apply({ retentionDays: { ...RETENTION_DEFAULT_DAYS, ...(config.retentionDays || {}), [kind]: next } }),
-          })),
-        ),
-
-        // 画图：API 没配好就默认不画
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'image' },
-          h('h3', { className: 'lx-section-title' }, t('settings.image.title')),
-          h(SwitchRow, {
-            label: t('settings.image.enabled'),
-            hint: t('settings.image.hint'),
-            checked: config.imageEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('imageEnabled', next),
-          }),
-          h(SelectRow, {
-            label: t('settings.image.provider'),
-            value: config.imageProvider,
-            options: ['openai', 'custom'],
-            disabled: pending,
-            onCommit: (next) => apply({ imageProvider: next }),
-          }),
-          h(TextRow, {
-            label: t('settings.image.endpoint'),
-            value: config.imageApiEndpoint,
-            placeholder: t('settings.image.endpointPlaceholder'),
-            disabled: pending,
-            onCommit: (next) => apply({ imageApiEndpoint: next }),
-          }),
-          h(TextRow, {
-            label: t('settings.image.model'),
-            value: config.imageModel,
-            disabled: pending,
-            onCommit: (next) => apply({ imageModel: next }),
-          }),
-        ),
-        h(SecretBlock, { secret: secrets.image, t, name: 'image', title: t('settings.image.key'), label: t('settings.image.key'), onSaved: secretSaved }),
-
-        // 搜索：没配密钥就降级免费
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'search' },
-          h('h3', { className: 'lx-section-title' }, t('settings.search.title')),
-          h('p', { className: 'lx-sub' }, t('settings.search.hint')),
-          h(SelectRow, {
-            label: t('settings.search.provider'),
-            value: config.searchProvider,
-            options: ['tavily', 'free'],
-            disabled: pending,
-            onCommit: (next) => apply({ searchProvider: next }),
-          }),
-          h(TextRow, {
-            label: t('settings.search.endpoint'),
-            value: config.searchApiEndpoint,
-            disabled: pending,
-            onCommit: (next) => apply({ searchApiEndpoint: next }),
-          }),
-        ),
-        h(SecretBlock, { secret: secrets.search, t, name: 'search', title: t('settings.search.key'), label: t('settings.search.key'), onSaved: secretSaved }),
-
-        // 模型（读情绪的脑子，规格 2.5 / 2.6）：接一个 OpenAI 兼容的 /chat/completions。
-        // 没接 / 连不上就退回规则版，不报错；密钥是下面的「主密钥」（name 不传 = main）。
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'model' },
-          h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
-          h('p', { className: 'lx-sub' }, t('settings.model.hint')),
-          h(SwitchRow, {
-            label: t('settings.model.enabled'),
-            checked: config.modelEnabled === true,
-            disabled: pending,
-            onChange: (next) => toggle('modelEnabled', next),
-          }),
-          h(TextRow, {
-            label: t('settings.model.endpoint'),
-            value: config.chatApiEndpoint,
-            placeholder: t('settings.model.endpointPlaceholder'),
-            disabled: pending,
-            onCommit: (next) => apply({ chatApiEndpoint: next }),
-          }),
-          h(ModelPicker, { t, pending, apply, currentModel: config.chatModel }),
-          h(TextRow, {
-            label: t('settings.model.name'),
-            value: config.chatModel,
-            placeholder: t('settings.model.namePlaceholder'),
-            disabled: pending,
-            onCommit: (next) => apply({ chatModel: next }),
-          }),
-          h(NumberRow, {
-            label: t('settings.model.timeout'),
-            value: config.modelTimeoutMs ?? 60000,
-            min: 1000,
-            max: 600000,
-            disabled: pending,
-            onCommit: (next) => apply({ modelTimeoutMs: next }),
-          }),
-          h(NumberRow, {
-            label: t('settings.model.maxTokens'),
-            value: config.modelMaxTokens ?? 800,
-            min: 16,
-            max: 32000,
-            disabled: pending,
-            onCommit: (next) => apply({ modelMaxTokens: next }),
-          }),
-          h(NumberRow, {
-            label: t('settings.model.temperature'),
-            value: config.modelTemperature ?? null,
-            min: 0,
-            max: 2,
-            float: true,
-            step: 0.1,
-            nullable: true,
-            disabled: pending,
-            onCommit: (next) => apply({ modelTemperature: next }),
-          }),
-        ),
-
-        h(SecretBlock, { secret, t, onSaved: secretSaved }),
-      )
-    }
-
-    /**
-     * 小助手页（第三个平级入口）：只读状态 + 账本走 /assistant，开关和额度走 /config（白名单 + 校验）。
-     * 状态里的 assistant 也随 SSE 推（含最近几条账），所以数字会自己动，不用刷新。
-     */
-    function AssistantBody({ t }) {
-      const [view, setView] = useState(null)
-      const [config, setConfig] = useState(null)
-      const [notice, setNotice] = useState(null)
-      const [pending, setPending] = useState(false)
-      const [error, setError] = useState(null)
-
-      const load = useCallback(async () => {
-        const [a, c] = await Promise.all([getJson('/assistant'), getJson('/config')])
-        if (a.ok === true) setView(a.assistant === undefined ? null : a.assistant)
-        else if (a.reason === 'assistant-unavailable') setView('missing')
-        else setError(a.message || a.reason || 'unknown')
-        if (c.ok === true) setConfig(c.config === undefined ? null : c.config)
-      }, [])
-
-      useEffect(() => { load() }, [load])
-
-      // 状态一来就更新（数字自己动）；配置也跟一次，别的地方改了这里也跟着变
-      useEffect(() => statusHub.subscribe(
-        (status) => {
-          if (status === null || status === undefined) return
-          if (status.assistant !== undefined && status.assistant !== null) setView((prev) => (prev === 'missing' ? prev : status.assistant))
-          if (status.config !== undefined && status.config !== null) setConfig(status.config)
-        },
-        () => {},
-      ), [])
-
-      const patch = useCallback(async (p) => {
-        setPending(true)
-        setNotice(null)
-        const r = await postJson('/config', { patch: p })
-        setPending(false)
-        if (r.ok === true) {
-          setConfig(r.config === undefined ? null : r.config)
-          setNotice({ kind: 'ok', text: t('assistant.saved') })
-          load()
-        } else {
-          setNotice({ kind: 'error', text: r.message || r.reason || 'unknown' })
-        }
-      }, [t, load])
-
-      // 额度 / 门槛 / 权限：改的是 config.assistant 里的一个字段。
-      // 先向引擎要一份**当前**的配置再合并——页面上那份可能是几秒前的（比如另一个窗口刚改过、或者上一次
-      // 保存之后 SSE 还没推过来），拿它当底稿合并会把别人刚写的值盖回去。
-      const mergeInto = useCallback(async (group, key, value) => {
-        const fresh = await getJson('/config')
-        const base = (fresh.ok === true && fresh.config && typeof fresh.config.assistant === 'object') ? fresh.config.assistant : {}
-        const next = group === null
-          ? { ...base, [key]: value }
-          : { ...base, [group]: { ...(base[group] && typeof base[group] === 'object' ? base[group] : {}), [key]: value } }
-        return patch({ assistant: next })
-      }, [patch])
-      const patchField = useCallback((key, value) => mergeInto(null, key, value), [mergeInto])
-      const patchNested = useCallback((group, key, value) => mergeInto(group, key, value), [mergeInto])
-
-      if (error !== null) {
-        return h('div', { className: 'lx-page', 'data-lianxi-assistant': 'error' },
-          h('p', { className: 'lx-notice' }, t('assistant.unavailable')),
-          h('p', { className: 'lx-notice-detail' }, error))
-      }
-      if (view === 'missing') {
-        return h('div', { className: 'lx-page', 'data-lianxi-assistant': 'missing' },
-          h('p', { className: 'lx-notice' }, t('assistant.missing')))
-      }
-      if (view === null || config === null) {
-        return h('div', { className: 'lx-page', 'data-lianxi-assistant': 'loading' },
-          h(PageHead, { t, part: 'assistant', conn: 'loading' }),
-          h('p', { className: 'lx-notice' }, t('assistant.loading')))
-      }
-
-      const usage = view.usage || {}
-      const limits = view.limits || {}
-      const escalate = view.escalate || {}
-      const perms = view.perms || {}
-      const ledger = Array.isArray(view.ledger) ? view.ledger : []
-      const handlers = Array.isArray(view.handlers) ? view.handlers : []
-      const num = (v) => (v === null || v === undefined ? t('assistant.usage.unlimited') : String(v))
-      const fmtAt = (ts) => {
-        if (!Number.isFinite(Number(ts))) return ''
-        const d = new Date(Number(ts))
-        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-      }
-
-      return h('div', { className: 'lx-page', 'data-lianxi-assistant': 'ready' },
-        h(PageHead, { t, part: 'assistant', conn: view.enabled === false ? 'offline' : 'online' }),
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'assistant-state' },
-          h('h3', { className: 'lx-section-title' }, t('assistant.title')),
-          h('p', { className: 'lx-sub' }, t('assistant.note')),
-          h('div', { className: 'lx-stat-line' },
-            h('span', {
-              className: 'lx-badge',
-              'data-lianxi-assistant-state': view.enabled === false ? 'off' : (view.paused === true ? 'paused' : 'running'),
-              style: {
-                background: view.enabled === false
-                  ? 'var(--dsw-alias-state-idle-primary)'
-                  : view.paused === true
-                    ? 'var(--dsw-alias-state-warning-primary)'
-                    : 'var(--dsw-alias-state-success-primary)',
-              },
-            }, view.enabled === false ? t('assistant.off') : (view.paused === true ? t('assistant.paused') : t('assistant.running'))),
+        // ─── 设置子屏 01：核心·节律（功能开关 + 时段 + 预算） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'core', hidden: subTab !== 'core' },
+          // 功能开关
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'features' },
+            h('h3', { className: 'lx-section-title' }, t('settings.features.title')),
+            h(SwitchRow, {
+              label: t('settings.features.engine'),
+              checked: config.engineEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('engineEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.muse'),
+              checked: config.museEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('museEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.speak'),
+              checked: config.speakEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('speakEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.sleep'),
+              checked: config.sleepEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('sleepEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.feel'),
+              checked: config.feelEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('feelEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.inject'),
+              checked: config.stateInjectEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('stateInjectEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.features.evolution'),
+              hint: t('settings.features.evolution.hint'),
+              danger: true,
+              checked: config.selfEvolutionEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('selfEvolutionEnabled', next),
+            }),
           ),
-          h(SwitchRow, {
-            label: t('assistant.enabled'),
-            checked: config.assistantEnabled === true,   // 默认关：只有显式 true 才算开（和引擎 DEFAULT_CONFIG 一致）
-            disabled: pending,
-            onChange: (next) => patch({ assistantEnabled: next }),
-          }),
-          h(SwitchRow, {
-            label: t('assistant.pausedSwitch'),
-            checked: config.assistantPaused === true,
-            disabled: pending,
-            onChange: (next) => patch({ assistantPaused: next }),
-          }),
-        ),
 
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'assistant-usage' },
-          h('h3', { className: 'lx-section-title' }, t('assistant.usage.title')),
-          h('div', { className: 'lx-cards' },
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'task-day' },
-              h('span', { className: 'lx-card-value' }, String(usage.taskDay || 0)),
-              h('span', { className: 'lx-card-label' }, t('assistant.usage.today'))),
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'task-left' },
-              h('span', { className: 'lx-card-value' }, num(usage.taskDayLeft)),
-              h('span', { className: 'lx-card-label' }, t('assistant.usage.left'))),
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'task-month' },
-              h('span', { className: 'lx-card-value' }, String(usage.taskMonth || 0)),
-              h('span', { className: 'lx-card-label' }, t('assistant.usage.month'))),
-            h('div', { className: 'lx-card', 'data-lianxi-card': 'spend-day' },
-              h('span', { className: 'lx-card-value' }, String(usage.spendDay || 0)),
-              h('span', { className: 'lx-card-label' }, t('assistant.usage.spendToday'))),
+          // 时段
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'windows' },
+            h('h3', { className: 'lx-section-title' }, t('settings.windows.title')),
+            h(TimeRow, {
+              label: t('settings.windows.quiet'),
+              value: formatClockTime(config.quietStart),
+              end: formatClockTime(config.quietEnd),
+            }),
+            h(TimeRow, {
+              label: t('settings.windows.speak'),
+              value: formatClockTime(config.speakStart),
+              end: formatClockTime(config.speakEnd),
+            }),
+            h(NumberRow, {
+              label: t('settings.windows.deepTidy'),
+              value: config.deepTidyHour,
+              min: 0,
+              max: 23,
+              disabled: pending,
+              onCommit: (next) => apply({ deepTidyHour: next }),
+            }),
           ),
-          h('div', { className: 'lx-stat-line' },
-            h('span', { className: 'lx-stat-label' }, t('assistant.usage.queue')),
-            h('span', { className: 'lx-stat-value' }, String((view.queue && view.queue.waiting) || 0)),
-            h('span', { className: 'lx-stat-label' }, t('assistant.usage.inStage')),
-            h('span', { className: 'lx-stat-value' }, String((view.queue && view.queue.inStage) || 0)),
-          ),
-          view.lastLimit && h('p', { className: 'lx-notice', 'data-lianxi-assistant-limit': true }, `${t('assistant.lastLimit')}：${view.lastLimit.message}`),
-          view.lastError && h('p', { className: 'lx-notice', 'data-lianxi-assistant-error': true }, `${t('assistant.lastError')}：${view.lastError.message}`),
-          view.lastUnknown && h('p', { className: 'lx-notice-detail', 'data-lianxi-assistant-unknown': true }, `${t('assistant.lastUnknown')}：${view.lastUnknown.text}`),
 
-          h('div', { 'data-lianxi-assistant-ledger': true },
-            h('p', { className: 'lx-sub' }, t('assistant.ledger.title')),
-            ledger.length === 0
-              ? h('p', { className: 'lx-notice' }, t('assistant.ledger.none'))
-              : h('ul', { className: 'lx-list' }, ledger.map((x) => h(Item, {
-                key: String(x.id),
-                text: `${fmtAt(x.at)} ${t('assistant.ledger.kind.' + x.kind) || x.kind}${x.label ? '：' + x.label : ''}`,
-                meta: x.ok === null || x.ok === undefined ? undefined : (x.ok ? t('assistant.ledger.ok') : t('assistant.ledger.fail')),
-                token: x.ok === false ? 'state-error-primary' : (x.kind === 'limit' ? 'state-warning-primary' : 'brand-primary'),
-              }))),
+          // 预算
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'budget' },
+            h('h3', { className: 'lx-section-title' }, t('settings.budget.title')),
+            h(NumberRow, {
+              label: t('settings.budget.dailyLimit'),
+              value: config.dailyLimit,
+              min: 1,
+              max: 999,
+              disabled: pending,
+              onCommit: (next) => apply({ dailyLimit: next }),
+            }),
+            h(SelectRow, {
+              label: t('settings.budget.writeGate'),
+              value: config.writeGate,
+              options: ['warn', 'enforce', 'off'],
+              disabled: pending,
+              onCommit: (next) => apply({ writeGate: next }),
+            }),
           ),
         ),
 
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'assistant-limits' },
-          h('h3', { className: 'lx-section-title' }, t('assistant.limits.title')),
-          h('p', { className: 'lx-sub' }, t('assistant.limits.hint')),
-          h(NumberRow, { label: t('assistant.limits.taskPerDay'), value: limits.taskPerDay, min: 0, max: 100000, disabled: pending, onCommit: (v) => patchNested('limits', 'taskPerDay', v) }),
-          h(NumberRow, { label: t('assistant.limits.taskPerMonth'), value: limits.taskPerMonth, min: 0, max: 1000000, disabled: pending, onCommit: (v) => patchNested('limits', 'taskPerMonth', v) }),
-          h(NumberRow, { label: t('assistant.limits.callPerTask'), value: limits.callPerTask, min: 0, max: 1000, disabled: pending, onCommit: (v) => patchNested('limits', 'callPerTask', v) }),
-          h(NumberRow, { label: t('assistant.limits.spendPerDay'), value: limits.spendPerDay, min: 0, max: 1000000, disabled: pending, onCommit: (v) => patchNested('limits', 'spendPerDay', v) }),
-          h(NumberRow, { label: t('assistant.limits.spendPerMonth'), value: limits.spendPerMonth, min: 0, max: 10000000, disabled: pending, onCommit: (v) => patchNested('limits', 'spendPerMonth', v) }),
-          h(SelectRow, { label: t('assistant.onLimit'), value: view.onLimit, options: ['reject', 'queue'], disabled: pending, onCommit: (v) => patchField('onLimit', v) }),
-        ),
+        // ─── 设置子屏 02：模型·工具（模型接口工作台 + 画图 + 搜索，各服务密钥直接内聚于本卡，消除跨页重叠） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'ai', hidden: subTab !== 'ai' },
+          // 模型（读情绪的脑子：自定义渠道 + 自定义请求地址 + 主密钥 + 自定义请求头 + 获取模型 + 测试调用并保存连接）
+          h(ModelApiSection, {
+            t,
+            config,
+            secret,
+            modelStatus,
+            pending,
+            toggle,
+            apply,
+            onSecretSaved: (state) => secretSaved('main', state),
+            onConnected: (nextCfg, nextSec, nextMod) => {
+              if (nextCfg !== undefined && nextCfg !== null) setConfig(nextCfg)
+              if (nextSec !== undefined && nextSec !== null) secretSaved('main', nextSec)
+              if (nextMod !== undefined) setModelStatus(nextMod)
+            },
+          }),
 
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'assistant-escalate' },
-          h('h3', { className: 'lx-section-title' }, t('assistant.escalate.title')),
-          h('p', { className: 'lx-sub' }, t('assistant.escalate.hint')),
-          h(SwitchRow, { label: t('assistant.escalate.decision'), checked: escalate.decision === true, disabled: pending, onChange: (v) => patchNested('escalate', 'decision', v) }),
-          h(SwitchRow, { label: t('assistant.escalate.failure'), checked: escalate.failure === true, disabled: pending, onChange: (v) => patchNested('escalate', 'failure', v) }),
-          h(SwitchRow, { label: t('assistant.escalate.promise'), checked: escalate.promise === true, disabled: pending, onChange: (v) => patchNested('escalate', 'promise', v) }),
-          h(SwitchRow, { label: t('assistant.escalate.unknown'), hint: t('assistant.perms.hint'), checked: escalate.unknown === true, disabled: pending, onChange: (v) => patchField('escalateUnknown', v) }),
-        ),
+          // 画图：API 没配好就默认不画（内嵌画图密钥，不再拆去独立标签页重叠）
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'image' },
+            h('h3', { className: 'lx-section-title' }, t('settings.image.title')),
+            h(SwitchRow, {
+              label: t('settings.image.enabled'),
+              hint: t('settings.image.hint'),
+              checked: config.imageEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('imageEnabled', next),
+            }),
+            h(SelectRow, {
+              label: t('settings.image.provider'),
+              value: config.imageProvider,
+              options: ['openai', 'custom'],
+              disabled: pending,
+              onCommit: (next) => apply({ imageProvider: next }),
+            }),
+            h(TextRow, {
+              label: t('settings.image.endpoint'),
+              value: config.imageApiEndpoint,
+              placeholder: t('settings.image.endpointPlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ imageApiEndpoint: next }),
+            }),
+            h(TextRow, {
+              label: t('settings.image.model'),
+              value: config.imageModel,
+              disabled: pending,
+              onCommit: (next) => apply({ imageModel: next }),
+            }),
+            h(SecretBlock, {
+              secret: secrets.image,
+              t,
+              name: 'image',
+              label: t('settings.image.key'),
+              onSaved: secretSaved,
+            }),
+          ),
 
-        h('section', { className: 'lx-section', 'data-lianxi-group': 'assistant-perms' },
-          h('h3', { className: 'lx-section-title' }, t('assistant.perms.title')),
-          h('p', { className: 'lx-sub' }, t('assistant.perms.hint')),
-          h(SwitchRow, { label: t('assistant.perms.query'), checked: perms.query === true, disabled: pending, onChange: (v) => patchNested('perms', 'query', v) }),
-          h(SwitchRow, { label: t('assistant.perms.notify'), checked: perms.notify === true, disabled: pending, onChange: (v) => patchNested('perms', 'notify', v) }),
-          h(SwitchRow, { label: t('assistant.perms.script'), checked: perms.script === true, disabled: pending, onChange: (v) => patchNested('perms', 'script', v) }),
-          h(SwitchRow, { label: t('assistant.perms.api'), checked: perms.api === true, disabled: pending, onChange: (v) => patchNested('perms', 'api', v) }),
-          h('div', { 'data-lianxi-assistant-handlers': true },
-            h('p', { className: 'lx-sub' }, t('assistant.handlers.title')),
-            handlers.length === 0
-              ? h('p', { className: 'lx-notice' }, t('assistant.handlers.none'))
-              : h('ul', { className: 'lx-list' }, handlers.map((hd) => h(Item, {
-                key: hd.name,
-                text: hd.label,
-                meta: hd.allowed ? t('assistant.handlers.allowed') : t('assistant.handlers.notAllowed'),
-                token: hd.allowed ? 'brand-primary' : 'state-idle-primary',
-                dim: !hd.allowed,
-              }))),
+          // 搜索：没配密钥就降级免费（内嵌搜索密钥，避免误把密钥填进 API 地址框）
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'search' },
+            h('h3', { className: 'lx-section-title' }, t('settings.search.title')),
+            h('p', { className: 'lx-sub' }, t('settings.search.hint')),
+            h(SelectRow, {
+              label: t('settings.search.provider'),
+              value: config.searchProvider,
+              options: ['tavily', 'free'],
+              disabled: pending,
+              onCommit: (next) => apply({ searchProvider: next }),
+            }),
+            h(TextRow, {
+              label: t('settings.search.endpoint'),
+              value: config.searchApiEndpoint,
+              placeholder: t('settings.image.endpointPlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ searchApiEndpoint: next }),
+            }),
+            h(SecretBlock, {
+              secret: secrets.search,
+              t,
+              name: 'search',
+              label: t('settings.search.key'),
+              onSaved: secretSaved,
+            }),
           ),
         ),
 
-        notice !== null && h('p', { className: 'lx-notice', 'data-lianxi-notice': notice.kind }, notice.text),
+        // ─── 设置子屏 03：治理·清理（治理 + 日志清理） ───
+        h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'gov', hidden: subTab !== 'gov' },
+          // 治理
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'governance' },
+            h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),
+            h(SwitchRow, {
+              label: t('settings.governance.review'),
+              checked: config.reviewEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('reviewEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.governance.audit'),
+              checked: config.auditEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('auditEnabled', next),
+            }),
+            h(SwitchRow, {
+              label: t('settings.governance.encryption'),
+              checked: config.encryptionEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('encryptionEnabled', next),
+            }),
+          ),
+
+          // 日志清理：每类单独设保留天数，0 = 这一类永不清理
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'retention' },
+            h('h3', { className: 'lx-section-title' }, t('settings.retention.title')),
+            h('p', { className: 'lx-sub' }, t('settings.retention.hint')),
+            h(SwitchRow, {
+              label: t('settings.retention.enabled'),
+              checked: config.retentionEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('retentionEnabled', next),
+            }),
+            RETENTION_KINDS.map((kind) => h(NumberRow, {
+              key: kind,
+              label: t('settings.retention.days', { kind: t('status.retention.kind.' + kind) }),
+              value: (config.retentionDays && config.retentionDays[kind]) ?? RETENTION_DEFAULT_DAYS[kind],
+              min: 0,
+              max: 3650,
+              disabled: pending || config.retentionEnabled !== true,
+              onCommit: (next) => apply({ retentionDays: { ...RETENTION_DEFAULT_DAYS, ...(config.retentionDays || {}), [kind]: next } }),
+            })),
+          ),
+        ),
       )
     }
 
@@ -3220,14 +4369,12 @@ function createFace(canvas, wordEl, whyEl) {
     }
     const NAV_STATUS = navIcon(['M12 3.5 20 7.5v9L12 20.5 4 16.5v-9L12 3.5Z', 'M4 7.5 12 11.5l8-4', 'M12 11.5v9'])
     const NAV_SETTINGS = navIcon(['M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z', 'M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z'])
-    const NAV_ASSISTANT = navIcon(['M7 8h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z', 'M9 8V6a3 3 0 0 1 3-3v0a3 3 0 0 1 3 3v2', 'M9 12.5h.01', 'M15 12.5h.01', 'M9.5 16h5'])
     const NAV_WORK = navIcon(['M3.5 8.5 8.5 4l2 1.5L6 9.5 3.5 8.5Z', 'M8.5 4 12 6.5l-6 8-3.5-2.5 6-8Z', 'M12 6.5l3.5 2L13 12l-1-5.5Z', 'M15.5 8.5 20 12l-3 2-3.5-2 2-3.5Z', 'M8 13.5l2 1.5', 'M14 11.5l2 1.5'])
 
     // ---- 注册 ----
     const PACKAGE_ID = '@local/lianxi-panel'
     const STATUS_KIND = 'lianxi-status'
     const SETTINGS_KIND = 'lianxi-settings'
-    const ASSISTANT_KIND = 'lianxi-assistant'
 
     return {
       inject: ['slots', 'sidebarRightTabs', 'locale'],
@@ -3265,20 +4412,6 @@ function createFace(canvas, wordEl, whyEl) {
           }],
         }), 'lianxi-panel: 设置页类型')
 
-        // 小助手页：第三个平级入口（自动化任务的执行者：账本、额度、交回门槛、权限）。
-        ctx.effect(() => ctx.sidebarRightTabs.register({
-          id: PACKAGE_ID + '#assistant',
-          kind: ASSISTANT_KIND,
-          priority: 'extension',
-          title: () => t('type.assistant.label'),
-          guide: [{
-            id: 'assistant',
-            order: 22,
-            title: () => t('guide.assistant.title'),
-            description: () => t('guide.assistant.description'),
-          }],
-        }), 'lianxi-panel: 小助手页类型')
-
         // 两个正文各自注册在 sidebar.right.pane.tab 席位下。
         // key 是 tab 定义的 id，extension 与 builtin 各占一个格位。
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
@@ -3291,12 +4424,7 @@ function createFace(canvas, wordEl, whyEl) {
           SettingsBody,
         )), 'lianxi-panel: 设置页正文')
 
-        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-          { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#assistant', locale: NS },
-          AssistantBody,
-        )), 'lianxi-panel: 小助手页正文')
-
-        // ---- 左侧主导航（四行）+ 主区页面 ----
+        // ---- 左侧主导航（三行）+ 主区页面 ----
         // 左边那栏的契约（读 dsh-client-ui-sidebar / -layout 源码确认）：
         //   sidebar.panellist  注册 { id, order, label }：点击后框架调 layout.selectPanel(id)
         //   main               注册 { name:'main', key: id }：主区按 activePanelId 当 entryKey 取用
@@ -3304,7 +4432,6 @@ function createFace(canvas, wordEl, whyEl) {
         const NAV = [
           { key: PACKAGE_ID + '#nav-work', order: 40, label: () => t('type.work.label'), icon: NAV_WORK, body: WorkBody },
           { key: PACKAGE_ID + '#nav-status', order: 41, label: () => t('type.status.label'), icon: NAV_STATUS, body: StatusBody },
-          { key: PACKAGE_ID + '#nav-assistant', order: 42, label: () => t('type.assistant.label'), icon: NAV_ASSISTANT, body: AssistantBody },
           { key: PACKAGE_ID + '#nav-settings', order: 43, label: () => t('type.settings.label'), icon: NAV_SETTINGS, body: SettingsBody },
         ]
         for (const item of NAV) {

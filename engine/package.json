@@ -13,6 +13,8 @@
     "e2e": "node e2e-verify.mjs",
     "start": "node src/index.js"
   },
-  "dependencies": {},
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  },
   "private": true
 }

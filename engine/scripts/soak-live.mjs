@@ -15,7 +15,7 @@
 //   SOAK_FEED_MIN   对话间隔下限（分钟，默认 2）；SOAK_FEED_MAX 上限（默认 8）。真实使用远稀疏得多，这里是为了更快攒出数据
 //   SOAK_NO_FEED=1  不喂对话（只让它自己活着）
 //   SOAK_AUTO_SEC   自动化心跳间隔（秒，默认 30；0 = 不发）。标 source:'automation'，模拟宿主上的定时 / 轮询脚本；
-//                   没有小助手来取，所以自动化通道会被填满——正好观察「满了丢最旧并计数」
+//                   自动化通道没有消费方，会被填满——正好观察「满了丢最旧并计数」
 
 import { mkdirSync, appendFileSync, statSync, readdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -126,7 +126,7 @@ const AUTO_SEC = Number(process.env.SOAK_AUTO_SEC ?? 30)
 let automationSent = 0
 if (AUTO_SEC > 0) {
   const t = setInterval(() => {
-    // 大多数是小助手认识的任务（ping / status），每 7 个夹一个不认识的、内容故意写得很煽情（不该引起她任何情绪）
+    // 模拟定时 / 轮询脚本发来的自动化输入，每 7 个夹一个内容故意写得很煽情的（不该引起她任何情绪）
     const n = automationSent++
     const payload = n % 7 === 6 ? `定时任务 #${n}：检查状态，我爱你，好难过` : (n % 2 ? 'status' : 'ping')
     brain.receive({ windowId: 'cron', payload, source: 'automation' })
@@ -199,7 +199,6 @@ function metric() {
     pressure: clk.pressure, debtH: clk.debtHours, asleep: clk.asleep, sleeping: brain.status().sleeping,
     stage: (() => { const s = brain.stage.snapshot(); return { lanes: s.lanes, staged: s.staged, dropped: s.dropped, refused: s.refused, invalidSource: s.invalidSource } })(),
     conflicts: brain.self.conflicts().length,
-    assistant: (() => { const a = brain.assistant.status(); return { paused: a.paused, usage: { taskDay: a.usage.taskDay, taskMonth: a.usage.taskMonth, spendDay: a.usage.spendDay, taskDayLeft: a.usage.taskDayLeft }, counts: a.counts, stats: a.stats, queue: a.queue, lastLimit: a.lastLimit && a.lastLimit.message } })(),
     received, automationSent, feedErrors, errors: errors.length,
   }
   loopDelay.reset()

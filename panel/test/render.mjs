@@ -141,27 +141,26 @@ const ctx = {
 
 exports.apply(ctx)
 
-check('注册了 3 个 tab 类型（状态 / 设置 / 小助手）', registeredTabs.length === 3, `实际 ${registeredTabs.length}`)
+check('注册了 2 个 tab 类型（状态 / 设置）', registeredTabs.length === 2, `实际 ${registeredTabs.length}`)
 const kinds = registeredTabs.map((t) => t.kind).sort()
-check('kind 是 status + settings + assistant',
-  kinds.join(',') === 'lianxi-assistant,lianxi-settings,lianxi-status', kinds.join(','))
+check('kind 是 status + settings',
+  kinds.join(',') === 'lianxi-settings,lianxi-status', kinds.join(','))
 check('几个入口平级（各自一个 guide 条目）',
   registeredTabs.every((t) => Array.isArray(t.guide) && t.guide.length === 1))
 check('几个入口用 extension 档',
   registeredTabs.every((t) => t.priority === 'extension'))
-// 右侧栏正文 3 个 + 左侧导航行 4 个 + 主区页面 4 个 = 11（工作/状态/小助手/设置）
+// 右侧栏正文 2 个 + 左侧导航行 3 个 + 主区页面 3 个 = 8（工作/状态/设置）
 const rightSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.right.pane.tab')
 const navSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.panellist')
 const mainSlots = registeredSlots.filter((s) => s.options.name === 'main')
-check('注册了 11 个正文（右侧 3 + 左侧导航 4 + 主区 4）', registeredSlots.length === 11, `实际 ${registeredSlots.length}`)
-check('slot 名只有这三种（右侧 3 / 导航 4 / 主区 4）',
-  rightSlots.length === 3 && navSlots.length === 4 && mainSlots.length === 4, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
+check('注册了 8 个正文（右侧 2 + 左侧导航 3 + 主区 3）', registeredSlots.length === 8, `实际 ${registeredSlots.length}`)
+check('slot 名只有这三种（右侧 2 / 导航 3 / 主区 3）',
+  rightSlots.length === 2 && navSlots.length === 3 && mainSlots.length === 3, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
 check('右侧正文 key 各自对应 tab id',
   rightSlots.some((s) => s.options.key.endsWith('#status'))
-  && rightSlots.some((s) => s.options.key.endsWith('#settings'))
-  && rightSlots.some((s) => s.options.key.endsWith('#assistant')))
+  && rightSlots.some((s) => s.options.key.endsWith('#settings')))
 // 左侧导航：契约是 { id, order, label }，点它框架会 selectPanel(id)
-check('左侧导航有 4 行（工作 / 状态 / 小助手 / 设置）', navSlots.length === 4)
+check('左侧导航有 3 行（工作 / 状态 / 设置）', navSlots.length === 3)
 check('左侧导航每行都有 id / order / label',
   navSlots.every((s) => typeof s.options.id === 'string' && s.options.id.length > 0 && Number.isFinite(s.options.order) && typeof s.options.label === 'function'))
 check('左侧导航的 id 和主区页面的 key 一一对应（对不上点进去会报 not registered）',
@@ -268,6 +267,14 @@ check('三个数字卡片都在',
   && statusHtml.includes('data-lianxi-card="audit"'))
 check('内循环显示清醒', statusHtml.includes('data-lianxi-loop-state="awake"'))
 check('冲动条画出来了', statusHtml.includes('lx-meter'))
+check('分屏按钮矩阵已渲染（4 个子视图按钮）',
+  statusHtml.includes('data-lianxi-subtab="vitals"')
+  && statusHtml.includes('data-lianxi-subtab="brain"')
+  && statusHtml.includes('data-lianxi-subtab="self"')
+  && statusHtml.includes('data-lianxi-subtab="vault"'))
+check('四圆环动态仪表盘已渲染', statusHtml.includes('data-lianxi-rings="true"'))
+check('神经元 24 列动态点阵已渲染', statusHtml.includes('data-lianxi-matrix="true"'))
+check('情绪主题联动属性已挂载（喜 -> joy）', statusHtml.includes('data-lianxi-mood="joy"'))
 
 // 设置面板
 const settingsHtml = await renderSettled(SettingsBody, { t })
@@ -291,6 +298,18 @@ check('深度整理时刻显示 4', settingsHtml.includes(`value="${realStatus.c
 check('免打扰时段显示 22:00 – 07:00', settingsHtml.includes('22:00 – 07:00'))
 check('写闸下拉有三个档位',
   settingsHtml.includes('>warn<') && settingsHtml.includes('>enforce<') && settingsHtml.includes('>off<'))
+check('设置面板已挂载模型接口工作台（自定义渠道/自定义请求地址/自定义请求头/获取模型/测试调用/保存连接）',
+  settingsHtml.includes('data-lianxi-channel-bar="true"')
+  && settingsHtml.includes('自定义请求地址（API 地址）')
+  && settingsHtml.includes('data-lianxi-custom-headers="true"')
+  && settingsHtml.includes('data-lianxi-fetch-models="true"')
+  && settingsHtml.includes('data-lianxi-model-test="true"')
+  && settingsHtml.includes('data-lianxi-model-connect="true"'))
+check('设置面板去除了重叠的独立密钥子标签页（密钥已内聚至各自模块卡片中）',
+  settingsHtml.includes('data-lianxi-subtab="core"')
+  && settingsHtml.includes('data-lianxi-subtab="ai"')
+  && settingsHtml.includes('data-lianxi-subtab="gov"')
+  && !settingsHtml.includes('data-lianxi-subtab="keys"'))
 
 // ---------- 5. 引擎不可用时的渲染 ----------
 console.log('\n[5] 引擎不可用时')

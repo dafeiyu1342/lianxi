@@ -495,3 +495,90 @@ test('集成：sleepCycle 全量建向量（睡眠整理补齐语义召回的全
   assert.ok(hits.length > 0, '睡眠全量建向量后，语义召回应能命中')
   rmSync(root, { recursive: true, force: true })
 })
+
+test('集成：user/self 记忆使用注入时钟，重要助手回复原文进入两条召回链', async (t) => {
+  const root = freshRoot()
+  let at = 0
+  const brain = createBrain({ dataRoot: root, now: () => at })
+  brain.config.embedMode = 'off'
+  t.after(() => { brain.store.close(); rmSync(root, { recursive: true, force: true }) })
+  const text = '我答应下周三陪你去看展'
+  await brain.receive({ windowId: 'A', payload: text })
+  brain.step()
+  const user = brain.tunnel.nodes.find((n) => n.text === text)
+  assert.equal(user.at, 0)
+  assert.equal(brain.memory.get(user.id).createdAt, 0)
+  at = 86400e3
+  brain.recaller.noteExcited(user.id)
+  const original = brain.psyche.noteReply
+  const expected = { originalReturn: true }
+  brain.psyche.noteReply = (reply) => { original(reply); return expected }
+  assert.equal(brain.noteReply(text), expected, '保持同步及原返回值')
+  const self = brain.tunnel.nodes.find((n) => n.text === text && n.origin === 'self')
+  assert.ok(self)
+  assert.equal(self.at, at)
+  assert.equal(brain.memory.get(self.memId || self.id).createdAt, at)
+  assert.ok(brain.memory.get(self.memId || self.id).tags.includes('origin:self'))
+  assert.ok(self.ctx.includes(user.id), '记下时携带刚才的情境')
+  assert.ok(brain.recaller.contextNow().has(self.id))
+  const count = brain.memory.count()
+  brain.noteReply(text)
+  brain.noteReply('嗯嗯')
+  brain.noteReply('今天想吃什么？')
+  assert.equal(brain.memory.count(), count, '重复、寒暄及纯问句不增加长期记忆')
+  at += 86400e3
+  const hit = brain.hear(text).items.find((m) => m.id === self.id)
+  assert.ok(hit)
+  assert.equal(hit.origin, 'self')
+  assert.equal(hit.at, 86400e3)
+  assert.equal(self.at, 86400e3)
+  const hits = await brain.learn.recall('看展')
+  assert.ok(hits.some((m) => m.origin === 'self' && m.at === 86400e3 && m.content === text))
+  assert.ok(hits.some((m) => m.origin === 'user' && m.at === 0))
+})
+
+test('集成：回复入库失败和索引拒绝不影响习惯、近期对话、后果及原返回', async (t) => {
+  const root = freshRoot()
+  const brain = createBrain({ dataRoot: root })
+  t.after(() => { brain.store.close(); rmSync(root, { recursive: true, force: true }) })
+  const order = []
+  const act = brain.consequence.act
+  const note = brain.psyche.noteReply
+  const retain = brain.learn.retain
+  brain.consequence.act = (text) => { order.push('consequence'); return act(text) }
+  brain.psyche.noteReply = (text) => { order.push('psyche'); return note(text) }
+  brain.learn.retain = () => { order.push('retain'); throw new Error('入库失败') }
+  const text = '抱歉，我答应下周三陪你去看展'
+  assert.deepEqual(brain.noteReply(text), ['short', 'sorry'])
+  assert.deepEqual(order, ['consequence', 'psyche', 'retain'])
+  assert.ok(brain.consequence.pending())
+  assert.equal(brain.psyche.state().used.sorry, 1)
+  brain.learn.retain = retain
+  let indexed = null
+  brain.learn.buildIndex = (items) => { indexed = items; return Promise.reject(new Error('索引失败')) }
+  assert.deepEqual(brain.noteReply(text), ['short', 'sorry'])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(indexed[0].content, text)
+  assert.ok(brain.tunnel.node(indexed[0].id))
+  assert.equal(brain.psyche.state().used.sorry, 2)
+  assert.ok(brain.consequence.pending())
+})
+
+test('集成：助手回复即时建语义索引，睡眠不把 self 碎片归入用户画像', async (t) => {
+  const root = freshRoot()
+  const fake = async (texts) => ({ tolist: () => texts.map(() => [1, 0]) })
+  const brain = createBrain({ dataRoot: root, embedLoad: async () => fake })
+  t.after(() => { brain.store.close(); rmSync(root, { recursive: true, force: true }) })
+  brain.noteReply('我答应下周三陪你去看展')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(brain.embedder.status().vectors > 0)
+  const hits = await brain.learn.recall('展览')
+  assert.ok(hits.some((m) => m.origin === 'self'))
+  brain.noteReply('我喜欢吃鱼')
+  brain.noteReply('我喜欢喝鱼汤')
+  const result = await brain.sleepCycle()
+  assert.equal(result.reflected.reflected, 0)
+  assert.equal(result.generalized.generalized, 0)
+  assert.equal(brain.memory.count({ layer: 'self' }), 0)
+  assert.ok(brain.memory.list({ layer: 'knowledge' }).every((m) => m.tags.includes('origin:self')))
+})

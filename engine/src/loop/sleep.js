@@ -36,10 +36,10 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
   function consolidate() {
-    const items = memory.list({ layer: 'contextual', limit: 200 })
-    // 只归并未处理过的（tags 不含 'consolidated'）；jot 碎片归学习管线（learn/reflect 消化），不在这里吞
-    const fresh = items.filter((i) => !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot'))
-    if (fresh.length === 0) return { merged: 0, skipped: items.length }
+    // 预算只计合格记录，jot 属于学习管线，不能挤占情景整理名额。
+    const fresh = memory.list({ layer: 'contextual', limit: 200,
+      filter: (i) => !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot') })
+    if (fresh.length === 0) return { merged: 0, skipped: 0 }
 
     // 按来源分组
     const groups = new Map()
@@ -62,7 +62,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       // 产出标记来源（self 整理的产物，标 origin:self；user 的沉淀标 origin:user 保持可追溯）
       const producedNode = memory.get(r.id)
       if (producedNode) {
-        memory.update(r.id, { tags: [...(producedNode.tags || []), `origin:${origin}`] })
+        memory.update(r.id, { tags: [...(producedNode.tags || []), `origin:${origin}`, 'record:summary'] })
       }
       produced.push({ origin, node: r.id, keywords })
 
@@ -80,18 +80,24 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // reflect：反思成自我认知（写入 self 层，tier 3 需 reflect+verify+human）
   function reflect(insight) {
-    return gateWrite(memory, audit, 'self',
+    const r = gateWrite(memory, audit, 'self',
       `# 反思\n${insight}`,
       { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn' }
     )
+    if (r.id) {
+      const node = memory.get(r.id)
+      memory.update(r.id, { tags: [...(node.tags || []), 'origin:self', 'record:reflection'] })
+    }
+    return r
   }
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
   // LLM 注入点：config.llm 提供 complete 时，用它总结真实规律
   async function generalize({ llm = null } = {}) {
-    const jots = memory.list({ layer: 'contextual', limit: 200 })
-      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized'))
+    const jots = memory.list({ layer: 'contextual', limit: 200,
+      filter: (m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
+        && !(m.tags || []).includes('origin:self') })
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组
@@ -109,6 +115,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         { reviewers: ['reflect'], mode: config.writeGate || 'warn' }
       )
       if (r && r.id) {
+        const node = memory.get(r.id)
+        memory.update(r.id, { tags: [...(node.tags || []), 'origin:user', 'record:generalization'] })
         made++
         nodes.push({ id: r.id, text: `# 常识\n${text}` })
         // 标记碎片已泛化

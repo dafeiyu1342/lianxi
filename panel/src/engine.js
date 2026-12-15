@@ -44,6 +44,63 @@ export function defaultEngineRoot({ cwd = process.cwd(), packageDir = PACKAGE_DI
   return candidates.find((dir) => existsSync(join(dir, ENGINE_ENTRY))) ?? candidates[candidates.length - 1]
 }
 
+/** 免密或宿主渠道桥接时的占位密钥（满足引擎 isModelReady 非空校验，但发 HTTP 请求时不当作 Bearer 发送）。 */
+export const NO_KEY_PLACEHOLDER = 'auth-via-header-or-host'
+
+/** 默认模型网关端点（与引擎 chat.js 保持一致）。 */
+export const DEFAULT_CHAT_ENDPOINT = 'https://api.modelgo.ai/v1'
+
+/**
+ * 把用户配置的自定义请求头规范化成普通键值对象（过滤空键与换行符）。
+ * @param {any} raw
+ * @returns {Record<string, string>}
+ */
+export function normalizeCustomHeaders(raw) {
+  const out = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k ?? '').trim()
+    if (!key || !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(key)) continue
+    const val = String(v ?? '').replace(/[\r\n]+/g, ' ').trim()
+    out[key] = val
+  }
+  return out
+}
+
+/**
+ * 合并基础请求头与自定义请求头（不区分大小写去重，自定义请求头优先）。
+ * @param {Record<string, string>} baseHeaders
+ * @param {Record<string, string>} customHeaders
+ * @returns {Record<string, string>}
+ */
+export function mergeHttpHeaders(baseHeaders = {}, customHeaders = {}) {
+  const map = new Map()
+  for (const [k, v] of Object.entries(baseHeaders)) {
+    if (v === undefined || v === null || v === '') continue
+    map.set(k.toLowerCase(), [k, String(v)])
+  }
+  for (const [k, v] of Object.entries( normalizeCustomHeaders(customHeaders) )) {
+    map.set(k.toLowerCase(), [k, String(v)])
+  }
+  const merged = {}
+  for (const [origKey, val] of map.values()) merged[origKey] = val
+  return merged
+}
+
+/**
+ * 清洗用户填的端点 Base URL：去掉尾部斜杠，若误填了末尾的 /chat/completions 或 /models 也一并剥离。
+ * @param {string} endpoint
+ * @returns {string}
+ */
+export function normalizeEndpointBase(endpoint) {
+  const raw = String(endpoint || DEFAULT_CHAT_ENDPOINT).trim() || DEFAULT_CHAT_ENDPOINT
+  return raw
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/models$/i, '')
+    .replace(/\/+$/, '')
+}
+
 /**
  * 引擎宿主。
  *
@@ -56,17 +113,23 @@ export class EngineHost {
    * @param {string} [options.engineRoot] - 引擎源码目录。
    * @param {string} [options.dataRoot] - 引擎数据目录（配置/记忆/审计）。
    * @param {number} [options.tickMs] - 主循环周期。
+   * @param {any} [options.hostLlm] - 宿主 DSH 的 ctx.llm（可选，用于宿主渠道桥接与模型列表发现）。
+   * @param {Function} [options.fetchFn] - 自定义 fetch（可选，测试可注入）。
    */
-  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000 } = {}) {
+  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000, hostLlm = null, fetchFn = null } = {}) {
     this.engineRoot = engineRoot
     this.dataRoot = dataRoot
     this.tickMs = tickMs
+    this.hostLlm = hostLlm
+    this.fetchFn = fetchFn
     /** @type {any} 引擎模块；加载成功前为 null。 */
     this.engineModule = null
     /** @type {any} brain 实例；加载成功前为 null。 */
     this.brain = null
     /** @type {any} 神经路由模块（引擎的 nerve-route.js）；没有就 null（旧引擎）。 */
     this.nerveRoute = null
+    /** @type {any} 凭据模块（引擎的 credentials.js）。 */
+    this.credentialsModule = null
     /** @type {Error | null} 加载或运行失败的原因。 */
     this.error = null
     /** @type {NodeJS.Timeout | null} */
@@ -98,7 +161,11 @@ export class EngineHost {
       if (typeof boot !== 'function') {
         throw new Error('引擎模块没有导出 boot()')
       }
-      const instance = boot(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot })
+      const bootOpts = {
+        ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
+        chatFetch: (reqUrl, init) => this.chatFetch(reqUrl, init),
+      }
+      const instance = boot(bootOpts)
       this.brain = instance.brain
       // 引擎自己的 1 秒心跳已经在 src/index.js 里跑着了；这里不再重复驱动，
       // 避免两个循环把情绪回落和内循环各推两倍。
@@ -111,12 +178,25 @@ export class EngineHost {
       const configUrl = new URL(`file://${join(this.engineRoot, 'src/core/config.js')}`).href
       this.configModule = await import(configUrl)
 
+      // 凭据模块：用于在面板点击「获取模型 / 测试调用」而未重填密钥时，从凭据库读取已存的 main 密钥（绝不回传给前端）。
+      try {
+        const credUrl = new URL(`file://${join(this.engineRoot, 'src/core/credentials.js')}`).href
+        this.credentialsModule = await import(credUrl)
+      } catch {
+        this.credentialsModule = null
+      }
+
       // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
       try {
         const routeUrl = new URL(`file://${join(this.engineRoot, 'src/core/nerve-route.js')}`).href
         this.nerveRoute = await import(routeUrl)
       } catch {
         this.nerveRoute = null
+      }
+
+      // 若此前已在面板「保存并连接」过模型（chatAutoConnect=true）且配置齐备，启动后后台自动重连一次。
+      if (this.brain?.config?.chatAutoConnect === true && this.brain?.model?.configured?.()) {
+        void this.brain.model.connect().catch(() => {})
       }
     } catch (cause) {
       this.error = cause instanceof Error ? cause : new Error(String(cause))
@@ -188,19 +268,473 @@ export class EngineHost {
       if (isWork && !wasWorkMode) void this.brain.goToSleep?.()
       else if (!isWork && wasWorkMode) this.brain.wakeUp?.()
     }
+    // 模型配置联动：若关闭了模型开关，或者修改了端点/模型/渠道，先把旧闭包 provider 摘掉，
+    // 防止已连接的旧 provider 仍拿着老的端点/模型继续跑。
+    if (patch && typeof patch === 'object') {
+      const modelKeys = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider', 'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
+      if (modelKeys.some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
+        if ((live ?? next)?.modelEnabled === false) {
+          this.brain.model?.disconnect?.()
+        } else if (this.brain.model?.connected?.()) {
+          // 之前已连上，改了配置后摘掉旧闭包，让下次调用或 connectModel 用新配置重连
+          this.brain.model?.disconnect?.()
+        }
+      }
+    }
     return live ?? next
   }
 
   /**
-   * 小助手的运行状态 + 账本（只读）。旧引擎没有小助手时返回 null。
-   * @param {number} [limit] 账本最近几条。
-   * @returns {any}
+   * 仅限服务端内部读取具名密钥明文（用于面板「获取模型列表」「测试调用」时免重复粘贴已存密钥，绝不对外返回明文）。
+   * @param {string} [name='main']
+   * @returns {string | null}
    */
-  assistantView(limit = 12) {
-    if (this.brain === null) return null
-    const a = this.brain.assistant
-    if (!a || typeof a.view !== 'function') return null
-    try { return a.view({ limit }) } catch { return null }
+  readNamedSecret(name = 'main') {
+    if (this.brain === null || !this.brain.store) return null
+    try {
+      const val = this.credentialsModule?.getSecret?.(this.brain.store, name)
+      return typeof val === 'string' && val.length > 0 ? val : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 当使用宿主渠道（chatChannel='host'）或自定义请求头自带鉴权 / 本地免密网关时，
+   * 若 secret:main 尚未配置，则写入占位标记以满足引擎 isModelReady 对非空密钥的检查。
+   */
+  ensurePlaceholderMainSecret() {
+    if (this.brain === null) return
+    const cur = this.readNamedSecret('main')
+    if (!cur) {
+      this.writeNamedSecret('main', NO_KEY_PLACEHOLDER)
+    }
+  }
+
+  /**
+   * 通过宿主 DSH 的 ctx.llm.stream 调用已配置的宿主渠道与模型。
+   * @param {{ provider: string, model: string, messages?: Array<any>, system?: string, maxTokens?: number, temperature?: number|null, signal?: AbortSignal }} opts
+   * @returns {Promise<{ ok: true, text: string } | { ok: false, reason: string }>}
+   */
+  async callHostLlm({ provider, model, messages = [], system, maxTokens = 800, temperature = null, signal } = {}) {
+    if (!this.hostLlm || typeof this.hostLlm.stream !== 'function') {
+      return { ok: false, reason: '宿主 LLM 服务不可用，请改用自定义渠道填写 API 地址与密钥' }
+    }
+    if (!provider || !model) {
+      return { ok: false, reason: '未指定宿主渠道或模型名称' }
+    }
+    try {
+      const userMessages = []
+      let sysText = typeof system === 'string' && system.trim() ? system.trim() : undefined
+      for (const m of messages) {
+        if (!m || typeof m !== 'object') continue
+        const text = typeof m.content === 'string' ? m.content : ''
+        if (m.role === 'system') {
+          sysText = sysText ? `${sysText}\n${text}` : text
+        } else if (m.role === 'user') {
+          userMessages.push({ role: 'user', content: [{ type: 'text', text }] })
+        }
+      }
+      if (userMessages.length === 0) {
+        userMessages.push({ role: 'user', content: [{ type: 'text', text: '在吗？回一个字就行。' }] })
+      }
+      const streamOpts = {
+        provider: String(provider),
+        model: String(model),
+        messages: userMessages,
+        ...(sysText ? { system: sysText } : {}),
+        ...(Number.isInteger(maxTokens) && maxTokens > 0 ? { maxTokens } : {}),
+        ...(typeof temperature === 'number' && Number.isFinite(temperature) ? { temperature } : {}),
+        ...(signal ? { signal } : {}),
+      }
+      const stream = this.hostLlm.stream(streamOpts)
+      let out = ''
+      let reasoning = ''
+      for await (const chunk of stream) {
+        if (!chunk || typeof chunk !== 'object') continue
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+          out += chunk.text
+        } else if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
+          reasoning += chunk.text
+        } else if (chunk.type === 'finish') {
+          const r = chunk.reason
+          if (r && (r.kind === 'error' || r.kind === 'aborted')) {
+            const msg = r.failure?.message || r.failure?.code || '宿主模型调用失败'
+            return { ok: false, reason: String(msg).slice(0, 200) }
+          }
+        }
+      }
+      const finalReply = out.trim() || reasoning.trim()
+      if (!finalReply) return { ok: false, reason: '宿主模型返回了空内容' }
+      return { ok: true, text: finalReply }
+    } catch (cause) {
+      return { ok: false, reason: String(cause?.message ?? cause).slice(0, 200) }
+    }
+  }
+
+  /**
+   * 注入给引擎 createBrain({ chatFetch }) 的底层网络适配器：
+   *   1. 若当前渠道模式为宿主渠道（chatChannel === 'host' 且配置了 chatHostProvider 且宿主 ctx.llm 可用），
+   *      直接桥接宿主 ctx.llm.stream 并包装成标准 OpenAI /chat/completions JSON 响应；
+   *   2. 若为自定义渠道 / HTTP 直连，自动将 config.chatHeaders（自定义请求头）合并进每次请求，
+   *      并对端点后缀（如误写双层 /chat/completions 或漏写 /v1）做容错与思考模型（reasoning_content）兜底。
+   */
+  async chatFetch(rawUrl, init = {}) {
+    const cfg = this.brain?.config || {}
+    const channel = cfg.chatChannel || 'custom'
+    const hostProvider = typeof cfg.chatHostProvider === 'string' ? cfg.chatHostProvider.trim() : ''
+
+    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.stream === 'function') {
+      let bodyObj = {}
+      try {
+        bodyObj = typeof init.body === 'string' ? JSON.parse(init.body) : {}
+      } catch {
+        bodyObj = {}
+      }
+      const r = await this.callHostLlm({
+        provider: hostProvider,
+        model: bodyObj.model || cfg.chatModel,
+        messages: Array.isArray(bodyObj.messages) ? bodyObj.messages : [],
+        maxTokens: bodyObj.max_tokens ?? cfg.modelMaxTokens,
+        temperature: bodyObj.temperature ?? cfg.modelTemperature,
+        signal: init.signal,
+      })
+      if (!r.ok) {
+        const errPayload = JSON.stringify({ error: { message: r.reason } })
+        return {
+          ok: false,
+          status: 502,
+          headers: { get: () => 'application/json' },
+          text: async () => errPayload,
+          json: async () => JSON.parse(errPayload),
+        }
+      }
+      const okPayload = JSON.stringify({ choices: [{ message: { role: 'assistant', content: r.text } }] })
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => okPayload,
+        json: async () => JSON.parse(okPayload),
+      }
+    }
+
+    const doFetch = this.fetchFn || globalThis.fetch
+    let url = String(rawUrl || '')
+      .replace(/\/chat\/completions\/chat\/completions$/i, '/chat/completions')
+      .replace(/\/models\/chat\/completions$/i, '/chat/completions')
+
+    const baseHeaders = { ...(init.headers || {}) }
+    // 如果是免密占位符，不向外部服务器发送假 Bearer 头
+    for (const [hk, hv] of Object.entries(baseHeaders)) {
+      if (hk.toLowerCase() === 'authorization' && String(hv).trim() === `Bearer ${NO_KEY_PLACEHOLDER}`) {
+        delete baseHeaders[hk]
+      }
+    }
+    const mergedHeaders = mergeHttpHeaders(baseHeaders, cfg.chatHeaders)
+    const reqInit = { ...init, headers: mergedHeaders }
+
+    let res = await doFetch(url, reqInit)
+    // 容错：若用户填了 https://host.example（漏了 /v1）导致 /chat/completions 404，自动补 /v1/chat/completions 重试一次
+    if (res && res.status === 404 && !/\/v\d+\/chat\/completions$/i.test(url) && /\/chat\/completions$/i.test(url)) {
+      const retryUrl = url.replace(/\/chat\/completions$/i, '/v1/chat/completions')
+      try {
+        const retryRes = await doFetch(retryUrl, reqInit)
+        if (retryRes && (retryRes.ok || retryRes.status !== 404)) res = retryRes
+      } catch { /* 保留原响应 */ }
+    }
+
+    if (!res || typeof res.text !== 'function') return res
+    const origTextFn = res.text.bind(res)
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      text: async () => {
+        const raw = await origTextFn()
+        if (!res.ok || !raw) return raw
+        try {
+          const parsed = JSON.parse(raw)
+          // 兼容推理模型（如 Qwen3 / DeepSeek-R1 在极短 max_tokens 下只回 reasoning_content）或 Anthropic content 数组
+          if (Array.isArray(parsed?.choices) && parsed.choices.length > 0) {
+            const msg = parsed.choices[0]?.message
+            if (msg && (!msg.content || String(msg.content).trim() === '')) {
+              const fallback = msg.reasoning_content || msg.reasoning || parsed.choices[0]?.text || ''
+              if (typeof fallback === 'string' && fallback.trim()) {
+                msg.content = fallback.trim()
+                return JSON.stringify(parsed)
+              }
+            }
+          } else if (Array.isArray(parsed?.content) && parsed.content.length > 0) {
+            const textBlock = parsed.content.find((b) => typeof b?.text === 'string' && b.text.trim())
+            if (textBlock) {
+              return JSON.stringify({ choices: [{ message: { content: textBlock.text.trim() } }] })
+            }
+          }
+        } catch { /* 原样返回 */ }
+        return raw
+      },
+    }
+  }
+
+  /**
+   * 从目标 API 端点实时获取模型列表（GET {endpoint}/models，支持自定义请求头与自动补 /v1 容错）。
+   * @param {{ channel?: string, hostProvider?: string, endpoint?: string, apiKey?: string, headers?: Record<string, string>, timeoutMs?: number }} [opts]
+   * @returns {Promise<{ ok: true, models: Array<{ id: string, name: string }>, endpoint: string } | { ok: false, reason: string }>}
+   */
+  async fetchModelsFromEndpoint({ channel = 'custom', hostProvider = '', endpoint = '', apiKey = '', headers = {}, timeoutMs = 15000 } = {}) {
+    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.listModels === 'function') {
+      try {
+        const list = (await this.hostLlm.listModels(hostProvider)) ?? []
+        const models = list
+          .map((m) => ({ id: String(m?.id ?? '').trim(), name: String(m?.name ?? m?.id ?? '').trim() }))
+          .filter((m) => m.id.length > 0)
+        if (models.length > 0) {
+          return { ok: true, models, endpoint: endpoint || `host:${hostProvider}` }
+        }
+      } catch (cause) {
+        if (!endpoint) {
+          return { ok: false, reason: `从宿主渠道 (${hostProvider}) 获取模型失败：${String(cause?.message ?? cause).slice(0, 160)}` }
+        }
+      }
+    }
+
+    const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
+    if (rawEp !== '' && (!/^https?:\/\/[^\s]+$/i.test(rawEp) || rawEp.length > 300)) {
+      return { ok: false, reason: '端点必须是 http(s):// 开头、不含空白的地址' }
+    }
+    const base = normalizeEndpointBase(rawEp)
+    const savedKey = this.readNamedSecret('main')
+    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
+      ? apiKey.trim()
+      : (savedKey && savedKey !== NO_KEY_PLACEHOLDER ? savedKey : '')
+
+    const baseHeaders = { accept: 'application/json' }
+    if (effectiveKey) baseHeaders.authorization = `Bearer ${effectiveKey}`
+    const mergedHeaders = mergeHttpHeaders(baseHeaders, headers)
+
+    const doFetch = this.fetchFn || globalThis.fetch
+    const candidates = [`${base}/models`]
+    if (!/\/v\d+$/i.test(base)) candidates.push(`${base}/v1/models`)
+
+    let lastStatus = 0
+    let lastReason = '无法连接到模型端点'
+    for (const url of candidates) {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), Math.min(60000, Math.max(2000, Number(timeoutMs) || 15000)))
+      try {
+        const res = await doFetch(url, { method: 'GET', headers: mergedHeaders, signal: ctrl.signal })
+        clearTimeout(timer)
+        lastStatus = res?.status ?? 0
+        let raw = ''
+        try { raw = await res.text() } catch { raw = '' }
+        let payload = null
+        try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
+
+        if (!res.ok) {
+          const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
+          lastReason = typeof msg === 'string' && msg.trim()
+            ? `${res.status}：${msg.trim().slice(0, 180)}`
+            : `HTTP ${res.status}`
+          if (res.status === 404 && candidates.length > 1 && url === candidates[0]) continue
+          return { ok: false, reason: lastReason }
+        }
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, reason: `响应不是有效 JSON（${raw.slice(0, 80) || '空'}）` }
+        }
+        const rawList = Array.isArray(payload.data)
+          ? payload.data
+          : (Array.isArray(payload.models) ? payload.models : (Array.isArray(payload) ? payload : []))
+        const seen = new Set()
+        const models = []
+        for (const item of rawList) {
+          const id = typeof item === 'string'
+            ? item.trim()
+            : String(item?.id ?? item?.name ?? item?.model ?? '').trim()
+          if (!id || seen.has(id)) continue
+          seen.add(id)
+          // Gemini /models 常返回 "models/gemini-..."，同时保留原 id 与可读 name
+          const name = typeof item === 'object' && item !== null
+            ? String(item.display_name ?? item.displayName ?? item.name ?? id).trim()
+            : id
+          models.push({ id, name: name || id })
+        }
+        if (models.length === 0) {
+          return { ok: false, reason: '接口返回成功，但模型列表为空' }
+        }
+        const resolvedBase = url.replace(/\/models$/i, '')
+        return { ok: true, models, endpoint: resolvedBase }
+      } catch (cause) {
+        clearTimeout(timer)
+        lastReason = cause?.name === 'AbortError'
+          ? '获取模型超时，请检查端点地址或网络'
+          : String(cause?.message ?? cause).slice(0, 180)
+      }
+    }
+    return { ok: false, reason: lastStatus ? `HTTP ${lastStatus}：${lastReason}` : lastReason }
+  }
+
+  /**
+   * 真实测试一次模型对话调用（验证端点、密钥、自定义请求头和模型名是否真能调通）。
+   * @param {{ channel?: string, hostProvider?: string, endpoint?: string, model?: string, apiKey?: string, headers?: Record<string, string>, timeoutMs?: number, maxTokens?: number, temperature?: number|null, prompt?: string }} [opts]
+   * @returns {Promise<{ ok: true, reply: string, latencyMs: number, model: string, endpoint: string } | { ok: false, reason: string, latencyMs: number }>}
+   */
+  async testModelCall({
+    channel = 'custom',
+    hostProvider = '',
+    endpoint = '',
+    model = '',
+    apiKey = '',
+    headers = {},
+    timeoutMs = 30000,
+    maxTokens = 64,
+    temperature = null,
+    prompt = '在吗？请简短回复“连接正常”四个字。',
+  } = {}) {
+    const t0 = Date.now()
+    const cleanModel = String(model ?? '').trim()
+    if (!cleanModel) {
+      return { ok: false, reason: '请先选择或填写模型名称', latencyMs: 0 }
+    }
+    if (cleanModel.length > 100 || /[\r\n]/.test(cleanModel)) {
+      return { ok: false, reason: '模型名最长 100 个字符，不能换行', latencyMs: 0 }
+    }
+
+    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.stream === 'function') {
+      const r = await this.callHostLlm({
+        provider: hostProvider,
+        model: cleanModel,
+        messages: [{ role: 'user', content: prompt }],
+        maxTokens: Math.min(256, Math.max(16, Number(maxTokens) || 64)),
+        temperature,
+      })
+      const latencyMs = Math.max(1, Date.now() - t0)
+      if (!r.ok) return { ok: false, reason: r.reason, latencyMs }
+      return { ok: true, reply: r.text, latencyMs, model: cleanModel, endpoint: endpoint || `host:${hostProvider}` }
+    }
+
+    const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
+    if (rawEp !== '' && (!/^https?:\/\/[^\s]+$/i.test(rawEp) || rawEp.length > 300)) {
+      return { ok: false, reason: '端点必须是 http(s):// 开头、不含空白的地址', latencyMs: 0 }
+    }
+    const base = normalizeEndpointBase(rawEp)
+    const savedKey = this.readNamedSecret('main')
+    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
+      ? apiKey.trim()
+      : (savedKey && savedKey !== NO_KEY_PLACEHOLDER ? savedKey : '')
+
+    const customHdrs = normalizeCustomHeaders(headers)
+    const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
+    const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
+    if (!effectiveKey && !hasCustomAuth && !isLocalEndpoint) {
+      return { ok: false, reason: '未填写 API 密钥（也可在自定义请求头中配置鉴权头）', latencyMs: 0 }
+    }
+
+    const baseHeaders = { 'content-type': 'application/json' }
+    if (effectiveKey) baseHeaders.authorization = `Bearer ${effectiveKey}`
+    const mergedHeaders = mergeHttpHeaders(baseHeaders, customHdrs)
+
+    const reqBody = JSON.stringify({
+      model: cleanModel,
+      messages: [{ role: 'user', content: String(prompt || '在吗？回一个字就行。') }],
+      max_tokens: Math.min(1024, Math.max(16, Number(maxTokens) || 64)),
+      ...(typeof temperature === 'number' && Number.isFinite(temperature) ? { temperature } : {}),
+    })
+
+    const doFetch = this.fetchFn || globalThis.fetch
+    const candidates = [`${base}/chat/completions`]
+    if (!/\/v\d+$/i.test(base)) candidates.push(`${base}/v1/chat/completions`)
+
+    let lastReason = '无法连接到模型端点'
+    for (const url of candidates) {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), Math.min(120000, Math.max(2000, Number(timeoutMs) || 30000)))
+      try {
+        const res = await doFetch(url, {
+          method: 'POST',
+          headers: mergedHeaders,
+          body: reqBody,
+          signal: ctrl.signal,
+        })
+        clearTimeout(timer)
+        let raw = ''
+        try { raw = await res.text() } catch { raw = '' }
+        let payload = null
+        try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
+
+        if (!res.ok) {
+          const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
+          lastReason = typeof msg === 'string' && msg.trim()
+            ? `${res.status}：${msg.trim().slice(0, 200)}`
+            : `HTTP ${res.status}`
+          if (res.status === 404 && candidates.length > 1 && url === candidates[0]) continue
+          return { ok: false, reason: lastReason, latencyMs: Math.max(1, Date.now() - t0) }
+        }
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, reason: `响应不是 JSON（${raw.slice(0, 80) || '空'}）`, latencyMs: Math.max(1, Date.now() - t0) }
+        }
+        let text = ''
+        if (Array.isArray(payload.choices) && payload.choices.length > 0) {
+          const msg = payload.choices[0]?.message
+          text = msg?.content || msg?.reasoning_content || msg?.reasoning || payload.choices[0]?.text || ''
+        } else if (Array.isArray(payload.content) && payload.content.length > 0) {
+          const block = payload.content.find((b) => typeof b?.text === 'string' && b.text.trim())
+          text = block?.text || ''
+        }
+        if (typeof text !== 'string' || text.trim().length === 0) {
+          return { ok: false, reason: '模型已响应但返回了空内容', latencyMs: Math.max(1, Date.now() - t0) }
+        }
+        const resolvedBase = url.replace(/\/chat\/completions$/i, '')
+        return {
+          ok: true,
+          reply: text.trim().slice(0, 200),
+          latencyMs: Math.max(1, Date.now() - t0),
+          model: cleanModel,
+          endpoint: resolvedBase,
+        }
+      } catch (cause) {
+        clearTimeout(timer)
+        lastReason = cause?.name === 'AbortError'
+          ? '测试调用超时，请检查端点地址或调大超时时间'
+          : String(cause?.message ?? cause).slice(0, 200)
+      }
+    }
+    return { ok: false, reason: lastReason, latencyMs: Math.max(1, Date.now() - t0) }
+  }
+
+  /**
+   * 立即触发引擎的真实模型接通（执行探针并挂载 provider 到 brain.llm）。
+   * @returns {Promise<{ ok: boolean, connected: boolean, reason: string | null, latencyMs: number, modelStatus: any }>}
+   */
+  async connectModel() {
+    if (this.brain === null) throw new Error('引擎未加载')
+    const t0 = Date.now()
+    const cfg = this.brain.config || {}
+    const customHdrs = normalizeCustomHeaders(cfg.chatHeaders)
+    const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
+    const base = normalizeEndpointBase(cfg.chatApiEndpoint)
+    const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
+    if (cfg.chatChannel === 'host' || hasCustomAuth || isLocalEndpoint) {
+      this.ensurePlaceholderMainSecret()
+    }
+    const connected = (await this.brain.model?.connect?.()) === true
+    const latencyMs = Math.max(1, Date.now() - t0)
+    const modelStatus = this.brain.model?.status?.() ?? null
+    return {
+      ok: connected,
+      connected,
+      reason: connected ? null : (modelStatus?.lastError || '模型接通失败'),
+      latencyMs,
+      modelStatus,
+    }
+  }
+
+  /**
+   * 断开引擎当前挂载的模型 provider，退回纯规则版。
+   */
+  disconnectModel() {
+    if (this.brain === null) return false
+    return this.brain.model?.disconnect?.() ?? false
   }
 
   /**

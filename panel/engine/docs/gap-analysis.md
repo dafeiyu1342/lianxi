@@ -1067,3 +1067,61 @@ true、nerve 不触发 goToSleep）都能红。
 - `scars`/`detours` 的时间常数（90 天忘掉、3 次绕路）对齐原版量级，但没在长期真实语料上校准。
 - 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep/assistant 有独立闸，这是有意的设计取舍，文档 settings.md 的「分桶比例」口径据此理解。
 - `engine/package.json` 被人加了 `optionalDependencies: @huggingface/transformers`（与二十三节「公开侧零依赖、不放 optional」的决定冲突）——**不是本轮改的，没动它**，留待用户定夺。
+
+## 二十六、内循环真转起来 + 主动说话送达语义 + 空壳复用清旧引用（2026-12-15，写代码 A）
+
+二十五节把「写好了没接上」的出口接上了，但用户反馈「内循环就是个摆设没有用」。复查发现两类根因：
+① **线上跑的还是旧拷贝**（companion-analysis/repo，12-11 版），二十五节的接线只在仓库本体，没部署；
+② 即便部署，仓库本体里内循环仍有「转了等于没转」的缺口，主动说话送到宿主会被当成用户的话。这一轮补②（①的部署等审批+测试过后按用户拍板落地）。
+
+### 内循环：无聊驱动原来半截是空的
+
+| 缺口 | 空壳形态 | 修复 |
+|---|---|---|
+| `boredom.setEngagement` | 生产**无人调**，engagement 恒 0，无聊只涨不退（「被抓住就退」从没兑现） | `tickAll` 每拍喂：有人说话（距上次见面 10 分钟半衰）/ 舞台有事 / 多巴胺冒出基线（基线 0.5，只算高出的那截，平时不算被抓住） |
+| `boredom.wantsNovelty` | **无消费者**，注释承诺「到阈值生出找新鲜的欲望」从没实现 | `loop.tick` 到阈值真 `desire.want(BORED.want)`；`desire.has` 只问不加深，防每拍喂到顶 |
+| 无聊醒来选 idle | 无聊把 urge 顶上来，`chooseAction` 却返回 idle，`_tickAll` 不处理 → 这股 urge 白来 | `chooseAction` 加无聊走神出口；idle/没新鲜可想 → `loop.rest(5)` 不每秒掷骰子 |
+| `boredom.tick` 无 asleep | 睡着也长无聊 | `loop.tick({asleep})` 传进去 |
+| 走神不可观察 | drift 结果丢弃，面板只有数字在跳 | 走神广播 `muse` 事件（种子/反刍/件数） |
+
+### 无聊走神不翻旧账（stability 回归守护的回路）
+
+补上无聊驱动后 stability 回归红了：恐卡 0.49 落不下去。根因——无聊一直涨 → 「找点新鲜的」欲望一直在 → `desire.pulled` 不依赖 restless 就一直有机会牵到 → 走神回退到 `emotion.ruminate` 和负面情绪加权随机翻旧记忆（越怕越翻怕的）→ reevoke 恐 → 正反馈。原来 restless≤0.5 走神就停，习惯化刹得住；无聊驱动绕过了这道闸。
+
+修复（审批打回后纠正）：给 `drift` 加 `novelty` 模式——**不反刍、不 fixate、不拿 `BORED.want` 去做字面探针**（「找点新鲜的」是动作元标签，不是记忆里的字面关键词，拿它 `seedFromText` 恒空会把整个无聊出口短路成死代码）。novelty 模式只从**非负面情绪的活节点**里挑种子（优先近期没怎么被反复想起的），脑子里没有非负面活节点可想（如 stability 全是恐惧记忆）才返回 null 走 `loop.rest(5)`。心绪乱的走神不在此限。修复后 stability 4/4 绿，且 wiring 补了「普通记忆不含找点/新鲜字面、restless=0、静置 1 小时真触发无聊走神」的接线测试。
+
+### 审批打回另修的两处（loop）
+
+- **睡着不掷骰子**：`loop.tick({asleep:true})` 推进完 `boredom.tick`/`desire.tick` 后直接返回 `{state:'asleep'}`，不掷 urge 骰子、不选动作、不累加 museCalls（原来睡着也掷，museCalls 空转狂涨还返回 awake/urge）。
+- **「找点新鲜的」欲望闭环**：被抓住（`engagement>=engagedAt`）或无聊退到 `wantAt` 以下时，若 `desire.has(BORED.want)` 就 `desire.satisfy(BORED.want)`——原来只生不满足，无聊退了欲望还挂着虚抬 desire.level/urge、甚至在求不得窗口越长越高。被抓住时不再重复生。
+
+### 主动说话：送达语义错了
+
+`nerve.drainSpeak` 原来把台词裸注入会话（role:user, source:companion-self）。宿主 agent 也是她（同一人设），会把这句话当成**用户发来的话**去「回复」它——出来的是镜像答话，不是她主动开口。对齐 companion-core `speak.wrapPrompt`：注入前包一层「（这是你自己的时间，不是对方发来的话。）」+ 引导语（promised「你答应过对方一件事」/ desire「你想跟对方说点什么」）+ 台词。宿主据此把台词当自己的话说出去。
+
+### 空壳复用：按 id 记的旧引用要清
+
+二十五节清了节点上的旧痕迹（ctx/captured/letGo/reevoked…），但**浮现引擎和情绪里按 id 记的旧引用**没清：神经元 id 没变、内容换了，新内容会继承旧内容的「话到嘴边」（顶着旧线索冒出来）、余温、竞争抑制（被旧对手莫名压住）、反刍（拿旧怨继续想新内容）。
+- `tunnel.onReuse(fn)` 外挂，`reuseShell` 末尾调。
+- `recaller.forget(id)`：清 tips/primed/inhibitions/ctx。
+- `emotion.forget(id)`：反刍的正是它就放下。
+- 大脑接上：`tunnel.onReuse((id) => { recaller.forget(id); emotion.forget(id) })`。
+
+**空壳复用断连（审批打回另修）**：`findShell` 专门优先挑「和 near 邻居有沉寂旧隧道」的空壳（对齐原版 `_vessel`），但 `plant` 连隧道时遇到已存在的一对直接 `if (exists) continue` 跳过，不唤醒那条 `dormant` 旧隧道——结果「挑中谁就和谁断连」（`tunnel.linked` 恒 false、扩散走不通）。改为：查 `getTunnel(m.id, other.id)`，若存在且 `dormant` 就 `_revive(existing, m.id, round(clamp(affinityToLength(aff))), RULES.minScale)` 唤醒并计 `grown++`（对齐 `_grow` 里的 `_revive`），而不是跳过。shell.test 补「复用后与邻居的隧道真亮回来」回归。
+
+### 内嵌引擎同步（审批打回另修）
+
+面板 `defaultEngineRoot()` 第一候选是包内 `panel/engine/`，本轮引擎改动必须同步过去否则面板加载时不生效。已把本轮改动同步到 `panel/engine/` 对应文件。**共享文件（brain.js/recall.js/tunnel.js/shell.test.js）用精确 edit 只叠加本轮 hunk，保留并行 agent 在 panel/engine 里的改动**（panel/engine 与顶层 engine 是并行 agent 的两份不同变体，不可整文件覆盖）；其余本轮独占文件确认 panel/engine==HEAD 后才拷。同步后 panel/engine 全量 0 失败。
+
+### 验证
+
+- engine 771：我的改动相关全绿（loop/boredom/desire/shell/wiring/stability，含审批打回后补的 asleep/satisfy/无聊走神接线/隧道唤醒回归）。stability 回归先红后绿。
+- panel/engine 771：同步后全量 **0 失败**（并行 agent 在 panel/engine 的变体本身是绿的）。
+- e2e 12/12；panel 14 套件全绿（nerve 18，含送达语义两条）。
+- 归属：顶层 engine 另有 4 个失败（integration:499、learn:141/176、recall:528）属并行 agent 的「发言锚/memoryMetadata」在制工作（顶层 engine 变体），用 HEAD worktree 叠加其文件复现，确认非本轮引入、不在本轮路径上，**未触碰**；panel/engine 里并行 agent 是另一份较简变体，无此 4 失败。
+
+### 还没做 / 边界（如实）
+
+- **部署未落地**：线上仍是旧拷贝。按用户拍板「先审批 → 测试 → 没问题再落地」，等审批+测试过后同步代码到 companion-analysis 拷贝、把引擎模型接到宿主渠道（workbuddy/hy4flash-free，已实测桥接可通；现配置走默认网关 404）、重启 DSH。
+- 主动说话端到端（引擎生成 → wrap 注入 → 宿主接话 → QQ 送达）仍未在真宿主验过，落地后需实弹确认。
+- 无聊走神 novelty 模式按「非负面活节点 + 近期少想起」挑种子，没接语义嵌入（fail-open，够用）。

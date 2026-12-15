@@ -282,6 +282,18 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
 
   function resolveTip(id) { tips = tips.filter((t) => t.id !== id) }
 
+  /**
+   * 这个神经元被空壳复用了：id 没变，内容换了。按 id 记着的旧事一律清掉——
+   * 话到嘴边（旧内容快冒出来了）、余温（旧内容的激活）、竞争抑制（旧内容结下的梁子）、当下情境。
+   * 新内容不该继承这些：不然它会顶着旧内容的「快想起来了」冒出来，或被旧对手莫名压住。
+   */
+  function forget(id) {
+    tips = tips.filter((t) => t.id !== id)
+    primed.delete(id)
+    inhibitions = inhibitions.filter((x) => x.from !== id && x.to !== id)
+    ctx.delete(id)
+  }
+
   // ---------- 浮现 ----------
 
   /** 想起时的小常数：仅隐约想到的，活跃度只升一点（VIGOR.pass）。 */
@@ -302,6 +314,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       .slice(0, limit)
       .map(([id, value]) => ({
         id, text: tunnel.node(id).text, activation: round(value), hop: hops.get(id) ?? 0,
+        at: tunnel.node(id).at, origin: tunnel.node(id).origin,
         vivid: value >= SURFACE.vivid, k: kFor(id),
       }))
     const shown = new Set(items.map((i) => i.id))
@@ -416,7 +429,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   }
 
   return {
-    seedFromText, surface, resolve, touch, neGain, inhibit, extinguish, addTip, ripeTip, resolveTip,
+    seedFromText, surface, resolve, touch, neGain, inhibit, extinguish, addTip, ripeTip, resolveTip, forget,
     contextNow, noteExcited, ctxIds, contextMatch, stampContext, clarity, renewal, rivals,
     inhibitions: () => inhibitions.map((x) => ({ ...x })), tips: () => tips.map((t) => ({ ...t })),
     state, loadState, snapshot,

@@ -73,11 +73,10 @@ const ctx = {
 }
 
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
-check('注册了 7 条路由（状态 / 推送 / 配置 / 模型 / 小助手 / 密钥 / 入睡）', routes.size === 7, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+check('注册了 9 条路由（状态 / 推送 / 配置 / 模型四条 / 密钥 / 入睡）', routes.size === 9, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
-check('注册了 /assistant（只读）', routes.has('/api/lianxi/assistant'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 
 /**

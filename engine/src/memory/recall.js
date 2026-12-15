@@ -21,6 +21,7 @@
 // 消退：被指出弄错之后，补上的那件伸出一条抑制连接压住当时弄错的那件。旧的不删，只是被压着。
 
 import { tokenize, similarity, fragmentTokens } from './tokens.js'
+import { memoryMetadata } from './memory.js'
 
 // 对齐 neuro.js
 export const CONTEXT = { halfLifeMinutes: 30, keep: 6, boost: 0.6, renewal: 0.6, literal: 0.5, semantic: 1 }
@@ -177,6 +178,8 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     const na = tunnel.node(a)
     const nb = tunnel.node(b)
     if (!na || !nb) return false
+    // 不同说话者的原话是不同证据，不能因主题相似互当重复而压掉。
+    if (na.origin && nb.origin && na.origin !== nb.origin) return false
     if (tunnel.sameGroup(a, b)) return true
     const tb = tokMap ? tokMap.get(b) : fragmentTokens(nb)
     return similarity({ text: na.text }, tb) >= CONTEST.similar
@@ -282,6 +285,18 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
 
   function resolveTip(id) { tips = tips.filter((t) => t.id !== id) }
 
+  /**
+   * 这个神经元被空壳复用了：id 没变，内容换了。按 id 记着的旧事一律清掉——
+   * 话到嘴边（旧内容快冒出来了）、余温（旧内容的激活）、竞争抑制（旧内容结下的梁子）、当下情境。
+   * 新内容不该继承这些：不然它会顶着旧内容的「快想起来了」冒出来，或被旧对手莫名压住。
+   */
+  function forget(id) {
+    tips = tips.filter((t) => t.id !== id)
+    primed.delete(id)
+    inhibitions = inhibitions.filter((x) => x.from !== id && x.to !== id)
+    ctx.delete(id)
+  }
+
   // ---------- 浮现 ----------
 
   /** 想起时的小常数：仅隐约想到的，活跃度只升一点（VIGOR.pass）。 */
@@ -302,6 +317,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       .slice(0, limit)
       .map(([id, value]) => ({
         id, text: tunnel.node(id).text, activation: round(value), hop: hops.get(id) ?? 0,
+        ...memoryMetadata(tunnel.node(id)),
         vivid: value >= SURFACE.vivid, k: kFor(id),
       }))
     const shown = new Set(items.map((i) => i.id))
@@ -416,7 +432,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   }
 
   return {
-    seedFromText, surface, resolve, touch, neGain, inhibit, extinguish, addTip, ripeTip, resolveTip,
+    seedFromText, surface, resolve, touch, neGain, inhibit, extinguish, addTip, ripeTip, resolveTip, forget,
     contextNow, noteExcited, ctxIds, contextMatch, stampContext, clarity, renewal, rivals,
     inhibitions: () => inhibitions.map((x) => ({ ...x })), tips: () => tips.map((t) => ({ ...t })),
     state, loadState, snapshot,

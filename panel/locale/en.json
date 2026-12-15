@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Lianxi panel",
-    "description": "Sidebar panel for the Lianxi companion brain: three sibling entries — Status (live 13-dimension emotions and mood, body clock, wants, brain regions, neurochemistry, character, self, notebook and paintings), Settings (feature switches, time windows, budget, drawing and search, keys), and Assistant (an off-by-default executor that drains automation tasks out of the attention queue). The engine is bundled inside, so it installs and runs on its own.",
+    "description": "Sidebar panel for the Lianxi companion brain: two sibling entries — Status (live 13-dimension emotions and mood, body clock, wants, brain regions, neurochemistry, character, self, notebook and paintings) and Settings (feature switches, time windows, budget, drawing and search, keys). The engine is bundled inside, so it installs and runs on its own.",
     "detail": "docs/DETAIL.md"
   }
 }

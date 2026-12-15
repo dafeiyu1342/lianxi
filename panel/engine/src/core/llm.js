@@ -3,10 +3,9 @@
 //
 // 默认是「哑巴」实现（不真调云端 API，返回占位），注入真实 provider 后才真正调用。
 //
-// 预算（规格 v1.3 Q2）：**三个互相独立的闸**，各自计数、各自封顶：
+// 预算（规格 v1.3 Q2）：**两个互相独立的闸**，各自计数、各自封顶：
 //   daily      日常对话 / 反思 / 整理
 //   sleep      睡眠整理（夜里那几次贵调用）
-//   assistant  小助手（外置执行体，200/天，0 = 不限）
 // 规则：
 //   - **fail-closed**：闸满了就不调 provider，直接返回 ok:false。上层必须尊重这个结果，
 //     不许「忽略失败继续调」——以前注释写 fail-open、让上层自己降级，那是自欺。
@@ -23,11 +22,11 @@
 
 import { ymdIn } from './tz.js'
 
-/** 三个独立的闸（规格 v1.3 Q2）。 */
-export const LLM_GATES = ['daily', 'sleep', 'assistant']
+/** 两个独立的闸（规格 v1.3 Q2）。 */
+export const LLM_GATES = ['daily', 'sleep']
 
 /** 每个闸的默认上限（调用次数/天）。0 = 不限。 */
-export const DEFAULT_LIMITS = { daily: 30, sleep: 10, assistant: 200 }
+export const DEFAULT_LIMITS = { daily: 30, sleep: 10 }
 
 /** 日常闸里的分桶（设置 bucketShares）：各类主动调用占日常额度的比例。
  *  feel（读情绪）是被动的、每条消息都要，只计数不限流；sleep 有自己的独立闸；
@@ -168,7 +167,7 @@ export function createLLM({
   /**
    * 调一次模型。闸满了就**不调**，返回 ok:false（fail-closed）。
    * @param {string} prompt
-   * @param {{ purpose?: string, gate?: 'daily'|'sleep'|'assistant' }} [options]
+   * @param {{ purpose?: string, gate?: 'daily'|'sleep' }} [options]
    */
   async function call(prompt, { purpose = 'chat', gate = 'daily' } = {}) {
     if (!checkBudget(gate)) {
@@ -176,7 +175,7 @@ export function createLLM({
       return { ok: false, reason: 'budget_exceeded', gate, purpose }
     }
     const bucket = bucketOf(purpose)
-    // 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep/assistant 有自己的闸
+    // 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep 有自己的闸
     if (gate === 'daily' && !checkBucket(bucket)) {
       return { ok: false, reason: 'bucket_exceeded', gate, purpose, bucket }
     }
@@ -223,7 +222,7 @@ export function createLLM({
         capped: CAPPED_BUCKETS.includes(b),
         share: Number(shares[b]) || 0,
       }])),
-      // 三个闸里最紧的那个还剩多少（不限的闸不参与）
+      // 两个闸里最紧的那个还剩多少（不限的闸不参与）
       tightest: limited.length === 0 ? null : Math.min(...limited.map((g) => Math.max(0, cap[g] - used[g]))),
       persisted: store !== null,
     }

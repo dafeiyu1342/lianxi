@@ -62,11 +62,20 @@ export function createMemory(db) {
     return get(id)
   }
 
-  function list({ layer = null, limit = 100 } = {}) {
-    const rows = layer
-      ? db.prepare('SELECT * FROM nodes WHERE layer = ? AND silenced = 0 ORDER BY created_at DESC LIMIT ?').all(layer, limit)
-      : db.prepare('SELECT * FROM nodes WHERE silenced = 0 ORDER BY created_at DESC LIMIT ?').all(limit)
-    return rows.map(hydrate)
+  function list({ layer = null, limit = 100, filter = null } = {}) {
+    const stmt = db.prepare(`SELECT * FROM nodes WHERE silenced = 0${layer ? ' AND layer = ?' : ''} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
+    const result = []
+    if (limit <= 0) return result
+    const batch = filter ? 200 : limit
+    for (let offset = 0; ; offset += batch) {
+      const rows = layer ? stmt.all(layer, batch, offset) : stmt.all(batch, offset)
+      for (const row of rows) {
+        const item = hydrate(row)
+        if (!filter || filter(item)) result.push(item)
+        if (result.length === limit) return result
+      }
+      if (!filter || rows.length < batch) return result
+    }
   }
 
   // 沉寂：可及性降到 0 但深度保留（对应「沉寂≠删除」）
@@ -111,8 +120,47 @@ function hydrate(row) {
     verificationBasis: row.verification_basis ?? null,
     verificationState: row.verification_state ?? 'unverified',
     importance: Number(row.importance) || 0,
-    createdAt: Number(row.created_at) || 0,
+    createdAt: row.created_at !== null && row.created_at !== '' && Number.isFinite(Number(row.created_at))
+      && Number.isFinite(new Date(Number(row.created_at)).getTime()) ? Number(row.created_at) : null,
   }
+}
+
+// origin 是材料来源，不是事实主体；只有可追溯原话才有发言锚。
+export function memoryMetadata(m) {
+  const tags = m.tags || []
+  const origin = m.origin ?? (tags.includes('origin:self') ? 'self' : tags.includes('origin:user') ? 'user' : null)
+  let recordType = m.recordType || tags.find((t) => t.startsWith('record:'))?.slice(7)
+  if (!recordType) {
+    recordType = m.kind || m.semantic || /^#/.test(m.content || '') || (m.layer && m.layer !== 'contextual')
+      ? 'derived' : origin ? 'speech' : 'unknown'
+    // 旧工作碎片未区分类型，不能冒充助手说过的话。
+    if (origin === 'self' && tags.some((t) => t.startsWith('why:干活'))) recordType = 'work'
+  }
+  if (recordType === 'speech' && (m.raw || m.stage > 0)) recordType = 'retelling'
+  const recordAt = m.recordAt ?? m.at ?? m.createdAt ?? null
+  const valid = typeof recordAt === 'number' && Number.isFinite(recordAt) && Number.isFinite(new Date(recordAt).getTime())
+  return { origin, recordType, speaker: recordType === 'speech' ? origin : null,
+    at: recordType === 'speech' && valid ? recordAt : null, recordAt: valid ? recordAt : null }
+}
+
+export function formatMemoryLabel(m, timezone = 'Asia/Shanghai') {
+  const meta = memoryMetadata(m)
+  const source = meta.origin === 'user' ? '用户' : meta.origin === 'self' ? '助手' : '未知'
+  if (meta.recordType !== 'speech') {
+    const type = { summary: '整理摘要', work: '工作记录', reflection: '反思', generalization: '泛化', retelling: '复述' }[meta.recordType]
+    return `${type || (meta.recordType === 'unknown' ? '来源未知；发言时间：时间未知' : '衍生记录')}；材料来源：${source}；无可靠发言锚`
+  }
+  let time = '时间未知'
+  let zone = timezone || 'Asia/Shanghai'
+  if (meta.at !== null) {
+    const options = { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
+    let dates
+    try { dates = new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: zone }) }
+    catch { zone = 'Asia/Shanghai'; dates = new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: zone }) }
+    time = dates.format(new Date(meta.at))
+  }
+  return `${source === '未知' ? '来源未知' : source + '发言'}；发言时间：${time}（${zone}）`
 }
 
 function safeParse(s, fallback) {

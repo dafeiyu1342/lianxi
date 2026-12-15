@@ -9,7 +9,7 @@
 //               拉力随时间淡下去（半衰 selfHalfMin），淡到 minPull 以下就算了；
 //               上过台的同一件有「腻」的不应期（refractoryMin），不会反复占着舞台（原版的「越占越腻」）。
 //   automation  自动化任务（定时 / 心跳 / 看门狗 / 轮询）的输入。**永远不上舞台**——它不是「另一个想法」，
-//               是外部系统对大脑的调用。存在自己的通道里等小助手来取（take('automation')）。
+//               是外部系统对大脑的调用。存在自己的通道里，与真人对话分开。
 //
 // 一次只处理一件（串行）：step() 每次取一件上台、返回它，处理完即下台，**绝不重复返回同一件**。
 // 来源由调用方标；没标就是 human（兼容原来所有的调用）。标错 / 不认识的来源按 automation 处理（宁可不打扰她，
@@ -48,7 +48,7 @@ export function createStage({ now = Date.now, limits = {} } = {}) {
   const cap = { ...STAGE, ...limits }
   let current = null        // 当前正在处理的一件
   let human = []            // 真人通道（FIFO）
-  let automation = []       // 自动化通道（不上舞台，等小助手取）
+  let automation = []       // 自动化通道（不上舞台，与真人对话分开）
   const offers = new Map()  // 自己的候选：key → { key, kind, label, pull, at, data }
   const refractory = new Map()   // key → 到什么时候之前不再上
   const dropped = { human: 0, self: 0, automation: 0 }
@@ -171,13 +171,6 @@ export function createStage({ now = Date.now, limits = {} } = {}) {
     throw new Error(`没有这条通道：${name}（只有 ${SOURCES.join(' / ')}）`)
   }
 
-  /** 小助手把自动化通道里的事取走（最多 n 件，先到先取）。只有自动化通道能被这样取。 */
-  function take(name, n = 1) {
-    if (name !== 'automation') throw new Error('只有自动化通道可以被小助手取走')
-    const k = Math.max(0, Math.floor(Number(n) || 0))
-    return automation.splice(0, k)
-  }
-
   function snapshot() {
     expire()
     return {
@@ -191,5 +184,5 @@ export function createStage({ now = Date.now, limits = {} } = {}) {
     }
   }
 
-  return { push, offer, step, currentItem, interrupt, pending, lane, take, snapshot }
+  return { push, offer, step, currentItem, interrupt, pending, lane, snapshot }
 }

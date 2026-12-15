@@ -69,7 +69,7 @@ test('真人不会排在自动化后面：先来 200 件自动化，真人这一
   assert.equal(it.payload, '今天吃了鱼汤')
   assert.equal(nodeCount(brain), 1, '真人的话进了记忆')
   assert.equal(brain.step(), null, '自动化的一件都没上台')
-  assert.equal(brain.stage.snapshot().lanes.automation, 200, '都在通道里等小助手')
+  assert.equal(brain.stage.snapshot().lanes.automation, 200, '都在自动化通道里，与真人对话分开')
 }))
 
 test('没标来源 = 真人（兼容）；标错的 = 自动化，并计数，不冒充真人', () => withBrain('2026-12-10T10:00:00+08:00', async (brain) => {

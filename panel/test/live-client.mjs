@@ -30,21 +30,47 @@ function check(name, condition, detail = '') {
 }
 
 // ---------- 装好假浏览器 ----------
+// 保留灯屏的真实渲染循环，测试按需推进帧。记录实际点亮的灯，不比对整张截图。
+let frame, now = 0, faceProps
+const reducedMotion = { matches: false }
+const lights = new Map()
+const ctx2d = {
+  filter: 'none', drawImage() {}, strokeRect() {}, clearRect() { lights.clear() },
+  fillRect(x, y, width, height) {
+    if (width === height && width === 8) lights.set(`${x},${y}`, this.fillStyle)
+  },
+  createRadialGradient: () => ({ addColorStop() {} }),
+}
+const canvas = {
+  getContext: () => ctx2d, setAttribute() {},
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 176 }),
+}
 let factory = null
 const doc = {
   head: { appendChild: () => {} },
-  createElement: (tag) => ({ tag, dataset: {}, textContent: '' }),
+  createElement: (tag) => tag === 'canvas' ? { getContext: () => ctx2d } : { tag, dataset: {}, textContent: '' },
   querySelector: () => null,
   addEventListener: () => {},
   removeEventListener: () => {},
 }
 const w = { __ModuleLoader__: { load: (d) => { factory = d.factory } } }
-new Function('window', 'document', readFileSync(join(PANEL_ROOT, 'client.js'), 'utf8'))(w, doc)
+new Function('window', 'document', 'performance', 'requestAnimationFrame', 'IntersectionObserver', 'matchMedia', 'getComputedStyle',
+  readFileSync(join(PANEL_ROOT, 'client.js'), 'utf8'))(
+  w, doc, { now: () => now }, (fn) => { frame = fn },
+  class { constructor(cb) { this.cb = cb } observe() { this.cb([{ isIntersecting: true }]) } disconnect() {} },
+  () => reducedMotion, () => ({ getPropertyValue: () => '' }),
+)
 
 const exports = factory((name) => {
   if (name !== 'react') throw new Error(`意外 require：${name}`)
   return {
-    createElement: MiniReact.createElement,
+    createElement(type, props, ...children) {
+      if (props?.className === 'lx-face-canvas') {
+        faceProps = props
+        props.ref.current = canvas
+      }
+      return MiniReact.createElement(type, props, ...children)
+    },
     useState: MiniReact.useState,
     useEffect: MiniReact.useEffect,
     useCallback: MiniReact.useCallback,
@@ -152,6 +178,84 @@ source.fire('message', {
 html = MiniReact.renderToMarkup(StatusBody, { t })
 check('新帧 → 记忆数更新', html.includes('888'))
 check('新帧 → 情绪条出现喜', html.includes('>喜<'))
+
+// 验证状态页的真实 SSE → 心理状态 → 灯阵，以及点击在同一实例上被后续帧接管。
+{
+  const advance = (ms) => { now += ms; frame(now) }
+  const push = (overrides) => {
+    source.fire('message', { data: JSON.stringify({ type: 'status', status: makeStatus(overrides) }) })
+    MiniReact.renderToTree(StatusBody, { t })
+    advance(200)
+  }
+  const click = (clientX, clientY) => {
+    faceProps.onClick({ currentTarget: canvas, clientX, clientY })
+    advance(100)
+  }
+  const word = (text) => canvas.title.startsWith(`它的脸：${text}（`)
+  const hasLight = (color) => [...lights.values()].includes(color)
+  push({ stage: { current: { source: 'human' } } })
+  check('真人上台时倾听，脸两侧有蓝色轮廓灯', word('在听你说') && hasLight('#729eff'))
+  push({ stage: { current: { source: 'self' } } })
+  check('自己的念头上台时有思考气泡', word('在想事') && hasLight('#ffc857'))
+  push({ clock: { sleepiness: 0.9 } })
+  check('困意上升时出现困倦表情', word('困了'))
+  push({ loop: { resting: true } })
+  check('休息和睡着是两个状态', word('休息中') && !faceProps['aria-disabled'])
+  push({ loop: { urge: 0.85 } })
+  check('冲动高时进入跃跃欲试', word('跃跃欲试'))
+  click(15, 40)
+  check('宽屏黑边不误触', word('跃跃欲试'))
+  click(300, 30)
+  check('点头顶亮粉色心形', word('摸头') && hasLight('#ff5c8a'))
+  click(264, 120)
+  check('戳左脸颊切换到单眼反应', word('戳脸') && hasLight('#ffc857'))
+  click(300, 130)
+  check('点正中嘴部切换到喂饭团', word('喂饭团'))
+  push({ emotion: { dims: { 怒: 0.9 } } })
+  check('新情绪帧不打断互动', word('喂饭团'))
+  advance(1900)
+  check('动作结束回到最新情绪并亮起怒气灯', word('怒') && hasLight('#ff5c8a'))
+  faceProps.onKeyDown({ key: '1', preventDefault() {} })
+  check('键盘复用同一套摸头互动', word('摸头'))
+  push({ clock: { asleep: true }, stage: { pending: 2 } })
+  click(300, 130)
+  check('入睡立即中断互动，点击不唤醒', word('睡着了') && faceProps['aria-disabled'])
+  push({ stage: { pending: 1 } })
+  check('醒来按最新状态倾听，不重播旧动作', word('在听你说'))
+  // 固定呼吸、眨眼和待机动作后，只比较不同情绪点亮的灯，避免动画导致假阳性。
+  reducedMotion.matches = true
+  push({ emotion: { dims: {} } })
+  // 从实际画出的白色眼神光判断平视；不依赖组件内部坐标或整张截图。
+  const glints = [...lights].filter(([, color]) => color === '#ffffff')
+    .map(([pos]) => pos.split(',').map(Number)).filter(([, y]) => y < canvas.height * 0.7)
+  const leftEye = glints.filter(([x]) => x < canvas.width / 2)
+  const rightEye = glints.filter(([x]) => x > canvas.width / 2)
+  const rows = (eye) => eye.map(([, y]) => y).sort().join(',')
+  const centerX = (eye) => eye.reduce((sum, [x]) => sum + x, 0) / eye.length
+  check('正脸平视时双眼等高、左右居中', leftEye.length > 0 && rows(leftEye) === rows(rightEye)
+    && Math.abs((centerX(leftEye) + centerX(rightEye)) / 2 - canvas.width / 2) < canvas.width * 0.025)
+  const faces = new Set()
+  const lightPattern = () => JSON.stringify([...lights].sort())
+  for (const dim of Object.keys(makeStatus().emotion.dims)) {
+    push({ emotion: { dims: { [dim]: 0.9 } } })
+    faces.add(lightPattern())
+  }
+  check('13 个主情绪都有不同的灯阵表现', faces.size === 13, `${faces.size} 种`)
+  const still = lightPattern()
+  advance(800)
+  check('减少动态效果时同一表情静止', still === lightPattern())
+  const wideBox = canvas.getBoundingClientRect
+  canvas.getBoundingClientRect = () => ({ left: 40, top: 50, width: 200, height: 144 })
+  click(172, 158)
+  check('窄侧栏原侧脸嘴部位置现在是右脸颊', word('戳脸'))
+  click(140, 156)
+  check('窄侧栏点正中的嘴能喂饭', word('喂饭团'))
+  advance(2200)
+  check('减少动态效果时互动仍按时结束', still === lightPattern())
+  canvas.getBoundingClientRect = wideBox
+  reducedMotion.matches = false
+  check('互动不写回或请求引擎', polls === 0)
+}
 
 // 坏帧：不该崩
 source.fire('message', { data: '{not json' })

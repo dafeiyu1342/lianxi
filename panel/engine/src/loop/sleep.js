@@ -91,7 +91,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // LLM 注入点：config.llm 提供 complete 时，用它总结真实规律
   async function generalize({ llm = null } = {}) {
     const jots = memory.list({ layer: 'contextual', limit: 200 })
-      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized'))
+      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
+        && !(m.tags || []).includes('origin:self'))
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组

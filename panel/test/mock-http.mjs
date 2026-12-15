@@ -2,7 +2,7 @@
 // 统一的「像浏览器一样调用一条路由」的辅助：resource 和 handler 都支持。
 //
 // 为什么需要它：panel 的 /config、/secret 是 handler（POST 动作，resource 只应 GET），
-// 而 /status、/assistant 是 resource。测试要能对两者用同一种「发一个 Request、拿一个 Response」的写法。
+// 而 /status 是 resource。测试要能对两者用同一种「发一个 Request、拿一个 Response」的写法。
 // 这里把 handler 需要的 Node 风格 req/res 最小面补齐，喂给 handler，再收成 Response。
 
 import { EventEmitter } from 'node:events'

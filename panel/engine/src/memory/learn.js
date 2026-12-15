@@ -85,10 +85,11 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   }
 
   /** 已经有一模一样的记忆了吗（同一件事不记两遍）。 */
-  function duplicate(s) {
+  function duplicate(s, origin) {
     try {
       const rows = memory.list({ limit: 200 }) || []
-      return rows.find((r) => String(r.content || '').trim() === s) || null
+      return rows.find((r) => String(r.content || '').trim() === s
+        && ((r.tags || []).includes('origin:self') ? 'self' : 'user') === origin) || null
     } catch {
       return null
     }
@@ -106,7 +107,8 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
 
     const v = judge(s)
     if (v.importance < IMPORTANCE.defer) return null
-    if (duplicate(s)) return null
+    origin = origin === 'self' ? 'self' : 'user'
+    if (duplicate(s, origin)) return null
 
     // 碎片进 contextual 层（jot）。它属于第 0 层（不治理），
     // 真正升层是 reflect 干的活——那里过治理闸。
@@ -115,15 +117,17 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
     // 不够重要的当场不记，宁可少记，也不让碎片在没人看得见的地方堆起来。
     if (v.importance < IMPORTANCE.write) return null
 
+    const createdAt = now()
     const node = memory.add({
       layer: 'contextual',
       content: s,
       session: windowId,
+      createdAt,
       importance: v.importance,
       tags: ['jot', `origin:${origin === 'self' ? 'self' : 'user'}`, ...v.reasons.map((r) => `why:${r}`)],
     })
     audit.record('retain', { nodeId: node.id, payload: { importance: v.importance, reasons: v.reasons } })
-    return { ...node, importance: v.importance, reasons: v.reasons }
+    return { ...node, createdAt, importance: v.importance, reasons: v.reasons }
   }
 
   // ---- recall：召回（字面 200 候选 + 语义全库，两者融合） ----
@@ -172,7 +176,11 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
-      .map((x) => ({ id: x.memory.id, content: x.memory.content, score: x.score }))
+      .map((x) => ({
+        id: x.memory.id, content: x.memory.content, score: x.score, at: x.memory.createdAt,
+        origin: (x.memory.tags || []).includes('origin:self') ? 'self'
+          : (x.memory.tags || []).includes('origin:user') ? 'user' : null,
+      }))
   }
 
   /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
@@ -190,7 +198,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
   function reflect() {
     const jots = memory.list({ layer: 'contextual', limit: 200 })
-      .filter((m) => (m.tags || []).includes('jot'))
+      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self'))
     if (jots.length < 2) return { reflected: 0 }
 
     // 规则归纳：抽出「(主体) + (高频动词/形容词)」的粗模式

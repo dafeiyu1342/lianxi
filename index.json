@@ -35,8 +35,8 @@
         "zh": "鲢汐"
       },
       "description": {
-        "en": "Sidebar panel for the Lianxi companion brain in DeepSeek Harness. Three sibling entries — Status (live 13-dimension emotion, body clock, memory regions, neurochemistry, self model), Settings (feature switches, budgets, drawing/search, keys), and Assistant (an off-by-default executor that drains automation tasks out of the attention queue). The engine is bundled inside, so a market install runs on its own; embedding and real LLM/drawing/search APIs are optional and fail open.",
-        "zh": "鲢汐伴侣大脑的 DeepSeek Harness 侧边栏面板。三个平级入口——状态（实时看 13 维情绪、身体时钟、记忆脑区、神经化学、自我模型）、设置（功能开关、时段预算、画图/搜索、密钥）、小助手（默认关的执行体，把自动化任务从注意力队列里分流出去）。引擎内嵌在面板包里，市场装上即用；嵌入模型与真实的大模型/画图/搜索 API 都是可选项，缺失时自动降级。"
+        "en": "Sidebar panel for the Lianxi companion brain in DeepSeek Harness. Two sibling entries — Status (live 13-dimension emotion, body clock, memory regions, neurochemistry, self model) and Settings (feature switches, budgets, drawing/search, keys). The engine is bundled inside, so a market install runs on its own; embedding and real LLM/drawing/search APIs are optional and fail open.",
+        "zh": "鲢汐伴侣大脑的 DeepSeek Harness 侧边栏面板。两个平级入口——状态（实时看 13 维情绪、身体时钟、记忆脑区、神经化学、自我模型）、设置（功能开关、时段预算、画图/搜索、密钥）。引擎内嵌在面板包里，市场装上即用；嵌入模型与真实的大模型/画图/搜索 API 都是可选项，缺失时自动降级。"
       },
       "icon": "panel/icon.svg",
       "author": "dafeiyu1342",

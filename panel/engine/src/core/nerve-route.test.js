@@ -14,9 +14,9 @@ test('G5 分流：user / user-rpc 进脑（receive）', () => {
   assert.equal(routeIncoming('user-rpc'), 'receive')
 })
 
-test('V11：schedule 等自动化来源不进脑（→ assistant，接线层当前丢弃）', () => {
+test('V11：schedule 等自动化来源不进脑（→ drop，接线层丢弃）', () => {
   for (const kind of ['schedule', 'companion-self', 'fish-world', 'webhook']) {
-    assert.equal(routeIncoming(kind), 'assistant', `${kind} 不进 receive`)
+    assert.equal(routeIncoming(kind), 'drop', `${kind} 不进 receive`)
   }
   assert.notEqual(routeIncoming('schedule'), 'receive', 'schedule 明确不进 stage')
 })

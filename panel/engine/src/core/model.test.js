@@ -78,7 +78,7 @@ test('模型：配好开关+模型名+密钥 → connect() 真调一次，成功
   assert.equal(brain.status().model.connected, true, '接通了')
   assert.equal(brain.status().model.provider, 'model')
 
-  // 走的是引擎自己的闸（assistant 闸，不占日常对话额度）
+  // 探针走 provider 直连（不进 llm.call），不占任何额度闸
   assert.equal(f.calls.length, 1)
   assert.ok(f.calls[0].url.startsWith('https://api.example.com/v1/chat/completions'))
   assert.equal(brain.llm.usage().gates.daily.used, 0, '接通不该花日常额度')

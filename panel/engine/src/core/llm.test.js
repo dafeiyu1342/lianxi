@@ -40,7 +40,7 @@ test('LLM：预算每日重置', async () => {
   assert.ok('day' in llm.usage() && 'limit' in llm.usage())
 })
 
-// ---------- 规格 v1.3 Q2：三独立闸 + 落库不清零 ----------
+// ---------- 规格 v1.3 Q2：两独立闸 + 落库不清零 ----------
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -55,20 +55,18 @@ async function withStore(fn) {
   try { return await fn(store, dir) } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-test('三闸独立：日常用光了不影响睡眠和小助手（规格 Q2：三个独立闸）', async () => {
+test('两闸独立：日常用光了不影响睡眠（规格 Q2：两个独立闸）', async () => {
   await withStore(async (store) => {
-    const llm = createLLM({ limits: { daily: 2, sleep: 3, assistant: 2 }, store })
+    const llm = createLLM({ limits: { daily: 2, sleep: 3 }, store })
     const r1 = await llm.call('a', { gate: 'daily' })
     const r2 = await llm.call('b', { gate: 'daily' })
     assert.equal(r1.ok && r2.ok, true)
     assert.equal((await llm.call('c', { gate: 'daily' })).ok, false, '日常闸满了')
     assert.equal((await llm.call('d', { gate: 'sleep' })).ok, true, '睡眠闸不受影响')
-    assert.equal((await llm.call('e', { gate: 'assistant' })).ok, true, '小助手闸不受影响')
     const u = llm.usage()
     assert.deepEqual(Object.keys(u.gates).sort(), [...LLM_GATES].sort())
     assert.equal(u.gates.daily.used, 2)
     assert.equal(u.gates.sleep.used, 1)
-    assert.equal(u.gates.assistant.used, 1)
   })
 })
 
@@ -88,9 +86,9 @@ test('落库不清零：换一个进程（新实例）读回当天已用额度�
   })
 })
 
-test('落库：三个闸分别记，互不串（meta key 带闸名和日期）', async () => {
+test('落库：两个闸分别记，互不串（meta key 带闸名和日期）', async () => {
   await withStore(async (store) => {
-    const llm = createLLM({ limits: { daily: 5, sleep: 5, assistant: 5 }, store })
+    const llm = createLLM({ limits: { daily: 5, sleep: 5 }, store })
     await llm.call('a', { gate: 'daily' })
     await llm.call('b', { gate: 'sleep' })
     await llm.call('c', { gate: 'sleep' })
@@ -104,12 +102,12 @@ test('落库：三个闸分别记，互不串（meta key 带闸名和日期）',
   })
 })
 
-test('闸值 0 = 不限（小助手 0~200，0 表示不限）', async () => {
+test('闸值 0 = 不限（睡眠闸 0 表示不限）', async () => {
   await withStore(async (store) => {
-    const llm = createLLM({ limits: { daily: 1, assistant: 0 }, store })
-    for (let i = 0; i < 20; i++) assert.equal((await llm.call(`a${i}`, { gate: 'assistant' })).ok, true, `第 ${i + 1} 次仍放行`)
-    assert.equal(llm.usage().gates.assistant.unlimited, true)
-    assert.equal(llm.usage().gates.assistant.remaining, null, '不限的闸没有「还剩多少」')
+    const llm = createLLM({ limits: { daily: 1, sleep: 0 }, store })
+    for (let i = 0; i < 20; i++) assert.equal((await llm.call(`a${i}`, { gate: 'sleep' })).ok, true, `第 ${i + 1} 次仍放行`)
+    assert.equal(llm.usage().gates.sleep.unlimited, true)
+    assert.equal(llm.usage().gates.sleep.remaining, null, '不限的闸没有「还剩多少」')
     assert.equal((await llm.call('x', { gate: 'daily' })).ok, true)
     assert.equal((await llm.call('y', { gate: 'daily' })).ok, false, '别的闸照常封顶')
   })
@@ -144,17 +142,17 @@ test('fail-closed 只卡模型调用：闸满了纯计算照样跑，不抛错',
 test('闸名写错要立刻报错，不能静默当作日常闸', () => {
   const llm = createLLM()
   assert.throws(() => llm.checkBudget('chat'), /未知的预算闸/)
-  assert.equal(LLM_GATES.length, 3)
-  assert.deepEqual(LLM_GATES, ['daily', 'sleep', 'assistant'])
-  assert.deepEqual(DEFAULT_LIMITS, { daily: 30, sleep: 10, assistant: 200 })
+  assert.equal(LLM_GATES.length, 2)
+  assert.deepEqual(LLM_GATES, ['daily', 'sleep'])
+  assert.deepEqual(DEFAULT_LIMITS, { daily: 30, sleep: 10 })
 })
 
-test('usage 保留旧字段（面板在用），同时给三闸明细和最紧的那个', () => {
-  const llm = createLLM({ limits: { daily: 30, sleep: 10, assistant: 5 } })
+test('usage 保留旧字段（面板在用），同时给两闸明细和最紧的那个', () => {
+  const llm = createLLM({ limits: { daily: 30, sleep: 10 } })
   const u = llm.usage()
   assert.equal(u.limit, 30, '旧字段 limit = 日常闸')
   assert.equal(u.used, 0)
   assert.equal(u.remaining, 30)
-  assert.equal(u.tightest, 5, '最紧的是小助手（还剩 5）')
+  assert.equal(u.tightest, 10, '最紧的是睡眠（还剩 10）')
   assert.equal(u.persisted, false, '没给 store：内存版')
 })

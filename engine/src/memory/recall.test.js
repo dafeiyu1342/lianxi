@@ -524,3 +524,25 @@ test('集成：recaller 状态进快照，重启后恢复（在精神网之后�
   assert.equal(b.recaller.inhibitions()[0].kind, 'correct')
   rmSync(dir, { recursive: true, force: true })
 })
+
+test('surface/resolve：携带原始时间和来源，提取活动时间不替换发言时间', () => {
+  const { clk, tunnel, recall } = rig()
+  const originalAt = clk.t
+  filler(tunnel)
+  const node = tunnel.plant('我答应下周三陪你去看展', { id: 'self', origin: 'self' })
+  clk.t += DAY
+  const hit = recall.surface('下周三陪你去看展').items.find((i) => i.id === node.id)
+  assert.ok(hit)
+  assert.equal(hit.at, originalAt)
+  assert.equal(hit.origin, 'self')
+  assert.equal(node.at, originalAt)
+  assert.equal(node.lastActive, clk.t)
+  const resolved = recall.resolve(new Map([[node.id, 1]]), { learn: false }).items[0]
+  assert.equal(resolved.at, originalAt)
+  assert.equal(resolved.origin, 'self')
+  delete node.at
+  delete node.origin
+  const unknown = recall.resolve(new Map([[node.id, 1]]), { learn: false }).items[0]
+  assert.equal(unknown.at, undefined)
+  assert.equal(unknown.origin, undefined)
+})

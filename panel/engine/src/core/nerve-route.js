@@ -4,8 +4,7 @@
 // 纯函数、零 DSH 依赖：DSH 接线层（panel 的 nerve.js）调用这些函数做「薄转发」——
 // 神经层本身不判断、不感受，只按路由表把消息送到该去的地方（G1 神经守门）。
 //
-//   G5 传入分流：source.kind=user / user-rpc → receive（进脑）；
-//                 schedule / companion-self / fish-world / webhook → 小助手或丢弃。
+//   G5 传入分流：source.kind=user / user-rpc → receive（进脑）；其余来源一律丢弃。
 //   G3 传出路由：lastActiveAt 优先 + 过滤 disposed + fallback 链；不做 presence。
 
 /** G5 传入分流路由表：source.kind → 动作。 */
@@ -14,18 +13,13 @@ export { detectBedtime } from './bedtime.js'
 export const INCOMING_ROUTES = {
   user: 'receive',
   'user-rpc': 'receive',
-  schedule: 'assistant',
-  'companion-self': 'assistant',
-  'fish-world': 'assistant',
-  webhook: 'assistant',
 }
 
 /**
  * 把一条消息的 source.kind 路由成动作。
  * @param {string|null} sourceKind DSH 消息的 source.kind
- * @returns {'receive'|'assistant'|'drop'}
+ * @returns {'receive'|'drop'}
  *   receive  = 进脑（brain.receive）
- *   assistant= 小助手（当前未实现，接线层丢弃；P2 接上后改路由）
  *   drop     = 丢弃（不认识的来源，一律不进脑）
  */
 export function routeIncoming(sourceKind) {

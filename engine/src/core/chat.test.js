@@ -171,7 +171,7 @@ test('模型：provider 调不通就抛（让 llm.call 走它自己的失败路�
 
 test('模型：挂进 createLLM 之后，哑巴占位不再出现，走的是真 provider', async () => {
   const f = router([[/\/chat\/completions$/, () => chatResp('真回复')]])
-  const llm = createLLM({ limits: { daily: 0, sleep: 0, assistant: 0 } })
+  const llm = createLLM({ limits: { daily: 0, sleep: 0 } })
   const before = await llm.call('x')
   assert.match(before.text, /LLM占位/, '挂之前是占位')
 
@@ -184,7 +184,7 @@ test('模型：挂进 createLLM 之后，哑巴占位不再出现，走的是真
 
 test('模型：真实调用失败时 llm.call 回 ok:false（闸照记，不重复花）', async () => {
   const f = router([[/\/chat\/completions$/, () => chatJson({}, 500)]])
-  const llm = createLLM({ limits: { daily: 5, sleep: 0, assistant: 0 } })
+  const llm = createLLM({ limits: { daily: 5, sleep: 0 } })
   llm.useProvider(createChatProvider({ config: { ...CFG }, apiKey: KEY, fetchFn: f, sleep: noSleep }))
   const r = await llm.call('x')
   assert.equal(r.ok, false)

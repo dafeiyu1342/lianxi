@@ -1,6 +1,6 @@
 # 鲢汐面板
 
-在 DeepSeek Harness 的右侧 Sidebar 里给鲢汐装三个平级入口：**状态**、**设置**和**小助手**（小助手默认关）。
+在 DeepSeek Harness 的右侧 Sidebar 里给鲢汐装两个平级入口：**状态**和**设置**。
 
 ---
 
@@ -10,9 +10,8 @@
 |---|---|---|
 | 【鲢汐 · 状态】 | 实时可视化：13 维情绪、身体时钟、内循环、记忆与治理 | 只读 `brain.status()`，变化时推送 |
 | 【鲢汐 · 设置】 | 功能开关、时段、预算、治理、密钥 | 写 `saveConfig(patch)`，精确字段合并 |
-| 【鲢汐 · 小助手】 | 默认关的执行体：自动化任务账本、额度、交回门槛、权限 | 只读 `/assistant`，开关和额度走 `/config` |
 
-三个入口**平级**，不是「设置页里嵌套可视化」。
+两个入口**平级**，不是「设置页里嵌套可视化」。
 
 ---
 
@@ -111,7 +110,7 @@ export LIANXI_DATA_ROOT=$HOME/.lianxi-engine
 
 ### 4. 打开面板
 
-右侧 Sidebar 的引导页里有「鲢汐状态」「鲢汐设置」「鲢汐小助手」三个入口。也可以直接开 Sidebar 的 tab 条。
+右侧 Sidebar 的引导页里有「鲢汐状态」「鲢汐设置」两个入口。也可以直接开 Sidebar 的 tab 条。
 
 ---
 
@@ -203,7 +202,6 @@ node test/live-client.mjs            # 浏览器消费 SSE + 轮询兜底
 node test/panel-v2.mjs               # 新区块、时间/困意、共用 SSE、变化检测、帧大小
 node test/panel-tools.mjs            # 画图/搜索设置、具名密钥、取值校验、本子/画册（前端↔Host↔引擎端到端）
 node test/panel-retention.mjs        # 日志清理：Host 取值校验、状态页展示、设置页写入（端到端）
-node test/panel-assistant.mjs        # 小助手页（第三个平级入口）：Host 白名单 + 前端端到端
 node test/cognition.mjs              # 「鲢汐此刻」接进系统提示词的接线
 node test/work-note.mjs              # 只有产生后果的工具会进她的记忆
 node test/nerve.mjs                  # 神经接线层薄转发（分流/路由/说话意图）

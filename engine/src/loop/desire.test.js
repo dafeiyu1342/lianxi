@@ -122,3 +122,14 @@ test('欲望：state/loadState 往返（崩溃恢复）', () => {
   assert.equal(d2.snapshot()[0].text, '想见你')
   assert.equal(d2.snapshot()[0].strength, d.snapshot()[0].strength)
 })
+
+test('欲望：has 只问不加深——像且同向才算有', () => {
+  const { d } = rig()
+  assert.equal(d.has('想见你'), false, '还没生出来：没有')
+  const w = d.want('想见你', { amount: 0.5 })
+  const before = w.w
+  assert.equal(d.has('想见你'), true, '生出来了：有')
+  assert.equal(d.has('想见你', -1), false, '方向不同：不算同一个')
+  assert.equal(w.w, before, 'has 不加深欲望（和 want 不同）')
+  assert.equal(w.n, 1, 'has 不算一次触动')
+})

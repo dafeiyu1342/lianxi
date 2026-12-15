@@ -56,6 +56,11 @@ export function createDesire({ now = Date.now } = {}) {
     return score >= DESIRE.sameAt ? best : null
   }
 
+  /** 已有的欲望里，有没有和这件事像、方向也一样的（不加深，只问）。 */
+  function has(text, sign = 1) {
+    return wantFor(text, sign) !== null
+  }
+
   /**
    * 生出或加深一个欲望。sign 1 是想要，-1 是不想再遇到。amount 是这次被触动多深 0~1。
    * wanting：想要靠多巴胺——多巴胺高时欲望长得快（喜欢不靠它）；默认 1（基线）。
@@ -184,5 +189,5 @@ export function createDesire({ now = Date.now } = {}) {
     return { wants: wants.map((w) => ({ ...w })), wantStep }
   }
 
-  return { want, feel, letGo, satisfy, tick, strongest, level, pulled, snapshot, state, loadState }
+  return { want, feel, letGo, satisfy, tick, strongest, level, pulled, has, snapshot, state, loadState }
 }

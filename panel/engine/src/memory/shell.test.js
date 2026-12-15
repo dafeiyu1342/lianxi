@@ -7,6 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTunnel } from './tunnel.js'
 import { createRecall } from './recall.js'
+import { createEmotion } from '../emotion/emotion.js'
 
 const DAY = 86400e3
 
@@ -53,6 +54,7 @@ test('空壳复用：旧情境/捕获/放下标记不带进新内容；memId 指
   assert.equal(b.id, a.id, '复用空壳：神经元 id 不变')
   assert.equal(b.shell, false)
   assert.equal(b.memId, 'mem-new', '新内容的记忆库 id 记在 memId 上')
+  assert.equal(b.at, 500 * DAY, '新内容不能沿用空壳的旧时间')
   for (const k of ['ctx', 'captured', 'letGo', 'reevoked', 'affectAt', 'practiced']) {
     assert.equal(b[k], undefined, `旧痕迹 ${k} 不该带进新内容`)
   }
@@ -65,6 +67,60 @@ test('空壳复用：没有新记忆库 id 时不留 memId（精神网自种的�
   const b = t.plant('新的事', { at: 500 * DAY })   // 不传 id
   assert.equal(b.id, a.id)
   assert.equal(b.memId, undefined)
+})
+
+test('空壳复用：onReuse 外挂真被调——id 没变内容换了，按 id 记旧事的地方要清', () => {
+  const t = createTunnel()
+  const rec = createRecall({ tunnel: t })
+  const seen = []
+  t.onReuse((id) => { seen.push(id); rec.forget(id) })
+  const a = t.plant('旧的事', { id: 'a', at: 0 })
+  const b = t.plant('别的事', { id: 'b', at: 0 })
+  // 给 a 挂上浮现引擎侧的旧引用：话到嘴边、当下情境、竞争抑制（b 压 a）
+  rec.addTip('a', '旧内容的线索')
+  rec.noteExcited('a')
+  const made = rec.extinguish('b', '旧的别想了', ['a'])
+  assert.deepEqual(made, ['a'], '前置：抑制真挂上了')
+  assert.ok(rec.tips().some((x) => x.id === 'a'))
+  assert.ok(rec.inhibitions().some((x) => x.to === 'a'))
+  // a 褪成空壳再被复用：id 还是 a，内容已经是新的
+  makeShell(t, a)
+  const reused = t.plant('全新的事', { id: 'mem-new', at: 500 * DAY })
+  assert.equal(reused.id, 'a', '复用的是同一个神经元')
+  assert.deepEqual(seen, ['a'], 'onReuse 真被调，带着被复用的 id')
+  assert.ok(!rec.tips().some((x) => x.id === 'a'), '旧内容的话到嘴边不该跟着新内容冒出来')
+  assert.ok(!rec.inhibitions().some((x) => x.from === 'a' || x.to === 'a'), '旧内容结下的抑制不该压到新内容上')
+  assert.equal(rec.snapshot().context, 0, '旧内容的当下情境也清了')
+})
+
+test('空壳复用：反刍的那件被复用了——放下，别拿旧怨继续想新内容', () => {
+  // 情绪侧的 forget 由大脑接在 onReuse 上；这里锁住情绪模块自己的行为
+  const e = createEmotion()
+  e.stir('悲', 0.3)            // 心里沉一点，才陷得进去
+  assert.equal(e.fixate('a', { ht: 0 }), true, '前置：正反刍着 a')
+  assert.equal(e.snapshot().rumination, 'a')
+  assert.equal(e.forget('a'), true, '反刍的正是它：放下')
+  assert.equal(e.snapshot().rumination, null)
+  assert.equal(e.forget('b'), false, '反刍的不是它：不动')
+})
+
+test('空壳复用：因与邻居有沉寂旧隧道被优先选中 → 复用后隧道真亮回来（不断连）', () => {
+  const t = createTunnel()
+  const a = t.plant('我喜欢吃鱼', { id: 'a', at: 0 })
+  const b = t.plant('鱼汤很好喝', { id: 'b', at: 0 })
+  const ab = t.tunnels.find((x) => (x.a === 'a' && x.b === 'b') || (x.a === 'b' && x.b === 'a'))
+  assert.ok(ab, '前置：a-b 有隧道')
+  delete ab.tentative; ab.settled = true   // 当成正式隧道（试探的会被 fade 直接剪掉，留不到复用）
+  makeShell(t, a)
+  // 让 a-b 旧隧道沉寂（模拟久不用）：findShell 正是优先挑这种和邻居有沉寂旧隧道的空壳
+  ab.dormant = true
+  assert.equal(t.linked('a'), false, '前置：沉寂后 a 不算连着')
+  // 种和 b 中度相似的新内容（亲和度 0.25 落在长隧道区间，不是贴着长）→ 复用 a
+  const reused = t.plant('我喜欢吃鱼', { id: 'mem-new', at: 500 * DAY })
+  assert.equal(reused.id, 'a', '复用的是 a（因它和邻居 b 有旧隧道被优先挑中）')
+  assert.equal(t.linked('a'), true, '复用后和邻居 b 的隧道亮回来了，不是挑中谁就和谁断连')
+  const ab2 = t.tunnels.find((x) => (x.a === 'a' && x.b === 'b') || (x.a === 'b' && x.b === 'a'))
+  assert.ok(ab2 && !ab2.dormant, '那条旧隧道被唤醒，不再 dormant')
 })
 
 test('视觉细节褪得快：腹侧视觉区的 keep 比别处褪得快，要旨照常', () => {

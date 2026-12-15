@@ -3,7 +3,7 @@
   "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "Lianxi (鲢汐) panel for DeepSeek Harness: live status, settings and assistant — three sibling sidebar entries. Engine bundled inside; installs and runs on its own.",
+  "description": "Lianxi (鲢汐) panel for DeepSeek Harness: live status and settings — two sibling sidebar entries. Engine bundled inside; installs and runs on its own.",
   "exports": {
     ".": "./src/index.js",
     "./client": "./client.js",
@@ -20,7 +20,7 @@
     "engine"
   ],
   "scripts": {
-    "test": "node test/verify.mjs && node test/render.mjs && node test/interaction.mjs && node test/realtime.mjs && node test/live-client.mjs && node test/panel-v2.mjs && node test/panel-tools.mjs && node test/panel-retention.mjs && node test/panel-assistant.mjs && node test/cognition.mjs && node test/work-note.mjs && node test/nerve.mjs && node test/cognition-live.mjs && node test/engine-root.mjs"
+    "test": "node test/verify.mjs && node test/render.mjs && node test/interaction.mjs && node test/realtime.mjs && node test/live-client.mjs && node test/panel-v2.mjs && node test/panel-tools.mjs && node test/panel-retention.mjs && node test/cognition.mjs && node test/work-note.mjs && node test/nerve.mjs && node test/cognition-live.mjs && node test/engine-root.mjs"
   },
   "dsh": {
     "bundle": {

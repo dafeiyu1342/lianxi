@@ -14,6 +14,10 @@
 //   3. **不冒充用户**。记忆里的话是「她记得的事」，措辞要让人分得清：
 //      那是她想起的，不是他刚才说的。
 
+import { formatMemoryLabel } from './memory/memory.js'
+
+export const ANSWER_GROUNDING_RULES = '逐条核对与问题有关的明确用户事实；原话明确说明的姓名、年龄、职业等不因另一片段未重复、或助手未确认而否认。只缺一项时回答已知项、对缺项说不确定，不把片段缺失说成用户从未说过。对外文案只输出可直接转交的文字；隐私约束覆盖整条输出，包括标题、括注、前后解释和“我没有提某事”的说明，禁止用复述私事来声明保密。记忆不足时仍不猜测。'
+
 /** 各种上限。改这里就够，别散在代码里。 */
 export const LIMITS = {
   memories: 5,       // 最多带几条记忆
@@ -216,7 +220,11 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     // —— 记忆：她想起的事 ——
     if (seeds.length) {
       lines.push('- 这句话让你想起（这是你的记忆，不是他刚才说的；用得着就用，用不着别提）：')
-      for (const s of seeds) lines.push('  · ' + clip(s.content, LIMITS.memoryChars))
+      lines.push('  发言时间是理解相对日期的锚，不等于事件发生日期；助手说过的话不代表用户确认，承诺不代表已经履行。衍生记录没有可靠发言锚，不能用整理时间计算“明天”。')
+      lines.push('  ' + ANSWER_GROUNDING_RULES)
+      for (const s of seeds) {
+        lines.push(`  · [${formatMemoryLabel(s, st.config?.timezone)}] ` + clip(s.content, LIMITS.memoryChars))
+      }
     }
 
     let text = lines.join('\n')

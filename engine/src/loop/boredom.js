@@ -9,12 +9,13 @@
 //
 // 这是她「闲着没事会自己找事做」的来源，让 urge 真正活起来。
 
-const BORED = {
+export const BORED = {
   engagedAt: 0.35,    // 被抓住到这个程度就不无聊
   perHour: 0.5,       // 完全没被抓住时，一小时长这么多
   reliefHalfMin: 5,   // 被抓住之后，无聊这么多分钟退一半
   wantAt: 0.3,        // 无聊到这个程度，开始想找点新鲜的
   want: '找点新鲜的',
+  reliefAct: 0.5,     // 自己真做了件事（走神/开口）：无聊立刻退这么多（找着事做了）
 }
 
 export function createBoredom({ now = Date.now, emotion = null } = {}) {
@@ -52,6 +53,14 @@ export function createBoredom({ now = Date.now, emotion = null } = {}) {
     return bored >= BORED.wantAt
   }
 
+  // 自己真做了件事（走神想了想 / 主动开口）：找着事做了，无聊立刻退一截。
+  // 和「被抓住就退」是两条路：那条靠外部刺激持续喂 engagement，这条是一次性的结算。
+  function relief(k = BORED.reliefAct) {
+    const x = Math.max(0, Math.min(1, Number(k) || 0))
+    bored = Math.max(0, bored * (1 - x))
+    return bored
+  }
+
   function level() {
     return bored
   }
@@ -60,5 +69,5 @@ export function createBoredom({ now = Date.now, emotion = null } = {}) {
     return { bored, engagement, wantsNovelty: wantsNovelty() }
   }
 
-  return { tick, setEngagement, wantsNovelty, level, snapshot }
+  return { tick, setEngagement, wantsNovelty, relief, level, snapshot }
 }

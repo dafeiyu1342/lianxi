@@ -89,7 +89,7 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
       return false
     }
     // 探针走 provider 本身（直连），不走 llm.call —— 这样它不会计进任何一本账，
-    // 也不会把「接通」这件事记成一次对话/一次小助手任务。
+    // 也不会把「接通」这件事记成一次对话。
     let text = null
     try {
       text = await p(PROBE_PROMPT)

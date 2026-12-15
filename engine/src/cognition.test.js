@@ -235,3 +235,24 @@ test('cognition：stateInjectEnabled 关着——整段不出（状态注入开�
   assert.equal(cog.render({ message: '今天好累' }), '', '关着同步版不注入')
   assert.equal(await cog.build({ message: '今天好累' }), '', '关着完整版也不注入')
 })
+
+test('cognition：来源与原始时间明确，上海跨日、零时间及无效时间不混淆', async () => {
+  const cog = createCognition({ brain: fakeBrain({
+    status: { config: { timezone: 'Asia/Shanghai' } },
+    learnRecall: async () => [
+      { content: '明天去看展', origin: 'user', at: Date.parse('2026-06-10T16:30:00Z') },
+      { content: '我答应陪你看展', origin: 'self', at: 0 },
+      { content: '没有时间的记录' },
+      { content: '非法时间的记录', at: 1e20 },
+      { content: '字符串时间不猜', at: '2026-06-10' },
+    ],
+  }) })
+  const text = await cog.build({ message: '看展' })
+  assert.match(text, /用户发言；发言时间：2026年06月11日.*00:30:00/)
+  assert.match(text, /助手发言；发言时间：1970年01月01日.*08:00:00/)
+  assert.equal((text.match(/来源未知；发言时间：时间未知/g) || []).length, 3)
+  assert.match(text, /不等于事件发生日期/)
+  assert.match(text, /承诺不代表已经履行/)
+  assert.match(text, /我答应陪你看展/)
+  assert.ok(text.length <= LIMITS.total)
+})

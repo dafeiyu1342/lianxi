@@ -335,7 +335,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     if (cortisol > 0) neurochem.bump('cortisol', Math.min(0.25, cortisol))
     if (oxytocin > 0) neurochem.bump('oxytocin', Math.min(0.25, oxytocin))
-    for (const gain of Object.values(r.gains)) if (gain >= 0.3) clock.exert(0.05 * gain)
+    // 每维上限 0.25。按整件事实际接纳的总量判断强度，只消耗一次精力。
+    const intensity = Object.values(r.gains).reduce((sum, gain) => sum + gain, 0)
+    if (intensity >= .3) clock.exert(.05 * intensity)
     return r
   }
 
@@ -385,7 +387,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const previous = emotion.snapshot().dims
     const relation = experience.relationship(windowId)
     const result = evaluateExperience({
-      text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE,
+      text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE, respond: feel,
       bonding: neurochem.effects().bonding,
       psyche: { ...psyche, contagion: (uf) => psyche.contagion(uf, relation.closeness) },
       suppress(delta) {
@@ -398,17 +400,21 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         return delta
       },
     })
-    const gains = Object.keys(result.applied).length ? feel(result.applied).gains : {}
+    const { gains } = result
     if (result.care) for (const name of Object.keys(gains)) emotion.care(name, result.care.w)
     // 一条经历带走它自己的感受。上一句留下的强烈情绪不能顶替本句的新反应。
+    return { ...result, judged: j, tone: toneOf(gains) }
+  }
+
+  // 原话和互动只绑定本次实际触发的那一部分，免得回忆时把先前的余韵再算一遍。
+  function toneOf(gains) {
     const top = Object.entries(gains).sort((a, b) => b[1] - a[1])[0]
-    const tone = top ? { name: top[0], value: emotion.snapshot().dims[top[0]] } : null
-    return { ...result, judged: j, tone }
+    return top ? { name: top[0], value: top[1] } : null
   }
 
   function coreState() {
     return {
-      emotion: emotion.snapshot(), neurochem: neurochem.snapshot(), clock: clock.snapshot(),
+      emotion: emotion.state(), neurochem: neurochem.snapshot(), clock: clock.state(),
       psyche: psyche.state(), voice: voice.state(), consequence: consequence.state(),
       self: self.state(), loop: loop.status(),
     }
@@ -423,7 +429,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 正常运行每分钟保存大图。进程若在两份快照之间中断，只补齐已提交而尚未入图的经历。
   function recoverExperiences(snap = null) {
-    const count = experience.recover(snap, (state, rows) => {
+    const count = experience.recover(snap, (state, rows, recentRecall) => {
       restoreCore(state)
       const existing = new Set(tunnel.nodes.map((n) => n.memId || n.id))
       for (const { memoryId, at, tone } of rows) {
@@ -439,6 +445,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const node = tunnel.plant(text, { id: memoryId, at, origin, recordType, emotion: tone ? JSON.parse(tone) : null })
         recaller.stampContext(node)
         recaller.noteExcited(node.id)
+      }
+      if (recentRecall.size) for (const node of tunnel.nodes) {
+        const r = recentRecall.get(node.memId || node.id)
+        if (r && !node.shell && !node.copyOf && node.at === r.born) node.reevoked = { n: r.n, at: r.at }
       }
     })
     // 旧快照只有冲动标记。以现存且可见的原话为准，已取消、已送达的请求不能复活。
@@ -485,10 +495,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 面板体验只带固定动作类型和平台事件 ID，不接收会话、文本或外部情绪。
   const INTERACTION_COOLDOWN_MS = 4_000
+  function affectOf(frame) {
+    return coreAffect({ dims: frame.dims, mood: frame.mood, energy: feelCtx().energy })
+  }
+
   function interactionProfile(kind) {
-    const dims = emotion.snapshot().dims
+    const frame = emotion.snapshot()
+    const { dims } = frame
+    // 刚完成工作带来的欣慰不能抵消仍在的委屈。采用与余韵一致的显著强度。
+    const low = affectOf(frame).valence <= -.1 || dims.悲 >= .15 || dims.忧 >= .2
     if (kind === 'pat') {
-      const low = (dims.悲 || 0) >= 0.2 || (dims.忧 || 0) >= 0.25
       return low
         ? { delta: { 感激: 0.07, 喜: 0.025 }, reason: '轻柔互动让低落稍稍缓和', expression: '语气柔和下来，慢慢放松' }
         : { delta: { 感激: 0.05, 喜: 0.045 }, reason: '感到被温柔对待，心里暖了一点', expression: '语气柔和温暖，带着一点愉快' }
@@ -502,7 +518,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       }
       return { delta: { 惊: 0.03, 喜: 0.02 }, reason: '轻轻一戳带来一点意外', expression: '语气略带惊讶，很快放松下来' }
     }
-    const low = (dims.悲 || 0) >= 0.2 || (dims.忧 || 0) >= 0.25
     return low
       ? { delta: { 感激: 0.065, 喜: 0.03 }, reason: '收到一份贴心照顾，低落稍缓', expression: '语气温和些，安稳地接住这份心意' }
       : { delta: { 喜: 0.055, 感激: 0.04 }, reason: '收到贴心照顾，觉得满足又温暖', expression: '语气轻快温和，带着满足感' }
@@ -544,8 +559,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       store.exec('SAVEPOINT interaction')
       opened = true
       const gains = feel(profile.delta).gains
-      const top = Object.entries(gains).sort((a, b) => b[1] - a[1])[0]
-      const tone = top ? { name: top[0], value: emotion.snapshot().dims[top[0]] } : null
+      const tone = toneOf(gains)
       next = experience.commit({ key, at, windowId: null, source: 'interaction', memoryId: null,
         tone, reason: profile.reason, expression: profile.expression, contact: false }, coreState())
       store.exec('RELEASE interaction')
@@ -644,7 +658,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     firstUnscopedReply = false
     // 先联想旧事，再把新经历种进网里，避免把刚收到的话当成已经想起的旧事。
     tunnel.clearUsed()
-    if (config.feelEnabled !== false) hear(payload, { related: result.judged.cues, meaning: semantic })
+    if (config.feelEnabled !== false) {
+      const rumination = emotion.snapshot().rumination
+      const { vivid } = hear(payload, { related: result.judged.cues, meaning: semantic })
+      const recalled = vivid.map(v => v.node).filter(n => n.emotion && !n.letGo && n.reevoked)
+      if (recalled.length || rumination !== emotion.snapshot().rumination) {
+        // 回执已提交。补记写入失败时仍返回成功，避免让调用方误重发已接收的经历。
+        try { experience.saveRecall(next.head.revision, emotion.state(), recalled) }
+        catch { console.error('[experience] 联想补记失败，恢复时沿用接收检查点') }
+      }
+    }
     if (memoryId) {
       const node = tunnel.plant(payload, {
         id: memoryId, at, origin: isImagePayload(payload) ? 'image' : 'user', emotion: result.tone,
@@ -1415,19 +1438,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   function status({ compact = false } = {}) {
     const current = experience.snapshot()
+    const frame = emotion.snapshot()
     const { privateSessionGroups, ...publicConfig } = config
     return {
       config: publicConfig,
       revision: current.revision,
       experience: current,
-      emotion: emotion.snapshot(),
+      emotion: frame,
       self: self.snapshot(),
       consequence: consequence.snapshot(),
       sleeping: { asleep: clock.snapshot().asleep, sinceMs: sleepSince, ...sleepStats, woke: { ...sleepStats.woke } },
       // model：规则 / 模型各用了几次（规矩 2.5 / 2.6 的计数），connected 是「真的接上并且在用」
       model: { ...modelUse, ...model.status(), connected: model.connected() },
       voice: { ...voice.snapshot(), closeness: psyche.closeness(), prompt: voice.prompt(psyche.closeness()) },
-      psyche: { ...psyche.snapshot(), coreAffect: coreAffect({ dims: emotion.snapshot().dims, mood: emotion.snapshot().mood, energy: feelCtx().energy }) },
+      psyche: { ...psyche.snapshot(), coreAffect: affectOf(frame) },
       neurochem: neurochem.snapshot(),
       loop: loop.status(),
       clock: clock.snapshot(),

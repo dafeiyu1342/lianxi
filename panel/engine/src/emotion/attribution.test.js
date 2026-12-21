@@ -25,6 +25,20 @@ test('明确否认道歉不触发道歉反应，真实道歉仍识别', () => {
   assert.match(result.reason, /歉意|余怒/)
 })
 
+test('程度词修饰的直接夸奖能被听见，疑问、条件、否定、引文和夸他人不算', () => {
+  for (const text of ['你做得太好了，真棒', '干得非常好！', '你干得真好呀', '做得好']) {
+    const { feelings } = appraiseText(text)
+    assert.ok(feelings.自豪 > 0 && feelings.喜 > 0, text)
+  }
+  for (const text of [
+    '你做得不好', '你做得好不好', '你做得很好吗？', '你做得好？', '你做得好慢',
+    '我没说你做得太好了', '如果你做得好，下次再给你', '他干得很好', '我做得好',
+    '同事说“你做得太好了”', '“你干得真好”只是引用',
+  ]) {
+    assert.deepEqual(appraiseText(text).feelings, {}, text)
+  }
+})
+
 test('第三方转述和归属于他人的引文不算成用户情绪', () => {
   for (const text of [
     '我妈说她好难过',

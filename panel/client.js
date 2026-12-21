@@ -118,14 +118,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
     // 眼皮：困、没精神、无聊 → 耷下来；吃惊、害怕 → 睁大；生气 → 眯一点
     t.open = data.asleep ? 0 : clamp(1 - data.sleepy * 0.55 - Math.max(0, 0.4 - data.energy) * 0.8 - bored * 0.45 - anger * 0.25 + t.wide * 0.3, 0.2, 1);
     // 高兴到一定程度，眼睛弯成 ^^
-    t.joy = data.asleep ? 0 : clamp((joy - 0.45) * 2.2, 0, 1);
+    const warmth = data.valence == null ? 1 : clamp(data.valence / .25, 0, 1);
+    t.joy = data.asleep ? 0 : warmth * clamp((joy - 0.45) * 2.2, 0, 1);
     // 眉：难过、害怕、羞愧 → 里头挑起（正）；生气 → 里头压下（负）；想事 → 一边挑起
     t.brow = clamp(sad + fear * 0.8 + shame * 0.7 - anger * 1.5);
     t.browY = clamp(surprise + fear * 0.4, 0, 1);
     t.browTilt = clamp(think * 1.4, 0, 1);
     t.anger = clamp(anger * 1.3, 0, 1);
-    // 嘴：心境打底，情绪往两边拉；想事、自豪时嘴歪向一边
-    t.smile = clamp(data.mood * 0.8 + joy * 0.9 - sad * 0.9 - anger * 0.5 - bored * 0.25);
+    // 嘴角跟随此刻的核心感受。旧版缺失效价时，沿用心境与各维的估算。
+    t.smile = data.valence ?? clamp(data.mood * 0.8 + joy * 0.9 - sad * 0.9 - anger * 0.5 - bored * 0.25);
     t.mouthO = data.talking ? 0 : clamp(surprise * 1.1 + fear * 0.45, 0, 1);
     t.side = clamp(think * 1.2 + e('自豪') * 0.8 + bored * 0.6, 0, 1);
     t.blush = clamp(shame * 1.2 + e('感激') * 0.6 + e('自豪') * 0.3, 0, 1);
@@ -208,7 +209,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
   // 挑一个待机小动作。能挑哪些看真实状态
   function pickIdle(now, { bored, joy, sad, anger, fear }) {
     const calm = anger < 0.3 && fear < 0.3;
-    const good = data.mood > 0.15 && sad < 0.3 && calm;
+    const good = (data.valence ?? data.mood) > 0.15 && sad < 0.3 && calm;
     const opts = [
       ['scan', 3, 2600], ['tilt', 3, 2200], ['blink2', 2, 600], ['curious', 2, 2600], ['glance', 2, 1800],
       ['happy', good ? 2 : 0, 1600], ['hum', good ? 2 : 0, 3600],
@@ -747,8 +748,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
   function describe() {
     frames.update();
-    const list = Object.entries(data.emo).sort((a, b) => b[1] - a[1]);
-    const top = list[0] && list[0][1] >= 0.3 ? list[0] : null;
+    const top = data.top?.value >= 0.3 ? data.top : null;
     let word;
     if (data.asleep) word = '睡着了';
     else if (touch) word = { pat: '摸头', poke: '戳脸', feed: '喂饭团' }[touch.kind];
@@ -758,11 +758,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
     else if (scene === 'drowsy') word = '困了';
     else if (scene === 'rest') word = '休息中';
     else if (scene === 'eager') word = '跃跃欲试';
-    else if (top) word = top[0];
+    else if (data.label) word = data.label;
+    else if (top) word = top.dim;
     else if (data.sleepy > 0.7) word = '困了';
     else word = data.mood > 0.25 ? '心情不错' : data.mood < -0.25 ? '有点低落' : '平静';
     const bits = [];
-    if (top) bits.push(`${top[0]} ${top[1].toFixed(2)}`);
+    if (top && !data.label) bits.push(`${top.dim} ${top.value.toFixed(2)}`);
     bits.push(`心境 ${data.mood >= 0 ? '+' : ''}${data.mood.toFixed(2)}`);
     bits.push(`困意 ${data.sleepy.toFixed(2)}`);
     if (wordEl) wordEl.textContent = word;
@@ -778,6 +779,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       if (!p) return;
       data.emo = Object.fromEntries((p.emotions || []).map(({ name, value }) => [name, Number(value) || 0]));
       data.mood = Number(p.mood) || 0;
+      data.top = p.top;
+      data.valence = p.valence;
+      data.label = p.label;
       if (p.body) { data.energy = p.body.energy ?? data.energy; data.sleepy = p.body.sleepiness ?? data.sleepy; }
       if (p.chem) data.chem = { ...data.chem, ...p.chem };
       describe();
@@ -893,6 +897,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.sleepFailed': '作息切换失败，请稍后再试',
       'portrait.demo': '离线体验',
       'portrait.calm': '很平静',
+      'portrait.bittersweet': '悲喜交集',
+      'portrait.mixed': '心情复杂',
       'portrait.dim.喜': '有点开心',
       'portrait.dim.怒': '有些生气',
       'portrait.dim.忧': '有点担心',
@@ -1331,6 +1337,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.sleepFailed': 'Could not change sleep state.',
       'portrait.demo': 'Offline demo',
       'portrait.calm': 'At ease',
+      'portrait.bittersweet': 'Bittersweet',
+      'portrait.mixed': 'Mixed feelings',
       'portrait.dim.喜': 'Happy',
       'portrait.dim.怒': 'Upset',
       'portrait.dim.忧': 'Worried',
@@ -2403,15 +2411,50 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       return 'brand'
     }
 
-    /** 根据当前状态算出整页联动的主题色情绪档位（joy / warm / hot / sad / think / asleep / calm）。 */
-    function moodThemeOf(status, top) {
-      if (!status) return 'calm'
-      if (status.clock?.asleep === true) return 'asleep'
-      if (top && top.value >= 0.12 && top.meta?.mood) return top.meta.mood
-      const moodVal = Number(status.emotion?.mood) || 0
-      if (moodVal > 0.25) return 'joy'
-      if (moodVal < -0.25) return 'sad'
-      return 'calm'
+    // 只在展示层保留上次明确的选择。情绪条仍使用本帧的实际数值。
+    const pleasant = new Set(['喜', '感激', '自豪'])
+    const unpleasant = new Set(['怒', '忧', '悲', '恐', '羞愧', '内疚', '孤单', '无聊'])
+
+    function portraitMood(status, previous) {
+      const active = activeEmotions(status.emotion?.dims)
+      const first = active[0]
+      const prior = active.find(item => item.dim === previous?.top?.dim)
+      const top = prior && first.value - prior.value <= .02 ? prior : first
+      const positive = active.find(item => pleasant.has(item.dim))
+      const negative = active.find(item => unpleasant.has(item.dim))
+      const core = status.psyche?.coreAffect
+      const valence = Number.isFinite(core?.valence) ? Math.max(-1, Math.min(1, core.valence)) : null
+      // 旧引擎和离线演示有时只有核心感受的文字。数值 0 是有效的平衡状态。
+      const mood = Number(status.emotion?.mood) || 0
+      const balance = (positive?.value || 0) - (negative?.value || 0)
+      const feeling = valence ?? Math.max(-1, Math.min(1, .67 * mood + .86 * balance))
+
+      // 进入与退出使用不同的界限，防止心跳在临界值附近反复切景。
+      const sign = Math.sign(valence ?? 0)
+      const direction = Math.abs(valence ?? 0) >= (previous?.direction === sign ? .08 : .10) ? sign : 0
+      const shared = Math.min(positive?.value || 0, negative?.value || 0)
+      const conflict = (direction < 0 && pleasant.has(top?.dim)) || (direction > 0 && unpleasant.has(top?.dim))
+      // 与 coreAffect 的本帧混合判据一致。只有旧帧缺少效价时才沿用上一帧的强度缓冲。
+      const balanced = valence !== null && Math.abs(valence) < .10
+      const mixed = shared >= (valence === null && previous?.mixed ? .08 : .10)
+        && (conflict || balanced || first.value - shared <= (previous?.mixed ? .05 : .03))
+      const bittersweet = positive?.dim === '喜' && negative?.dim === '悲'
+      const label = mixed ? (bittersweet ? 'portrait.bittersweet' : 'portrait.mixed') : null
+      // 只有上一帧已经在使用本维度的场景，才降低退出门槛。混合退去时不额外切到单侧。
+      const themed = !!top && top.value >= (prior === top && previous?.theme === top.meta.mood ? .10 : .12)
+      const hot = Number.isFinite(core?.arousal)
+        ? core.arousal >= (previous?.theme === 'hot' ? .46 : .50) : top?.meta.mood === 'hot'
+      let theme = 'calm'
+      if (status.clock?.asleep) theme = 'asleep'
+      else if (mixed && (balanced || valence === null)) theme = 'think'
+      else if (direction < 0) theme = hot ? 'hot' : 'sad'
+      else if (direction > 0) theme = top?.dim === '感激' ? 'warm' : 'joy'
+      else if (themed) theme = top.meta.mood
+      else if (valence === null && Math.abs(mood) > .25) theme = mood > 0 ? 'joy' : 'sad'
+      const fadedPair = balanced && !mixed && !themed && shared >= .035
+      const describeCore = conflict || fadedPair || (direction && (!top || top.value < .035))
+      const description = describeCore && typeof core?.text === 'string' ? core.text : ''
+      return { active, top, mixed, label, description, direction, theme, feeling, valence }
     }
 
     function dimensionColor(dim) {
@@ -2424,28 +2467,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
     function activeEmotions(dims) {
       if (dims === null || dims === undefined || typeof dims !== 'object') return []
-      return Object.keys(dims)
-        .filter((dim) => typeof dims[dim] === 'number' && dims[dim] > 0 && dim in EMOTION_META)
+      // 同分时按固定的十三维顺序排列，和传输中对象的字段顺序无关。
+      return Object.keys(EMOTION_META)
+        .filter((dim) => Number.isFinite(dims[dim]) && dims[dim] > 0)
         .map((dim) => ({ dim, value: dims[dim], meta: EMOTION_META[dim] }))
         .sort((a, b) => b.value - a.value)
     }
 
-    function dominantEmotion(dims) {
-      const active = activeEmotions(dims)
-      return active.length === 0 ? null : active[0]
-    }
-
     /** 引擎 status → 脸（face.js）要的那份「心理状态」。只读映射，不改引擎。 */
-    function facePsyche(status) {
-      const emo = (status && status.emotion && status.emotion.dims) || {}
+    function facePsyche(status, portrait, label) {
       const chem = (status && status.neurochem && status.neurochem.levels) || {}
       const clock = (status && status.clock) || {}
       return {
-        emotions: Object.entries(emo).map(([name, value]) => ({ name, value: Number(value) || 0 })),
+        emotions: portrait.active.map(({ dim, value }) => ({ name: dim, value })),
         mood: Number(status?.emotion?.mood) || 0,
+        top: portrait.top, valence: portrait.valence, label,
         body: {
-          // 鲢汐没有直接的「精力 0~1」字段：用专注度 focus 近似（1 = 有精神，影响眼皮耷不耷）
-          energy: Number(clock.focus ?? 1),
+          energy: Number.isFinite(status.psyche?.coreAffect?.energy) ? clamp01(status.psyche.coreAffect.energy) : Number(clock.focus ?? 1),
           sleepiness: Number(clock.sleepiness) || 0,
         },
         chem: { da: chem.da ?? 0.5, ne: chem.ne ?? 0.5, ach: chem.ach ?? 0.5, ht: chem.ht ?? 0.5 },
@@ -2553,7 +2591,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         h('circle', { cx: 24, cy: 24, r: 3, className: 'lx-motif-c' }))
     }
 
-    function PixelFace({ status, control, top, touch, disabled, motion }) {
+    function PixelFace({ status, control, portrait, label, touch, disabled, motion }) {
+      const { top } = portrait
       const canvasRef = useRef(null)
       const waveRef = useRef(null)
       const faceRef = control
@@ -2576,10 +2615,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       useEffect(() => {
         const face = faceRef.current
         if (!face || !status) return
-        face.setPsyche(facePsyche(status))
+        face.setPsyche(facePsyche(status, portrait, label))
         const asleep = !!status.clock?.asleep
         face.setScene(faceScene(status))
-        const curKey = top ? `${top.dim}:${asleep}` : `calm:${asleep}`
+        const curKey = asleep ? 'sleep' : label || top?.dim || 'calm'
         if (prevTopRef.current !== null && prevTopRef.current !== curKey) {
           face.flash(top?.meta?.tone === 'danger' ? 'error' : asleep ? 'recall' : 'wake')
         }
@@ -2593,7 +2632,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
             hot: top?.meta?.tone === 'danger',
           })
         }
-      }, [status, top, motion])
+      }, [status, portrait, label, motion])
 
       const pokeFace = (event) => {
         if (disabled || !faceRef.current) return
@@ -2665,22 +2704,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
           h('span', { key: activity, className: 'lx-live-label' }, t('presence.' + activity))))
     }
 
-    function portraitFor(status, top, activity) {
+    function portraitFor(status, theme, activity) {
       if (status.clock?.asleep) return '09'
       const scene = { listening: '03', drowsy: '08', rest: '08', working: '07', eager: '06' }[activity]
       if (scene) return scene
-      const themed = { joy: '04', warm: '02', hot: '01', sad: '08', think: '07' }[moodThemeOf(status, top)]
+      const themed = { joy: '04', warm: '02', hot: '01', sad: '08', think: '07' }[theme]
       if (themed) return themed
       return { dawn: '01', morning: '06', noon: '03', afternoon: '03', evening: '05', night: '08' }[dayPhase(status.clock?.hour ?? 12)]
-    }
-
-    // 取当前心境以及相反感受的合力。固定一张图时仍会垂眸、舒展或脸红。
-    function portraitFeeling(emotion) {
-      const d = emotion?.dims || {}
-      const warmth = Math.max(d.喜||0,d.感激||0,d.自豪||0)
-      const distress = Math.max(d.忧||0,d.悲||0,d.孤单||0,d.怒||0,d.恐||0,d.内疚||0)
-      const value = (Number(emotion?.mood)||0)*.67 + (warmth-distress)*.86
-      return Math.max(-1, Math.min(1,value))
     }
 
     function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, onLoad, onError, onMotionError }) {
@@ -2838,9 +2868,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
     }
 
 
-    function feelingName(t, top, asleep) {
+    function feelingName(t, { top, label, description }, asleep) {
       if (asleep) return t('portrait.sleeping')
-      return top && top.value >= 0.035 ? t('portrait.dim.' + top.dim) : t('portrait.calm')
+      if (label) return t(label)
+      return description || t(top && top.value >= .035 ? 'portrait.dim.' + top.dim : 'portrait.calm')
     }
     function useSystemStill() {
       const [reduced, setReduced] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -2951,7 +2982,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
 
     // 固定形象只写入本机。正式互动只提交动作和事件 ID。
-    function FacePanel({ status, top, activity, t }) {
+    function FacePanel({ status, portrait, activity, t }) {
+      const { top, theme, feeling } = portrait
       const [choice, setChoice] = useState(() => getPreference(PORTRAIT_KEY))
       const [gallery, setGallery] = useState(false)
       const galleryButton = useRef(null)
@@ -2972,7 +3004,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       const held = useRef(null)
       // 一次互动始终在点击时的人物上演完，不能因为情绪回执突然换成另一张图。
       const hold = !asleep && (pending || flash) && held.current
-      const current = PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, top, activity)
+      const current = PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
       const pixel = chosen === 'pixel' || failed === current
       const face = useRef(null)
       const timer = useRef(null)
@@ -3050,7 +3082,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
           if (alive.current && !result?.ok) tell(t('portrait.sleepFailed'))
         } finally { if (alive.current) setSleeping(false) }
       }
-      const caption = top ? t('status.face.dominant', { dim: top.dim, value: top.value.toFixed(2) }) : t('status.face.calm')
+      const name = feelingName(t, portrait, asleep)
+      const label = portrait.label || portrait.description ? name : ''
+      const caption = !asleep && !label && top?.value >= .035
+        ? t('status.face.dominant', { dim: top.dim, value: top.value.toFixed(2) }) : name
       const toggleMode = () => {
         if (!pixel) choose('pixel')
         else choose('auto')
@@ -3058,12 +3093,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       return h('section', { className: 'lx-portrait', 'data-lianxi-face': true,
         'data-activity': activity, 'data-motion': motion ? 'live' : 'still', 'data-pixel': pixel, 'data-art': current },
         h('div', { className: 'lx-portrait-frame' },
-          pixel ? h(PixelFace, { status, top, t, control: face, touch, disabled:disabled || pending || sleeping, motion:motion && !off && !gallery }) :
+          pixel ? h(PixelFace, { status, portrait, label, control: face, touch, disabled:disabled || pending || sleeping, motion:motion && !off && !gallery }) :
             h('button', {
               type: 'button', className: 'lx-live-art', 'aria-label': asleep ? t('portrait.sleeping') : t('portrait.hint'),
               title: asleep ? t('portrait.sleeping') : t('portrait.hint'), 'aria-keyshortcuts':'1 2 3 4',
               disabled: off || pending || sleeping, ...input,
-            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling:portraitFeeling(status.emotion), onError: setFailed })),
+            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling, onError: setFailed })),
           h('div', { className: 'lx-glass-top' },
             h(LiveClock, { status, activity, t }),
             h('div', { className: 'lx-tools' },
@@ -3076,7 +3111,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
           h('div', { className: 'lx-face-hud' },
             h('div', { className: 'lx-feeling' },
               h(Blossom),
-              h('strong', { className: 'lx-face-caption', title: caption }, feelingName(t, top, asleep))),
+              h('strong', { className: 'lx-face-caption', title: caption }, name)),
             status.emotion?.moodText && h('span', { className: 'lx-face-mood-pill' }, status.emotion.moodText),
             !pixel && h('button', { type:'button', className:'lx-encore', disabled:off || pending || sleeping,
               'data-lianxi-encore': current, title:t('portrait.scene.'+current),
@@ -3110,7 +3145,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         { key: 'energy', label: t('hud.ring.energy'), pct: Math.round(focus * 100), disp: Math.round(focus * 100), unit: '%', tone: focus < 0.35 ? 'warn' : 'ok' },
         { key: 'sleepy', label: t('hud.ring.sleepy'), pct: Math.round(sleepy * 100), disp: Math.round(sleepy * 100), unit: '%', tone: sleepy > 0.75 ? 'danger' : sleepy > 0.45 ? 'warn' : 'ok' },
         { key: 'strain', label: t('hud.ring.strain'), pct: Math.round(strain * 100), disp: Math.round(strain * 100), unit: '%', tone: strain > 0.7 ? 'danger' : strain > 0.4 ? 'warn' : 'ok' },
-        { key: 'mood', label: t('hud.ring.mood'), pct: moodPct, disp: (moodRaw >= 0 ? '+' : '') + moodRaw.toFixed(1), unit: '', tone: moodRaw < -0.25 ? 'danger' : moodRaw > 0.2 ? 'ok' : 'brand' },
+        { key: 'mood', label: t('hud.ring.mood'), pct: moodPct, disp: Math.abs(moodRaw) < .05 ? '0.0' : (moodRaw > 0 ? '+' : '') + moodRaw.toFixed(1), unit: '', tone: moodRaw < -0.25 ? 'danger' : moodRaw > 0.2 ? 'ok' : 'brand' },
       ]
       return h('div', { className: 'lx-rings', 'data-lianxi-rings': true },
         items.map((it) => h('div', { className: 'lx-ring', key: it.key, 'data-tone': it.tone },
@@ -3285,7 +3320,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         h(PageHead, { t, part: 'work', conn: error ? 'offline' : 'online' }),
         h('section', { className: 'lx-work-cover' },
           h(Cameo, { t, id:snapshot.clock?.asleep ? '09' : workOn ? '07' : '08',
-            activity:currentActivity(snapshot,!!error), feeling:portraitFeeling(snapshot.emotion) }),
+            activity:currentActivity(snapshot,!!error), feeling:portraitMood(snapshot).feeling }),
           h('div', { className: 'lx-work-content' },
             h('span', { className: 'lx-work-tag' }, h(Glyph, { name: 'tool', size: 17 }), t('work.title')),
             h('h2', null, t(workOn ? 'work.focus' : 'work.normal')),
@@ -3514,7 +3549,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
           const listener = { onStatus, onError }
           listeners.add(listener)
           if (last !== null) onStatus(last)
-          else if (lastError !== null) onError(lastError)
+          // 缓存和断线可以同时存在，新订阅者也应保留离线提示并停用互动。
+          if (lastError !== null) onError(lastError)
           if (stop === null) {
             stop = subscribeStatus(
               (status) => {
@@ -3610,13 +3646,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
     }
 
     function StatusBody({ t }) {
-      const [snapshot, setSnapshot] = useState(null)
+      const [frame, setFrame] = useState(null)
+      const snapshot = frame?.snapshot ?? null
       const [error, setError] = useState(null)
       const [subTab, setSubTab] = useState('vitals')
 
       useEffect(() => statusHub.subscribe(
         (status) => {
-          setSnapshot(status)
+          setFrame(previous => status ? { snapshot: status, portrait: portraitMood(status, previous?.portrait) } : null)
           setError(null)
         },
         (message) => { setError(message) },
@@ -3641,11 +3678,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       const brain = snapshot.tunnel || {}
       const psyche = snapshot.psyche || {}
       const me = snapshot.self || {}
-      const dims = emotion.dims || {}
-      const active = activeEmotions(dims)
-      const top = dominantEmotion(dims)
+      const { theme: moodTheme } = frame.portrait
+      // 只隐藏会显示为 0.00 的条目，表情继续读取原始精度。
+      const active = frame.portrait.active.filter(item => item.value >= .005)
       const activity = currentActivity(snapshot, !!error)
-      const moodTheme = moodThemeOf(snapshot, top)
       const hour = clock.hour === undefined ? 0 : clock.hour
       const phase = dayPhase(hour)
       const resting = loop.resting === true
@@ -3693,7 +3729,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         error && h('p', { className: 'lx-quiet-fail', role: 'status' }, t('overview.offline')),
         h('div', { className: 'lx-dashboard' },
           h('div', { className: 'lx-story' },
-            h(FacePanel, { status: snapshot, top, activity, t }),
+            h(FacePanel, { status: snapshot, portrait: frame.portrait, activity, t }),
             hasRecentExperience && h('section', { className: 'lx-experience-summary', 'data-lianxi-experience-summary': true },
               h(Blossom),
               h('div', { className: 'lx-experience-title-row' },
@@ -3730,7 +3766,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
                       className: 'lx-bar-fill',
                       'data-tone': item.meta.tone,
                       style: {
-                        width: Math.min(100, Math.max(2, item.value * 100)) + '%',
+                        width: Math.min(100, item.value * 100) + '%',
                       },
                     })),
                     h('span', { className: 'lx-bar-value' }, item.value.toFixed(2)),
@@ -5151,7 +5187,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       const [pending, setPending] = useState(false)
       const [confirming, setConfirming] = useState(null)
       const [subTab, setSubTab] = useState('core')
-      const [moodTheme, setMoodTheme] = useState('calm')
+      const [portrait, setPortrait] = useState({ theme: 'calm', feeling: 0 })
+      const moodTheme = portrait.theme
       const [settingsSearch, setSettingsSearch] = useState('')
       const configRevisionRef = useRef(null)
       const settingsRoot = useRef(null)
@@ -5181,7 +5218,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       useEffect(() => statusHub.subscribe(
         (status) => {
           if (status === null || status === undefined) return
-          setMoodTheme(moodThemeOf(status, dominantEmotion(status.emotion?.dims)))
+          setPortrait(previous => portraitMood(status, previous))
           if (status.model !== undefined) setModelStatus(status.model)
           if (status.configRevision !== undefined && configRevisionRef.current !== status.configRevision) {
             configRevisionRef.current = status.configRevision
@@ -5303,7 +5340,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         }),
 
         h('header', { className: 'lx-preferences-intro' },
-          h(Cameo, { t, small:true, id:'03', activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
+          h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
           h('div', { className: 'lx-preferences-intro-copy' },
             h('h2', { className: 'lx-preferences-heading' }, prefCopy.title),
             h('p', { className: 'lx-preferences-caption' }, prefCopy.caption),

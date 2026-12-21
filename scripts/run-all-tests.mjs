@@ -67,6 +67,10 @@ const add = (name, r, summary) => {
   const r = run(process.execPath, ['scripts/experience-trace.mjs'], root)
   add('连续经历', r, r.status === 0 ? '10 个事件，从私聊到工作和次日重启' : '连续经历断言失败')
 }
+{
+  const r = run(process.execPath, ['scripts/emotion-trace.mjs'], root)
+  add('情绪轨迹', r, r.status === 0 ? '6 组合成输入和静置回落' : '轨迹断言失败')
+}
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))

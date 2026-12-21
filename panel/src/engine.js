@@ -102,6 +102,7 @@ const SAFE_EXPERIENCE_REASONS = new Set([
   ...EXPERIENCE_REASON_BASES.map((reason) => `${reason}，也受到对方情绪牵动`),
   ...EXPERIENCE_REASON_BASES.filter((reason) => reason !== '心里有些牵挂和担心').map((reason) => `${reason}，心里还带一点隐忧`),
   '情绪反应已关闭', '工作进展喜忧参半，仍有待收口之处', '工作推进顺利，先前的紧绷有所缓和',
+  '工作进展顺利，先前的紧绷有所缓和',
   '工作进展顺利，保持克制心态', '工作进展顺利', '工作受阻，先压住焦躁情绪', '工作遇到挫折，心里有些发紧',
   '工作处理中，情绪平稳', '对方表达歉意，心里的余怒未完全散去，但已松了一些',
   '对方放软态度表达歉意，委屈还在，但心里松了一口气', '收到歉意后心里松了些，先前的低落还未完全散去',
@@ -152,11 +153,15 @@ function publicStatus(status) {
   if (status.emotion && typeof status.emotion === 'object') {
     // The original rumination is held in the tunnel. Keep only the fact that
     // something is being revisited; never include its memory ID in the stream.
-    out.emotion = { ...status.emotion, rumination: status.emotion.rumination ? true : null }
+    const { dims, freshWindowOpen, freshWindowOpenedAt, mood, moodText, moodBase, drift, pent, stake, blends, rumination } = status.emotion
+    out.emotion = { dims, freshWindowOpen, freshWindowOpenedAt, mood, moodText, moodBase, drift, pent, stake, blends, rumination: rumination ? true : null }
   }
   if (status.self && typeof status.self === 'object') {
+    // know.last.text 是上一次检索的原话。面板只展示判断次数与准确度。
+    const { know, novelty, pending, calib } = status.self
     out.self = {
-      ...status.self,
+      novelty, pending, calib,
+      know: know && { bias: know.bias, n: know.n, right: know.right },
       prompt: '',
       agency: Array.isArray(status.self.agency) ? status.self.agency.map((item, index) => ({
         key: `action-${index}`, exp: item.exp, n: item.n, hit: item.hit, label: `行动 ${index + 1}`,
@@ -167,9 +172,11 @@ function publicStatus(status) {
     }
   }
   if (status.psyche && typeof status.psyche === 'object') {
+    // 未指定评价主题时，habituated[].key 和 cares[].text 都可能来自原话。
+    const { reframeSkill, closeness, closenessText, chatDays, turns, coreAffect } = status.psyche
     out.psyche = {
-      ...status.psyche,
-      cares: Array.isArray(status.psyche.cares) ? status.psyche.cares.map(({ text: _text, ...item }) => item) : [],
+      reframeSkill, closeness, closenessText, chatDays, turns, coreAffect,
+      cares: Array.isArray(status.psyche.cares) ? status.psyche.cares.map(({ weight, valence, n }) => ({ weight, valence, n })) : [],
       habits: Array.isArray(status.psyche.habits) ? status.psyche.habits.map((item, index) => ({ key: `habit-${index}`, times: item.times })) : [],
     }
   }
@@ -178,15 +185,21 @@ function publicStatus(status) {
     out.voice = voice
   }
   if (status.loop && typeof status.loop === 'object') {
+    // desireState 是引擎恢复用的完整记录，包含 wants[].text。
+    const { resting, nextWake, urge, restless, promised, desire, boredom, museCalls } = status.loop
     out.loop = {
-      ...status.loop,
-      desires: Array.isArray(status.loop.desires) ? status.loop.desires.map(({ id: _id, text: _text, word: _word, ...item }) => item) : [],
+      resting, nextWake, urge, restless, promised, desire, boredom, museCalls,
+      desires: Array.isArray(status.loop.desires) ? status.loop.desires.map(({ sign, strength }) => ({ sign, strength })) : [],
     }
   }
   if (status.tunnel && typeof status.tunnel === 'object') {
     out.tunnel = {
       ...status.tunnel,
       hot: Array.isArray(status.tunnel.hot) ? status.tunnel.hot.map(({ region, vigor }) => ({ region, vigor })) : [],
+    }
+    // 没有 view() 的旧引擎会返回完整节点、边和关联 ID。
+    for (const key of ['nodes', 'tunnels', 'contacts']) {
+      if (Array.isArray(out.tunnel[key])) out.tunnel[key] = out.tunnel[key].length
     }
   }
   if (status.notebook && typeof status.notebook === 'object') {

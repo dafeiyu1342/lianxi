@@ -6,6 +6,8 @@ import { closeness, closenessText } from '../emotion/psyche.js'
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const HEAD = 'experience:head'
+const RECALL = 'experience:recall'
+const RECENT_RECALL_LIMIT = 256
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
@@ -123,6 +125,7 @@ export function createExperience({ store, config }) {
   let owner = null
   let lastFeeling = null   // 只带最近一次有新感受的固定描述，时间不随中性寒暄重置
   let workBySession = []  // 每个工作窗口只记最近一次工具的成败，彼此不能覆盖
+  const recentRecall = new Map()
   let processing = false
   let automation = 0
   let invalidSource = 0
@@ -229,6 +232,19 @@ export function createExperience({ store, config }) {
     if (Number.isSafeInteger(saved.legacyPending)) legacyPending = saved.legacyPending
   }
 
+  // 联想会改动记忆网，只能在接收事务成功后执行。轻量补记刚唤起的感受和近期次数，
+  // 不重放输入、不存原话。用原记忆 ID 与出生时间区分被复用的神经元。
+  function saveRecall(revision, emotion, nodes) {
+    if (revision !== head.revision) return
+    for (const node of nodes) {
+      const id = node.memId || node.id
+      recentRecall.delete(id)
+      recentRecall.set(id, { revision, born: node.at, n: node.reevoked.n, at: node.reevoked.at })
+    }
+    while (recentRecall.size > RECENT_RECALL_LIMIT) recentRecall.delete(recentRecall.keys().next().value)
+    setMeta(store, RECALL, JSON.stringify({ revision, emotion, nodes: [...recentRecall] }))
+  }
+
   function recover(snap, restore) {
     // 旧快照只有未处理条数和上一次焦点，缺少事件 ID 及队列正文，不能猜测重播。
     if (snap?.stage && !snap.experience) {
@@ -239,11 +255,25 @@ export function createExperience({ store, config }) {
     if (!saved?.head || saved.head.revision <= head.revision) return 0
     const rows = store.prepare(`SELECT revision, memory_id AS memoryId, at, tone FROM experiences
       WHERE revision > ? AND memory_id IS NOT NULL ORDER BY revision`).all(head.revision)
-    restore(saved.state, rows)
+    let recall
+    try { recall = JSON.parse(getMeta(store, RECALL, 'null')) } catch { /* 可选补记损坏时沿用主检查点 */ }
+    recentRecall.clear()
+    if (recall?.revision > head.revision && recall.revision <= saved.head.revision) {
+      // 后续工作或互动已经有了自己的新感受，旧补记只能恢复次数。
+      if (recall.revision === saved.head.revision && recall.emotion?.dims) saved.state.emotion = recall.emotion
+      if (Array.isArray(recall.nodes)) for (const pair of recall.nodes.slice(-RECENT_RECALL_LIMIT)) {
+        if (!Array.isArray(pair)) continue
+        const [id, r] = pair
+        if (r?.revision > head.revision && r.revision <= recall.revision && Number.isFinite(r.n) && Number.isFinite(r.at)) {
+          recentRecall.set(id, r)
+        }
+      }
+    }
+    restore(saved.state, rows, recentRecall)
     loadState(saved)
     return rows.length
   }
 
-  return { seen, lastInteractionAt, ignore, relationship, setQuiet, quiet, acceptReply, commit, snapshot, state, loadState, view, recover,
+  return { seen, lastInteractionAt, ignore, relationship, setQuiet, quiet, acceptReply, commit, saveRecall, snapshot, state, loadState, view, recover,
     setProcessing(value) { processing = !!value } }
 }

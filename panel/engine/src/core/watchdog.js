@@ -79,9 +79,9 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   /** 此刻各子系统的状态（和旧版快照里的字段一一对应）。 */
   function collect() {
     return {
-      emotion: brain.emotion.snapshot(),
+      emotion: brain.emotion.state?.() ?? brain.emotion.snapshot(),
       neurochem: brain.neurochem.snapshot(),
-      clock: brain.clock.snapshot(),
+      clock: brain.clock.state?.() ?? brain.clock.snapshot(),
       loop: brain.loop.status(),
       experience: brain.experience?.state() ?? null,
       sleep: brain.sleep && brain.sleep.state ? brain.sleep.state() : null,

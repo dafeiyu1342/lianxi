@@ -8,12 +8,14 @@
 //
 // 跑法：node test/realtime.mjs <引擎目录>
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mock } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
 import { invokeJson } from './mock-http.mjs'
+import { EngineHost } from '../src/engine.js'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
@@ -196,6 +198,7 @@ check('状态订阅者停用后解除所有监听', [...bus.handlers.values()].e
 // ---------- 4. 真引擎 + SSE 路由 ----------
 console.log('\n[4] /events 路由（真引擎）')
 const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-sse-'))
+writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({ modelEnabled: false, embedMode: 'off', backupEnabled: false }))
 
 const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
 const routes = new Map()
@@ -206,9 +209,12 @@ const ctx = {
   on: (name, listener) => { hooks.set(name, listener); return () => hooks.delete(name) },
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }
-// 插件自己 boot 一个 brain，并读它自己的那一个。
-// 所以这里不去另外 boot —— 要让状态变化，得走插件那个 brain 的入口。
-await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
+// 只记录 start 的接收者，用路由实际持有的 brain 注入合成评价。
+const start = mock.method(EngineHost.prototype, 'start')
+try { await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot }) }
+finally { start.mock.restore() }
+const host = start.mock.calls[0].this
+const { brain } = host
 
 check('注册了 /events', routes.has('/api/lianxi/events'))
 const eventsRoute = routes.get('/api/lianxi/events')
@@ -220,10 +226,27 @@ await beforeStep({ agent: { session: { id: privateWindow } } }, async () => ({
   kind: 'enter',
   messages: [{ id: 'synthetic-message-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: privateText }] }],
 }))
+// 没给 about 时，习惯化和愿望可能用原话作索引。短哨兵也能发现被截断的原话。
+const canary = 'LXQ7B'
+const feel = (id) => brain.receive({
+  windowId: privateWindow, eventId: id, payload: canary + id,
+  judged: { feelings: { 喜: 0.9, 感激: 0.9, 悲: 0.45 } },
+})
+await feel('initial')
+brain.recall(canary + 'query')
+const internal = brain.view()
+check('真实评价触发习惯化、愿望和知晓记录', internal.psyche.habituated.length > 0 &&
+  internal.loop.desires.length > 0 && internal.self.know.n > 0)
+const legacy = new EngineHost({ engineRoot: ENGINE_ROOT })
+legacy.brain = { status: () => brain.status() }
+check('完整状态回退也只输出节点数', typeof legacy.status().tunnel.nodes === 'number' && !JSON.stringify(legacy.status()).includes(canary))
 const statusRoute = routes.get('/api/lianxi/status')
 const statusResponse = await statusRoute.resource(new Request('http://x/api/lianxi/status'))
 const statusBody = await statusResponse.json()
 check('/status 保留指标但不含合成私聊正文或窗口 ID', statusBody.status?.experience?.revision > 0 && !JSON.stringify(statusBody).includes(privateText) && !JSON.stringify(statusBody).includes(privateWindow))
+check('/status 与宿主快照不输出感受原话或索引', !JSON.stringify([host.status(), statusBody]).includes(canary))
+check('保留混合感受、核心感受和知晓计数', statusBody.status.emotion.blends.length > 0 &&
+  statusBody.status.psyche.coreAffect.text === internal.psyche.coreAffect.text && statusBody.status.self.know.n === internal.self.know.n)
 
 /** 假的 res：收集写出来的数据。 */
 function fakeResponse() {
@@ -279,6 +302,12 @@ check('首帧带完整状态', firstFrame?.status?.emotion?.dims !== undefined)
 check('首帧带 13 维情绪', Object.keys(firstFrame?.status?.emotion?.dims ?? {}).length === 13)
 check('首帧带配置', firstFrame?.status?.config !== undefined)
 check('SSE 初始帧不含合成私聊正文或窗口 ID', !JSON.stringify(firstFrame).includes(privateText) && !JSON.stringify(firstFrame).includes(privateWindow))
+check('SSE 首帧不含感受原话', !initial.includes(canary))
+await feel('update')
+await brain.receive({ source: 'automation', payload: canary + 'auto' })
+brain.config.workModeEnabled = true
+brain.noteWork(canary + 'work', { windowId: privateWindow, eventId: 'work-1' })
+brain.config.workModeEnabled = false
 
 // 路由返回时就应有新帧，不能等下一秒心跳。
 for (const asleep of [true, false]) {
@@ -320,6 +349,9 @@ check('新帧带上了新配置', lastFrame?.status?.config?.dailyLimit === 77,
   `dailyLimit = ${lastFrame?.status?.config?.dailyLimit}`)
 check('新帧标了推送原因', typeof lastFrame?.reason === 'string', lastFrame?.reason)
 check('SSE 更新帧不含合成私聊原文或窗口 ID', !all.includes(privateTextUpdate) && !JSON.stringify(lastFrame).includes(privateWindow))
+check('SSE 全部帧不含感受和工作原话', !all.includes(canary))
+check('SSE 保留自动化计数和工作感受模板', frames.some(({ status }) =>
+  status.experience.source === 'work' && status.experience.automation === 1 && status.experience.reason && status.experience.expression))
 
 // 关掉连接 → 退订
 req.emit('close')
@@ -342,6 +374,7 @@ check('以两个换行结尾', line.endsWith('\n\n'))
 check('能解析回来', JSON.parse(line.slice(6)).status.memory === 1)
 
 // ---------- 收尾 ----------
+host.stop()
 rmSync(dataRoot, { recursive: true, force: true })
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)
 process.exit(failed === 0 ? 0 : 1)

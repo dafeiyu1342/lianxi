@@ -83,7 +83,8 @@ test('心境：好受的情绪把心境往正推，难受的往负推；自己�
 
 test('心境一致性：心情好时好受的更容易起来，低落时难受的更容易（congruence）', () => {
   const happy = createEmotion()
-  for (let i = 0; i < 8; i++) happy.apply({ 喜: 0.25 })
+  // 统一比较起点，避免把饱和造成的上升空间差异误判为心境差异。
+  happy.loadState({ mood: .5 })
   const neutral = createEmotion()
   const g1 = happy.stir('喜', 0.2)
   const g0 = neutral.stir('喜', 0.2)

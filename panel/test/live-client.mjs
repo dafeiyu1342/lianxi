@@ -31,7 +31,7 @@ function check(name, condition, detail = '') {
 
 // ---------- 装好假浏览器 ----------
 // 保留灯屏的真实渲染循环，测试按需推进帧。记录实际点亮的灯，不比对整张截图。
-let frame, now = 0, faceProps
+let frame, now = 0, faceProps, activeActor
 const reducedMotion = { matches: false }
 const lights = new Map()
 const ctx2d = {
@@ -82,6 +82,7 @@ const exports = factory((name) => {
   if (name !== 'react') throw new Error(`意外 require：${name}`)
   return {
     createElement(type, props, ...children) {
+      if (type?.name === 'ActorSurface' && props.active) activeActor = props
       if (props?.className === 'lx-face-canvas') {
         faceProps = props
         props.ref.current = canvas
@@ -276,6 +277,15 @@ check('新帧 → 情绪条出现喜', html.includes('>喜<'))
     faces.add(lightPattern())
   }
   check('13 个主情绪都有不同的灯阵表现', faces.size === 13, `${faces.size} 种`)
+  const measured = valence => ({
+    emotion: { dims: { 喜: .65, 悲: .64 }, mood: .4 },
+    psyche: { coreAffect: { valence, arousal: .4, energy: 1 } },
+  })
+  push(measured(-.48))
+  check('点阵同样表达相近的悲喜', word('悲喜交集'))
+  const low = lightPattern()
+  push(measured(.48))
+  check('点阵表情随核心感受变化', low !== lightPattern())
   const still = lightPattern()
   advance(800)
   check('减少动态效果时同一表情静止', still === lightPattern())
@@ -328,6 +338,65 @@ const findNode = (node, predicate) => {
   }
   return null
 }
+// 用真实订阅、真实组件和传给绘制层的参数，区分用户选择、短时动作和情绪切景。
+const pushFeeling = (dims, coreAffect, overrides = {}) => {
+  activeActor = null
+  const status = makeStatus({ emotion: { dims, mood: .1 }, psyche: { coreAffect }, ...overrides })
+  portraitSource.fire('message', { data: JSON.stringify({ type: 'status', status }) })
+  const tree = MiniReact.renderToTree(StatusBody, { t })
+  const caption = findNode(tree, n => n.props?.className === 'lx-face-caption')
+  const theme = findNode(tree, n => n.props?.['data-lianxi-mood'])
+  return { id: activeActor?.id, feeling: activeActor?.feeling, name: caption?.children[0],
+    title: caption?.props.title, theme: theme?.props['data-lianxi-mood'] }
+}
+const tense = { valence: -.3, arousal: .59, energy: 1, text: '紧张、烦躁' }
+const complex = { 喜: .7, 羞愧: .68, 无聊: .63, 悲: .28, 忧: .3, 怒: .26, 内疚: .24 }
+const conflict = pushFeeling(complex, tense)
+check('最高维为喜，但真实合力为负，取核心感受驱动立绘和表情',
+  conflict.id === '01' && conflict.feeling === -.3 && conflict.theme === 'hot' && conflict.name === '心情复杂')
+const quiet = pushFeeling(complex, { ...tense, arousal: .30, text: '低落、没劲' })
+check('同一负向感受，唤醒度降低时转入低落场景', quiet.id === '08' && quiet.feeling === -.3)
+const neutral = { valence: 0, arousal: .38, energy: 1, text: '平静' }
+const close = [{ 喜: .2001, 悲: .20 }, { 悲: .2001, 喜: .20 }, { 悲: .20, 喜: .20 }, { 喜: .20, 悲: .20 }]
+  .map(dims => pushFeeling(dims, neutral))
+check('喜悲势均力敌时显示混合感受，零效价不被心境或字段顺序覆盖',
+  close.every(item => item.feeling === 0 && item.name === '悲喜交集' && item.title === item.name))
+check('同分、近似同分、颠倒键序均不闪图', new Set(close.map(item => item.id)).size === 1)
+const warm = { valence: .25, arousal: .36, energy: 1, text: '放松、满足' }
+const tied = [{ 感激: .5, 喜: .5 }, { 喜: .5, 感激: .5 }, { 感激: .51, 喜: .5 }]
+  .map(dims => pushFeeling(dims, warm))
+check('同向感受接近时保持主图，明确领先后正常切换',
+  tied.every(item => item.id === '04') && pushFeeling({ 感激: .6, 喜: .5 }, warm).id === '02')
+// 首先有明确正向感受，随后收到真实的混合帧。上一帧的方向不应抢走新帧的混合表达。
+const dual = { 喜: .216, 悲: .102 }
+const interwoven = { valence: .08, arousal: .44, energy: 1, text: '心绪交织' }
+const both = pushFeeling(dual, interwoven)
+check('核心感受已转为混合，即使较弱一侧不足一半也显示悲喜交集',
+  both.name === '悲喜交集' && both.id === '07' && both.feeling === .08)
+pushFeeling({ 喜: .225, 悲: .15 }, { ...interwoven, valence: .05 })
+const faded = pushFeeling({ 喜: .1157, 悲: .0954 }, { ...neutral, valence: .02 })
+check('混合余韵回落到平静时，清除混合文案并回到时段图', faded.name === '平静' && faded.id === '03')
+check('仅文案或旧帧缺少核心数值时，继续按维度选图',
+  pushFeeling(dual, { text: '平和' }).id === '04' && pushFeeling(dual, undefined).id === '04')
+pushFeeling({ 喜: .000519, 悲: .001611 }, neutral)
+const settled = MiniReact.renderToMarkup(StatusBody, { t })
+check('长期无新刺激后，低于显示精度的余量不留下 0.00 情绪条',
+  settled.includes(t('status.emotion.none')) && !settled.includes('class="lx-bar-row"'))
+pushFeeling({ 喜: .005, 悲: .00499 }, neutral)
+const residual = MiniReact.renderToMarkup(StatusBody, { t })
+check('两位小数能显示的微弱感受仍保留', residual.includes('class="lx-bar-label">喜<')
+  && !residual.includes('class="lx-bar-label">悲<') && residual.includes('class="lx-bar-value">0.01<'))
+const old = { text: '平和' }
+const boundary = [.121, .119, .121, .119, .07].map(喜 => pushFeeling({ 喜 }, old))
+check('旧帧只有文字时沿用原画驱动，阈值附近不反复换景',
+  boundary.map(item => item.id).join() === '04,04,04,04,03' && boundary[0].feeling > 0)
+check('核心感受不覆盖工作、倾听、睡眠优先级',
+  pushFeeling(complex, tense, { config: { workModeEnabled: true } }).id === '07'
+  && pushFeeling(complex, tense, { experience: { processing: true } }).id === '03'
+  && pushFeeling(complex, tense, { clock: { asleep: true } }).id === '09'
+  && pushFeeling(complex, tense).id === '01')
+check('感受推送不写用户偏好或触发触摸', !preferenceWrites.length && !interactionCalls.length)
+pushFeeling({ 喜: .5 }, undefined)
 const galleryButton = findNode(portraitTree, (node) => node.props?.['data-lianxi-gallery'] === true)
 check('图库按钮存在且可打开', typeof galleryButton?.props?.onClick === 'function')
 galleryButton?.props?.onClick()
@@ -341,6 +410,11 @@ check('图库允许固定选择一张立绘', typeof art08?.props?.onClick === '
 applyArt?.props?.onClick()
 portraitTree = MiniReact.renderToTree(StatusBody, { t })
 check('固定选择写入本地偏好并关闭图库', portraitPreference === '08' && findNode(portraitTree, (node) => node.props?.className === 'lx-gallery') === null)
+const fixed = pushFeeling(complex, tense)
+check('手动固定只锁场景，表情仍跟随核心感受', fixed.id === '08' && fixed.feeling === -.3)
+const fixedMixed = pushFeeling(dual, interwoven)
+check('混合帧更新文案和表情，不覆盖固定选择',
+  fixedMixed.id === '08' && fixedMixed.feeling === .08 && fixedMixed.name === '悲喜交集')
 const reopenGallery = findNode(portraitTree, (node) => node.props?.['data-lianxi-gallery'] === true)
 reopenGallery?.props?.onClick()
 portraitTree = MiniReact.renderToTree(StatusBody, { t })
@@ -503,6 +577,25 @@ check('出错后起了轮询', polls > pollsBefore, `之前 ${pollsBefore}，现
 // 轮询拿到数据后，面板照常有内容
 html = MiniReact.renderToMarkup(StatusBody, { t })
 check('轮询兜底让面板有数据', html.includes('data-lianxi-status="ready"'), html.slice(0, 200))
+
+// 已有缓存后断线，再挂载另一个面板。两边都应保留快照，同时禁用真实互动。
+const onlineFetch = globalThis.fetch
+globalThis.fetch = async () => { throw new Error('offline') }
+const recovery = { data: JSON.stringify({ type:'status', status:makeStatus({ memory:789 }) }) }
+liveSource.fire('message', recovery)
+liveSource.fire('error', {})
+await new Promise(resolve => setTimeout(resolve, 0))
+function SecondStatus() { return MiniReact.createElement(StatusBody, { t }) }
+MiniReact.renderToMarkup(SecondStatus, {})
+const disconnected = [StatusBody, SecondStatus].map(body => MiniReact.renderToMarkup(body, { t }))
+check('断线后新旧面板均保留快照且禁用互动', disconnected.every(markup =>
+  markup.includes('789') && markup.includes('data-lianxi-activity="offline"') && /data-lianxi-interact="pat"[^>]*disabled/.test(markup)))
+globalThis.fetch = onlineFetch
+liveSource.fire('message', recovery)
+check('收到恢复帧后新旧面板同步恢复', [StatusBody, SecondStatus].every(body => {
+  const markup = MiniReact.renderToMarkup(body, { t })
+  return markup.includes('data-lianxi-activity="awake"') && !/data-lianxi-interact="pat"[^>]*disabled/.test(markup)
+}))
 
 // ---------- [3] 卸载清理 ----------
 console.log('\n[3] 卸载')

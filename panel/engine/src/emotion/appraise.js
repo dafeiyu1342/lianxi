@@ -113,7 +113,7 @@ const RULES = [
     re: /你(?:真|太|好)?(?:烦|笨|蠢|没用|差劲|讨厌|废物)|讨厌你|(?<![回翻摇打圆水])滚(?![动筒烫雪球石落屏])|闭嘴|烦死你|(?:对你)?(?:很)?失望/g,
     her: { 悲: 0.15, 怒: 0.15 }, user: { 怒: 0.5 } },
   { id: 'praise', label: '被夸',
-    re: /你(?:真|好|太)?(?:厉害|棒|牛|聪明|可爱|贴心|温柔)|干得好|做得好|夸你|你最好(?:了|呀|啊|呢)?(?=$|[，。！？!?；;\s])/g,
+    re: /你(?:真|好|太)?(?:厉害|棒|牛|聪明|可爱|贴心|温柔)|(?:你|(?<![\p{L}\p{N}]))(?:干|做)得(?:真|太|很|特别|非常)?好[了呀啊呢啦哦]?(?=$|[，。！!,；;～~\s])|夸你|你最好(?:了|呀|啊|呢)?(?=$|[，。！？!?；;\s])/gu,
     her: { 自豪: 0.15, 喜: 0.1 }, user: { 喜: 0.4 } },
   { id: 'thanks', label: '被感谢',
     re: /谢谢|感谢|多亏|幸好有你|辛苦(?:了|啦)/g,
@@ -263,6 +263,8 @@ export function appraiseText(text) {
       if (overlaps(from, to)) continue
       if (isReportedHit(reported, from, to)) continue
       if (rule.id === 'apology' && isNegatedApology(raw, from)) continue
+      // 条件句里的表扬尚未发生，不把“如果你做得好”当作已经被夸。
+      if (rule.id === 'praise' && /(?:如果|假如|要是|只要|除非)[^，。！？!?；;\n]{0,10}$/u.test(raw.slice(Math.max(0, from - 12), from))) continue
       if (rule.subject && isQuestionAboutYou(raw, from, to)) continue
       if (!rule.noNeg && isNegated(raw, from)) continue
       taken.push([from, to])

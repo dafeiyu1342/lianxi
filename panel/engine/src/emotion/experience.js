@@ -4,12 +4,12 @@
 // 合并成一次交给 feel 的 applied，同时结合旧情绪 previous 与工作语境 work，
 // 产出简短自然、不含原文与个人信息的 expression（表达倾向）和 reason（变化原因）。
 
-import { NATURE, DAMPEN, DAMPEN_MAX_SHARE, MAX_DELTA } from './emotion.js'
+import { EMOTIONS, NATURE, PENT, resolveImpulse } from './emotion.js'
 import { appraiseText, normalizeJudged } from './appraise.js'
 import { CONTAGION } from './psyche.js'
 
 const MARKER_WORRY = 0.05
-const RESIDUAL_AT = 0.15
+const RESIDUAL_AT = 0.10   // 与正负混合的最小显著强度一致
 const ACTIVE_AT = 0.04
 
 const WORK_FAIL_NEG_SUCCESS_RE = /(?:未|不|没|没有)(?:能|太)?(?:通过|成功|搞定|修好|修复|跑通|完成|解决)/
@@ -25,8 +25,9 @@ const round4 = (v) => Math.round(v * 10000) / 10000
 function cleanDims(obj, nature) {
   const out = {}
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out
-  for (const [k, raw] of Object.entries(obj)) {
-    const v = Number(raw)
+  for (const k of EMOTIONS) {
+    if (!Object.hasOwn(obj, k)) continue
+    const v = Number(obj[k])
     if (nature[k] && Number.isFinite(v) && v > 0) out[k] = round4(v)
   }
   return out
@@ -82,26 +83,6 @@ function hasSuppressed(before, after) {
   return false
 }
 
-/** 仅用于推导 expression / reason 的轻量状态预估，不修改外部 emotion。 */
-function projectDims(prevDims, applied, nature) {
-  const next = {}
-  for (const [k, v] of Object.entries(prevDims)) {
-    if (nature[k] && v > 0) next[k] = v
-  }
-  for (const [k, raw] of Object.entries(applied)) {
-    if (!nature[k] || !(raw > 0)) continue
-    const amount = Math.min(raw, MAX_DELTA)
-    const gain = Math.min(1, amount * (nature[k].onset ?? 0.8))
-    next[k] = clamp((next[k] || 0) + gain, 0, 1)
-    for (const [from, to, share] of DAMPEN) {
-      if (from === k && next[to]) {
-        next[to] = Math.max(0, next[to] - Math.min(gain * share, next[to] * DAMPEN_MAX_SHARE))
-      }
-    }
-  }
-  return next
-}
-
 function splitPolarity(dims, nature, threshold) {
   const pos = []
   const neg = []
@@ -138,7 +119,7 @@ const SINGLE_COPY = {
 
 function buildNarrative({
   enabled, work, workOutcome, apology, suppressed,
-  prevDims, delta, applied, contagionDims, markerCount, nature,
+  prevDims, delta, applied, projected, contagionDims, markerCount, nature,
 }) {
   if (!enabled) {
     return {
@@ -149,7 +130,6 @@ function buildNarrative({
 
   const prev = splitPolarity(prevDims, nature, RESIDUAL_AT)
   const added = splitPolarity(applied, nature, ACTIVE_AT)
-  const projected = projectDims(prevDims, applied, nature)
   const proj = splitPolarity(projected, nature, RESIDUAL_AT)
   const hasSelfDelta = Object.keys(delta).length > 0
   const hasContagion = Object.keys(contagionDims).length > 0
@@ -166,7 +146,7 @@ function buildNarrative({
     if (workOutcome === 'success') {
       if (prev.neg.length > 0) {
         return {
-          reason: '工作推进顺利，先前的紧绷有所缓和',
+          reason: '工作进展顺利，先前的紧绷有所缓和',
           expression: '略松一口气，保持简洁务实，继续稳步推进',
         }
       }
@@ -329,7 +309,8 @@ function buildNarrative({
  * @param {object} [params.nature] - 情绪天性表（默认 emotion.NATURE）
  * @param {(delta: object) => object} [params.suppress] - 处理意志力和压抑后返回新 delta
  * @param {Array<{feel?: string}>} [params.markers] - 因果预激活数组
- * @returns {{ delta: object, valence: number, total: number, care: object|null, about: string, applied: object, expression: string, reason: string }}
+ * @param {Function} [params.respond] - 由大脑同步提交一次感受；独立评估直接用同一算法计算。
+ * @returns {{ delta: object, valence: number, total: number, care: object|null, about: string, applied: object, gains: object, expression: string, reason: string }}
  */
 export function evaluateExperience({
   text = '',
@@ -342,6 +323,7 @@ export function evaluateExperience({
   psyche = null,
   nature = NATURE,
   suppress = null,
+  respond = null,
   markers = [],
 } = {}) {
   const rawText = String(text ?? '')
@@ -362,6 +344,7 @@ export function evaluateExperience({
     })
     return {
       delta: {},
+      gains: {},
       valence: 0,
       total: 0,
       care: null,
@@ -402,7 +385,7 @@ export function evaluateExperience({
   }
 
   // 2. 意志力 / 压抑钩子（由调用方决定是否压抑及消耗意志力）
-  let delta = { ...baseFeelings }
+  let delta = cleanDims(baseFeelings, nature)
   let suppressed = false
   if (typeof suppress === 'function' && Object.keys(delta).length > 0) {
     const next = suppress({ ...delta })
@@ -420,26 +403,36 @@ export function evaluateExperience({
   valence = clamp(valence, -1, 1)
   const total = Object.values(delta).reduce((sum, v) => sum + Math.abs(v), 0)
 
-  // 4. 在乎 + 习惯化/敏感化 + careAbout（严格对齐 brain.reactTo）
-  let care = null
-  const applied = {}
-  if (total > 0) {
-    const careTopic = String(about || j.why || rawText.trim()).slice(0, 60)
-    care = psyche?.careFor ? psyche.careFor(careTopic) : null
-    const key = care ? care.text : careTopic
-    const careScale = care ? 0.5 + care.w : 1
-    const peak = Math.max(0, ...Object.values(delta))
-    const habitScale = (key && psyche?.habituate) ? psyche.habituate(key, peak) : 1
-    const k = careScale * habitScale
-    for (const [n, x] of Object.entries(delta)) {
-      addDelta(applied, n, x * k, nature)
-    }
-    if (psyche?.careAbout) psyche.careAbout(careTopic, total, valence)
+  // 每条经历只更新一次适应程度。短时间的重复同时减轻自身反应和感染，
+  // 长期在乎与敏感化只调节自身反应，避免同一信号被计算两次。
+  const uf = cleanDims(userFeels ?? j.userFeels, nature)
+  const topic = String(about || j.why || rawText.trim()).slice(0, 60)
+  const care = total > 0 && psyche?.careFor ? psyche.careFor(topic) : null
+  const key = care?.text || topic
+  // 以克制前的信号判断是否重复，避免仅因隐藏了一部分情绪就被当成新转折。
+  const strength = dims => Math.max(0, ...Object.values(dims))
+  const balance = dims => Object.entries(dims).reduce((v, [name, x]) => v + nature[name].v * x, 0)
+  const own = strength(baseFeelings)
+  const incoming = strength(uf)
+  const markerCount = Array.isArray(markers) ? markers.filter(m => m?.feel === '忧').length : 0
+  const peak = own || incoming || Math.min(1, markerCount * MARKER_WORRY)
+  let scale = 1, recent = 1, contagion = 1
+  if (key && peak > 0) {
+    if (psyche?.adapt) {
+      const other = incoming ? { peak: incoming, valence: balance(uf) } : null
+      const direction = own ? balance(baseFeelings) : (other?.valence ?? -1)
+      const factors = psyche.adapt(key, peak, direction, other)
+      scale = factors.scale
+      recent = factors.recent
+      contagion = factors.contagion ?? recent
+    } else if (psyche?.habituate && total) scale = psyche.habituate(key, peak, valence)
   }
+  const applied = {}
+  const selfScale = (care ? .5 + care.w : 1) * scale
+  for (const [n, x] of Object.entries(delta)) addDelta(applied, n, x * selfScale, nature)
+  if (total && psyche?.careAbout) psyche.careAbout(topic, total, valence)
 
-  // 5. 情绪感染（userFeels 优先于 judged.userFeels，乘以 bonding，保留现有权重）
-  const rawUf = (userFeels !== null && userFeels !== undefined) ? userFeels : j.userFeels
-  const uf = cleanDims(rawUf, nature)
+  // 显式 userFeels 优先于判定值，亲近度和联结只作用于感染。
   const bondingScale = (bonding === null || bonding === undefined)
     ? 1
     : (Number.isFinite(Number(bonding)) && Number(bonding) >= 0 ? Number(bonding) : 1)
@@ -449,7 +442,7 @@ export function evaluateExperience({
       ? psyche.contagion(uf)
       : Object.fromEntries(Object.entries(uf).map(([k, v]) => [k, v * CONTAGION.rate * 0.3]))
     for (const [dim, val] of Object.entries(got || {})) {
-      const scaled = Number(val) * bondingScale
+      const scaled = Number(val) * bondingScale * contagion
       if (nature[dim] && Number.isFinite(scaled) && scaled > 0) {
         addDelta(contagionDims, dim, scaled, nature)
         addDelta(applied, dim, scaled, nature)
@@ -458,19 +451,22 @@ export function evaluateExperience({
   }
 
   // 6. 因果预激活忧（markers 中 feel === '忧' 每条累加 0.05，保留现有权重）
-  let markerCount = 0
-  if (Array.isArray(markers)) {
-    for (const m of markers) {
-      if (m && m.feel === '忧') {
-        markerCount += 1
-        addDelta(applied, '忧', MARKER_WORRY, nature)
-      }
-    }
-  }
+  if (markerCount) addDelta(applied, '忧', markerCount * MARKER_WORRY * recent, nature)
 
+  // 区分“没有感受”和“有感受但选择不流露”。只把主动克制的那部分记入 pent，
+  // 同一件事的感染、预激活仍按原权重结算，不再打第二次折扣。
+  const stimulus = { ...applied }, hold = {}
+  if (suppressed) for (const name of PENT.negative) {
+    const withheld = ((baseFeelings[name] || 0) - (delta[name] || 0)) * selfScale
+    if (withheld <= 0) continue
+    stimulus[name] = (stimulus[name] || 0) + withheld
+    hold[name] = withheld / stimulus[name]
+  }
+  const { dims: projected, gains } = respond && Object.keys(stimulus).length
+    ? respond(stimulus, { hold }) : resolveImpulse(prevDims, stimulus, { hold, nature })
   const narrative = buildNarrative({
     enabled: true, work: isWork, workOutcome, apology, suppressed,
-    prevDims, delta, applied, contagionDims, markerCount, nature,
+    prevDims, delta, applied: gains, projected, contagionDims, markerCount, nature,
   })
 
   return {
@@ -480,6 +476,7 @@ export function evaluateExperience({
     care,
     about,
     applied,
+    gains,
     expression: narrative.expression,
     reason: narrative.reason,
   }

@@ -263,7 +263,8 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   }
 
   function state() {
-    return { ...snapshot(), strain, fatigue: strain }
+    // 回滚或恢复后无聊和投入程度仍以最近一次成功来往为准。
+    return { ...snapshot(), strain, fatigue: strain, lastSeen }
   }
 
   function loadState(s) {

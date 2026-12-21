@@ -19,6 +19,7 @@
 // 活跃度 vigor：用一次亮一点、不用按 7 天半衰期暗下去；先后：先后兴奋的两件事，隧道带上方向。
 
 import { tokenize, similarity } from './tokens.js'
+import { copyTone, tonesOf } from './tone.js'
 import { dayKey } from '../core/day.js'
 import {
   REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL, SKILL,
@@ -325,7 +326,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (skill) shell.skill = true
     if (semantic) shell.semantic = true
     if (practice) shell.practice = true
-    if (emotion && emotion.name) shell.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
+    if (emotion?.name) shell.emotion = copyTone(emotion)
     shell.stability = initialStability(shell.emotion, important)
     shell.region = regionFor(shell)
     // id 还是那个 id，内容已经不是那件事了：按 id 记着旧事的地方要清掉（大脑接的外挂）。
@@ -361,7 +362,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       if (kind) m.kind = kind
       if (skill) m.skill = true
       if (semantic) m.semantic = true
-      if (emotion && emotion.name) m.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
+      if (emotion?.name) m.emotion = copyTone(emotion)
       if (practice) m.practice = true
       m.stability = initialStability(m.emotion, important)
       m.region = region
@@ -450,7 +451,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   function onReuse(fn) { reuseHook = typeof fn === 'function' ? fn : null }
 
   /** 想起一次照常推迟遗忘，隔开想起涨得多；海马里的长不过上限；按天记练习（隔开练才算）。 */
-  function recollect(n, k = 1, at = now()) {
+  function recollect(n, k = 1, at = now(), { allowRewrite = true } = {}) {
     const spaced = at - (n.lastUsed ?? at) >= STAB.spacedHours * 3600e3
     n.stability = growStability(n, { spaced, k, hippo: n.region === 'hippocampus' && !n.copyOf })
     n.lastUsed = at
@@ -460,7 +461,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       n.practiced = day
       n.practiceDays = (n.practiceDays || 0) + 1
     }
-    if (recollectHook) recollectHook(n, k, at)        // 提取即再巩固：想起时那份记忆变得可以改写
+    if (allowRewrite && recollectHook) recollectHook(n, k, at)
   }
 
   /** 这件经历巩固得怎么样：睡眠里被回放的夜数 + 隔开想起的天数。 */
@@ -610,7 +611,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   }
 
   /** 激活扩散（对齐 _spread）：activeMap 在原地修改，dream 模式多传 2 跳 × 1.5。 */
-  function _spread_map(activeMap, { dream = false } = {}) {
+  function _spread_map(activeMap, { dream = false, excluded = null } = {}) {
+    if (excluded) for (const id of activeMap.keys()) if (excluded.has(id)) activeMap.delete(id)
     const hops = new Map()
     const via = new Map()
     for (const id of activeMap.keys()) hops.set(id, 0)
@@ -625,6 +627,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       for (const id of frontier) {
         const neighbors = adj.get(id) || []
         for (const e of neighbors) {
+          if (excluded?.has(e.to)) continue
           const pass = (activeMap.get(id) || 0) * transmit(e) * (1 + ORDER_C.bias * e.dir) * reachFactor
           if (pass < SURFACE_C.minPass || pass <= (activeMap.get(e.to) || 0)) continue
           activeMap.set(e.to, pass)
@@ -845,15 +848,20 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     let changed = 0
     for (const n of nodes) {
       if (!n.emotion) continue
-      const since = n.affectAt ?? n.lastActive ?? at
+      // 重读会更新 lastActive，不应因此重新开始计算已经过去的时间。
+      const since = n.affectAt ?? n.at ?? n.lastActive ?? at
       const days = (at - since) / DAY
-      if (days < 0.25) continue
-      const half = isNegative(n.emotion.name) ? negHalfDays : posHalfDays
-      const next = n.emotion.value * 0.5 ** (days / half)
+      if (!Number.isFinite(days) || days < 0.25) continue
+      const faded = tonesOf(n.emotion).map(({ name, value }) => {
+        const half = isNegative(name) ? negHalfDays : posHalfDays
+        return { name, value: value * .5 ** (days / half) }
+      }).sort((a, b) => b.value - a.value)
       n.affectAt = at
-      if (next < drop) delete n.emotion
-      else n.emotion = { ...n.emotion, value: Math.round(next * 1000) / 1000 }
-      if (settle) settle(n)                      // 淡到几乎没有了的难受，就是放下了
+      n.emotion = faded[0]
+      if (faded[1]?.value >= drop) n.emotion.other = faded[1]
+      // 内部保持原精度。一次跨过两个阈值，也应先记录放下再删除。
+      if (settle) settle(n)
+      if (n.emotion?.value < drop) delete n.emotion
       changed++
     }
     return changed
@@ -876,7 +884,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       memId: s.memId || s.id,
       region,
       keep: s.keep,
-      emotion: s.emotion ? { ...s.emotion } : undefined,
+      emotion: s.emotion ? copyTone(s.emotion) : undefined,
     }
     delete home.copyOf
     if (!home.emotion) delete home.emotion
@@ -1049,7 +1057,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
         id: m.id, text: m.text, keep: m.keep,
         region: m.region, copyOf: m.copyOf || null, origin: m.origin,
         vigor: Math.round(vigorOf(m) * 100) / 100, stability: m.stability,
-        emotion: m.emotion ? { ...m.emotion } : null,
+        emotion: copyTone(m.emotion),
         replays: m.replays || 0, practiceDays: m.practiceDays || 0,
         // 三层褪光（对齐虚穹枢）：0 完整 / 1 只剩要旨 / 2 只剩印象；空壳不浮现但可以复用
         stage: m.stage || 0,

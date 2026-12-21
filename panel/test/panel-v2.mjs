@@ -46,6 +46,24 @@ const view = JSON.parse(JSON.stringify(viewGuard.status()))
 check('面板快照不含合成私聊原句', !JSON.stringify(view).includes('我怕炉子烫'))
 check('真实道歉场景保留受控情绪原因模板', view.experience.reason.includes('歉意') && view.experience.expression.length > 0)
 
+// 只放行由互动产生的固定文案，近期次数、熟悉度和外部附加文字均不进入状态流。
+const { interactionProfile } = await import(pathToFileURL(join(ENGINE_ROOT, 'src/emotion/interaction.js')).href)
+const interactionView = profile => EngineHost.prototype.status.call({
+  brain: { view: () => ({ experience: { source: 'interaction', ...profile } }) },
+}).experience
+for (const kind of ['pat', 'poke', 'feed']) {
+  const first = interactionProfile(kind, { at: 0 })
+  for (const input of [{}, { history: first.history }, { affect: { energy: .1 } },
+    { history: { at: 0, familiarity: .8 } }, { history: { at: 0, recent: { feed: 5 } } }]) {
+    const profile = interactionProfile(kind, { at: 4000, ...input })
+    const safe = interactionView(profile)
+    check(kind + ' 反馈文案可见，面板适应值不外传', safe.reason === profile.reason && safe.expression === profile.expression
+      && !('familiarity' in safe) && !('history' in safe))
+  }
+  const injected = interactionView({ reason: first.reason + 'PRIVATE', expression: first.expression + 'PRIVATE' })
+  check(kind + ' 反馈不允许附加任意文字', !injected.reason && !injected.expression)
+}
+
 // ---------- 假浏览器 + client.js ----------
 let factory = null
 const doc = {

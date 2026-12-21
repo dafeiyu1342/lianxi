@@ -22,6 +22,7 @@
 
 import { tokenize, similarity, fragmentTokens } from './tokens.js'
 import { memoryMetadata } from './memory.js'
+import { toneMatch } from './tone.js'
 
 // 对齐 neuro.js
 export const CONTEXT = { halfLifeMinutes: 30, keep: 6, boost: 0.6, renewal: 0.6, literal: 0.5, semantic: 1 }
@@ -42,7 +43,6 @@ export const VIGOR_SEED = 0.3
 const HOUR = 3600e3
 const DAY = 24 * HOUR
 const round = (v) => Math.round(v * 100) / 100
-const toneStrength = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
 const fading = (strength, since, now, halfLifeDays) => strength * 0.5 ** (Math.max(0, now - since) / DAY / halfLifeDays)
 
 /**
@@ -51,7 +51,7 @@ const fading = (strength, since, now, halfLifeDays) => strength * 0.5 ** (Math.m
  *   now()          当前时间
  *   focus()        注意力 0.5~1
  *   neLevel()      去甲肾上腺素「感受到的水平」
- *   feeling()      最强的情绪 { name, value } 或 null
+ *   feeling()      当前感受 { dims }，兼容旧的 { name, value } 或 null
  *   moodFit(tone)  心境和这段记忆的情绪合不合（emotion.moodFit）
  *   clarity(node)  清晰度 0~1（缺省按稳定度和上次想起算）
  */
@@ -140,15 +140,13 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
         const df = spread.get(t)
         const idf = df / totalN > 0.35 ? 0.05 : Math.log(1 + totalN / df) / logDen
         weight += w * idf
-        if (direct && probe.has(t)) evidence += idf
+        // 只增强原话里有辨识力的词。半权保留一般说法，另一项强调稀有词。
+        if (direct && probe.has(t)) evidence += idf * (.5 + idf)
       }
       // 意思相近：和一个它自己联想到的说法一样算
       if (meaning && meaning.has(n.id)) weight += CONTEXT.semantic * meaning.get(n.id)
       if (!weight) continue
-      const tone = n.emotion ? { name: n.emotion.name, strength: toneStrength(n.emotion.value) } : null
-      // 同类感受的加成取双方共同达到的强度。微弱往事不能借用当下的全部情绪。
-      const shared = feel && tone && tone.name === feel.name ? Math.min(toneStrength(feel.value), tone.strength) : 0
-      const mood = (1 + .5 * shared) * moodFit(tone)
+      const mood = toneMatch(n.letGo ? null : n.emotion, feel, moodFit)
       const lively = 1 - VIGOR_SEED + VIGOR_SEED * tunnel.vigorOf(n, at)           // 越活跃越容易被点亮
       const sceneBoost = 1 + CONTEXT.boost * contextMatch(n.ctx, scene)            // 情境像，容易想起
       const clear = clarity(n, at)
@@ -286,9 +284,9 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   }
 
   /** 该冒出来的那个。太久都没冒出来的，就真想不起来了；内容褪成空壳的，也不再冒出来。 */
-  function ripeTip(at = now()) {
+  function ripeTip(at = now(), excluded = null) {
     tips = tips.filter((t) => tunnel.node(t.id) && !tunnel.node(t.id).shell && at - t.at < TIP.keepHours * HOUR)
-    const tip = tips.find((t) => at >= t.ripe)
+    const tip = tips.find((t) => at >= t.ripe && !excluded?.has(t.id))
     if (tip) tips = tips.filter((t) => t !== tip)
     return tip || null
   }
@@ -317,13 +315,19 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
    *   learn   竞争抑制要不要「学」（听到一句话学；走神只读不学）
    *   edgeUse 用隧道的力度；kFor(id) 这一件算多强的提取（走神是弱提取，反刍那件是真的在想）
    */
-  function resolve(active, { limit = SURFACE.limit, learn = true, edgeUse = SURFACE.use, direct = null, kFor = () => 1 } = {}) {
-    const { hops, via } = tunnel._spread_map(active)
+  function resolve(active, { limit = SURFACE.limit, learn = true, edgeUse = SURFACE.use, direct = null, kFor = () => 1, excluded = null } = {}) {
+    const { hops, via } = tunnel._spread_map(active, { excluded })
     neGain(active)
     // 限制额外竞争者，长消息不让所有弱线索互相抑制。纠错与遗忘仍有效。
     if (direct?.size) {
       const matches = [...direct].sort((a, b) => b[1] - a[1]).slice(0, 2 * limit)
-      for (const [id, score] of matches) active.set(id, Math.max(active.get(id) || 0, score))
+      // 直接提及越具体，留给近期情绪和间接联想的额外权重越小。随后仍要通过纠错抑制。
+      const weight = matches[0]?.[1] || 0
+      for (const [id, score] of active) {
+        const literal = direct.get(id) || 0
+        active.set(id, score - weight * Math.max(0, score - literal))
+      }
+      for (const [id, score] of matches) if (!excluded?.has(id)) active.set(id, Math.max(active.get(id) || 0, score))
     }
     const fired = inhibit(active, { learn })
     const items = [...active]
@@ -370,7 +374,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
    * 想起的效果：想得起内容的（vivid）算一次回忆——兴奋、进入当下情境、推迟遗忘（k 是提取强度，走神弱）；
    * 仅隐约想到的只升一点活跃度。返回想得起内容的那几件 [{ node, k }]，由调用方去重新唤起它们带的情绪。
    */
-  function touch(items) {
+  function touch(items, { allowRewrite = true } = {}) {
     const at = now()
     const vivid = []
     for (const i of items) {
@@ -378,7 +382,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       if (!n || n.shell) continue      // 空壳没有内容可想起，不算一次回忆
       if (i.vivid) {
         tunnel.excite(n, at)
-        tunnel.recollect(n, i.k ?? 1, at)
+        tunnel.recollect(n, i.k ?? 1, at, { allowRewrite })
         noteExcited(n.id)
         vivid.push({ node: n, k: i.k ?? 1 })
       } else {

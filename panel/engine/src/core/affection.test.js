@@ -4,6 +4,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
+import { getMeta, setMeta } from './store.js'
+
+const historyKey = 'interaction:adaptation:v1'
+const historyOf = b => getMeta(b.store, historyKey)
+const lastTone = b => JSON.parse(b.store.prepare("SELECT tone FROM experiences WHERE source='interaction' ORDER BY revision DESC LIMIT 1").get().tone)
 
 function fresh(t, extra = {}) {
   let at = Date.parse('2026-12-21T10:00:00+08:00')
@@ -56,6 +61,10 @@ test('interact：只接受固定动作，温和影响同一份情绪，回执去
   assert.equal(committed.at(-1).windowId, null, '调用者无法指定会话归属')
   assert.ok(!Object.hasOwn(brain.promptState('spoofed-window').experience, 'reason'), '互动原因不会归入伪造会话')
 
+  const history = historyOf(brain)
+  assert.deepEqual(Object.keys(JSON.parse(history)).sort(), ['at', 'familiarity', 'recent'])
+  assert.doesNotMatch(history, /ui-101|spoofed/)
+  assert.doesNotMatch(JSON.stringify(brain.status()), /interaction:adaptation|familiarity|ui-101|spoofed/)
   const duplicate = await brain.interact('pat', { eventId: 'ui-101' })
   assert.equal(duplicate.ok, true)
   assert.equal(duplicate.duplicate, true)
@@ -65,6 +74,7 @@ test('interact：只接受固定动作，温和影响同一份情绪，回执去
   assert.equal(limited.ok, false)
   assert.equal(limited.reason, 'cooldown')
   assert.equal(brain.status().experience.revision, beforeCooldown)
+  assert.equal(historyOf(brain), history, '重发和冷却不能累积适应')
 
   env.advance(4_000)
   const poke = await brain.interact('poke', { eventId: 'ui-103' })
@@ -95,6 +105,7 @@ test('interact：睡眠、引擎关闭或感受关闭时不改状态，且不妨
   assert.deepEqual(await brain.interact('poke', { eventId: 'engine-off' }), { ok: false, reason: 'engine-disabled' })
   assert.equal(brain.status().experience.revision, noFeelBefore)
   brain.config.engineEnabled = true
+  assert.equal(historyOf(brain), null, '睡眠和开关拦下的互动不产生历史')
 
   const reply = await brain.receive({ windowId: 'A', eventId: 'human-after-interaction', payload: '普通消息仍然正常处理' })
   assert.equal(reply.ok, true)
@@ -143,8 +154,72 @@ test('interact：事务失败返回短码并完整回滚，可用同一事件 ID
   assert.equal(brain.status().experience.revision, before.revision)
   assert.equal(brain.status().experience.processing, false)
 
+  assert.equal(historyOf(brain), null, '回执失败时也要撤销已经写入的面板适应')
   brain.store.exec('DROP TRIGGER reject_interaction')
   const retried = await brain.interact('pat', { eventId: 'retry-me' })
   assert.equal(retried.ok, true, '失败回执已回滚，同一 ID 可以重试')
   assert.equal(brain.status().experience.source, 'interaction')
+})
+
+test('面板独立于聊天亲近度，身体状态相同时激素和感受也应相同', async t => {
+  const a = fresh(t).open(), b = fresh(t).open()
+  for (let i = 0; i < 300; i++) b.psyche.meet(Date.UTC(2026, 1, i + 1))
+  assert.ok(b.psyche.closeness() > .8 && a.psyche.closeness() === 0)
+  for (const brain of [a, b]) {
+    assert.ok((await brain.interact('feed', { eventId: 'first' })).ok)
+    assert.equal(brain.memory.count(), 0)
+    assert.equal(brain.experience.relationship('A').turns, 0)
+  }
+  assert.deepEqual(b.emotion.state(), a.emotion.state())
+  assert.deepEqual(b.neurochem.snapshot(), a.neurochem.snapshot())
+  assert.equal(historyOf(a), historyOf(b))
+})
+
+test('密集摸头在重启后仍减弱，换动作与休息可恢复，旧库继续遵守冷却', async t => {
+  const env = fresh(t)
+  const b = env.open()
+  b.watchdog.snapshot()
+  assert.ok((await b.interact('pat', { eventId: 'a' })).ok)
+  const first = lastTone(b).value
+  const before = historyOf(b)
+  b.store.close()
+  const next = env.open()
+  assert.ok(next.watchdog.restore().ok)
+  assert.equal(historyOf(next), before)
+  env.advance(4_000)
+  assert.ok((await next.interact('pat', { eventId: 'b' })).ok)
+  const second = lastTone(next).value
+  assert.ok(second > 0 && second < first * .4)
+  assert.match(next.status().experience.reason, /轻了一些/)
+  env.advance(4_000)
+  assert.ok((await next.interact('feed', { eventId: 'c' })).ok)
+  assert.ok(lastTone(next).value > second)
+  env.advance(30 * 60_000)
+  assert.ok((await next.interact('pat', { eventId: 'd' })).ok)
+  assert.ok(lastTone(next).value > first * .9)
+  next.store.prepare('DELETE FROM meta WHERE key=?').run(historyKey)
+  assert.equal((await next.interact('poke', { eventId: 'old' })).reason, 'cooldown')
+  assert.equal(historyOf(next), null)
+  env.advance(4_000)
+  assert.ok((await next.interact('poke', { eventId: 'old' })).ok)
+  assert.equal(JSON.parse(historyOf(next)).recent.poke, 1)
+  setMeta(next.store, historyKey, 'not valid JSON')
+  env.advance(4_000)
+  assert.ok((await next.interact('poke', { eventId: 'repaired' })).ok)
+  assert.equal(JSON.parse(historyOf(next)).recent.poke, 1)
+})
+
+test('已饱和时只确认动作，不报告新的感受或改写心境', async t => {
+  const env = fresh(t)
+  const b = env.open()
+  b.emotion.loadState({ dims: Object.fromEntries(Object.keys(b.emotion.NATURE).map(k => [k, 1])) })
+  const initial = b.emotion.state()
+  for (const kind of ['pat','poke','feed']) {
+    env.advance(4_000)
+    assert.ok((await b.interact(kind, { eventId: kind })).ok)
+    assert.equal(lastTone(b), null)
+    assert.match(b.status().experience.reason, /没有新波动/)
+    assert.deepEqual(b.emotion.state(), initial)
+  }
+  assert.equal(b.memory.count(), 0)
 })

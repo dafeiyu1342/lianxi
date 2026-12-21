@@ -11,8 +11,10 @@ import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecret
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
 import { createExperience, visibleSessions, eventKey, sessionKey } from './experience.js'
+import { relationshipSignal } from './relationship.js'
 import { createOutreach } from './outreach.js'
 import { evaluateExperience } from '../emotion/experience.js'
+import { recordInteraction } from '../emotion/interaction.js'
 import { createMemory, memoryMetadata } from '../memory/memory.js'
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
@@ -28,6 +30,7 @@ import { checkWrite } from '../governance/write-gate.js'
 import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOKE_BRAKE } from '../emotion/emotion.js'
 import { createSelf, FORESEE } from '../self/self.js'
 import { createRecall } from '../memory/recall.js'
+import { toneOf, tonesOf, toneMatch } from '../memory/tone.js'
 import { reconsolidate, settleIfLight } from '../memory/reconsolidate.js'
 import { createPsyche, coreAffect, emotionArousal } from '../emotion/psyche.js'
 import { createVoice } from '../emotion/voice.js'
@@ -66,7 +69,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const serial = createSerial()
 
   // 意志力（规格 v1.3 §3.4 铁律①）：否决权的每日配额，落库不清零。
-  const willpower = createWillpower({ limit: config.willpowerLimit, store, timezone: config.timezone })
+  const willpower = createWillpower({ limit: config.willpowerLimit, store, timezone: config.timezone, now })
 
   // 三格滚动全量备份（规格 v1.3 Q4）：整个 dataRoot 每 12h 备份一次，三个槽位滚动。
   const rollingBackup = createRollingBackup({
@@ -111,8 +114,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 各条通路用的是规则还是模型（规格 2.5 / 2.6）：没接模型时 model.* 全是 0，面板据此显示「未接模型」
   const modelUse = { rules: 0, judge: 0, related: 0, meaning: 0, retell: 0, reframe: 0 }
   const voice = createVoice()                                  // 量用户说话的样子（亲近度在 psyche 里，不重复算）
-  const loop = createLoop({ now, timezone: config.timezone })       // 每日 musing 计数按配置时区清零；时间基准和大脑其余部分一致（测试可拨钟）
   const clock = createClock({ timezone: config.timezone, now })
+  const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
+  const loop = createLoop({ now, timezone: config.timezone, regulation })
   // 自我模型（能动感/利害/知不知道）+ 扣带回的“不对劲”：感受和精神网通过回调接上
   // now 跟随时钟注入（测试可拨钟）：预料自己的下达/到点核对用同一份时间，不另走真实墙钟。
   const self = createSelf({
@@ -120,13 +124,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     onSurprise: (amount) => emotion.stir('惊', amount),
     // 多巴胺只跟着「比预期好多少」走；意外时去甲升起。明显冒出基线 = 要紧事 → 捕获
     onOutcome: ({ error, surprise }) => {
-      capture(neurochem.bump('da', CHEM_FX.daPerError * error / 2))
-      if (surprise > 0) capture(neurochem.bump('ne', CHEM_FX.nePerSurprise * surprise))
+      capture(neurochem.pulse('da', CHEM_FX.daPerError * error / 2))
+      if (surprise > 0) capture(neurochem.pulse('ne', CHEM_FX.nePerSurprise * surprise))
     },
     // 冲突直接影响压力和心境，随后在心跳中消解；不另建待处理队列。
     onConflict: (c) => {
       tunnel.bornRegion('cingulate', [])                     // 第一次「不对劲」：扣带回长出来（不存内容，只打标记/发信号）
-      neurochem.bump('cortisol', HORMONE_FX.cortisolPerConflict)   // 冲突/不对劲是压力源：皮质醇慢激素抬一点
+      neurochem.pulse('cortisol', .1)
       bus.emit('conflict', c)
       emotion.pullMood(0.025 * c.pull)
     },
@@ -232,8 +236,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     focus: () => clock.focus(),
     neLevel: () => neurochem.level('ne'),
     feeling: () => {
-      const top = Object.entries(emotion.snapshot().dims).sort((a, b) => b[1] - a[1])[0]
-      return top && top[1] > 0.05 ? { name: top[0], value: top[1] } : null
+      const dims = emotion.snapshot().dims
+      return Object.values(dims).some(v => v > .05) ? { dims } : null
     },
     moodFit: (tone) => emotion.moodFit(tone),
     arousal: () => memoryArousal(),
@@ -292,49 +296,42 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 递质对「要紧事」的系数（对齐 neuro.js CHEM）
   const CHEM_FX = { daPerError: 0.25, daSatisfy: 0.15, nePerSurprise: 0.3 }
-  // 慢激素的事件系数：威胁/难受 → 皮质醇；温暖/亲近 → 催产素；冲突/压力 → 皮质醇
-  const HORMONE_FX = {
-    cortisolPerThreat: 0.12,
-    cortisolPerConflict: 0.1,
-    cortisolPerPressureHour: 0.04,
-    oxytocinPerWarm: 0.1,
-    oxytocinPerContact: 0.015,
-  }
 
-  /** 要紧事：递质明显冒出基线（rise），前几小时用过的隧道候选深度被定下来、那段时间记下想起的事记得更牢。 */
-  function capture(rise) { return tunnel.capture(rise) }
+  // 神经元和隧道不在 SQLite 回滚范围内。回执成功后才按本次最强信号巩固一次。
+  let pendingRise = null
+  function capture(rise) {
+    if (!(rise > 0)) return
+    if (pendingRise === null) tunnel.capture(rise)
+    else pendingRise = Math.max(pendingRise, rise)
+  }
+  function deferCapture() {
+    const previous = pendingRise
+    pendingRise = 0
+    return committed => {
+      const peak = pendingRise
+      pendingRise = previous
+      if (committed) capture(peak)
+    }
+  }
 
   // 情绪起来时的身体背景：精神（累了难受来得更猛）、血清素（高则难受来得慢）。缺省中性。
   function feelCtx() {
     const load = clock.load()
     const energy = Math.max(0, Math.min(1, (BODY.emptyAt - load) / (BODY.emptyAt - BODY.fullUntil)))   // 有没有精神：醒得久了就没劲
-    // 皮质醇（压力）高时，血清素样作用被压低一点：负面感受来得更猛（基线 stress=0，不改原有行为）
-    const stress = neurochem.effects().stress
-    return { energy, ht: Math.max(0, neurochem.level('ht') - stress * 0.15) }
+    return { energy, ht: neurochem.effects().tolerance / 2 }
   }
 
   // 情绪起来 + 它对身体的反馈：激动的推高去甲、难受的压低血清素；强烈的感受也耗神（EFFORT.feelAt/feel）
   //   hold: true = 它决定不流露：难受的大部分压进心里，压得住多少看前额叶的力气（注意力）：越累越压不住
   function feel(delta, opts = {}) {
-    const o = { ...opts }
+    const o = { ...feelCtx(), ...opts }
     if (o.hold === true) o.hold = HOLD * clock.focus()
-    const r = emotion.apply(delta, { now: now(), ...feelCtx(), ...o })
+    const r = emotion.apply(delta, { now: now(), ...o })
     // 激动的情绪推高去甲、难受的压低血清素；去甲明显冒出基线 = 要紧事 → 捕获。
     // 尺度：原版一句话的感受强度是 0~1（模型判断）；这里情绪每次变化封顶 MAX_DELTA，
     // 所以把 gain 按封顶归一化回 0~1 再反馈给递质，否则「很强烈」的事件也到不了捕获的门槛。
     const scaled = Object.fromEntries(Object.entries(r.gains).map(([name, g]) => [name, Math.min(1, g / MAX_DELTA)]))
-    capture(neurochem.fromFeelings(scaled, emotion.NATURE, AROUSAL).ne)
-    // 慢激素：威胁/难受推高皮质醇；温暖/好受推高催产素（越亲近越明显）
-    let cortisol = 0
-    let oxytocin = 0
-    for (const [name, gain] of Object.entries(scaled)) {
-      const v = emotion.NATURE[name]?.v ?? 0
-      const a = AROUSAL[name] || 0
-      if (v < 0) cortisol += HORMONE_FX.cortisolPerThreat * gain * (0.5 + a)
-      else if (v > 0) oxytocin += HORMONE_FX.oxytocinPerWarm * gain * (0.5 + psyche.closeness())
-    }
-    if (cortisol > 0) neurochem.bump('cortisol', Math.min(0.25, cortisol))
-    if (oxytocin > 0) neurochem.bump('oxytocin', Math.min(0.25, oxytocin))
+    capture(neurochem.fromFeelings(scaled, emotion.NATURE, AROUSAL, o).ne)
     // 每维上限 0.25。按整件事实际接纳的总量判断强度，只消耗一次精力。
     const intensity = Object.values(r.gains).reduce((sum, gain) => sum + gain, 0)
     if (intensity >= .3) clock.exert(.05 * intensity)
@@ -379,42 +376,46 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 情绪、感染和因果预感只结算一次，压抑仍消耗意志力，最低保留三成。
-  function reactTo(text, { vetoFeel, judged, userFeels, work, windowId, markers = [] }) {
+  function reactTo(text, { vetoFeel, judged, userFeels, work, windowId, markers = [], contact = false, relationSignal }) {
     const external = normalizeJudged(judged)
     const j = external || appraiseText(text)
     const enabled = config.feelEnabled !== false
     if (enabled) modelUse[external ? 'judge' : 'rules']++
     const previous = emotion.snapshot().dims
-    const relation = experience.relationship(windowId)
+    // 关系只对本次真人输入有效。工具和面板不借用最近私聊的熟悉程度。
+    const relation = contact ? experience.relationship(windowId) : { closeness: 0 }
+    const trust = relation.trust ?? .5
+    const social = { contact: contact && relationSignal !== 'conflict', familiarity: relation.closeness, trust }
     const result = evaluateExperience({
-      text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE, respond: feel,
-      bonding: neurochem.effects().bonding,
+      text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE,
+      respond: (delta, opts) => feel(delta, { ...opts, ...social }),
+      bonding: neurochem.effects().bonding * (1 + .3 * (trust - .5)),
       psyche: { ...psyche, contagion: (uf) => psyche.contagion(uf, relation.closeness) },
       suppress(delta) {
-        let names = typeof vetoFeel === 'function' ? vetoFeel({ ...delta })
+        const explicit = typeof vetoFeel === 'function'
+        let names = explicit ? vetoFeel({ ...delta })
           : j.hold ? Object.keys(delta).filter((n) => emotion.NATURE[n]?.v < 0) : []
         if (!Array.isArray(names)) names = [names]
         for (const name of new Set(names)) {
-          if (Object.hasOwn(delta, name) && willpower.spend().ok) delta[name] = Number((delta[name] * 0.3).toFixed(4))
+          if (!Object.hasOwn(delta, name)) continue
+          const strength = explicit ? 1 : willpower.reserve(regulation())
+          if (willpower.spend().ok) delta[name] = Number((delta[name] * (1 - .7 * strength)).toFixed(4))
         }
         return delta
       },
     })
     const { gains } = result
+    if (enabled && contact && !Object.keys(result.applied).length) {
+      neurochem.fromFeelings({}, emotion.NATURE, AROUSAL, social)
+    }
     if (result.care) for (const name of Object.keys(gains)) emotion.care(name, result.care.w)
     // 一条经历带走它自己的感受。上一句留下的强烈情绪不能顶替本句的新反应。
     return { ...result, judged: j, tone: toneOf(gains) }
   }
 
-  // 原话和互动只绑定本次实际触发的那一部分，免得回忆时把先前的余韵再算一遍。
-  function toneOf(gains) {
-    const top = Object.entries(gains).sort((a, b) => b[1] - a[1])[0]
-    return top ? { name: top[0], value: top[1] } : null
-  }
-
   function coreState() {
     return {
-      emotion: emotion.state(), neurochem: neurochem.snapshot(), clock: clock.state(),
+      emotion: emotion.state(), neurochem: neurochem.state(), clock: clock.state(),
       psyche: psyche.state(), voice: voice.state(), consequence: consequence.state(),
       self: self.state(), loop: loop.status(),
     }
@@ -499,30 +500,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return coreAffect({ dims: frame.dims, mood: frame.mood, energy: feelCtx().energy })
   }
 
-  function interactionProfile(kind) {
-    const frame = emotion.snapshot()
-    const { dims } = frame
-    // 刚完成工作带来的欣慰不能抵消仍在的委屈。采用与余韵一致的显著强度。
-    const low = affectOf(frame).valence <= -.1 || dims.悲 >= .15 || dims.忧 >= .2
-    if (kind === 'pat') {
-      return low
-        ? { delta: { 感激: 0.07, 喜: 0.025 }, reason: '轻柔互动让低落稍稍缓和', expression: '语气柔和下来，慢慢放松' }
-        : { delta: { 感激: 0.05, 喜: 0.045 }, reason: '感到被温柔对待，心里暖了一点', expression: '语气柔和温暖，带着一点愉快' }
-    }
-    if (kind === 'poke') {
-      if ((dims.无聊 || 0) >= 0.2) {
-        return { delta: { 惊: 0.035, 喜: 0.025 }, reason: '轻戳带来一点新鲜感', expression: '语气轻快些，带点小小惊讶' }
-      }
-      if ((dims.怒 || 0) >= 0.25) {
-        return { delta: { 惊: 0.025, 思: 0.02 }, reason: '留意到轻柔互动，心绪稍微松开', expression: '语气缓下来，仍保留一点安静' }
-      }
-      return { delta: { 惊: 0.03, 喜: 0.02 }, reason: '轻轻一戳带来一点意外', expression: '语气略带惊讶，很快放松下来' }
-    }
-    return low
-      ? { delta: { 感激: 0.065, 喜: 0.03 }, reason: '收到一份贴心照顾，低落稍缓', expression: '语气温和些，安稳地接住这份心意' }
-      : { delta: { 喜: 0.055, 感激: 0.04 }, reason: '收到贴心照顾，觉得满足又温暖', expression: '语气轻快温和，带着满足感' }
-  }
-
   function interact(kind, { eventId } = {}) {
     if (!['pat', 'poke', 'feed'].includes(kind)) return Promise.resolve({ ok: false, reason: 'invalid-kind' })
     if (eventId !== undefined && eventId !== null && !eventKey(null, eventId, 'interaction')) {
@@ -551,25 +528,30 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
 
     const before = coreState()
-    const profile = interactionProfile(kind)
     let next
     let opened = false
+    const finishCapture = deferCapture()
     experience.setProcessing(true)
     try {
       store.exec('SAVEPOINT interaction')
       opened = true
-      const gains = feel(profile.delta).gains
+      const frame = emotion.snapshot()
+      const profile = recordInteraction(store, kind, { at, dims: frame.dims, affect: affectOf(frame) })
+      const gains = feel(profile.delta, { familiarity: profile.familiarity }).gains
       const tone = toneOf(gains)
+      const { reason, expression } = tone ? profile : { reason: '眼下没有新波动，延续刚才的情绪余韵', expression: '语气平稳沉静' }
       next = experience.commit({ key, at, windowId: null, source: 'interaction', memoryId: null,
-        tone, reason: profile.reason, expression: profile.expression, contact: false }, coreState())
+        tone, reason, expression, contact: false }, coreState())
       store.exec('RELEASE interaction')
       opened = false
     } catch {
+      finishCapture(false)
       if (opened) try { store.exec('ROLLBACK TO interaction; RELEASE interaction') } catch {}
       restoreCore(before)
       experience.setProcessing(false)
       return { ok: false, reason: 'failed' }
     }
+    finishCapture(true)
     experience.loadState(next)
     experience.setProcessing(false)
     bus.emit('experience:committed', { windowId: null, revision: next.head.revision, memoryId: null, source: 'interaction', at })
@@ -589,6 +571,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let declined = false
     let result, next
     store.exec('SAVEPOINT receive_human')
+    const finishCapture = deferCapture()
     try {
       if (verdict.allow) {
         memoryId = memory.add({ layer: 'contextual', content: '[' + windowId + '] ' + payload,
@@ -609,42 +592,45 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       voice.listen(payload)
       self.needContact()
       self.resolvePending(true, sessionKey(windowId))
-      const contact = experience.relationship(windowId).closeness
-      neurochem.bump('oxytocin', HORMONE_FX.oxytocinPerContact * (0.5 + contact))
       const markers = config.feelEnabled === false ? [] : cause.preactivateFor(payload).markers
-      result = reactTo(payload, { vetoFeel, judged, userFeels, work, windowId, markers })
+      const relationSignal = !work && !declined && config.feelEnabled !== false ? relationshipSignal(payload) : null
+      result = reactTo(payload, { vetoFeel, judged, userFeels, work, windowId, markers, contact: true, relationSignal })
       const { valence, total, about, judged: j } = result
       const replyScope = firstUnscopedReply ? null : sessionKey(windowId)
       const replyAt = consequence.pendingAt(replyScope)
       if (replyAt !== null) {
         if (at >= replyAt && at - replyAt <= 3600e3) {
           self.needUnderstood(valence)
-          if (valence > 0) neurochem.bump('oxytocin', HORMONE_FX.oxytocinPerWarm * valence * 0.5)
         }
         if (at >= replyAt && total && valence) consequence.consequence(valence, replyScope)
         else consequence.drop(replyScope)
       }
       if (valence && verdict.allow) cause.fromText(payload, { value: valence, origin: 'user' })
-      for (const m of markers) if (m.feel !== '忧') neurochem.apply({ da: 0.05 })
+      if (markers.some(m => m.feel !== '忧')) neurochem.pulse('da', .05)
       clock.meet()
       clock.exert(work ? 0.025 : 0.01)
       const { wanting } = neurochem.effects()
       if (config.feelEnabled !== false) {
-        loop.desire.feel(about || payload.trim().slice(0, 60), total, valence, { wanting })
+        // 只有此刻实际接纳且有明确方向的触动才形成隐式意愿。饱和、重复和中性的惊讶不虚增欲望。
+        const felt = Object.entries(result.gains).reduce((sum, [name, gain]) =>
+          sum + (result.delta[name] && emotion.NATURE[name].v ? gain / emotion.NATURE[name].onset : 0), 0)
+        if (valence) loop.desire.feel(about || payload.trim().slice(0, 60), Math.min(total, felt), valence, { wanting })
         for (const t of j.wants) loop.desire.want(t, { amount: 0.6, wanting })
         for (const t of j.got) satisfyWant(t)
       }
       if (/^(?:请|以后|先|你)*(?:不用|别|不要|停止)(?:再)?(?:提醒我|通知我)(?:了)?$/u.test(directive)) declined = true
       outreach.observe(windowId, memoryId, payload, declined)
       const { tone, reason, expression } = result
-      next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression }, coreState())
+      next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, relationSignal }, coreState())
       store.exec('RELEASE receive_human')
     } catch (error) {
+      finishCapture(false)
       store.exec('ROLLBACK TO receive_human; RELEASE receive_human')
       restoreCore(before)
       willpower.loadState(will)
       throw error
     }
+    finishCapture(true)
     experience.loadState(next)
     experience.setProcessing(false)
     rememberTurn(windowId, '对方', payload)
@@ -658,15 +644,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     firstUnscopedReply = false
     // 先联想旧事，再把新经历种进网里，避免把刚收到的话当成已经想起的旧事。
     tunnel.clearUsed()
+    let recalled = [], recalledState = null, novel = false
     if (config.feelEnabled !== false) {
       const rumination = emotion.snapshot().rumination
       const { vivid } = hear(payload, { related: result.judged.cues, meaning: semantic })
-      const recalled = vivid.map(v => v.node).filter(n => n.emotion && !n.letGo && n.reevoked)
-      if (recalled.length || rumination !== emotion.snapshot().rumination) {
-        // 回执已提交。补记写入失败时仍返回成功，避免让调用方误重发已接收的经历。
-        try { experience.saveRecall(next.head.revision, emotion.state(), recalled) }
-        catch { console.error('[experience] 联想补记失败，恢复时沿用接收检查点') }
-      }
+      recalled = vivid.map(v => v.node).filter(n => n.emotion && !n.letGo && n.reevoked)
+      if (recalled.length || rumination !== emotion.snapshot().rumination) recalledState = emotion.state()
     }
     if (memoryId) {
       const node = tunnel.plant(payload, {
@@ -677,8 +660,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       recaller.noteExcited(node.id)
       if (!tunnel.linked(node.id)) {
         self.noteNovel()
-        neurochem.apply({ ach: 0.05 })
+        neurochem.pulse('ach', .05)
+        novel = true
       }
+    }
+    if (recalledState || novel) {
+      // 新颖度与提取均发生在回执之后。补记失败不能让调用者重发已接收的消息。
+      try { experience.saveRecall(next.head.revision, recalledState, recalled, neurochem.state()) }
+      catch { console.error('[experience] 联想补记失败，恢复时沿用接收检查点') }
     }
     if (retained && embedder) void indexMemories([retained])
     bus.emit(type, { windowId, payload })
@@ -725,12 +714,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const clk = clock.snapshot()
     emotion.tick(dtMin, { asleep: clk.asleep, load: clk.load })
     psyche.step(dtMin / 60)                          // 在乎慢慢淡，习惯化的次数淡忘
-    neurochem.tick(dtMin, { asleep: clk.asleep })
-    // 慢激素皮质醇：一直熬着/欠着觉（压力大）时慢慢抬一点，睡着时靠 tick 回落（基线不变）
-    if (!clk.asleep && clk.pressure > 0.6) {
-      const hours = Math.min(dtMin, 120) / 60
-      neurochem.bump('cortisol', HORMONE_FX.cortisolPerPressureHour * Math.min(2, clk.pressure - 0.6) * hours)
-    }
+    // 长时间离线按自然恢复处理，避免把停机时间全部计作熬夜。
+    neurochem.tick(dtMin, { asleep: clk.asleep, pressure: dtMin <= 2 ? clk.pressure : 0 })
     clock.tick(dtMin)
     maybeWake(nowMs)                                 // 睡着的：睡够了 / 睡满了就醒
     // 挡睡计时：困了却睡不着时记下起点。clock 自己算不出唤醒度和去甲水平，所以每跳从外面喂进去
@@ -849,23 +834,33 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return false
   }
 
-  // 记忆网使用原有的喜怒恐惊峰值，独立于睡眠和面板的综合唤醒度。
+  // 记忆联想对激动度敏感。累到精力不足时减弱联想的强化作用。
   function memoryArousal() {
-    const dims = emotion.snapshot().dims
-    return Math.max(...['喜', '怒', '恐', '惊'].map((n) => dims[n] || 0))
+    return emotionArousal(emotion.snapshot().dims) * (.7 + .3 * feelCtx().energy)
   }
 
-  // 想起一段带情绪的记忆，那份情绪被重新唤起一点（REEVOKE）。k 是这次提取的强度（走神弱）；放下了的事不再把难受带回来
-  function reevokeFrom(nodes, k = 1) {
+  function recentRecall(node, at) {
+    const r = node.reevoked
+    if (!Number.isFinite(r?.at) || !Number.isFinite(r.n) || r.n < 0 || r.at > at) return 0
+    return r.n * .5 ** ((at - r.at) / (REEVOKE_BRAKE.habitHours * 3600e3))
+  }
+
+  // 同一次想起的多条往事只触发一轮感受。已放下的事不再触发，回忆只带来很轻的警觉，
+  // 不再分配突触捕获，也不把当年的事情当作新的接触、威胁或奖赏。
+  function reevokeFrom(vivid) {
     const at = now()
-    for (const n of nodes) {
-      if (!n || !n.emotion || n.letGo) continue
-      // 习惯化：同一条记忆短时间里被反复想起，每次唤起的量递减（反复暴露又没有新威胁，本来就该淡）
-      const r = n.reevoked
-      const recent = r ? r.n * 0.5 ** (Math.max(0, at - r.at) / (REEVOKE_BRAKE.habitHours * 3600e3)) : 0
-      emotion.reevoke(n.emotion.name, n.emotion.value, k, feelCtx(), 1 / (1 + recent))
-      n.reevoked = { n: Math.round((recent + 1) * 1000) / 1000, at }
+    const traces = []
+    for (const { node, k } of vivid) {
+      if (!node?.emotion || node.letGo || node.shell || node.copyOf) continue
+      const recent = recentRecall(node, at)
+      for (const { name, value } of tonesOf(node.emotion)) {
+        traces.push({ name, value, k, scale: 1 / (1 + recent) })
+      }
+      node.reevoked = { n: recent + 1, at }
     }
+    if (!traces.length) return
+    const gains = emotion.reevokeMany(traces, feelCtx())
+    neurochem.pulse('ne', .08 * emotionArousal(gains))
   }
 
   // recall 和 hear 是引擎内部联想，不区分私聊归属。对话外发只用 cognition.build / cognition.recall。
@@ -876,7 +871,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const seeds = tunnel.recall(query)
     self.noteKnowing(query, fok, seeds.length > 0)   // 再看实际想不想得起来；猜错了修正偏差
     if (!seeds.length) return { seeds: [], touched: [] }
-    reevokeFrom(seeds)
+    reevokeFrom(seeds.map(node => ({ node, k: 1 })))
     const touched = tunnel.spread(seeds, { arousal: memoryArousal() })
     const rum = emotion.snapshot().rumination
     if (rum && !seeds.some((n) => n.id === rum)) emotion.interrupt()
@@ -893,7 +888,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (Array.isArray(related) && related.length) modelUse.related++
     if (meaning) modelUse.meaning++
     const r = recaller.surface(String(message ?? ''), { cue, related, meaning })
-    for (const { node, k } of r.vivid) reevokeFrom([node], k)
+    reevokeFrom(r.vivid)
     const rum = emotion.snapshot().rumination
     if (cue === 1 && rum && !r.items.some((i) => i.id === rum)) {
       // 同一话题反复出现时，新记忆可能挤掉最初那一条。没排进前几名不能证明已换题。
@@ -914,31 +909,36 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function drift({ random = Math.random, about = null, novelty = false } = {}) {
     const nodes = tunnel.nodes.filter((n) => !n.copyOf && !n.shell)      // 职责变了留在原处的旧份、褪光的空壳，都很难再被想起
-    if (!nodes.length) return null
     const WEAK = 0.5                                          // WANDER.recall
     const fx = neurochem.effects()
-    const ht = Math.max(0, neurochem.level('ht') - fx.stress * 0.15)   // 皮质醇高（压力大）时血清素样作用被压低一点，更容易陷进反刍
-    const exists = (id) => { const n = tunnel.node(id); return !!n && !n.copyOf && !n.shell }
-    const tone = (n) => (n.emotion ? { name: n.emotion.name, strength: Math.min(1, n.emotion.value) } : null)
+    const { ht, energy } = feelCtx()
+    const exists = (id) => { const n = tunnel.node(id); return !!n && !n.copyOf && !n.shell && !n.letGo }
+    const negative = n => !n.letGo && tonesOf(n.emotion).some(t => emotion.NATURE[t.name]?.v < 0)
+    emotion.releaseIfLight({ ht, exists })
+    if (!nodes.length) return null
+    // 仅约束自主走神。暂停期内，欲望、迟来的线索或相邻节点均不能重新点亮负面往事。
+    // 在本次反刍之前判断，以便正常完成达到上限的那次回忆。
+    const excluded = novelty || emotion.resting() ? new Set(nodes.filter(negative).map(n => n.id)) : null
+    const available = excluded ? nodes.filter(n => !excluded.has(n.id)) : nodes
+    if (!available.length) return null
     // 刚才卡在嘴边的，过了一阵自己冒出来（找新鲜不走这条：那是旧内容，不是新鲜）
-    const ripe = about || novelty ? null : recaller.ripeTip()
+    const ripe = about || novelty ? null : recaller.ripeTip(now(), excluded)
     const pulled = !about && !novelty && !ripe ? loop.desire.pulled(random) : null
     const thought = about || (pulled ? pulled.text : null)
     let active = ripe ? new Map([[ripe.id, 1]]) : thought ? recaller.seedFromText(tokenize(thought)) : new Map()
-    emotion.releaseIfLight({ ht, exists })                    // 心里不沉了、或那件事不在了：放下
+    if (excluded) for (const id of active.keys()) if (excluded.has(id)) active.delete(id)
     let ruminating = null
     if (!active.size) {
       if (novelty) {
         // 找点新鲜的：只从非负面情绪的活节点里挑，优先近期没怎么被反复想起的（新鲜）；
         // 不反刍、不 fixate。脑子里没有非负面活节点可想（如全是恐惧记忆）→ 不走神。
-        const fresh = nodes.filter((n) => !(n.emotion && (emotion.NATURE[n.emotion.name]?.v ?? 0) < 0))
-        if (!fresh.length) return null
-        const weigh = (n) => (0.3 + recaller.clarity(n)) / (1 + (n.reevoked?.n || 0))
+        const fresh = available
+        const weigh = (n) => (0.3 + recaller.clarity(n)) / (1 + recentRecall(n, now()))
         let pick = random() * fresh.reduce((sum, n) => sum + weigh(n), 0)
         const seed = fresh.find((n) => (pick -= weigh(n)) <= 0) || fresh[fresh.length - 1]
         active = new Map([[seed.id, 1]])
       } else {
-        const rum = emotion.ruminate({ random, ht, exists })
+        const rum = emotion.ruminate({ random, ht, energy, risk: fx.ruminationRisk, exists })
         if (rum) {
           // 又想起那件事：这次是真的在想，越想越清楚，也越难受
           ruminating = rum
@@ -946,28 +946,30 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           clock.exert(RUMINATE.strain)                          // 反刍耗神，也慢慢压低血清素
           neurochem.ruminate(RUMINATE.ht)
         } else {
-          const feeling = Object.entries(emotion.snapshot().dims).sort((a, b) => b[1] - a[1])[0]
+          const feeling = { dims: emotion.snapshot().dims }
+          const candidates = available
+          const at = now()
           const weigh = (n) => {
-            const t = tone(n)
-            const mood = feeling && feeling[1] > 0 && t && t.name === feeling[0] ? 1 + 2 * feeling[1] : 1
-            return (0.2 + (t ? t.strength : 0)) * (0.3 + recaller.clarity(n)) * mood * emotion.moodFit(t)
+            const t = n.letGo ? null : n.emotion
+            const match = toneMatch(t, feeling, emotion.moodFit, 2)
+            return (.2 + (t?.value || 0)) * (.3 + recaller.clarity(n)) * match / (1 + recentRecall(n, at))
           }
-          let pick = random() * nodes.reduce((sum, n) => sum + weigh(n), 0)
-          const seed = nodes.find((n) => (pick -= weigh(n)) <= 0) || nodes[nodes.length - 1]
+          let pick = random() * candidates.reduce((sum, n) => sum + weigh(n), 0)
+          const seed = candidates.find((n) => (pick -= weigh(n)) <= 0) || candidates.at(-1)
           active = new Map([[seed.id, 1]])
-          const t = tone(seed)
-          if (t && (emotion.NATURE[t.name]?.v ?? 0) < 0 && !seed.letGo) emotion.fixate(seed.id, { ht })   // 心里沉，又想到难受的事：陷进去
+          if (!seed.letGo && emotion.NATURE[seed.emotion?.name]?.v < 0) emotion.fixate(seed.id, { ht })
         }
       }
     }
     const seeds = new Set(active.keys())
     // 走神也是提取，只是弱一些；反刍那件是真的在想
     const r = recaller.resolve(active, {
-      limit: 3, learn: false, edgeUse: 0.15 * 0.3 * WEAK / WEAK, kFor: (id) => (id === ruminating ? 1 : WEAK),
+      limit: 3, learn: false, excluded, edgeUse: .15 * .3, kFor: (id) => (id === ruminating ? 1 : WEAK),
     })
     if (ripe && r.items[0] && r.items[0].id === ripe.id) r.items[0].popped = ripe.cue
     if (ruminating && r.items[0] && r.items[0].id === ruminating) r.items[0].ruminating = true
-    for (const { node, k } of recaller.touch(r.items)) reevokeFrom([node], k)
+    // 主动调节时仍可想起并巩固轻松的事，不把当前的难受重写进刚选中的正向经历。
+    reevokeFrom(recaller.touch(r.items, { allowRewrite: !excluded }))
     const leaked = emotion.leak(random)
     return {
       seed: r.items.map((i) => i.id), items: r.items, ruminating: !!ruminating,
@@ -1339,6 +1341,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const will = willpower.snapshot()
     let next, retained, result
     store.exec('SAVEPOINT note_work')
+    const finishCapture = deferCapture()
     try {
       if (ok && summary) retained = learn.retain(summary, { windowId, origin: 'self', at, recordType: 'work' })
       clock.exert(0.025)
@@ -1348,11 +1351,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         tone, reason, expression, contact: false, workOk: ok }, coreState())
       store.exec('RELEASE note_work')
     } catch (error) {
+      finishCapture(false)
       store.exec('ROLLBACK TO note_work; RELEASE note_work')
       restoreCore(before)
       willpower.loadState(will)
       throw error
     }
+    finishCapture(true)
     experience.loadState(next)
     if (retained) {
       const node = tunnel.plant(retained.content, { id: retained.id, at, origin: 'self', recordType: 'work', emotion: result.tone })
@@ -1412,7 +1417,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 想要的得到了：欲望退下去；多巴胺只跟着“没料到”走（头一回最意外，得到过几回就在意料之中）
   function satisfyWant(idOrText) {
     const r = loop.desire.satisfy(idOrText)
-    if (r) capture(neurochem.bump('da', CHEM_FX.daSatisfy * r.unexpected))   // 得到了想要的：头一回最意外，多巴胺升得最多 → 可能是要紧事
+    if (r) capture(neurochem.pulse('da', CHEM_FX.daSatisfy * r.unexpected))
     return r
   }
 

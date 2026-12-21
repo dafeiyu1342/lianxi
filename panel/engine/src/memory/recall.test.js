@@ -44,6 +44,18 @@ test('直接询问中性事实不靠残余心情，自己走神和模型扩词�
   assert.equal(tunnel.node('place').emotion ?? null, null)
 })
 
+test('明确的原话线索可以压过上轮余温，没有直接线索时保留自由联想', () => {
+  const run = direct => {
+    const { tunnel, recall } = rig()
+    tunnel.plant('红色的灯塔', { id: 'recent', emotion: { name: '喜', value: .95 } })
+    tunnel.plant('春风书屋周三休息', { id: 'fact' })
+    return recall.resolve(new Map([['recent', .98], ['fact', .24]]), { direct, limit: 1 }).items[0]
+  }
+  assert.equal(run(null).id, 'recent')
+  assert.equal(run(new Map([['fact', .7]])).id, 'fact')
+  assert.equal(run(new Map([['fact', .22]])).id, 'recent')
+})
+
 test('直接命中仍受纠错抑制，旧值不会越过更正', () => {
   const { tunnel, recall } = rig({ focus: () => 0.1 })
   filler(tunnel)

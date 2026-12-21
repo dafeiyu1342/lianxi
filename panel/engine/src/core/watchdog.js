@@ -80,7 +80,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   function collect() {
     return {
       emotion: brain.emotion.state?.() ?? brain.emotion.snapshot(),
-      neurochem: brain.neurochem.snapshot(),
+      neurochem: brain.neurochem.state?.() ?? brain.neurochem.snapshot(),
       clock: brain.clock.state?.() ?? brain.clock.snapshot(),
       loop: brain.loop.status(),
       experience: brain.experience?.state() ?? null,

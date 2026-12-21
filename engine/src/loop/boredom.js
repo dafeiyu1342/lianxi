@@ -33,8 +33,9 @@ export function createBoredom({ now = Date.now, emotion = null } = {}) {
   function tick({ asleep = false } = {}) {
     const t = now()
     const gapMin = (t - lastStepAt) / 60e3
+    if (!(gapMin > 0)) return bored
     lastStepAt = t
-    if (asleep || gapMin <= 0) return bored
+    if (asleep) return bored
     // 正常累计真实时间（隔太久也算，只是我们按真实小时数涨）
     const hours = gapMin / 60
 
@@ -69,5 +70,13 @@ export function createBoredom({ now = Date.now, emotion = null } = {}) {
     return { bored, engagement, wantsNovelty: wantsNovelty() }
   }
 
-  return { tick, setEngagement, wantsNovelty, relief, level, snapshot }
+  // 兼容旧的数值快照。离线期间没有在等待新鲜事，从恢复时开始计时。
+  function loadState(state) {
+    const level = typeof state === 'number' ? state : state?.bored
+    bored = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0
+    setEngagement(Number.isFinite(state?.engagement) ? state.engagement : 0)
+    lastStepAt = now()
+  }
+
+  return { tick, setEngagement, wantsNovelty, relief, level, snapshot, loadState }
 }

@@ -55,7 +55,7 @@ export const MOOD = { impulse: 0.15, halfLifeHours: 36, sleepEase: 0.7, congruen
 export const PENT = { negative: ['怒', '悲', '忧', '恐', '羞愧', '内疚', '孤单'], maxHold: 0.7, halfLifeHours: 72, leakAt: 0.4, leakChance: 0.3, leakShare: 0.6 }
 // 反刍：忧和悲加起来到这个程度，空闲时会一遍遍想同一件难受的事；听到别的话题有一半机会被打断。
 // 血清素低时门槛更低。反刍耗神，也慢慢压低血清素
-export const RUMINATE = { from: 0.3, breakChance: 0.5, strain: 0.04, ht: 0.02 }
+export const RUMINATE = { from: 0.3, breakChance: 0.5, strain: 0.04, ht: 0.02, restHalfMin: 12, pauseAt: .55 }
 // 想起一段带情绪的记忆，那份情绪被重新唤起这个比例
 export const REEVOKE = 0.1
 // 重新唤起的刹车（校准，原版没有；浸泡测试里发现走神 → 重新唤起 → 心绪乱 → 更常走神的正反馈会把一种情绪顶到 1.0 再也下不来）：
@@ -84,7 +84,7 @@ const emptyDims = () => Object.fromEntries(EMOTIONS.map(dim => [dim, 0]))
 // 纯函数，评价器和实际提交共用。所有增量都读同一份事前状态，互压只消耗旧的感受。
 // gains 是真正接纳的总量，held 是其中没有流露的部分。一次经历只推动一次心境。
 export function resolveImpulse(before, delta, {
-  mood = 0, pent = {}, energy = 1, ht = .5, hold = 0, ceiling = 1, nature = NATURE, direct = false,
+  mood = 0, pent = {}, energy = 1, ht = .5, hold = 0, ceiling = 1, nature = NATURE, direct = false, recalled = false,
 } = {}) {
   const gains = {}, held = {}, losses = {}, dims = emptyDims()
   const bias = clamp(numeric(mood), -1, 1) * MOOD.congruence
@@ -106,7 +106,8 @@ export function resolveImpulse(before, delta, {
     // stir 供内部直接唤起和身体信号使用，保留其原始强度。消息仍经过每次事件限幅。
     const strength = direct ? unit(x) * spec.onset : start + (MAX_DELTA - start) * -Math.expm1(-extra / .35)
     const gain = strength * (1 + bias * Math.sign(spec.v)) * (spec.v < 0 ? fatigue * calm : 1)
-    const accepted = Math.min(Math.max(0, unit(ceiling, 1) - v), direct ? 1 : MAX_DELTA, gain * (1 - v ** 3))
+    const bound = typeof ceiling === 'object' ? ceiling?.[name] : ceiling
+    const accepted = Math.min(Math.max(0, unit(bound, 1) - v), direct ? 1 : MAX_DELTA, gain * (1 - v ** 3))
     if (accepted > 0) {
       gains[name] = accepted
       total += accepted
@@ -124,7 +125,10 @@ export function resolveImpulse(before, delta, {
     if (hidden > 0) held[name] = hidden
   }
   for (const [from, to, share] of DAMPEN) {
-    if (gains[from]) pressure[to] = (pressure[to] || 0) + gains[from] * share
+    if (!gains[from]) continue
+    // 同一批回忆里共存的正负感受，只有超过对侧的部分才会冲淡原有余韵。
+    const overlap = recalled && nature[from].v * nature[to].v < 0 ? (gains[to] || 0) : 0
+    pressure[to] = (pressure[to] || 0) + Math.max(0, gains[from] - overlap) * share
   }
   for (const name of EMOTIONS) {
     const old = dims[name]
@@ -161,6 +165,7 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
   let pent = {}                // 压着没流露的情绪
   let stake = {}               // 为要紧的事起的情绪：退得慢
   let rumination = null        // 正在反复想的那件难受的事（记忆节点 id）
+  let ruminationLoad = 0       // 连续反刍产生的负荷，独立于记忆 ID
 
   const e = (name) => dims[name] || 0
 
@@ -212,10 +217,26 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
    * 刹车：只能唤起到「记忆里的强度 × k」，不叠加到超过它——想起一件事，不会比当时更强烈。
    */
   function reevoke(name, value, k = 1, ctx = {}, scale = 1) {
-    if (!NATURE[name]) return 0
-    const v = Number(value) || 0
-    const s = Number.isFinite(Number(scale)) ? Math.max(0, Number(scale)) : 1
-    return stir(name, v * REEVOKE * k * s, { ...ctx, max: v * k, recalled: true })
+    if (!Object.hasOwn(NATURE, name)) return 0
+    return reevokeMany([{ name, value, k, scale }], ctx)[name] || 0
+  }
+
+  // 一次回忆中的各条线索在同一时刻结算。每维取最强有效线索，多份相似记录不重复叠加。
+  function reevokeMany(traces, ctx = {}) {
+    const delta = {}, ceiling = {}
+    for (const { name, value, k = 1, scale = 1 } of traces) {
+      if (!Object.hasOwn(NATURE, name)) continue
+      const limit = unit(value) * unit(k)
+      const amount = limit * REEVOKE * unit(scale, 1)
+      if (!amount) continue
+      delta[name] = Math.max(delta[name] || 0, amount)
+      ceiling[name] = Math.max(ceiling[name] || 0, limit)
+    }
+    // 所有维度共享一次提取的强度上限，稳定顺序求和。
+    const total = EMOTIONS.reduce((sum, name) => sum + (delta[name] || 0), 0)
+    if (!total) return {}
+    if (total > .2) for (const name of Object.keys(delta)) delta[name] *= .2 / total
+    return commit(delta, { ...ctx, ceiling, recalled: true, direct: true })
   }
 
   function tick(dtMin, { asleep = false, load = .5 } = {}) {
@@ -235,6 +256,7 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
       pent[name] *= .5 ** (dtMin / (60 * PENT.halfLifeHours))
       if (pent[name] < .000001) delete pent[name]
     }
+    ruminationLoad *= .5 ** (dtMin * (asleep ? 2 : 1) / RUMINATE.restHalfMin)
     ;[mood, drift] = settleMood(mood, drift, dtMin / 60)
     return snapshot()
   }
@@ -247,6 +269,7 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
     const base = SETPOINT.drift * drift
     mood = base + (mood - base) * MOOD.sleepEase
     rumination = null
+    ruminationLoad = 0
     return snapshot()
   }
 
@@ -297,14 +320,16 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
   /** 反刍门槛：血清素低时更低，更容易陷进去（chemEffect(ht, k=1)）。 */
   const ruminateFrom = (ht = 0.5) => RUMINATE.from * Math.max(0.3, 1 + (ht - 0.5) / 0.5)
 
-  /**
-   * 空闲时又想起那件事吗？门槛以下、或那件事已不存在（exists(id) 为 false）就放下；
-   * 否则以 min(0.9, 忧+悲) 的机会返回要反刍的记忆 id。调用方负责耗神与压低血清素（RUMINATE.strain / RUMINATE.ht）。
-   */
-  function ruminate({ random = Math.random, ht = 0.5, exists = () => true } = {}) {
-    if (heavy() < ruminateFrom(ht) || (rumination && !exists(rumination))) rumination = null
-    if (rumination && random() < Math.min(0.9, heavy())) return rumination
-    return null
+  // 连续反刍会消耗精力。即使反复命中同一随机值，积累到上限也会暂停一段时间。
+  const resting = () => !rumination && ruminationLoad >= RUMINATE.pauseAt
+  function ruminate({ random = Math.random, ht = .5, energy = 1, risk = 0, exists = () => true } = {}) {
+    if (!releaseIfLight({ ht, exists })) return null
+    const chance = Math.min(.9, heavy() * (1 + .35 * unit(risk))) * (1 - .7 * ruminationLoad)
+    if (!(random() < chance)) return null
+    const id = rumination
+    ruminationLoad = Math.min(1, ruminationLoad + .36 + .18 * (1 - unit(energy, 1)))
+    if (ruminationLoad >= 1) rumination = null
+    return id
   }
 
   /** 心里不沉了、或那件事已不存在：放下（不管这次有没有在空闲里想）。 */
@@ -315,7 +340,7 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
 
   /** 想到一件难受的事，又正心里沉：陷进去（反复想）。调用方已确认它带的是难受的情绪、且没放下过。 */
   function fixate(id, { ht = 0.5 } = {}) {
-    if (heavy() >= ruminateFrom(ht)) { rumination = id; return true }
+    if (!resting() && heavy() >= ruminateFrom(ht)) { rumination = id; return true }
     return false
   }
 
@@ -361,7 +386,7 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
   // 回滚和恢复用原精度。旧快照没有 fast，全部作为余韵接回，不重放事件。
   function state() {
     return { dims: { ...dims }, fast: { ...fast }, mood, drift, pent: { ...pent }, stake: { ...stake },
-      freshWindowOpenedAt: Number.isFinite(freshWindowOpenedAt) ? freshWindowOpenedAt : null, rumination }
+      freshWindowOpenedAt: Number.isFinite(freshWindowOpenedAt) ? freshWindowOpenedAt : null, rumination, ruminationLoad }
   }
 
   function loadState(s) {
@@ -377,13 +402,16 @@ export function createEmotion({ now: readTime = Date.now } = {}) {
     const restore = obj => Object.fromEntries(EMOTIONS.filter(k => Object.hasOwn(obj, k)).map(k => [k, unit(obj[k])]))
     if (s.pent && typeof s.pent === 'object') pent = restore(s.pent)
     if (s.stake && typeof s.stake === 'object') stake = restore(s.stake)
-    if ('rumination' in s) rumination = s.rumination || null
+    if ('rumination' in s) {
+      rumination = s.rumination || null
+      ruminationLoad = unit(s.ruminationLoad)
+    }
     return snapshot()
   }
 
   return {
     apply, tick, snapshot, state, loadState, NATURE, DAMPEN,
-    stir, care, reevoke, endSleep, leak, blends, moodText, moodFit, moodBase,
+    stir, care, reevoke, reevokeMany, endSleep, leak, blends, moodText, moodFit, moodBase, resting,
     ruminate, fixate, interrupt, forget, releaseIfLight, ruminateFrom, retarget, pullMood,
   }
 }

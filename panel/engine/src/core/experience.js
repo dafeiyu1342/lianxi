@@ -2,13 +2,14 @@
 import { createHash } from 'node:crypto'
 import { getMeta, setMeta } from './store.js'
 import { dayKey } from './day.js'
-import { closeness, closenessText } from '../emotion/psyche.js'
+import { createRelationships } from './relationship.js'
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const HEAD = 'experience:head'
 const RECALL = 'experience:recall'
 const RECENT_RECALL_LIMIT = 256
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
+const groupSession = id => typeof id === 'string' && /^onebot-group-/i.test(id.trim())
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
 export function sessionKey(windowId) {
@@ -29,7 +30,7 @@ export function visibleSessions(config, windowId) {
   const matches = groups.filter((g) => Array.isArray(g) && g.includes(windowId))
   if (matches.length !== 1 || matches[0].length > 32) return [windowId]
   const group = matches[0]
-  if (group.some((s) => typeof s !== 'string' || !s.trim() || /^onebot-group-/i.test(s)
+  if (group.some((s) => typeof s !== 'string' || !s.trim() || groupSession(s)
       || groups.some((g) => Array.isArray(g) && g !== group && g.includes(s)))) return [windowId]
   return [...new Set(group)]
 }
@@ -117,13 +118,15 @@ export function createExperience({ store, config }) {
   // Earlier v2 builds ran the backfill with a newer tag requirement than v1 wrote.
   // Repair once from the retained nodes and receipts; no schema-version bump is needed.
   repairContactsIfNeeded(store, config?.timezone)
-  const addContact = store.prepare(ADD_CONTACT)
+  const addContact = store.prepare(ADD_CONTACT + ' RETURNING turns')
+  const relations = createRelationships(store)
   const find = store.prepare('SELECT revision, memory_id AS memoryId, source, at FROM experiences WHERE event_key = ?')
   const insert = store.prepare(`INSERT INTO experiences(event_key, at, session_hash, day, source, memory_id, tone)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
   let head = { revision: 0, at: null, source: null, reason: '', expression: '' }
   let owner = null
-  let lastFeeling = null   // 只带最近一次有新感受的固定描述，时间不随中性寒暄重置
+  // 一个无关会话的新输入不能挤掉私聊余韵。按来源保留最近的固定描述，取用时再查绑定。
+  let feelings = []
   let workBySession = []  // 每个工作窗口只记最近一次工具的成败，彼此不能覆盖
   const recentRecall = new Map()
   let processing = false
@@ -145,13 +148,8 @@ export function createExperience({ store, config }) {
   }
 
   function relationship(windowId) {
-    const sessions = visibleSessions(config, windowId)
-    if (!sessions.length) return { turns: 0, chatDays: 0, closeness: 0, closenessText: closenessText(0) }
-    const { turns, chatDays } = store.prepare(`SELECT coalesce(sum(turns), 0) AS turns, count(DISTINCT day) AS chatDays
-      FROM contact_days WHERE session_hash IN (${sessions.map(() => '?').join(',')}) AND day IS NOT NULL`)
-      .get(...sessions.map(digest))
-    const value = Math.round(closeness(chatDays, turns) * 100) / 100
-    return { turns, chatDays, closeness: value, closenessText: closenessText(value) }
+    const sessions = visibleSessions(config, windowId).map(digest)
+    return relations.read(sessions, !groupSession(windowId))
   }
 
   // 同一私聊人明确拒绝主动联系时，所有当前绑定窗口都遵守，不能换个窗口绕开。
@@ -186,8 +184,9 @@ export function createExperience({ store, config }) {
     if (work) result.lastWork = { ok: work.ok, at: work.at }
     if (!authorized) return result
     // 当前窗口和原感受的来源窗口都要重新校验。解绑后立刻收回原因，不在新记忆上重贴旧情绪。
-    if (lastFeeling && lastFeeling.revision < head.revision && sessions.includes(lastFeeling.owner)
-        && (!lastFeeling.localOnly || lastFeeling.owner === current)) {
+    const lastFeeling = feelings.find(row => sessions.includes(row.owner)
+      && (!row.localOnly || row.owner === current))
+    if (lastFeeling && lastFeeling.revision < head.revision) {
       const { at, reason, expression } = lastFeeling
       result.previous = { at, reason, expression }
     }
@@ -195,15 +194,24 @@ export function createExperience({ store, config }) {
   }
 
   // 每次同步提交只写最近一份小状态。记忆本体在 nodes 中，精神网由分钟快照 + 新增回执恢复。
-  function commit({ key, at, windowId, source, memoryId, tone, reason, expression, contact = true, workOk }, state) {
+  function commit({ key, at, windowId, source, memoryId, tone, reason, expression, contact = true, workOk, relationSignal }, state) {
     const session = sessionKey(windowId)
     const day = contact ? dayKey(at, config.timezone) : null
     const revision = Number(insert.run(key, at, session, day, source, memoryId, tone ? JSON.stringify(tone) : null).lastInsertRowid)
-    if (session && day) addContact.run(session, day)
+    if (session && day) {
+      const { turns } = addContact.get(session, day)
+      relations.record(session, day, at, turns, source === 'human' ? relationSignal : null, !groupSession(windowId))
+    }
     const next = { revision, at, source, reason, expression }
-    const feeling = config.feelEnabled === false ? null
-      : source === 'interaction' ? lastFeeling
-        : tone ? { revision, owner: session, at, reason, expression, localOnly: source === 'work' } : lastFeeling
+    const recent = config.feelEnabled === false ? [] : feelings.filter(row =>
+      at >= row.at && at - row.at < 30 * 60e3)
+    if (session && tone && source !== 'interaction' && config.feelEnabled !== false) {
+      const localOnly = source === 'work'
+      const index = recent.findIndex(row => row.owner === session && row.localOnly === localOnly)
+      if (index >= 0) recent.splice(index, 1)
+      recent.unshift({ revision, owner: session, at, reason, expression, localOnly })
+      if (recent.length > 64) recent.pop()
+    }
     const work = source === 'interaction' ? workBySession : workBySession.filter(row => at - row.at < 30 * 60e3)
     if (session && typeof workOk === 'boolean') {
       const index = work.findIndex(row => row.owner === session)
@@ -211,20 +219,23 @@ export function createExperience({ store, config }) {
       work.unshift({ at, owner: session, ok: workOk })
       if (work.length > 100) work.pop()
     }
-    const saved = { head: next, owner: session, lastFeeling: feeling, workBySession: work }
+    const saved = { head: next, owner: session, feelings: recent, workBySession: work }
     setMeta(store, HEAD, JSON.stringify({ ...saved, state }))
     return saved
   }
 
   function state() {
-    return { head: { ...head }, owner, lastFeeling: lastFeeling && { ...lastFeeling }, workBySession: workBySession.map(row => ({ ...row })), automation, invalidSource, legacyPending }
+    return { head: { ...head }, owner, feelings: feelings.map(row => ({ ...row })),
+      workBySession: workBySession.map(row => ({ ...row })), automation, invalidSource, legacyPending }
   }
 
   function loadState(saved) {
     if (!Number.isSafeInteger(saved?.head?.revision) || saved.head.revision < 0) return
     head = { ...saved.head }
     owner = saved.owner ?? null
-    lastFeeling = saved.lastFeeling ?? null
+    const recent = Array.isArray(saved.feelings) ? saved.feelings : [saved.lastFeeling]
+    feelings = recent.filter(row => row?.owner && Number.isFinite(row.at) && Number.isSafeInteger(row.revision))
+      .slice(0, 64).map(row => ({ ...row }))
     const work = Array.isArray(saved.workBySession) ? saved.workBySession : [saved.lastWork]
     workBySession = work.filter(row => row?.owner && Number.isFinite(row.at) && typeof row.ok === 'boolean').slice(0, 100)
     if (Number.isSafeInteger(saved.automation)) automation = saved.automation
@@ -234,7 +245,7 @@ export function createExperience({ store, config }) {
 
   // 联想会改动记忆网，只能在接收事务成功后执行。轻量补记刚唤起的感受和近期次数，
   // 不重放输入、不存原话。用原记忆 ID 与出生时间区分被复用的神经元。
-  function saveRecall(revision, emotion, nodes) {
+  function saveRecall(revision, emotion, nodes, neurochem) {
     if (revision !== head.revision) return
     for (const node of nodes) {
       const id = node.memId || node.id
@@ -242,7 +253,7 @@ export function createExperience({ store, config }) {
       recentRecall.set(id, { revision, born: node.at, n: node.reevoked.n, at: node.reevoked.at })
     }
     while (recentRecall.size > RECENT_RECALL_LIMIT) recentRecall.delete(recentRecall.keys().next().value)
-    setMeta(store, RECALL, JSON.stringify({ revision, emotion, nodes: [...recentRecall] }))
+    setMeta(store, RECALL, JSON.stringify({ revision, emotion, neurochem, nodes: [...recentRecall] }))
   }
 
   function recover(snap, restore) {
@@ -261,6 +272,7 @@ export function createExperience({ store, config }) {
     if (recall?.revision > head.revision && recall.revision <= saved.head.revision) {
       // 后续工作或互动已经有了自己的新感受，旧补记只能恢复次数。
       if (recall.revision === saved.head.revision && recall.emotion?.dims) saved.state.emotion = recall.emotion
+      if (recall.revision === saved.head.revision && recall.neurochem?.transmitters) saved.state.neurochem = recall.neurochem
       if (Array.isArray(recall.nodes)) for (const pair of recall.nodes.slice(-RECENT_RECALL_LIMIT)) {
         if (!Array.isArray(pair)) continue
         const [id, r] = pair

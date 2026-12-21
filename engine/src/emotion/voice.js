@@ -22,6 +22,14 @@ export const LENGTH_CAP = 200
 /** 至少听过几句，才敢说「用户说话是什么样」。 */
 export const MIN_TURNS = 3
 
+// 只调节表达分寸，不拿熟悉度换权限。留给对话层的是一句提示，关系数值不进入这条提示。
+export function voiceGuidance({ closeness = 0, trust = .5 } = {}, { work = false, quiet = false } = {}) {
+  if (work) return '先交代已核实的工作结果。措辞简明，不要学他的粗口。'
+  if (quiet || trust < .45) return '尊重对方的距离，平和直接地回应当前问题。不要擅用昵称，不要学他的粗口。'
+  if (closeness >= .4 && trust >= .55) return '可以顺着熟悉的说话节奏和长短自然回应，不要学他的粗口。'
+  return '按这次对话的长短和语气自然回应，不要强行模仿，不要学他的粗口。'
+}
+
 /** 说话特征的标记（对齐原版 MARKERS，修了会误判的几个）。 */
 export const MARKERS = {
   laugh: /哈哈|hhh|嘿嘿|嘻嘻|笑死|233|666|逗死我了/i,

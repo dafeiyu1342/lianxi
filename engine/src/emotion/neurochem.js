@@ -9,7 +9,7 @@
 // 关键：递质 ≠ 激素，快慢分层，计算方式不同（用户明确要求）。
 // 肾上腺素并入去甲肾上腺素（项目约定结论）。
 //
-// 受体适应（对齐虚穹枢 neuro.js）：受体跟着最近这段的水平调（快慢和这种递质本身一样）。
+// 受体适应跟随近期浓度，恢复速度独立于浓度。事件脉冲还要考虑短期的同向重复。
 // 一直偏高，受体就下调——同样的浓度感受到的少了（耐受）；一直偏低则反过来变敏感。
 // 所以真正起作用的是「比最近高了多少」，持续的高位慢慢就不算高了：
 //   raw   浓度（按半衰期回到基线）
@@ -32,11 +32,30 @@ export const CHEM_NAMES = { ...TRANSMITTERS, ...HORMONES }
 
 const MAX_DELTA = 0.25
 const base0 = 0.5
-// 对齐虚穹枢 neuro.js CHEM：情绪对递质的反馈 + 睡醒后去甲从低处回来
-const FEEL = { nePerArousal: 0.3, htPerThreat: 0.06, htPerSafe: 0.02, wakeNe: 0.35 }
+// 角色模拟参数。toneHours 是受体追随的半衰期，restMinutes 是重复刺激影响减半的时间。
+// dose 决定短期内同向刺激多快变弱，正负方向分别记录，转折不沿用上一方向的折扣。
+const RESPONSE = {
+  da:       { toneHours: 3,  restMinutes: 10, dose: .32 },
+  ne:       { toneHours: 1.5, restMinutes: 15, dose: .26 },
+  ach:      { toneHours: 6,  restMinutes: 30, dose: .22 },
+  ht:       { toneHours: 24, restMinutes: 30, dose: .12 },
+  cortisol: { toneHours: 18, restMinutes: 90, dose: .18 },
+  oxytocin: { toneHours: 36, restMinutes: 55, dose: .16 },
+}
+const FEEL = { nePerArousal: .20, htPerThreat: .044, htPerSafe: .022, wakeNe: .35 }
+const unit = (v, fallback = 0) => Number.isFinite(v) ? clamp(v, 0, 1) : fallback
+const adaptation = (value, base) => unit(Math.abs(value - base) / (value > base ? 1 - base : base))
+const known = name => Object.hasOwn(CHEM_NAMES, name)
 
-/** 适应了多少：受体水平离基线越远越多，0~1。 */
-const adaptation = (tone, base) => Math.min(1, Math.abs(tone - base) / base)
+// 固定负荷下浓度趋向 target，受体以另一速率追随浓度。两者一起积分，避免依赖心跳频率。
+function follow(raw, current, target, hours, k, r) {
+  const a = Math.exp(-k * hours)
+  const b = Math.exp(-r * hours)
+  const gap = Math.abs(k - r)
+  const response = gap === 0 ? hours * a : Math.max(a, b) * -Math.expm1(-gap * hours) / gap
+  return [unit(target + (raw - target) * a),
+    unit(target + (current - target) * b + (raw - target) * r * response)]
+}
 
 export function createNeurochem() {
   let chem = Object.fromEntries(
@@ -46,11 +65,12 @@ export function createNeurochem() {
   let tone = Object.fromEntries(
     Object.entries(CHEM_NAMES).map(([k, v]) => [k, v.base])
   )
+  const fatigue = { up: {}, down: {} }
 
   /** 某种递质此刻「感受到的」水平：浓度减去受体已经适应掉的那部分。其他规则都看这个。 */
   function level(name) {
+    if (!known(name)) return base0
     const spec = CHEM_NAMES[name]
-    if (!spec) return base0
     return clamp(chem[name] - (tone[name] - spec.base) * adaptation(tone[name], spec.base), 0, 1)
   }
 
@@ -60,8 +80,8 @@ export function createNeurochem() {
    * 这个 rise 就是「要紧事」的信号：驱动突触标记与捕获。
    */
   function bump(name, amount) {
+    if (!known(name) || !amount || !Number.isFinite(amount)) return 0
     const spec = CHEM_NAMES[name]
-    if (!spec || !amount || !Number.isFinite(amount)) return 0
     const t = tone[name]
     if (Math.sign(amount) === Math.sign(t - spec.base)) amount *= 1 - adaptation(t, spec.base)
     const before = level(name)
@@ -70,28 +90,43 @@ export function createNeurochem() {
     return amount > 0 ? Math.max(0, after - Math.max(before, spec.base)) : after - before
   }
 
-  // 一次事件：bump = { da: +0.1, oxytocin: -0.2 ... }（单次变化封顶 ±0.25）
-  function apply(deltas, { now = Date.now() } = {}) {
-    for (const [k, v] of Object.entries(deltas)) {
-      if (!(k in chem)) continue
-      bump(k, Math.max(-MAX_DELTA, Math.min(MAX_DELTA, v)))
+  // 运行时的事件入口。直接设置或测试仍可用 apply/bump，不消耗事件的短期响应。
+  function pulse(name, amount) {
+    if (!known(name) || !Number.isFinite(amount) || !amount) return 0
+    const request = clamp(amount, -MAX_DELTA, MAX_DELTA)
+    const side = request > 0 ? fatigue.up : fatigue.down
+    const remaining = 1 - (side[name] || 0)
+    const base = CHEM_NAMES[name].base
+    const room = (chem[name] - base) * request > 0 ? 1 - adaptation(chem[name], base) : 1
+    const dose = RESPONSE[name].dose
+    const used = remaining * -Math.expm1(-Math.abs(request) / dose)
+    side[name] = unit((side[name] || 0) + used)
+    return bump(name, Math.sign(request) * used * dose * room)
+  }
+
+  function apply(deltas) {
+    for (const [k, v] of Object.entries(deltas || {})) {
+      if (!known(k) || !Number.isFinite(v)) continue
+      bump(k, clamp(v, -MAX_DELTA, MAX_DELTA))
     }
     return snapshot()
   }
 
-  // 各自独立回落：每类按自己的半衰期退向 baseline；受体跟着浓度走（同速，闭式解）
-  function tick(dtMin, { asleep = false } = {}) {
-    let factor = 1
-    if (asleep) factor *= 0.7  // 睡眠加快回落
+  // 熬夜时压力持续作用，睡着后撤去外力，按各自时间尺度恢复。
+  function tick(dtMin, { asleep = false, pressure = 0 } = {}) {
+    if (!Number.isFinite(dtMin) || dtMin <= 0) return snapshot()
+    const factor = asleep ? .7 : 1
+    const load = !asleep && Number.isFinite(pressure) ? clamp(pressure - .6, 0, 2) : 0
     for (const [k, spec] of Object.entries(CHEM_NAMES)) {
-      const lambda = Math.LN2 / (spec.halfHours * factor)       // 每小时
-      const t = dtMin / 60
-      const e = Math.exp(-lambda * t)
-      const rv = chem[k] - spec.base                            // 浓度偏离基线
-      const tv = tone[k] - spec.base                            // 受体偏离基线
-      chem[k] = spec.base + rv * e
-      // d(tv)/dt = λ(rv − tv)：受体慢慢追上浓度；精确解，任意步长都对
-      tone[k] = spec.base + e * (tv + rv * lambda * t)
+      const { toneHours, restMinutes } = RESPONSE[k]
+      const target = k === 'cortisol' ? spec.base + .65 * -Math.expm1(-load) : spec.base
+      const rates = [Math.LN2 / (spec.halfHours * factor), Math.LN2 / (toneHours * factor)]
+      ;[chem[k], tone[k]] = follow(chem[k], tone[k], target, dtMin / 60, ...rates)
+      for (const side of [fatigue.up, fatigue.down]) {
+        if (!side[k]) continue
+        side[k] *= .5 ** (dtMin / (restMinutes * factor))
+        if (side[k] < 1e-12) delete side[k]
+      }
     }
     return snapshot()
   }
@@ -135,14 +170,14 @@ export function createNeurochem() {
 
     // 选择性增益：ne 高时强更强弱更弱；>0.7 倒U（全面变差）
     const neTone = ne - base
-    const neSelect = ne > 0.7 ? -(ne - 0.7) * 5 : Math.max(0, neTone) * 2
+    const neSelect = Math.max(-1, Math.min(Math.max(0, neTone) * 2, (.72 - ne) * 4))
 
     // 记新倾向：ach 高时偏向记新的
     const novelBias = 1 + Math.max(0, ach - base) * 2
 
     // 忍/反刍：ht 低时难受来得猛（易反刍）、忍耐力下降；高时更能忍。皮质醇高时压力把这两条再推一把
     const htTone = ht - base
-    const ruminationRisk = Math.max(0, -htTone) * 2 + stress   // ht 低 / 皮质醇高 → 反刍风险高
+    const ruminationRisk = 1 - (1 - Math.max(0, -htTone) * 2) * (1 - stress)
     const tolerance = Math.max(0.2, (1 + htTone * 2) * (1 - 0.25 * stress))   // ht 低 / 皮质醇高 → <1
 
     return {
@@ -156,30 +191,49 @@ export function createNeurochem() {
     }
   }
 
-  /**
-   * 情绪起来时对递质的反馈（对齐虚穹枢 _stir 里的 chemBump）：
-   *   激动的情绪推高去甲肾上腺素（nePerArousal × 唤醒度 × 起来的量）；
-   *   血清素跟着“安不安全”走：难受的（受威胁/受挫）压低它（htPerThreat），平静的好受慢慢推高（htPerSafe）。
-   * gains：{情绪名: 实际起来的量}；nature：{情绪名:{v}}；arousal：{情绪名: 唤醒度}。
-   */
-  function fromFeelings(gains, nature, arousal) {
-    const deltas = {}
-    for (const [name, gain] of Object.entries(gains || {})) {
-      const a = arousal[name] || 0
-      const v = nature[name] ? nature[name].v : 0
-      deltas.ne = (deltas.ne || 0) + FEEL.nePerArousal * a * gain
-      if (v < 0) deltas.ht = (deltas.ht || 0) - FEEL.htPerThreat * gain * a
-      else if (v > 0 && a < 0.5) deltas.ht = (deltas.ht || 0) + FEEL.htPerSafe * gain
+  // 每个通道在一次事件中只响应一次。在同一方向加入第二个近义感受只作补充。
+  function combine(signals) {
+    const peak = Math.max(0, ...signals)
+    const rest = signals.reduce((v, signal) => v * (1 - signal), 1)
+    return .7 * peak + .3 * (1 - rest)
+  }
+
+  // gains 是按单维上限归一化的实际接纳量。克制只影响表现，不抹去身体反应。
+  function fromFeelings(gains, nature, arousal, {
+    familiarity = 0, trust = .5, contact = false, energy = 1,
+  } = {}) {
+    const alert = [], safe = [], threat = [], warm = []
+    for (const [name, spec] of Object.entries(nature)) {
+      const gain = unit(gains?.[name])
+      if (!gain) continue
+      const a = unit(arousal[name])
+      // 轻柔安抚更容易平复紧张，不能和突然受惊一样累积警觉。
+      alert.push(gain * a * a)
+      if (spec.v < 0) threat.push(gain * Math.abs(spec.v) * (.35 + .65 * a))
+      if (spec.v > 0) {
+        warm.push(gain * spec.v)
+        if (a < .5) safe.push(gain * (1 - a))
+      }
     }
-    // 返回每种递质这次「感受到的水平冒出基线」的那一截 rise：去甲/多巴胺的 rise 就是「要紧事」的信号（驱动捕获）
-    const rises = {}
-    for (const [k, v] of Object.entries(deltas)) rises[k] = bump(k, Math.max(-MAX_DELTA, Math.min(MAX_DELTA, v)))
-    return rises
+    const risk = combine(threat)
+    const ease = combine(safe)
+    const positive = combine(warm)
+    const activation = combine(alert)
+    const connection = (.75 + .5 * unit(familiarity)) * (.85 + .3 * unit(trust, .5))
+    const tension = risk * (1 - .35 * ease) * (1 + .2 * (1 - unit(energy, 1)))
+    const greeting = contact ? .009 * (1 - risk) ** 2 : 0
+    return {
+      ne: pulse('ne', FEEL.nePerArousal * activation),
+      ht: pulse('ht', FEEL.htPerSafe * ease - FEEL.htPerThreat * tension),
+      cortisol: pulse('cortisol', .11 * tension - .04 * ease * effects().stress),
+      oxytocin: pulse('oxytocin', connection * (greeting + .095 * positive)),
+    }
   }
 
   /** 反刍耗神，也慢慢压低血清素。 */
   function ruminate(amount) {
-    return apply({ ht: -amount })
+    pulse('ht', -amount)
+    return snapshot()
   }
 
   /** 睡醒：多巴胺、乙酰胆碱回基线（受体也回基线）；刚醒，去甲肾上腺素从低处慢慢回来（对齐 endSleep 的 wakeNe）。 */
@@ -190,24 +244,39 @@ export function createNeurochem() {
     tone.ach = TRANSMITTERS.ach.base
     chem.ne = FEEL.wakeNe
     tone.ne = TRANSMITTERS.ne.base            // 受体没动：浓度从低处回来
+    for (const k of ['da', 'ach', 'ne']) {
+      delete fatigue.up[k]
+      delete fatigue.down[k]
+    }
     return snapshot()
   }
 
+  // 使用固定通道顺序输出，恢复后再次保存时不制造虚假的增量差异。
+  function state() {
+    const saved = side => Object.fromEntries(Object.keys(CHEM_NAMES)
+      .filter(k => side[k] > 0).map(k => [k, side[k]]))
+    return { ...snapshot(), fatigue: { up: saved(fatigue.up), down: saved(fatigue.down) } }
+  }
+
   function loadState(s) {
-    if (s) {
+    if (s && typeof s === 'object' && !Array.isArray(s)) {
       for (const [k, v] of Object.entries({ ...(s.transmitters || {}), ...(s.hormones || {}) })) {
-        if (k in chem) chem[k] = clamp(Number(v) || 0, 0, 1)
+        if (known(k)) chem[k] = unit(v, CHEM_NAMES[k].base)
       }
       // 受体水平：旧快照没有就当在基线（没适应）
       for (const k of Object.keys(tone)) {
-        const v = s.tones && Number(s.tones[k])
-        tone[k] = Number.isFinite(v) ? clamp(v, 0, 1) : CHEM_NAMES[k].base
+        tone[k] = unit(s.tones?.[k], CHEM_NAMES[k].base)
+        for (const side of ['up', 'down']) {
+          const used = unit(s.fatigue?.[side]?.[k])
+          if (used) fatigue[side][k] = used
+          else delete fatigue[side][k]
+        }
       }
     }
     return snapshot()
   }
 
-  return { apply, bump, tick, snapshot, effects, loadState, level, fromFeelings, ruminate, wake }
+  return { apply, bump, pulse, tick, snapshot, state, effects, loadState, level, fromFeelings, ruminate, wake }
 }
 
 function pick(obj, keys) {

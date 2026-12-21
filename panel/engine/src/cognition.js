@@ -15,6 +15,7 @@
 //      那是她想起的，不是他刚才说的。
 
 import { visibleSessions } from './core/experience.js'
+import { voiceGuidance } from './emotion/voice.js'
 import { formatMemoryLabel, memoryMetadata } from './memory/memory.js'
 
 export const ANSWER_GROUNDING_RULES = '逐条核对与问题有关的明确用户事实；原话明确说明的姓名、年龄、职业等不因另一片段未重复、或助手未确认而否认。只缺一项时回答已知项、对缺项说不确定，不把片段缺失说成用户从未说过。对外文案只输出可直接转交的文字；隐私约束覆盖整条输出，包括标题、括注、前后解释和“我没有提某事”的说明，禁止用复述私事来声明保密。记忆不足时仍不猜测。'
@@ -237,7 +238,9 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     // —— 说话方式的顺应（规格 2.2）：量出来的用户说话样子 + 往哪边靠。聊够了才说，不硬学。 ——
     const voice = st.voice || {}
     if (voice.turns >= 3 && voice.style && !/还没|才聊/.test(voice.style)) {
-      lines.push('- 他说话的样子：' + voice.style + '。越熟越自然地贴近他的节奏、长短、语气词和分寸，不要一下子硬学，也不要学他的粗口。')
+      lines.push('- 他说话的样子：' + voice.style + '。' + voiceGuidance(psyche, {
+        work: !!st.config?.workModeEnabled, quiet: !!st.quiet,
+      }))
     }
 
     // —— 后果学习的心得（规格 2.3）：哪种做法多半让人满意 / 惹人不快，是她自己从反应里学出来的 ——

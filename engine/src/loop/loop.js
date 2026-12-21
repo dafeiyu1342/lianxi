@@ -2,35 +2,37 @@
 // 内循环 —— 完整闭环（借鉴虚穹枢 musing.js + desire.js + boredom.js 语义）。
 //
 // 闭环：
-//   urge（三输入）→ 概率醒来 → 规则选事做（留 LLM 注入点）→ 累了歇 → 睡眠整理 → 再醒
+//   urge → 概率醒来 → 规则选事做 → 累了歇 → 睡眠整理 → 再醒
 //
-// urge 的三输入（对齐虚穹枢 memory.urge 注释）：
+// urge 的四种来源：
 //   - restless：心绪乱/念头多
 //   - promised：答应过用户的事
 //   - desire：  想要什么（欲望）
-// 公式：urge = 1 - (1-restless)(1-promised)(1-desire)
-// 任何一个输入是 1，urge 就是 1（非常想醒来做事）。
+//   - boredom：无聊
+// 精力、压力和心情只调低自主活动。承诺仍按原规则优先。
 
-import { createDesire } from './desire.js'
+import { createDesire, initiative } from './desire.js'
 import { createBoredom, BORED } from './boredom.js'
 import { dayKey } from '../core/day.js'
 
 const URGE_THRESHOLD = 0.3   // urge 超过这个值，才"有可能"醒来
 const MAX_STEPS = 12         // 一段空闲时间最多做的事（对齐虚穹枢）
 
-export function createLoop({ now = Date.now, random = Math.random, llm = null, timezone = null } = {}) {
+export function createLoop({ now = Date.now, random = Math.random, timezone = null, regulation = () => ({}) } = {}) {
   let restless = 0
   let promised = 0
   let resting = false
   let nextWake = 0
   let lastMuseDay = ''
   let museCalls = 0
-  const desire = createDesire({ now })
+  let seekingNovelty = false
+  const desire = createDesire({ now, regulation })
   const boredom = createBoredom({ now })
 
   // 四输入合成 urge：心绪 + 答应的事 + 欲望 + 无聊
-  function urge() {
-    return 1 - (1 - restless) * (1 - promised) * (1 - desire.level()) * (1 - boredom.level())
+  function urge(frame = regulation(), pull = desire.level(frame)) {
+    const k = initiative(frame)
+    return 1 - (1 - restless * k) * (1 - promised) * (1 - pull) * (1 - boredom.level() * k)
   }
 
   function setRestless(v) { restless = clamp(v, 0, 1) }
@@ -46,10 +48,14 @@ export function createLoop({ now = Date.now, random = Math.random, llm = null, t
   }
 
   // 醒来之后，用规则选一件要做的事（LLM 接上后走 llm 分支）
-  function chooseAction() {
+  function chooseAction(frame) {
     // 优先级：答应过的事 > 被最强的欲望牵着走（机会 = 强度 × drift） > 走神（restless）
     if (promised > 0) return { type: 'promised', label: '答应过的事' }
-    const d = desire.pulled(random)
+    const d = desire.pulled(random, frame)
+    // 心里难受时，即使另有正向愿望也只走神，不把低落变成联系对方的理由。
+    if (d && (frame.valence < 0 || (d.text === BORED.want && !seekingNovelty))) {
+      return { type: 'muse', label: d.text === BORED.want ? BORED.want : '安静想想' }
+    }
     if (d) return { type: 'desire', label: d.text, desire: d }
     if (restless > 0.5) return { type: 'muse', label: '心里有事，走神想想' }
     // 无聊到想找新鲜：这也是走神的一种——带着「找点新鲜的」这个念头去想，
@@ -75,42 +81,44 @@ export function createLoop({ now = Date.now, random = Math.random, llm = null, t
     // 「找点新鲜的」闭环：被抓住（engagement 够高）或无聊退到阈值以下 → 这欲望算满足了，
     // 别留着虚抬 desire.level/urge（原来只生不满足，无聊退了欲望还挂着、甚至在求不得窗口越长越高）。
     const engaged = boredom.snapshot().engagement >= BORED.engagedAt
-    if ((engaged || boredom.level() < BORED.wantAt) && desire.has(BORED.want)) {
-      desire.satisfy(BORED.want)
-    }
-
-    // 无聊到阈值 → 生出「找点新鲜的」欲望（boredom.js 注释承诺的那条）。
-    // 已经有了就不重复生（want 会加深，每拍都调会把它一路喂到顶）；被抓住时不生（正忙着，不无聊）。
-    if (!engaged && boredom.wantsNovelty() && !desire.has(BORED.want)) {
+    const seeking = !engaged && boredom.wantsNovelty()
+    // 同一段无聊只结算一次。从忙碌到忙碌的每次心跳并不是新的满足。
+    if (!seeking && seekingNovelty) desire.satisfy(BORED.want)
+    if (seeking && !desire.has(BORED.want)) {
       desire.want(BORED.want, { amount: 0.5 })
     }
+    seekingNovelty = seeking
+    const frame = regulation()
+    const drive = urge(frame)
 
     // 休息中：到点了吗？
     if (resting) {
       if (now() >= nextWake) {
         resting = false
-        return { state: 'awake', urge: urge(), action: null, reason: 'wake-up' }
+        return { state: 'awake', urge: drive, action: null, reason: 'wake-up' }
       }
-      return { state: 'resting', nextWake, urge: urge() }
+      return { state: 'resting', nextWake, urge: drive }
     }
 
     // 醒着：urge 超过阈值 + 概率命中，才"起身做事"
-    if (urge() > URGE_THRESHOLD && random() < urge()) {
+    if (drive > URGE_THRESHOLD && random() < drive) {
       museCalls++
-      const action = chooseAction()
-      return { state: 'awake', urge: urge(), action, museCalls, reason: 'urge' }
+      const action = chooseAction(frame)
+      return { state: 'awake', urge: drive, action, museCalls, reason: 'urge' }
     }
 
-    return { state: 'awake', urge: urge(), action: null, museCalls, reason: 'idle' }
+    return { state: 'awake', urge: drive, action: null, museCalls, reason: 'idle' }
   }
 
   function status() {
+    const frame = regulation()
+    const pull = desire.level(frame)
     return {
       resting, nextWake,
-      urge: urge(), restless, promised,
-      desire: desire.level(),
+      urge: urge(frame, pull), restless, promised,
+      desire: pull,
       desires: desire.snapshot(),
-      desireState: desire.state(),
+      desireState: { ...desire.state(), seekingNovelty },
       boredom: boredom.snapshot(),
       museCalls,
     }
@@ -123,6 +131,9 @@ export function createLoop({ now = Date.now, random = Math.random, llm = null, t
     resting = !!s.resting
     if (Number.isFinite(Number(s.nextWake))) nextWake = Number(s.nextWake)
     if (s.desireState) desire.loadState(s.desireState)
+    if (s.boredom != null) boredom.loadState(s.boredom)
+    seekingNovelty = s.desireState?.seekingNovelty ??
+      (boredom.wantsNovelty() && boredom.snapshot().engagement < BORED.engagedAt && desire.has(BORED.want))
     return status()
   }
 

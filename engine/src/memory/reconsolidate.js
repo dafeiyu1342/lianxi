@@ -39,6 +39,7 @@ export function reconsolidate(node, feeling, nature, at = Date.now()) {
   const nowV = feeling && nature[feeling.name] ? nature[feeling.name].v * feeling.value : 0
   const pe = Math.abs(nowV - then) / 2 + (feeling && node.emotion && feeling.name !== node.emotion.name ? 0.1 : 0)
   if (pe < RECON.low || pe >= RECON.high) return { opened: false, settled: false }
+  const before = node.emotion
   node.openUntil = at + RECON.windowHours * HOUR
   node.rewrite = true
   if (nowV > then && then < 0) node.calmer = true            // 比当时平静：睡前可以换个角度想
@@ -55,6 +56,8 @@ export function reconsolidate(node, feeling, nature, at = Date.now()) {
       node.emotion = { name: node.emotion.name, value: round(node.emotion.value * 0.8) }
     }
   }
+  // 主感受仍在时保留同一经历的另一面。被新感受取代时不把同一维重复记两次。
+  if (before?.other && before.name === node.emotion?.name) node.emotion.other = { ...before.other }
   return { opened: true, settled: settleIfLight(node, nature) }
 }
 

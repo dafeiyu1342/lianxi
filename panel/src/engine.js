@@ -73,7 +73,7 @@ function statusConfig(config) {
     'backupIntervalHours', 'backupSlots', 'embedFloor',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
-    if (typeof visible[key] === 'string' && /^\d{1,2}:\d{2}$/.test(visible[key])) safe[key] = visible[key]
+    if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
   }
   for (const [key, values] of Object.entries({
     embedMode: ['local', 'cloud', 'off'], writeGate: ['warn', 'enforce', 'off'],
@@ -139,7 +139,19 @@ const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
 
 function publicStatus(status) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return status
-  const out = { ...status, config: statusConfig(status.config) }
+  // 新增的内部字段不自动进入 /status 和 SSE。面板没有可用于绑定联系人的会话身份。
+  const out = { config: statusConfig(status.config) }
+  for (const key of ['revision', 'sleeping', 'neurochem', 'clock', 'memory', 'retention', 'recall',
+    'reviewPending', 'auditCount', 'llm', 'lastDeepTidy']) {
+    if (Object.hasOwn(status, key)) out[key] = status[key]
+  }
+  const summary = status.relationshipSummary
+  if (summary && typeof summary === 'object' && !Array.isArray(summary)) {
+    const { chatDays, visits, turns } = summary
+    if ([chatDays, visits, turns].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      out.relationshipSummary = { chatDays, visits, turns }
+    }
+  }
   if (status.experience && typeof status.experience === 'object') {
     const input = status.experience
     out.experience = {
@@ -177,16 +189,18 @@ function publicStatus(status) {
   }
   if (status.psyche && typeof status.psyche === 'object') {
     // 未指定评价主题时，habituated[].key 和 cares[].text 都可能来自原话。
-    const { reframeSkill, closeness, closenessText, chatDays, turns, coreAffect } = status.psyche
+    const { reframeSkill, coreAffect } = status.psyche
     out.psyche = {
-      reframeSkill, closeness, closenessText, chatDays, turns, coreAffect,
+      reframeSkill,
+      coreAffect: coreAffect && { valence: coreAffect.valence, arousal: coreAffect.arousal, energy: coreAffect.energy, text: coreAffect.text },
       cares: Array.isArray(status.psyche.cares) ? status.psyche.cares.map(({ weight, valence, n }) => ({ weight, valence, n })) : [],
       habits: Array.isArray(status.psyche.habits) ? status.psyche.habits.map((item, index) => ({ key: `habit-${index}`, times: item.times })) : [],
     }
   }
   if (status.voice && typeof status.voice === 'object') {
-    const { prompt: _prompt, ...voice } = status.voice
-    out.voice = voice
+    const { turns, avg, style } = status.voice
+    const marks = ['length', 'laugh', 'emoji', 'exclaim', 'tilde', 'ellipsis', 'particle', 'question', 'polite', 'swear', 'english']
+    out.voice = { turns, style, avg: avg && Object.fromEntries(marks.filter(k => Number.isFinite(avg[k])).map(k => [k, avg[k]])) }
   }
   if (status.loop && typeof status.loop === 'object') {
     // desireState 是引擎恢复用的完整记录，包含 wants[].text。
@@ -219,9 +233,6 @@ function publicStatus(status) {
   }
   if (status.embed && typeof status.embed === 'object') out.embed = { ...status.embed, broken: null }
   if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, endpoint: undefined }
-  // These owner-only evidence records are not required by the public status UI.
-  delete out.consequence
-  delete out.cause
   return out
 }
 

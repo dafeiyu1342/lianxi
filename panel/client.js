@@ -1032,9 +1032,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.regions.name.cingulate': '扣带回',
       'status.regions.name.medial': '内侧前额叶',
       'status.voice.title': '说话方式',
-      'status.voice.closeness': '亲近度',
       'status.voice.turns': '听过几句',
-      'status.voice.style': '用户说话的样子（量出来的是事实；往哪边靠由熟悉程度决定）：',
+      'status.voice.style': '各会话中观察到的表达习惯',
       'status.voice.avg': '量到的特征（0~1）',
       'status.voice.length': '平均句长',
       'status.voice.lengthValue': '{n} 字',
@@ -1075,7 +1074,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.model.byModel': '模型（{n} 次）',
       'status.psyche.title': '性格',
       'status.psyche.note': '没有预设的性格轴：她是什么样的人，看她在乎什么、常怎么做。',
-      'status.psyche.closeness': '和你',
+      'status.relationship.title': '关系概览',
+      'status.relationship.note': '汇总所有会话的交流。鲢汐的感受由各会话共享，个人关系只在对应的会话中使用。',
+      'status.relationship.chatDays': '交谈天数',
+      'status.relationship.visits': '来访次数',
+      'status.relationship.turns': '对话轮次',
       'status.psyche.cares': '在乎的事',
       'status.psyche.caresNone': '还没有特别在乎的事。',
       'status.psyche.careGeneric': '一件在乎的事',
@@ -1114,14 +1117,59 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.feel': '情绪感受',
       'settings.features.inject': '状态注入会话',
       'settings.features.evolution': '持续进化',
-      'settings.features.evolution.hint': '高危：开启后她可以修改自己的代码',
+      'settings.features.evolution.hint': '仅允许提出限定范围的参数建议。须经人工审批，不会自动修改代码。',
       'settings.windows.title': '时段',
       'settings.windows.quiet': '免打扰',
-      'settings.windows.speak': '可说话',
+      'settings.windows.speak': '可主动联系',
+      'settings.windows.start': '开始',
+      'settings.windows.end': '结束',
+      'settings.windows.next': '次日结束',
+      'settings.windows.noQuiet': '不设免打扰',
+      'settings.windows.noSpeak': '全天不主动联系',
+      'settings.windows.hint': '按{zone}计时。结束早于开始时跨至次日，起止相同则时段为空。工作模式和免打扰优先。',
+      'settings.windows.local': '引擎本地时区',
+      'settings.windows.invalid': '请填全四个时间，范围为 00:00 到 23:59。',
+      'settings.windows.save': '保存时段',
+      'settings.windows.cancel': '撤销修改',
+      'settings.windows.saved': '时段已保存',
+      'settings.windows.failed': '保存失败，已保留修改，请重试。',
       'settings.windows.deepTidy': '深度整理时刻',
       'settings.budget.title': '预算',
       'settings.budget.dailyLimit': '每日调用上限',
       'settings.budget.writeGate': '写闸',
+      'settings.evolution.title': '回复参数审批',
+      'settings.evolution.scope': '只调整回复可引用的记忆条数和每条摘录长度。建议需人工审批，不会改动原始记忆或代码。',
+      'settings.evolution.current': '当前最多引用 {memoryLimit} 条记忆，每条最多 {excerptChars} 字。',
+      'settings.evolution.disabled': '持续进化已关闭。可在“日常节律”开启。关闭时仍可拒绝建议或回退修改。',
+      'settings.evolution.guarded': '审批裁决和审计链都开启后，才可批准建议。',
+      'settings.evolution.locked': '当前不能提交新建议。',
+      'settings.evolution.pendingKey': '该参数已有待审批的建议，处理后才能再次修改或回退。',
+      'settings.evolution.limit': '24 小时内最多提交 6 次建议，请稍后再试。',
+      'settings.evolution.notSaved': '保存校验未通过，参数仍保留原值。',
+      'settings.evolution.memoryLimit': '记忆条数',
+      'settings.evolution.excerptChars': '每条字数',
+      'settings.evolution.setting': '调整参数',
+      'settings.evolution.value': '建议值（{min}–{max}）',
+      'settings.evolution.invalid': '请输入范围内的整数。',
+      'settings.evolution.same': '与当前值相同',
+      'settings.evolution.propose': '提交建议',
+      'settings.evolution.approve': '批准',
+      'settings.evolution.reject': '拒绝',
+      'settings.evolution.rollback': '回退',
+      'settings.evolution.approveTitle': '批准此项修改？',
+      'settings.evolution.rollbackTitle': '回退到之前的值？',
+      'settings.evolution.pending': '待审批',
+      'settings.evolution.active': '可回退的修改',
+      'settings.evolution.refresh': '刷新',
+      'settings.evolution.loading': '正在更新…',
+      'settings.evolution.stale': '参数已更新。请刷新并核对最新值。',
+      'settings.evolution.unavailable': '当前版本或演示环境不支持回复参数审批。',
+      'settings.evolution.denied': '当前没有审批权限。',
+      'settings.evolution.failed': '暂时无法确认结果，请刷新后核对。',
+      'settings.evolution.proposeDone': '建议已提交，等待审批。',
+      'settings.evolution.approveDone': '已批准并生效。',
+      'settings.evolution.rejectDone': '已拒绝建议。',
+      'settings.evolution.rollbackDone': '已回退修改。',
       'settings.governance.title': '治理',
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
@@ -1255,7 +1303,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
       'settings.confirm.selfEvolutionEnabled.title': '开启持续进化？',
-      'settings.confirm.selfEvolutionEnabled.body': '开启后她将获得自我修改代码的能力，改动受审批与审计约束，但风险实实在在。你确认要开吗？',
+      'settings.confirm.selfEvolutionEnabled.body': '鲢汐只能对指定参数提出调整建议。每条建议都须经人工审批后才能生效，不会自动修改代码。',
       'settings.confirm.reviewEnabled.title': '关闭审批裁决？',
       'settings.confirm.reviewEnabled.body': '关掉后，记忆写入不再经过复核，治理链会变弱。确认关闭？',
       'settings.confirm.auditEnabled.title': '关闭审计链？',
@@ -1488,10 +1536,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.regions.name.prefrontal': 'Prefrontal cortex',
       'status.regions.name.cingulate': 'Cingulate cortex',
       'status.regions.name.medial': 'Medial prefrontal',
-      'status.voice.title': 'How you talk',
-      'status.voice.closeness': 'Closeness',
+      'status.voice.title': 'Conversation style',
       'status.voice.turns': 'Messages heard',
-      'status.voice.style': 'How the user talks (measured, not prescribed; closeness decides how far to lean):',
+      'status.voice.style': 'Patterns observed across conversations',
       'status.voice.avg': 'Measured traits (0–1)',
       'status.voice.length': 'Average length',
       'status.voice.lengthValue': '{n} chars',
@@ -1532,7 +1579,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.model.byModel': 'model ({n})',
       'status.psyche.title': 'Character',
       'status.psyche.note': 'No preset personality axes: who she is shows in what she cares about and how she tends to act.',
-      'status.psyche.closeness': 'With you',
+      'status.relationship.title': 'Relationship overview',
+      'status.relationship.note': 'Totals across all conversations. Lianxi shares one emotional state. Personal relationships stay within their own chats.',
+      'status.relationship.chatDays': 'Chat days',
+      'status.relationship.visits': 'Visits',
+      'status.relationship.turns': 'Turns',
       'status.psyche.cares': 'Cares about',
       'status.psyche.caresNone': 'Nothing she cares about yet.',
       'status.psyche.careGeneric': 'Something she cares about',
@@ -1571,14 +1622,59 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.feel': 'Feel emotions',
       'settings.features.inject': 'Inject state into sessions',
       'settings.features.evolution': 'Self evolution',
-      'settings.features.evolution.hint': 'High risk: once on, she can edit her own code',
+      'settings.features.evolution.hint': 'Only a limited set of parameter changes may be suggested. Human approval is required. Code never changes automatically.',
       'settings.windows.title': 'Time windows',
       'settings.windows.quiet': 'Quiet hours',
-      'settings.windows.speak': 'Speaking hours',
+      'settings.windows.speak': 'Proactive contact',
+      'settings.windows.start': 'Start',
+      'settings.windows.end': 'End',
+      'settings.windows.next': 'Ends next day',
+      'settings.windows.noQuiet': 'No quiet hours',
+      'settings.windows.noSpeak': 'No proactive contact',
+      'settings.windows.hint': 'Times use {zone}. An earlier end falls on the next day. Equal times leave the window empty. Work mode and quiet hours take priority.',
+      'settings.windows.local': 'the engine’s local time zone',
+      'settings.windows.invalid': 'Fill in all four times from 00:00 to 23:59.',
+      'settings.windows.save': 'Save hours',
+      'settings.windows.cancel': 'Discard edits',
+      'settings.windows.saved': 'Hours saved',
+      'settings.windows.failed': 'Could not save. Your edits are still here. Try again.',
       'settings.windows.deepTidy': 'Deep tidy hour',
       'settings.budget.title': 'Budget',
       'settings.budget.dailyLimit': 'Daily call limit',
       'settings.budget.writeGate': 'Write gate',
+      'settings.evolution.title': 'Reply settings review',
+      'settings.evolution.scope': 'Suggestions affect only the number and length of memory excerpts used in replies. They require human approval and cannot modify saved memories or code.',
+      'settings.evolution.current': 'Currently up to {memoryLimit} memories per reply and {excerptChars} characters per excerpt.',
+      'settings.evolution.disabled': 'Self evolution is off. Turn it on in Daily. You can still reject suggestions or roll back changes.',
+      'settings.evolution.guarded': 'Approval requires both review and the audit chain to be enabled.',
+      'settings.evolution.locked': 'New suggestions are currently unavailable.',
+      'settings.evolution.pendingKey': 'Review the pending suggestion for this setting before changing or rolling it back.',
+      'settings.evolution.limit': 'You can submit up to six suggestions in 24 hours. Try again later.',
+      'settings.evolution.notSaved': 'Verification failed. The previous settings remain in place.',
+      'settings.evolution.memoryLimit': 'Memory count',
+      'settings.evolution.excerptChars': 'Excerpt length',
+      'settings.evolution.setting': 'Parameter',
+      'settings.evolution.value': 'Value ({min}–{max})',
+      'settings.evolution.invalid': 'Enter a whole number within range.',
+      'settings.evolution.same': 'Unchanged',
+      'settings.evolution.propose': 'Suggest',
+      'settings.evolution.approve': 'Approve',
+      'settings.evolution.reject': 'Reject',
+      'settings.evolution.rollback': 'Roll back',
+      'settings.evolution.approveTitle': 'Approve this change?',
+      'settings.evolution.rollbackTitle': 'Restore the previous value?',
+      'settings.evolution.pending': 'Pending approval',
+      'settings.evolution.active': 'Available rollbacks',
+      'settings.evolution.refresh': 'Refresh',
+      'settings.evolution.loading': 'Updating…',
+      'settings.evolution.stale': 'These settings have changed. Refresh to review the latest values.',
+      'settings.evolution.unavailable': 'This version or demo does not support reply settings review.',
+      'settings.evolution.denied': 'You do not have permission to review these settings.',
+      'settings.evolution.failed': 'Could not confirm the result. Refresh to check the latest settings.',
+      'settings.evolution.proposeDone': 'Suggestion submitted for review.',
+      'settings.evolution.approveDone': 'Change approved and applied.',
+      'settings.evolution.rejectDone': 'Suggestion rejected.',
+      'settings.evolution.rollbackDone': 'Change rolled back.',
       'settings.governance.title': 'Governance',
       'settings.governance.review': 'Review & ruling',
       'settings.governance.audit': 'Audit chain',
@@ -1695,7 +1791,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
       'settings.confirm.selfEvolutionEnabled.title': 'Turn on self evolution?',
-      'settings.confirm.selfEvolutionEnabled.body': 'Once on, she can modify her own code. Changes stay under review and audit, but the risk is real. Are you sure?',
+      'settings.confirm.selfEvolutionEnabled.body': 'Lianxi can suggest changes to selected parameters only. Each suggestion requires human approval before it takes effect. Code never changes automatically.',
       'settings.confirm.reviewEnabled.title': 'Turn off review & ruling?',
       'settings.confirm.reviewEnabled.body': 'Memory writes stop being checked by a reviewer, so the governance chain weakens. Turn it off?',
       'settings.confirm.auditEnabled.title': 'Turn off the audit chain?',
@@ -2040,7 +2136,39 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-switch:disabled{opacity:.45;cursor:wait}
 .lx-switch-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--lx-surface);transition:transform .15s ease;box-shadow:var(--lx-thumb-shadow)}
 .lx-switch[aria-checked=true] .lx-switch-thumb{transform:translateX(16px)}
-.lx-time-value{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--lx-ink);font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:4px;background:var(--lx-bg);border:1px solid var(--lx-line)}
+.lx-time-form,.lx-time-group{display:grid;gap:12px;min-width:0}
+.lx-time-group{gap:7px}
+.lx-time-title,.lx-time-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px;font-size:13.5px}
+.lx-time-title small{font-size:12px;color:var(--lx-accent)}
+.lx-time-pair{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(124px,100%),1fr))}
+.lx-time-pair label{display:grid;gap:4px;min-width:0;font-size:12px;color:var(--lx-muted)}
+.lx-time-pair input{box-sizing:border-box;min-width:0;width:100%;min-height:44px;border:1px solid var(--lx-line);border-radius:10px;background:var(--lx-soft);color:var(--lx-ink);font:500 16px var(--lx-sans);font-variant-numeric:tabular-nums;padding:6px 9px}
+.lx-time-pair input[aria-invalid=true]{border-color:var(--lx-danger)}
+.lx-time-actions{justify-content:flex-end}
+.lx-time-actions .lx-primary,.lx-time-actions .lx-light-act{min-height:44px;border-radius:12px;font-size:13px;padding:9px 14px}
+.lx-time-actions [role=status]{margin-inline-end:auto;color:var(--lx-muted);font-size:12px}
+.lx-time-actions button:disabled{opacity:.55;cursor:default;transform:none;box-shadow:none}
+.lx-time-form .lx-sub{font-size:12px}
+.lx-evolution-title,.lx-evolution-actions,.lx-evolution-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lx-evolution-content{display:grid;gap:12px}
+.lx-evolution [data-lianxi-evolution-current]{color:var(--lx-ink);background:var(--lx-soft);font-variant-numeric:tabular-nums}
+.lx-evolution .lx-notice[role=status]{color:var(--lx-mint);background:var(--lx-green);border-color:transparent}
+.lx-evolution h4{margin:0;font-size:13px}
+.lx-evolution-entry{padding:9px 0;border-bottom:1px solid var(--lx-line);font-size:13px;font-variant-numeric:tabular-nums}
+.lx-evolution-entry:last-child{border-bottom:0}
+.lx-evolution-entry .lx-evolution-actions{margin-inline-start:auto}
+.lx-evolution .lx-light-act,.lx-evolution .lx-primary{padding:8px 12px;min-height:44px;border-radius:12px;font-size:13px}
+.lx-evolution button:disabled{cursor:default;opacity:.5;box-shadow:none;transform:none}
+.lx-evolution-propose{display:flex;flex-wrap:wrap;gap:9px}
+.lx-evolution-propose label{display:grid;flex:1 1 150px;gap:4px;color:var(--lx-muted);font-size:12px}
+.lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
+.lx-page .lx-evolution-propose :is(input,select){font-size:16px;width:100%;box-sizing:border-box;min-height:44px}
+.lx-page .lx-evolution-propose [aria-invalid=true]{border-color:var(--lx-danger)}
+.lx-relationship{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;padding:14px 0;border-radius:14px;background:var(--lx-soft)}
+.lx-relationship div{text-align:center;padding:0 6px;min-width:0}
+.lx-relationship div+div{border-inline-start:1px solid var(--lx-line)}
+.lx-relationship dt{font-size:12px;color:var(--lx-muted)}
+.lx-relationship dd{font:650 20px var(--lx-sans);font-variant-numeric:tabular-nums;margin:4px 0 0;color:var(--lx-ink)}
 
 /* 输入 */
 .lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
@@ -2096,6 +2224,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 /* 对话框 */
 .lx-dialog-backdrop{position:fixed;inset:0;background:var(--lx-scrim);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:40;padding:20px}
 .lx-dialog{background:var(--lx-surface);border:1px solid var(--lx-line);border-top:3px solid var(--lx-danger);border-radius:10px;box-shadow:var(--lx-shadow);padding:20px;width:min(420px,92vw);display:flex;flex-direction:column;gap:10px}
+dialog.lx-dialog{margin:auto;color:var(--lx-ink);max-width:calc(100vw - 32px)}
+dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
+.lx-page .lx-dialog-actions button{min-height:44px}
 .lx-dialog-title{margin:0;font-size:14.5px;font-weight:700}
 .lx-dialog-body{margin:0;color:var(--lx-muted);font-size:12px;line-height:1.75}
 .lx-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
@@ -2290,6 +2421,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
   .lx-work-control .lx-row{padding:4px 6px}
   .lx-preferences .lx-deck-pane[data-lianxi-pane=core]:not([hidden]),.lx-preferences .lx-deck-pane[data-lianxi-pane=gov]:not([hidden]){display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);align-items:start}
   .lx-preferences [data-lianxi-group=features]{grid-row:span 2}
+  .lx-preferences [data-lianxi-group=retention]{grid-column:2;grid-row:1/span 2}
   .lx-preferences .lx-deck-pane[data-lianxi-pane=ai]:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
   .lx-preferences [data-lianxi-group=model]{grid-column:1/-1}
 }
@@ -3385,8 +3517,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       return Math.min(1, Math.max(0, Number(value) || 0))
     }
 
+    // 旧配置允许一位小时；原生时间控件及新提交统一为两位小时。
     function formatClockTime(value) {
-      return typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value) ? value : '—'
+      return typeof value === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value) ? value.padStart(5, '0') : ''
     }
 
     // ---- 引擎接口 ----
@@ -3643,6 +3776,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
     function PageHead({ t, part, conn }) {
       return h('div', { className: 'lx-page-head', 'data-lianxi-head': part },
         h(Brand, { title: t('head.sub.' + part) }), h(Connection, { t, conn }))
+    }
+
+    function RelationshipSummary({ summary, t }) {
+      const keys = ['chatDays', 'visits', 'turns']
+      if (!summary || !keys.every(key => Number.isSafeInteger(summary[key]) && summary[key] >= 0)) return null
+      return h('section', { className:'lx-section', 'data-lianxi-relationship':true },
+        h('h3', { className:'lx-section-title' }, h(Glyph, { name:'nodes' }), t('status.relationship.title')),
+        h('dl', { className:'lx-relationship' }, keys.map(key => h('div', { key },
+          h('dt', null, t('status.relationship.' + key)),
+          h('dd', { 'data-lianxi-total':key }, String(summary[key]))))),
+        h('p', { className:'lx-sub' }, t('status.relationship.note')))
     }
 
     function StatusBody({ t }) {
@@ -3979,11 +4123,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
             // ─── 子界面 03：心智·自我（性格 + 自我 + 说话方式） ───
             h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'self', hidden: subTab !== 'self' },
+              h(RelationshipSummary, { summary:snapshot.relationshipSummary, t }),
               // 性格：没有预设的轴，从在乎和习惯里长出来
               snapshot.psyche && h(Fold, {
                 id: 'psyche',
                 title: t('status.psyche.title'),
-                meta: t('status.psyche.closeness') + ' ' + (psyche.closenessText || ''),
                 open: true,
               },
                 h('p', { className: 'lx-sub' }, t('status.psyche.note')),
@@ -4047,7 +4191,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
               snapshot.voice && h(Fold, {
                 id: 'voice',
                 title: t('status.voice.title'),
-                meta: t('status.voice.closeness') + ' ' + Number(voice.closeness || 0).toFixed(2) + (voice.closenessText ? '（' + voice.closenessText + '）' : ''),
                 open: true,
               },
                 h('div', { className: 'lx-stat-line', 'data-lianxi-voice': true },
@@ -5075,15 +5218,226 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       )
     }
 
-    function TimeRow({ label, value, end }) {
-      return h('div', { className: 'lx-row', 'data-lianxi-row': 'time' },
-        h('span', { className: 'lx-row-label' }, label),
-        h('span', { className: 'lx-time-value' }, value + ' – ' + end),
-      )
+    function TimeWindows({ config, disabled, onCommit, t }) {
+      // 仅覆盖编辑中的字段。其它时间跟随实时推送，保存时也不会把旧值写回。
+      const [edits, setEdits] = useState({})
+      const [result, setResult] = useState(null)
+      const saving = useRef(false)
+      const keys = ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']
+      const saved = Object.fromEntries(keys.map(key => [key, formatClockTime(config[key])]))
+      const values = { ...saved, ...edits }
+      const invalid = key => !values[key] || formatClockTime(values[key]) !== values[key]
+      const patch = Object.fromEntries(keys.filter(key => values[key] !== saved[key]).map(key => [key, values[key]]))
+      const dirty = Object.keys(patch).length > 0
+      const incomplete = keys.some(invalid)
+      const save = async event => {
+        event.preventDefault()
+        if (disabled || saving.current || !dirty || incomplete) return
+        saving.current = true
+        try {
+          const ok = await onCommit(patch)
+          if (ok) setEdits({})
+          setResult(ok ? values : false)
+        } finally { saving.current = false }
+      }
+      const change = (key, value) => {
+        setResult(null)
+        setEdits(old => {
+          const next = { ...old, [key]: value }
+          if (value === saved[key]) delete next[key]
+          return next
+        })
+      }
+      const row = prefix => {
+        const title = t('settings.windows.' + prefix)
+        const start = values[prefix+'Start'], end = values[prefix+'End']
+        const note = start && end && (start === end
+          ? t(prefix === 'quiet' ? 'settings.windows.noQuiet' : 'settings.windows.noSpeak')
+          : end < start ? t('settings.windows.next') : '')
+        return h('div', { className:'lx-time-group', role:'group', 'aria-label':title, 'data-lianxi-row':'time' },
+          h('div', { className:'lx-time-title' }, h('strong', null, title), note && h('small', null, note)),
+          h('div', { className:'lx-time-pair' }, ['Start','End'].map(part => {
+            const key = prefix + part
+            const label = t('settings.windows.' + part.toLowerCase())
+            return h('label', { key }, label, h('input', {
+              type:'time', name:key, step:60, required:true, disabled, value:values[key],
+              'aria-label':title + ' · ' + label, 'aria-invalid':invalid(key),
+              onChange:event => change(key, event.target.value),
+            }))
+          })))
+      }
+      const zone = typeof config.timezone === 'string' && config.timezone.trim() || t('settings.windows.local')
+      return h('form', { className:'lx-time-form', noValidate:true, onSubmit:save, 'data-lianxi-windows':true },
+        row('quiet'), row('speak'),
+        h('p', { className:'lx-sub' }, t('settings.windows.hint', { zone })),
+        (incomplete || result === false) && h('p', { className:'lx-notice', role:'alert', 'data-lianxi-notice':'error' },
+          t(incomplete ? 'settings.windows.invalid' : 'settings.windows.failed')),
+        h('div', { className:'lx-time-actions' },
+          result && keys.every(key => result[key] === saved[key]) && h('span', { role:'status' }, t('settings.windows.saved')),
+          dirty && h('button', { className:'lx-light-act', type:'button', disabled,
+            onClick:() => { setEdits({}); setResult(null) } }, t('settings.windows.cancel')),
+          h('button', { className:'lx-primary', type:'submit', disabled:disabled || !dirty || incomplete },
+            t('settings.windows.save'))))
+    }
+
+    const REPLY_LIMITS = { memoryLimit:[1,5], excerptChars:[60,120] }
+    function validReplyValue(key, value) {
+      return Object.hasOwn(REPLY_LIMITS, key) && Number.isInteger(value)
+        && value >= REPLY_LIMITS[key][0] && value <= REPLY_LIMITS[key][1]
+    }
+    function validEvolutionState(state) {
+      const validItem = row => row && typeof row.key === 'string'
+        && validReplyValue(row.key, row.before) && validReplyValue(row.key, row.after)
+        && ((typeof row.pid === 'string' && row.pid.trim()) || Number.isSafeInteger(row.pid))
+      return state && typeof state.enabled === 'boolean' && typeof state.canPropose === 'boolean'
+        && Number.isSafeInteger(state.revision) && state.revision >= 0
+        && Object.keys(REPLY_LIMITS).every(key => validReplyValue(key, state.settings?.[key]))
+        && [state.pending, state.active].every(rows => Array.isArray(rows) && rows.every(validItem))
+    }
+
+    // 审批只在打开治理页后按需读取，不进入状态订阅。失败后先刷新，避免重投结果未知的操作。
+    function EvolutionPanel({ t, config, active }) {
+      const [state, setState] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [key, setKey] = useState('memoryLimit')
+      const [draft, setDraft] = useState('')
+      const [confirm, setConfirm] = useState(null)
+      const request = useRef(null)
+      const tr = (name, values) => t('settings.evolution.' + name, values)
+      const governed = config.reviewEnabled !== false && config.auditEnabled !== false
+      const canApprove = !!state?.enabled && governed
+      const canPropose = !!state?.enabled && state.canPropose
+
+      async function send(body) {
+        if (!active || request.current) return
+        const controller = new AbortController()
+        request.current = controller
+        const timer = setTimeout(() => controller.abort(), 10000)
+        setBusy(true)
+        setConfirm(null)
+        setError('')
+        setNotice('')
+        try {
+          const response = await fetch(API_BASE + '/evolution', {
+            signal: controller.signal,
+            ...(body ? { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) } : { method:'GET' }),
+          })
+          const result = await response.json().catch(() => null)
+          if (request.current !== controller) return
+          if (response.ok !== false && result?.ok === true && validEvolutionState(result.state)) {
+            setState(result.state)
+            setDraft('')
+            if (body) setNotice(body.action + 'Done')
+          } else {
+            const reason = result?.reason
+            setState(null)
+            if (['stale','stale-revision'].includes(reason)) setError('stale')
+            else if (reason === 'pending') setError('pendingKey')
+            else if (reason === 'limit') setError('limit')
+            else if (reason === 'verification-failed') setError('notSaved')
+            else if ([401,403].includes(response.status) || ['unauthorized','forbidden'].includes(reason)) setError('denied')
+            else if ([404,405].includes(response.status) || ['unsupported','preview-only'].includes(reason) || !result) setError('unavailable')
+            else setError('failed')
+          }
+        } catch {
+          if (request.current === controller) {
+            setState(null)
+            setError(window.__LIANXI_PREVIEW__ === true ? 'unavailable' : 'failed')
+          }
+        } finally {
+          clearTimeout(timer)
+          if (request.current === controller) { request.current = null; setBusy(false) }
+        }
+      }
+      useEffect(() => {
+        if (!active) return
+        setState(null)
+        send()
+        return () => {
+          request.current?.abort()
+          request.current = null
+        }
+      }, [active, config.selfEvolutionEnabled, config.reviewEnabled, config.auditEnabled])
+
+      if (!active) return null
+      const [min,max] = REPLY_LIMITS[key]
+      const pendingFor = field => state?.pending?.some(p => p.key === field)
+      const value = Number(draft)
+      const valid = /^\d+$/.test(draft) && validReplyValue(key, value)
+      const changed = valid && !pendingFor(key) && value !== state?.settings[key]
+      const diff = (key, from, to) => tr(key) + ' ' + from + ' → ' + to
+      const propose = event => {
+        event.preventDefault()
+        if (canPropose && changed && !busy) send({ action:'propose', key, value, revision:state.revision })
+      }
+      const row = (item, rollback) => {
+        const action = rollback ? 'rollback' : 'approve'
+        const change = rollback ? diff(item.key, item.after, item.before) : diff(item.key, item.before, item.after)
+        const intent = { action, pid:item.pid, revision:state.revision }
+        return h('li', { key:item.pid, className:'lx-evolution-entry', 'data-lianxi-evolution-item':action },
+          h('strong', null, change),
+          h('div', { className:'lx-evolution-actions' },
+            !rollback && h('button', { type:'button', className:'lx-light-act', disabled:busy,
+              'data-lianxi-evolution-action':'reject', onClick:() => send({ ...intent, action:'reject' }) }, tr('reject')),
+            h('button', { type:'button', className:'lx-primary', disabled:busy || (rollback ? pendingFor(item.key) : !canApprove),
+              'data-lianxi-evolution-action':action, onClick:() => setConfirm({ intent, change }) }, tr(action))))
+      }
+      return h('section', { className:'lx-section lx-evolution', 'data-lianxi-group':'evolution' },
+        h('div', { className:'lx-evolution-title' },
+          h('h3', { className:'lx-section-title' }, tr('title')),
+          h('button', { type:'button', className:'lx-light-act', disabled:busy,
+            'data-lianxi-evolution-action':'refresh', onClick:() => send() }, tr('refresh'))),
+        h('p', { className:'lx-sub' }, tr('scope')),
+        busy && h('p', { className:'lx-sub', role:'status' }, tr('loading')),
+        error && h('p', { className:'lx-notice', role:'alert', 'data-lianxi-notice':'error', 'data-lianxi-evolution-error':error }, tr(error)),
+        notice && h('p', { className:'lx-notice', role:'status' }, tr(notice)),
+        state && h('div', { className:'lx-evolution-content' },
+          h('p', { className:'lx-notice', 'data-lianxi-evolution-current':true }, tr('current', state.settings)),
+          !state.enabled && h('p', { className:'lx-sub' }, tr('disabled')),
+          state.enabled && !governed && h('p', { className:'lx-sub' }, tr('guarded')),
+          state.enabled && governed && !state.canPropose && h('p', { className:'lx-sub' }, tr(state.pending.length < 2 ? 'limit' : 'locked')),
+          pendingFor(key) && h('p', { className:'lx-sub' }, tr('pendingKey')),
+          canPropose && h('form', { className:'lx-evolution-propose', noValidate:true, onSubmit:propose },
+            h('label', null, tr('setting'), h('select', { className:'lx-select', disabled:busy,
+              value:key, onChange:event => {
+                if (!Object.hasOwn(REPLY_LIMITS, event.target.value)) return
+                setKey(event.target.value); setDraft(''); setNotice('')
+              } },
+              Object.keys(REPLY_LIMITS).map(id=>h('option', { key:id, value:id }, tr(id))))),
+            h('label', null, tr('value', { min,max }), h('input', {
+              className:'lx-input', type:'number', inputMode:'numeric', min,max,step:1,required:true,disabled:busy || pendingFor(key),
+              value:draft, 'aria-invalid':!!draft && !valid, onChange:event => { setDraft(event.target.value); setNotice('') },
+            })),
+            h('div', { className:'lx-evolution-actions' },
+              h('span', { className:'lx-sub', role:'status' }, changed ? diff(key,state.settings[key],value)
+                : draft ? tr(valid ? 'same' : 'invalid') : ''),
+              h('button', { className:'lx-primary', type:'submit', disabled:busy || !changed,
+                'data-lianxi-evolution-action':'propose' }, tr('propose')))),
+          state.pending.length > 0 && h('div', null, h('h4', null, tr('pending')),
+            h('ul', { className:'lx-list' }, state.pending.map(item=>row(item,false)))),
+          state.active.length > 0 && h('div', null, h('h4', null, tr('active')),
+            h('ul', { className:'lx-list' }, state.active.map(item=>row(item,true)))),
+          confirm && h(ConfirmDialog, { title:tr(confirm.intent.action + 'Title'), body:confirm.change,
+            cancelLabel:t('settings.confirm.cancel'), confirmLabel:tr(confirm.intent.action),
+            onCancel:() => setConfirm(null), onConfirm:() => {
+              if (confirm.intent.revision === state.revision && (confirm.intent.action === 'rollback' || canApprove)) send(confirm.intent)
+            } })))
     }
 
     function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel }) {
+      // 在宿主窄栏或滚动后的长页中也要让确认框留在视口内，焦点由浏览器限制在弹窗中。
+      const native = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function'
+      const modal = useRef(null)
       useEffect(() => {
+        const node = modal.current
+        if (!native || !node) return
+        node.showModal()
+        return () => { if (node.open) node.close() }
+      }, [])
+      useEffect(() => {
+        if (native) return
         const onKey = (event) => {
           if (event.key === 'Escape') onCancel()
         }
@@ -5091,8 +5445,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         return () => document.removeEventListener('keydown', onKey)
       }, [onCancel])
 
-      return h('div', { className: 'lx-dialog-backdrop', role: 'presentation' },
-        h('div', {
+      const content = h(native ? 'dialog' : 'div', {
+          ref: modal,
+          onCancel: event => { event.preventDefault(); onCancel() },
           className: 'lx-dialog',
           role: 'dialog',
           'aria-modal': 'true',
@@ -5115,8 +5470,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
               onClick: onConfirm,
             }, confirmLabel),
           ),
-        ),
-      )
+        )
+      return native ? content : h('div', { className:'lx-dialog-backdrop', role:'presentation' }, content)
     }
 
     function SecretBlock({ secret, t, name, label, onSaved }) {
@@ -5252,17 +5607,18 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         },
       ), [])
 
-      const apply = useCallback(async (patch) => {
+      const apply = useCallback(async (patch, inline = false) => {
         setPending(true)
         setNotice(null)
         const result = await postJson('/config', { patch })
         setPending(false)
         if (result.ok === true) {
           setConfig(result.config === undefined ? null : result.config)
-          setNotice({ kind: 'ok', text: t('settings.saved') })
-        } else {
+          if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })
+        } else if (!inline) {
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
         }
+        return result.ok === true
       }, [t])
 
       const toggle = useCallback((key, next) => {
@@ -5302,12 +5658,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
         { id: 'gov', label: t('tab.settings.gov'), icon: 'book' },
       ]
       const SETTINGS_SEARCH_ITEMS = [
-        { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主' },
-        { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime 安静时段 安静 免打扰 时段 发言 睡眠 整理' },
+        { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议' },
+        { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota 预算 上限 写入 闸门' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider key 画图 图片 图像 密钥' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
+        { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'review audit encryption governance approval 审批 审计 加密 治理' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ]
@@ -5429,16 +5786,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
           // 时段
           h('section', { className: 'lx-section', 'data-lianxi-group': 'windows' },
             h('h3', { className: 'lx-section-title' }, t('settings.windows.title')),
-            h(TimeRow, {
-              label: t('settings.windows.quiet'),
-              value: formatClockTime(config.quietStart),
-              end: formatClockTime(config.quietEnd),
-            }),
-            h(TimeRow, {
-              label: t('settings.windows.speak'),
-              value: formatClockTime(config.speakStart),
-              end: formatClockTime(config.speakEnd),
-            }),
+            h(TimeWindows, { t, config, disabled:pending, onCommit:patch => apply(patch, true) }),
             h(NumberRow, {
               label: t('settings.windows.deepTidy'),
               value: config.deepTidyHour,
@@ -5580,6 +5928,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
               onChange: (next) => toggle('encryptionEnabled', next),
             }),
           ),
+
+          h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
 
           // 日志清理：每类单独设保留天数，0 = 这一类永不清理
           h('section', { className: 'lx-section', 'data-lianxi-group': 'retention' },

@@ -77,13 +77,13 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js']
-check('注册了 11 条状态与操作路由以及 5 个动画模块', routes.size === 11 + animationFiles.length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+check('注册了 12 条状态与操作路由以及 5 个动画模块', routes.size === 12 + animationFiles.length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep']) {
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution']) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
@@ -94,10 +94,11 @@ check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait
  * @param {RequestInit} [init] - fetch 选项。
  * @returns {Promise<{ status: number, body: any }>}
  */
-async function call(path, init) {
+const ownerPeer = { principal: { kind:'owner' } }
+async function call(path, init, peer = ownerPeer) {
   const route = routes.get(path)
   if (route === undefined) throw new Error(`没有这条路由：${path}`)
-  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
+  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init), peer)
 }
 
 /**
@@ -203,6 +204,61 @@ const mergeReply = await call('/api/lianxi/config', {
 check('精确合并：dailyLimit 还在', mergeReply.body.config?.dailyLimit === 42)
 check('精确合并：新值生效', mergeReply.body.config?.museEnabled === false)
 check('精确合并：其它字段没丢', mergeReply.body.config?.quietStart === '22:00')
+
+// 时段支持分钟、午夜和空时段，非法中间值须整单拒绝，不能吞掉邻近设置。
+const configPath = join(dataRoot,'config.json')
+const oldConfig = JSON.parse(readFileSync(configPath,'utf8'))
+const hours = { quietStart:'23:45', quietEnd:'06:10', speakStart:'19:35', speakEnd:'01:05' }
+const savedHours = await post('config', { patch:hours })
+const liveHours = await panelStatus()
+const diskHours = JSON.parse(readFileSync(configPath,'utf8'))
+check('四个跨午夜时间经认证路由写盘并立刻生效', savedHours.status === 200 &&
+  Object.entries(hours).every(([k,v])=>savedHours.body.config[k]===v && liveHours.config[k]===v && diskHours[k]===v))
+check('时段修改保留其它所有配置', Object.keys(oldConfig).every(k=>k in hours || JSON.stringify(oldConfig[k])===JSON.stringify(diskHours[k])))
+const beforeInvalid = readFileSync(configPath,'utf8')
+for (const [i, value] of ['',null,42,{},'7:05','24:00','11:60','-1:20','08:00:00',' 09:00','10:00\n'].entries()) {
+  const key = Object.keys(hours)[i % 4]
+  const r = await post('config', {patch:{dailyLimit:99, [key]:value}})
+  check('拒绝非法时间 '+key+' '+JSON.stringify(value), r.status===400 && r.body.reason==='invalid-values'
+    && r.body.fields.some(field=>field.field===key) && readFileSync(configPath,'utf8')===beforeInvalid)
+}
+const sameHours = await post('config', {patch:{quietStart:'00:00',quietEnd:'00:00',speakStart:'23:59',speakEnd:'23:59'}})
+check('午夜、23:59 与相等边界可保存', sameHours.status===200 && sameHours.body.config.quietEnd==='00:00'
+  && sameHours.body.config.speakEnd==='23:59' && sameHours.body.config.dailyLimit===42)
+check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvolutionEnabled:'true'}})).status===400)
+
+// 参数治理。身份只来自宿主的第三个参数，不从请求体或请求头取。
+const route = '/api/lianxi/evolution'
+const ownerWrite = body => ({ method:'POST', headers:{'content-type':'application/json','x-role':'owner'}, body:JSON.stringify(body) })
+for (const peer of [null, {principal:{kind:'user'}}, {...ownerPeer,signal:{aborted:true}}]) {
+  check('非所有者看不到参数', (await call(route, {}, peer)).status === 403)
+  check('非所有者不能写参数', (await call(route, ownerWrite({action:'approve', actor:'owner'}), peer)).status === 403)
+  check('非所有者不能开启进化', (await call('/api/lianxi/config',ownerWrite({patch:{selfEvolutionEnabled:true}}),peer)).status===403)
+}
+for (const key of ['reviewEnabled','auditEnabled']) {
+  check('治理开关拒绝字符串 '+key, (await post('config',{patch:{[key]:'off'}})).status===400)
+}
+check('不能用跨域表单提交审批', (await call(route,{method:'POST',body:'{}'})).status===403)
+const cross = ownerWrite({})
+cross.headers['sec-fetch-site'] = 'cross-site'
+check('拒绝跨站请求', (await call(route,cross)).status===403)
+check('限制审批报文长度', (await call(route,ownerWrite({x:'字'.repeat(900)}))).status===413)
+check('默认关闭', (await call(route)).body.state?.enabled===false)
+await post('config',{patch:{selfEvolutionEnabled:true}})
+const initial = (await call(route)).body.state
+const draft = {action:'propose',key:'memoryLimit',value:3,revision:initial.revision}
+const proposed = (await post('evolution',draft)).body.state
+check('建议已进入队列，参数未变',proposed?.pending.length===1 && proposed.settings.memoryLimit===5)
+check('重复提交旧版本被拒绝',(await post('evolution',draft)).status===409)
+const pid = proposed.pending[0].pid
+const applied = (await post('evolution',{action:'approve',pid,revision:proposed.revision})).body.state
+check('批准后立即应用',applied?.settings.memoryLimit===3 && applied?.active[0].pid===pid)
+check('状态订阅不含审批单',!JSON.stringify(await panelStatus()).includes(pid))
+await post('config',{patch:{selfEvolutionEnabled:false}})
+const disabled = (await call(route)).body.state
+const rolled = (await post('evolution',{action:'rollback',pid,revision:disabled.revision})).body.state
+check('关闭后可回退，参数恢复',disabled.settings.memoryLimit===5 && rolled?.active.length===0)
+check('审批未改时段参数', (await panelStatus()).config.speakEnd==='23:59')
 
 // ---------- 6. 密钥路由 ----------
 console.log('\n[6] POST /secret')

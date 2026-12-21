@@ -1,0 +1,88 @@
+// 宿主入队只能证明已经移交。只有直接来自传输适配器的回执才表示发送或送达。
+// 状态按随机消息 ID 与原会话摘要匹配，不复制原文、联系人、错误详情或模型响应。
+import { randomUUID } from 'node:crypto'
+import { sessionKey } from './experience.js'
+
+export const SPEAK_TTL = 30 * 60e3
+const TRANSITIONS = {
+  generating: ['generated', 'failed', 'cancelled'],
+  generated: ['submitting', 'cancelled'],
+  submitting: ['queued', 'processing', 'failed', 'unknown', 'sent', 'delivered', 'cancelled'],
+  queued: ['processing', 'failed', 'unknown', 'sent', 'delivered', 'cancelled'],
+  processing: ['output', 'failed', 'unknown', 'sent', 'delivered'],
+  output: ['failed', 'unknown', 'sent', 'delivered'],
+  unknown: ['sent', 'delivered', 'failed'],
+  sent: ['delivered', 'failed'],
+}
+
+export function createDelivery({ store, now }) {
+  store.exec(`
+    CREATE TABLE IF NOT EXISTS contact_delivery (
+      id TEXT PRIMARY KEY, scope TEXT NOT NULL, request_key TEXT,
+      phase TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      generated INTEGER, submitted INTEGER, queued INTEGER, output INTEGER, sent INTEGER, delivered INTEGER
+    )
+  `)
+  const select = store.prepare('SELECT * FROM contact_delivery WHERE id=? AND scope=?')
+  const latest = store.prepare('SELECT id FROM contact_delivery WHERE scope=? ORDER BY rowid DESC LIMIT 1')
+  const insert = store.prepare(`INSERT INTO contact_delivery(id, scope, request_key, phase, created, updated)
+    VALUES (?,?,?,'generating',?,?)`)
+  const transition = store.prepare(`
+    UPDATE contact_delivery SET phase=$phase, updated=$at,
+      generated=CASE WHEN $phase='generated' THEN $at ELSE generated END,
+      submitted=CASE WHEN $phase='submitting' THEN $at ELSE submitted END,
+      queued=CASE WHEN $phase IN ('queued','processing') THEN coalesce(queued,$at) ELSE queued END,
+      output=CASE WHEN $phase='output' THEN $at ELSE output END,
+      sent=CASE WHEN $phase='sent' THEN $at ELSE sent END,
+      delivered=CASE WHEN $phase='delivered' THEN $at ELSE delivered END
+    WHERE id=$id AND phase=$previous`)
+  const withdraw = store.prepare(`
+    UPDATE contact_delivery SET phase='cancelled', updated=?
+    WHERE scope=? AND phase IN ('generating','generated','submitting','queued')`)
+  // 重启时只允许尚未交给宿主的约定重新生成。已经移交的消息可能仍在 DSH 的持久化 inbox 中。
+  store.prepare(`UPDATE contact_delivery SET updated=?, phase=CASE
+    WHEN submitted IS NULL THEN 'cancelled' ELSE 'unknown' END
+    WHERE phase IN ('generating','generated','submitting','queued','processing')`).run(now())
+
+  function start(windowId, requestId) {
+    const id = randomUUID()
+    const at = now()
+    insert.run(id, sessionKey(windowId), sessionKey(requestId), at, at)
+    // 只保留最近 256 次。超出保留期的回执不再匹配，也不会因此重新生成已消耗的约定。
+    store.exec('DELETE FROM contact_delivery WHERE rowid IN (SELECT rowid FROM contact_delivery ORDER BY rowid DESC LIMIT -1 OFFSET 256)')
+    return id
+  }
+
+  function find(id, windowId) {
+    const scope = sessionKey(windowId)
+    if (!scope || store.isOpen === false) return null
+    if (id == null) id = latest.get(scope)?.id
+    return typeof id === 'string' ? select.get(id, scope) : null
+  }
+
+  function move(id, windowId, phase, requestId) {
+    if (typeof id !== 'string') return false
+    const row = find(id, windowId)
+    if (!row || !TRANSITIONS[row.phase]?.includes(phase)) return false
+    if (phase === 'submitting' && row.request_key !== sessionKey(requestId)) return false
+    return transition.run({ id, previous: row.phase, phase, at: now() }).changes === 1
+  }
+
+  function status(id, windowId) {
+    const row = find(id, windowId)
+    if (!row) return null
+    if (now() - row.updated >= SPEAK_TTL && ['submitting','queued','processing'].includes(row.phase)) {
+      if (move(row.id, windowId, 'unknown')) return status(row.id, windowId)
+    }
+    return {
+      id: row.id, state: row.phase, createdAt: row.created, updatedAt: row.updated,
+      transport: row.submitted == null ? 'not-submitted' :
+        ['sent', 'delivered', 'failed'].includes(row.phase) ? row.phase : 'unknown',
+      generatedAt: row.generated, submittedAt: row.submitted, queuedAt: row.queued,
+      outputAt: row.output, sentAt: row.sent, deliveredAt: row.delivered,
+    }
+  }
+
+  function cancel(windowId) { withdraw.run(now(), sessionKey(windowId)) }
+  return { start, move, status, cancel }
+}

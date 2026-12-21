@@ -328,6 +328,59 @@ test('预料自己：猜错会吃惊，吃惊量 = 意外 × 把握（越笃定�
   assert.equal(s2.length, 0, '没把握就不吃惊')
 })
 
+test('预测缺少观测时不记错，明确为零的把握不会引发意外', () => {
+  let now = 0
+  const surprise = []
+  const self = createSelf({ now: () => now, onSurprise: amount => surprise.push(amount) })
+  const event = self.foresee({ kind: 'tired', sure: 0 })
+  assert.equal(event.sure, 0)
+  now += HOUR
+  assert.deepEqual(self.checkForesee({}), [])
+  assert.deepEqual(self.checkForesee({ tired: () => null }), [])
+  assert.deepEqual(self.calibration(), [])
+  assert.equal(self.checkForesee({ tired: () => false })[0].done, 'wrong')
+  assert.deepEqual(surprise, [])
+  assert.throws(() => self.foresee({ kind: 'constructor' }))
+})
+
+test('自动预测用多日同类误差校正把握，重启后保留，证据过期会恢复', () => {
+  let now = 0
+  let self = createSelf({ now: () => now })
+  const predict = (params = {}) => self.foresee({ kind:'feel', emotion:'喜', calibrate:true, sure:.7, ...params })
+  for (let i = 0; i < 3; i++) {
+    assert.equal(predict().sure, .7)
+    assert.equal(predict({ kind:'tired', emotion:null }).sure, .7)
+    now += DAY
+    assert.equal(self.checkForesee({ feelLevel: () => 0, tired: () => true }).length, 2)
+  }
+  const old = self.state()
+  self = createSelf({ now: () => now })
+  self.loadState(old)
+  assert.equal(predict().sure, .5)
+  // 三次命中约有 2.93 份权重，校正为 0.70 + 0.30 × 2.93 / 6.93。
+  assert.equal(predict({ kind:'tired', emotion:null }).sure, .83)
+  assert.equal(predict({ emotion:'悲' }).sure, .7)
+  assert.equal(predict({ yes:false }).sure, .7)
+  assert.equal(predict({ calibrate:false }).sure, .7)
+  now += 91 * DAY
+  assert.equal(predict().sure, .7)
+})
+
+test('同一次集中核对、人工预测与没有初始强度的旧记录都不能批量校正', () => {
+  let now = 0
+  const self = createSelf({ now: () => now })
+  for (let day = 0; day < 5; day++) {
+    self.foresee({ kind:'tired', sure:.8, calibrate:false })
+    now += DAY
+    self.checkForesee({ tired: () => false })
+  }
+  const predict = () => self.foresee({ kind:'tired', sure:.8, calibrate:true })
+  for (let i = 0; i < 6; i++) predict()
+  now += 2 * HOUR
+  assert.equal(self.checkForesee({ tired: () => false }).length, 6)
+  assert.equal(predict().sure, .8)
+})
+
 test('预料自己：准头按种类分开记（会不会困 / 感受 / 想要 / 去做）', () => {
   const time = { t: 0 }
   const self = createSelf({ now: () => time.t })

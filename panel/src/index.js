@@ -18,6 +18,7 @@
 //   POST /api/lianxi/interact → 摸头、戳脸或投喂，按事件 ID 去重
 //   GET  /api/lianxi/config   → 当前配置 + 密钥状态（密钥只有掩码）
 //   POST /api/lianxi/config   → 精确字段合并写配置
+//   GET/POST /api/lianxi/evolution → 仅宿主所有者可读写回复参数审批
 //   POST /api/lianxi/secret   → 写密钥明文（响应只回掩码）；body 可带 name：main（默认）| image | search
 
 import { readFile } from 'node:fs/promises'
@@ -56,7 +57,16 @@ const PORTRAIT_FILES = new Map([
  * 配置字段的取值校验。白名单只管「哪些字段能改」，这里管「改成什么算合法」。
  * 返回错误文案；合法返回 null。
  */
+const timeError = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+  ? null : '请输入 00:00 至 23:59 之间的时间（HH:MM）'
 const FIELD_RULES = {
+  quietStart: timeError,
+  quietEnd: timeError,
+  speakStart: timeError,
+  speakEnd: timeError,
+  selfEvolutionEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
+  reviewEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
+  auditEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
   imageProvider: (v) => (['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom'),
   searchProvider: (v) => (['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free'),
   imageApiEndpoint: (v) => endpointError(v),
@@ -255,9 +265,19 @@ function readJsonBody(req, limit = 1024 * 1024) {
 function sendJson(res, status, body) {
   const buf = Buffer.from(JSON.stringify(body), 'utf8')
   if (!res.headersSent && typeof res.writeHead === 'function') {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': buf.length })
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': buf.length, 'cache-control': 'no-store' })
   }
   res.end(buf)
+}
+
+// 只接受 DSH 鉴权后交给 handler 的身份。消息正文、请求头和前端开关均不能声明所有者。
+function owner(peer) {
+  return peer?.principal?.kind === 'owner' && !peer.signal?.aborted
+}
+function jsonAction(req) {
+  const site = req.headers?.['sec-fetch-site']
+  return (!site || site === 'same-origin' || site === 'none')
+    && /^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] ?? '')
 }
 
 /**
@@ -426,7 +446,7 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/config`,
     auth: 'required',
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       if (req.method === 'GET' || req.method === 'HEAD') {
         const status = engine.status()
         if (status === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
@@ -451,11 +471,42 @@ export async function apply(ctx, config) {
       } catch (cause) {
         return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
       }
+      if (['selfEvolutionEnabled','reviewEnabled','auditEnabled'].some(k => Object.hasOwn(body?.patch ?? {}, k))
+          && (!owner(peer) || !jsonAction(req))) return sendJson(res, 403, { ok: false, reason: 'forbidden' })
       const { status, body: respBody } = writeConfigFromBody(engine, body)
       if (status === 200) publishChange('config')
       return sendJson(res, status, respBody)
     },
   }), 'lianxi-panel: 配置路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/evolution`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      if (!owner(peer)) return fail(403, 'forbidden')
+      const tuning = engine.brain?.evolution
+      if (!tuning?.overview || !tuning?.act) return fail(503, 'unsupported')
+      if (!['GET','POST'].includes(req.method)) return fail(405, 'method-not-allowed')
+      let body
+      if (req.method === 'POST') {
+        if (!jsonAction(req)) return fail(403, 'forbidden')
+        try { body = await readJsonBody(req, 2048) }
+        catch (error) { return error?.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'bad-json') }
+      }
+      try {
+        if (req.method === 'GET') return sendJson(res, 200, { ok: true, state: tuning.overview() })
+        const result = tuning.act(body, peer)
+        if (!result.ok) {
+          const codes = { stale:409, pending:409, disabled:409, forbidden:403, limit:429, 'verification-failed':500 }
+          return fail(codes[result.reason] ?? 400, result.reason)
+        }
+        publishChange('config')
+        return sendJson(res, 200, result)
+      } catch { return fail(500, 'verification-failed') }
+    },
+  }), 'lianxi-panel: 回复参数审批')
 
   // 模型列表（只读）：拉取 DSH 里已配置的模型，给面板的模型选择器用。
   // 数据从 ctx.llm 来：listProviders() 拿 provider（id/name），listModels() 拿模型，

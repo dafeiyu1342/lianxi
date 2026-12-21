@@ -157,23 +157,33 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
   // 关键：这里**不收候选参数**。向量覆盖全库（index 建全库），召回才限制条数。
   // 之前 near(items, text) 拿 items 当候选池，等于把「建库范围」和「召回范围」绑在一起，
   // 结果向量永远只有最近 200 条。现在分离：index 建全库，near 从全库召回 top N。
-  async function near(text, { limit = MEANING.top } = {}) {
+  async function near(text, { limit = MEANING.top, eligible } = {}) {
     const q = String(text || '').trim()
     if (!q) return null
     const got = await embed([MEANING.query + q.slice(0, MEANING.chars)])
     if (!got) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
+    const threshold = cut()
+    if (threshold > 1 || limit <= 0) return new Map()
     for (const [id, row] of Object.entries(store.vectors)) {
       // 还原 int8 → float，再和查询向量点积（量纲一致）
       let dot = 0
       for (let i = 0; i < row.q.length; i++) {
         dot += (row.q[i] * row.s) * qv[i]
       }
-      if (dot >= cut()) scored.push([id, (dot - cut()) / (1 - cut())])
+      if (dot >= threshold) scored.push([id, threshold === 1 ? 1 : Math.min(1, (dot - threshold) / (1 - threshold))])
     }
     scored.sort((a, b) => b[1] - a[1])
-    return new Map(scored.slice(0, limit))
+    if (!eligible) return new Map(scored.slice(0, limit))
+    // 只在取结果时限量。失效、不可见或重复的向量不占已授权的名额。
+    const result = new Map()
+    for (const [id, score] of scored) {
+      if (!eligible(id, store.vectors[id].h)) continue
+      result.set(id, score)
+      if (result.size >= limit) break
+    }
+    return result
   }
 
   // 删掉已经不存在的记忆的向量（记忆被删除/沉寂后，向量表里留着的就该清掉）。

@@ -1,12 +1,33 @@
 // 主动联系只保留可核对的原始记忆引用。普通的「记得」「下周」仍可被学习，不能替用户约定联系。
 import { getMeta, setMeta } from './store.js'
-import { visibleSessions } from './experience.js'
+import { visibleSessions, groupSession } from './experience.js'
 import { hourIn, ymdIn } from './tz.js'
+import { createDelivery, SPEAK_TTL } from './contact-delivery.js'
 
 const ACTION = /(?:提醒我|通知我|联系我|来找我)(?!吗)/u
 const WHEN = /^(今天|明天|后天|下周[一二三四五六日天]?)?(早上|上午|中午|下午|傍晚|晚上)?(?:([零一二两三四五六七八九十\d]{1,3})(?:[:：](\d\d)|点(?:(半|[零一二三四五六七八九十\d]{1,3})分?)?))?/u
 const ATTEMPT = 'outreach:attempt'
 const SENT = 'outreach:sent'
+const HANDOFF = 'outreach:handoff'
+const COOLDOWN = 4 * 3600e3
+
+export function contactWindow(id) {
+  return typeof id === 'string' && id.trim() !== '' && id === id.trim() && !groupSession(id)
+}
+
+// hourIn 只含整分；四舍五入消除浮点误差。起止相等为空集，跨午夜也使用左闭右开。
+const minuteIn = (at, zone) => Math.round(hourIn(at, zone || undefined) * 60)
+function minutes(value) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(value).trim())
+  return match ? Number(match[1]) * 60 + Number(match[2]) : NaN
+}
+export function inSpeakWindow(config, at) {
+  const m = minuteIn(at, config.timezone)
+  const within = (start, end) => start <= end ? m >= start && m < end : m >= start || m < end
+  const a = minutes(config.speakStart ?? '12:00'), b = minutes(config.speakEnd ?? '19:00')
+  const c = minutes(config.quietStart ?? '22:00'), d = minutes(config.quietEnd ?? '07:00')
+  return [a, b, c, d].every(Number.isFinite) && within(a, b) && !within(c, d)
+}
 
 // 只为明确的联系请求设最早时间，避免把“明天提醒我”当成现在就要做的事。
 // 这仍受说话窗口、休息与预算约束，不承担精确定时任务。
@@ -67,10 +88,11 @@ export function contactDue(text, created, at, zone = null) {
     days = 7 - weekday + '一二三四五六日'.indexOf((rule.day[2] || '一').replace('天', '日'))
   }
   const elapsed = calendarDay(at, tz) - start
-  return elapsed > days || (elapsed === days && Math.round(hourIn(at, tz) * 60) >= rule.hour * 60 + rule.minute)
+  return elapsed > days || (elapsed === days && minuteIn(at, tz) >= rule.hour * 60 + rule.minute)
 }
 
 export function createOutreach({ store, config, experience, loop, now }) {
+  const delivery = createDelivery({ store, now })
   store.exec('CREATE TABLE IF NOT EXISTS contact_requests(memory_id TEXT PRIMARY KEY)')
   const read = store.prepare(`SELECT n.id, n.session AS windowId, n.content, n.created_at AS created
     FROM contact_requests r JOIN nodes n ON n.id = r.memory_id
@@ -84,7 +106,7 @@ export function createOutreach({ store, config, experience, loop, now }) {
     for (const row of read.all()) {
       if (id && id !== row.id) continue
       const prefix = '[' + row.windowId + '] '
-      if (!row.content.startsWith(prefix) || !row.windowId || /^onebot-group-/i.test(row.windowId)) continue
+      if (!row.content.startsWith(prefix) || !contactWindow(row.windowId)) continue
       const text = row.content.slice(prefix.length)
       if (experience.quiet(row.windowId)) continue
       if (includeFuture ? !isContactRequest(text) : !contactDue(text, row.created, now(), config.timezone)) continue
@@ -97,38 +119,74 @@ export function createOutreach({ store, config, experience, loop, now }) {
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
   function observe(windowId, memoryId, text, declined) {
+    // 同一私聊已有新输入，撤回尚未进入宿主回合的旧话。不撤销无关会话的约定。
+    const sessions = visibleSessions(config, windowId)
+    for (const session of sessions) delivery.cancel(session)
     if (declined) {
-      for (const session of visibleSessions(config, windowId)) cancel.run(session)
-    } else if (memoryId && windowId && !/^onebot-group-/i.test(windowId)
+      for (const session of sessions) cancel.run(session)
+    } else if (memoryId && contactWindow(windowId)
         && config.speakEnabled !== false && isContactRequest(text) && !experience.quiet(windowId)) {
       insert.run(memoryId)
     } else return
     reconcile()
   }
 
-  // 宿主接收成功才完成这件事。失败、窗口离线、生成被取消均不能冒充已送达。
-  function accepted(intent) {
-    if (intent.kind !== 'spontaneous') return
-    store.exec('SAVEPOINT accept_outreach')
+  // 先原子地消耗唯一的移交权，再调宿主。两步间断电可能漏发，不能因此向对方重复发。
+  function begin(intent) {
+    if (!contactWindow(intent.windowId) || cooling(false)) return false
+    if (intent.requestId && next(intent.requestId)?.windowId !== intent.windowId) return false
+    store.exec('SAVEPOINT handoff_outreach')
     try {
-      setMeta(store, SENT, now())
-      if (intent.requestId) remove.run(intent.requestId)
-      store.exec('RELEASE accept_outreach')
+      const started = delivery.move(intent.id, intent.windowId, 'submitting', intent.requestId)
+      if (started) {
+        const at = now()
+        setMeta(store, HANDOFF, at)
+        if (getMeta(store, HANDOFF) !== String(at)) throw new Error('无法记录移交时间')
+        if (intent.requestId && remove.run(intent.requestId).changes !== 1) throw new Error('无法完成约定移交')
+      }
+      store.exec('RELEASE handoff_outreach')
+      if (!started) return false
     } catch (error) {
-      store.exec('ROLLBACK TO accept_outreach; RELEASE accept_outreach')
+      store.exec('ROLLBACK TO handoff_outreach; RELEASE handoff_outreach')
       throw error
     }
     reconcile()
+    return true
   }
 
-  function cooling() {
+  function cooling(includeAttempt = true) {
     const at = now()
+    const handoff = getMeta(store, HANDOFF)
     const sent = getMeta(store, SENT)
     const tried = getMeta(store, ATTEMPT)
-    return (sent !== null && at - Number(sent) < 4 * 3600e3)
-        || (tried !== null && at - Number(tried) < 30 * 60e3)
+    return (handoff !== null && at - Number(handoff) < COOLDOWN)
+        || (sent !== null && at - Number(sent) < COOLDOWN)
+        || (includeAttempt && tried !== null && at - Number(tried) < SPEAK_TTL)
   }
 
-  return { observe, next, reconcile, accepted, cooling, attempted: () => setMeta(store, ATTEMPT, now()),
+  // 已发送回执与冷却一并提交。重复或乱序的回执不能重置冷却时间。
+  function report(id, windowId, state) {
+    const previous = delivery.status(id, windowId)
+    if (!previous || previous.submittedAt == null) return null
+    const firstSend = (state === 'sent' || state === 'delivered') && previous.sentAt == null
+    if (!firstSend) return delivery.move(id, windowId, state) ? { firstSend } : null
+    store.exec('SAVEPOINT outreach_receipt')
+    try {
+      const moved = delivery.move(id, windowId, state)
+      if (moved) {
+        const at = now()
+        setMeta(store, SENT, at)
+        if (getMeta(store, SENT) !== String(at)) throw new Error('无法记录发送时间')
+      }
+      store.exec('RELEASE outreach_receipt')
+      return moved ? { firstSend } : null
+    } catch (error) {
+      store.exec('ROLLBACK TO outreach_receipt; RELEASE outreach_receipt')
+      throw error
+    }
+  }
+
+  return { observe, next, reconcile, delivery, begin, cooling, report,
+    attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

@@ -9,6 +9,7 @@
 
 /** G5 传入分流路由表：source.kind → 动作。 */
 export { detectBedtime } from './bedtime.js'
+export { groupSession } from './experience.js'
 
 export const INCOMING_ROUTES = {
   user: 'receive',
@@ -52,7 +53,7 @@ function lastActiveOf(a) {
  *
  * 规则（对齐 companion-core 的 speak.pickTarget + 规格 G3 的 lastActiveAt 优先）：
  *   1. 过滤掉已销毁的（disposed）——V8 disposed fallback 的第一层。
- *   2. 只要顶层会话（delegationDepth = 0），没有顶层才退回全部。
+ *   2. 只要顶层会话（delegationDepth = 0），没有顶层则等待。
  *   3. lastActiveAt 越近越优先；都没有就按 createdAt。
  *   4. fallback 链：最近活跃里 idle 的先，否则最近活跃的第一个。
  */
@@ -61,7 +62,7 @@ export function pickOutgoing(agents, { topDepth = 0 } = {}) {
   const alive = agents.filter((a) => a && a.disposed !== true)
   if (!alive.length) return null
   const tops = alive.filter((a) => depthOf(a) === topDepth)
-  const pool = tops.length ? tops : alive
+  const pool = tops.filter(a => typeof a.followup === 'function')
   if (!pool.length) return null
   const sorted = [...pool].sort((a, b) => lastActiveOf(b) - lastActiveOf(a))
   const active = sorted.find((a) => a.status === 'idle') || sorted[0]

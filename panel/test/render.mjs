@@ -370,7 +370,13 @@ check('没有明文密钥回显', !settingsHtml.includes('sk-'))
 check('每日上限显示 30', settingsHtml.includes(`value="${realStatus.config.dailyLimit}"`),
   [...settingsHtml.matchAll(/<input[^>]*type="number"[^>]*>/g)].map((m) => m[0]).join(' | '))
 check('深度整理时刻显示 4', settingsHtml.includes(`value="${realStatus.config.deepTidyHour}"`))
-check('免打扰时段显示 22:00 – 07:00', settingsHtml.includes('22:00 – 07:00'))
+check('时段组有四个可编辑的原生时间输入，已有值完整',
+  ['quietStart','quietEnd','speakStart','speakEnd'].every(key => settingsHtml.includes('type="time" name="'+key+'"')
+    && settingsHtml.includes('value="'+realStatus.config[key]+'"')))
+check('时段说明包含跨午夜与空时段的语义', settingsHtml.includes('次日结束') && settingsHtml.includes('起止相同则时段为空'))
+check('英文时段与参数建议文案完整', englishSettingsHtml.includes('Quiet hours') && englishSettingsHtml.includes('Proactive contact')
+  && englishSettingsHtml.includes('Save hours') && englishSettingsHtml.includes('Human approval is required')
+  && englishSettingsHtml.includes('Code never changes automatically') && !englishSettingsHtml.includes('edit her own code'))
 check('写闸下拉有三个档位',
   settingsHtml.includes('>warn<') && settingsHtml.includes('>enforce<') && settingsHtml.includes('>off<'))
 check('设置面板已挂载模型接口工作台（自定义渠道/自定义请求地址/自定义请求头/获取模型/测试调用/保存连接）',

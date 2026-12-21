@@ -75,6 +75,10 @@ const add = (name, r, summary) => {
   const r = run(process.execPath, ['scripts/regulation-trace.mjs'], root)
   add('身体与关系联动', r, r.status === 0 ? '6 组离线回放' : '联动断言失败')
 }
+{
+  const r = run(process.execPath, ['scripts/continuity-trace.mjs'], root)
+  add('回复、成长与主动联系', r, r.status === 0 ? '6 组离线回放，传输使用模拟回执' : '连续性断言失败')
+}
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))

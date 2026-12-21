@@ -9,7 +9,7 @@ const HEAD = 'experience:head'
 const RECALL = 'experience:recall'
 const RECENT_RECALL_LIMIT = 256
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
-const groupSession = id => typeof id === 'string' && /^onebot-group-/i.test(id.trim())
+export const groupSession = id => typeof id === 'string' && /^(?:(?:onebot|qq)[-:])?group[-:]/i.test(id.trim())
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
 export function sessionKey(windowId) {
@@ -152,6 +152,19 @@ export function createExperience({ store, config }) {
     return relations.read(sessions, !groupSession(windowId))
   }
 
+  // 浏览器没有当前聊天身份。概览仅统计所有来源的有效来访、原始轮次和去重天数。
+  const readTotals = store.prepare(`SELECT count(DISTINCT c.day) AS chatDays, coalesce(sum(c.turns),0) AS turns,
+    coalesce(sum(min(12,coalesce(r.visits,c.turns))),0) AS visits
+    FROM contact_days c LEFT JOIN relationship_days r USING(session_hash, day)`)
+  let summaryRevision = -1, totals
+  function summary() {
+    if (summaryRevision !== head.revision) {
+      totals = readTotals.get()
+      summaryRevision = head.revision
+    }
+    return { ...totals }
+  }
+
   // 同一私聊人明确拒绝主动联系时，所有当前绑定窗口都遵守，不能换个窗口绕开。
   function setQuiet(windowId, quiet) {
     const update = store.prepare(quiet
@@ -286,6 +299,6 @@ export function createExperience({ store, config }) {
     return rows.length
   }
 
-  return { seen, lastInteractionAt, ignore, relationship, setQuiet, quiet, acceptReply, commit, saveRecall, snapshot, state, loadState, view, recover,
+  return { seen, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, saveRecall, snapshot, state, loadState, view, recover,
     setProcessing(value) { processing = !!value } }
 }

@@ -191,10 +191,17 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   /** 主动找对方说话：成没成要看对方回不回；scope 是宿主提供的非明文会话标识。 */
-  function reachOut(scope = null) {
+  function reachOut(scope = null, contactId = null) {
     const pending = { name: 'reach', at: now() }
     if (typeof scope === 'string' && scope) pending.scope = scope
+    if (typeof contactId === 'string' && contactId) pending.contactId = contactId
     me.pending.push(pending)
+  }
+
+  // 传输失败或明确谢绝联系都不该作为“对方是否愿意回应”的训练样本。
+  function cancelReach(scope, contactId = null) {
+    if (!scope) return
+    me.pending = me.pending.filter(p => p.scope !== scope || (contactId !== null && p.contactId !== contactId))
   }
 
   /** 只有同一 scope 的回复算回应；不同 scope 的旧请求仍按原超时规则结算。 */
@@ -334,14 +341,34 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
 
   // ---------- 六、预料自己 ----------
 
+  // 自动预测只用同种、同方向、已经核对的经历校正把握。单个波动或一次集中补记
+  // 不足以形成长期判断，旧快照没有 signal 的预测也不冒充可比较的观测。
+  function calibratedConfidence(kind, emotion, yes, signal, at) {
+    const day = 24 * HOUR
+    const prior = (me.foresee || []).filter(p => p.kind === kind && p.yes === yes
+      && (kind !== 'feel' || p.emotion === emotion) && Number.isFinite(p.signal)
+      && (p.done === 'right' || p.done === 'wrong') && p.checkedAt >= p.due
+      && at >= p.checkedAt && at - p.checkedAt < 90 * day).slice(-12)
+    if (prior.length < 3 || prior.at(-1).checkedAt - prior[0].checkedAt < day) return signal
+    let error = 0, weight = 0
+    for (const p of prior) {
+      const mass = .5 ** ((at - p.checkedAt) / (30 * day))
+      error += (Number(p.done === 'right') - p.signal) * mass
+      weight += mass
+    }
+    // 以未经校正的历史强度为基准，四份保守先验与单次二成的上限防止过拟合。
+    const adjustment = Math.max(-.2, Math.min(.2, error / (4 + weight)))
+    return round(Math.max(0, Math.min(.9, signal + adjustment)))
+  }
+
   /**
    * 对自己下一个判断。kind：tired / feel / want / do；hours 后核对；sure 是把握（0~1）。
-   * @param {{ kind: string, text?: string, emotion?: string, hours?: number, sure?: number, yes?: boolean }} p
+   * @param {{ kind: string, text?: string, emotion?: string, hours?: number, sure?: number, yes?: boolean, calibrate?: boolean }} p
    * @param {{ tired?: () => boolean, feelLevel?: (name: string) => number, wants?: () => Array, did?: (text: string, since: number) => boolean }} probes
    *   probes 提供「到时候怎么算发生了」——self 自己不知道身体和欲望，由 brain 注入
    */
-  function foresee({ kind, text = '', emotion = null, hours = 1, sure = 0.5, yes = true } = {}) {
-    if (!FORESEE.kinds[kind]) throw new Error(`预料的种类只能是：${Object.keys(FORESEE.kinds).join('、')}`)
+  function foresee({ kind, text = '', emotion = null, hours = 1, sure = 0.5, yes = true, calibrate = false } = {}) {
+    if (!Object.hasOwn(FORESEE.kinds, kind)) throw new Error(`预料的种类只能是：${Object.keys(FORESEE.kinds).join('、')}`)
     if (kind === 'feel' && !emotion) throw new Error('预料感受要写是哪一种（如 喜/忧/怒）')
     if ((kind === 'want' || kind === 'do') && !String(text).trim()) throw new Error('要写清楚是什么事')
     const h = Math.max(0.1, Math.min(72, Number(hours) || 1))
@@ -352,10 +379,13 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
         : kind === 'want' ? (yes ? `还会想要${t}` : `不会再想要${t}`)
           : (yes ? `会去做${t}` : `不会去做${t}`)
     const say = `${h} 小时后我${what}`
+    const confidence = Number.isFinite(sure) ? Math.max(0, Math.min(1, sure)) : .5
+    const signal = Math.min(.9, confidence)
     me.nextForesee = (me.nextForesee || 0) + 1
     const p = {
       id: `f${me.nextForesee}`, kind, text: String(text).slice(0, 80), emotion,
-      yes: !!yes, sure: Math.max(0, Math.min(1, Number(sure) || 0.5)),
+      yes: !!yes, sure: calibrate ? calibratedConfidence(kind, emotion, !!yes, signal, at) : confidence,
+      ...(calibrate ? { signal } : {}),
       at, due: at + h * HOUR, say,
     }
     me.foresee = [...(me.foresee || []), p]
@@ -376,17 +406,23 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     for (const p of me.foresee || []) {
       if (p.done || at < p.due) continue
       let happened
-      if (p.kind === 'tired') happened = !!(probes.tired ? probes.tired() : false)
-      else if (p.kind === 'feel') happened = (probes.feelLevel ? Number(probes.feelLevel(p.emotion)) || 0 : 0) >= FORESEE.feelAt
+      if (p.kind === 'tired') happened = probes.tired?.()
+      else if (p.kind === 'feel') {
+        const value = probes.feelLevel?.(p.emotion)
+        if (!Number.isFinite(value)) continue
+        happened = value >= FORESEE.feelAt
+      }
       else if (p.kind === 'want') {
-        const wants = probes.wants ? probes.wants() : []
+        const wants = probes.wants?.()
+        if (!Array.isArray(wants)) continue
         const tokens = tokenize(p.text)
         // 还想要「那件事」才算：不光要有够强的欲望，还得和预料说的是同一件事（对齐原版 similarity ≥ sameAt）
         happened = wants.some((w) => Number(w.strength ?? w.w ?? 0) >= FORESEE.wantAt
           && similarity({ text: String(w.text || '') }, tokens) >= FORESEE.sameAt)
       } else {
-        happened = !!(probes.did ? probes.did(p.text, p.at) : false)
+        happened = probes.did?.(p.text, p.at)
       }
+      if (typeof happened !== 'boolean') continue
       const right = happened === p.yes
       p.done = right ? 'right' : 'wrong'
       p.checkedAt = at
@@ -445,7 +481,7 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   return {
-    conflict, settleConflict, advanceConflicts, expectAct, noteAgency, reachOut, resolvePending,
+    conflict, settleConflict, advanceConflicts, expectAct, noteAgency, reachOut, cancelReach, resolvePending,
     needLevels, needContact, needUnderstood, needsStep, needCandidates, noteNovel, novelty,
     feelingOfKnowing, noteKnowing, selfPrompt, agencyEvidence,
     foresee, checkForesee, foreseeEvidence, openForesee, calibration,

@@ -8,13 +8,13 @@
 import { EventEmitter } from 'node:events'
 
 /** 把 route（resource 或 handler）当 HTTP 调用，返回 Response。 */
-export async function invokeRoute(route, request) {
+export async function invokeRoute(route, request, peer) {
   if (typeof route?.resource === 'function') return await route.resource(request)
-  if (typeof route?.handler === 'function') return await invokeHandler(route.handler, request)
+  if (typeof route?.handler === 'function') return await invokeHandler(route.handler, request, peer)
   throw new Error(`路由没有 resource 也没有 handler：${route?.path}`)
 }
 
-async function invokeHandler(handler, request) {
+async function invokeHandler(handler, request, peer) {
   const method = request.method || 'GET'
   const headers = {}
   request.headers.forEach((v, k) => { headers[String(k).toLowerCase()] = v })
@@ -46,7 +46,7 @@ async function invokeHandler(handler, request) {
   }
 
   // 先调 handler：它同步执行到 await readJsonBody(req) 时已注册好 data/end 监听，然后才喂 body
-  const result = handler(req, res)
+  const result = handler(req, res, peer)
   reqEmitter.emit('data', bodyBuf)
   reqEmitter.emit('end')
   await result
@@ -59,8 +59,8 @@ async function invokeHandler(handler, request) {
 }
 
 /** 收集一个 resource 或 handler 路由返回的 { status, body }（body 已 JSON.parse）。 */
-export async function invokeJson(route, request) {
-  const response = await invokeRoute(route, request)
+export async function invokeJson(route, request, peer) {
+  const response = await invokeRoute(route, request, peer)
   let body = null
   try { body = await response.json() } catch { body = null }
   return { status: response.status, body }

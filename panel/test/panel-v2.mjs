@@ -154,7 +154,7 @@ check('性格区说明没有预设轴', html.includes('没有预设的性格轴'
 check('在乎的事保留权重但隐藏原句', html.includes('data-lianxi-cares') && html.includes('一件在乎的事') && !html.includes('我怕炉子烫'))
 check('在乎带好受/难受', html.includes('多半让她难受') || html.includes('好受难受都有过'))
 check('习惯保留次数但使用通用名称', html.includes('data-lianxi-habits') && html.includes('一种常用做法') && html.includes('×3'))
-check('亲近度显示', html.includes('刚认识') || html.includes('有点熟了'))
+check('面板不把全局状态归给当前浏览者', !html.includes('和你 ') && !html.includes('亲近度'))
 
 // 自我
 check('自我描述原文不随状态流显示', html.includes('data-lianxi-self-prompt-private') && !html.includes('我：'))
@@ -184,6 +184,26 @@ function renderWith(overrides) {
   FakeEventSource.instances[0].fire('message', frame({ ...view, ...overrides }))
   return MiniReact.renderToMarkup(StatusBody, { t })
 }
+const privateMarker = 'SYNTHETIC_PRIVATE_RELATIONSHIP'
+const aggregate = { chatDays:7, visits:12, turns:42 }
+const relationshipView = relationshipSummary => EngineHost.prototype.status.call({
+  brain: { view: () => ({
+    relationshipSummary, relationship:{ trust:.9123, owner:privateMarker }, sessionId:privateMarker, evidence:[privateMarker],
+    psyche:{ trust:.9123, closenessText:privateMarker, coreAffect:{ valence:.1, text:'平静', evidence:privateMarker } },
+    voice:{ turns:42, trust:.9123, evidence:[privateMarker], avg:{ laugh:.3, [privateMarker]:.7 } },
+  }) },
+})
+const publicView = relationshipView({ ...aggregate, owner:privateMarker, contacts:[privateMarker], trust:.9123 })
+check('关系输出只含三项非负整数', JSON.stringify(publicView.relationshipSummary) === JSON.stringify(aggregate)
+  && !JSON.stringify(publicView).includes(privateMarker) && !JSON.stringify(publicView).includes('.9123'))
+const summaryHtml = renderWith(publicView)
+check('自我页明确显示汇总口径与三项指标', summaryHtml.includes('关系概览') && summaryHtml.includes('汇总所有会话')
+  && Object.entries(aggregate).every(([k,v])=>summaryHtml.includes('data-lianxi-total="'+k+'">'+v+'<')))
+for (const wrong of [undefined, null, {}, [], { ...aggregate, chatDays:-1 }, { ...aggregate, visits:1.5 }, { ...aggregate, turns:'42' }]) {
+  check('无效或旧版汇总不显示 '+JSON.stringify(wrong), !Object.hasOwn(relationshipView(wrong),'relationshipSummary') &&
+    !renderWith({ relationshipSummary:wrong }).includes('data-lianxi-relationship'))
+}
+check('从未交流时保留真实的零值', renderWith({ relationshipSummary:{chatDays:0,visits:0,turns:0} }).includes('data-lianxi-total="turns">0<'))
 const c = view.clock
 let h2 = renderWith({ clock: { ...c, hour: 14.5 } })
 check('14.5 小时显示成 14:30', h2.includes('14:30'))
@@ -264,7 +284,7 @@ check('浮现：话到嘴边变了 → 推', changed((s) => { s.recall.tips += 1
 check('重评本事变了 → 推', changed((s) => { s.psyche.reframeSkill = (s.psyche.reframeSkill || 0) + 0.05 }))
 check('在乎变了 → 推', changed((s) => { s.psyche.cares[0].weight += 0.05 }))
 check('习惯变了 → 推', changed((s) => { s.psyche.habits = [] }))
-check('亲近度变了 → 推', changed((s) => { s.psyche.closeness += 0.05 }))
+check('交流轮次更新 → 推', hasPerceptibleChange(publicView, { ...publicView, relationshipSummary: { ...aggregate, turns:43 } }))
 check('自我：新增一条不对劲 → 推', changed((s) => { s.self.conflicts.push({ label: '不对劲：x', pull: 0.5 }) }))
 check('自我：prompt 变了 → 推', changed((s) => { s.self.prompt += '\n- 新的一行' }))
 check('自我：能动感预期变了 → 推', changed((s) => { s.self.agency[0].exp += 0.05 }))
@@ -345,7 +365,7 @@ const voiceFrame = {
 }
 h2 = renderWith(voiceFrame)
 check('有「说话方式」块', h2.includes('data-lianxi-voice'))
-check('显示听过几句、亲近度和称呼', h2.includes('42') && h2.includes('0.62') && h2.includes('挺熟的'))
+check('只显示全局表达统计，不展示浏览者亲近度', h2.includes('42') && !h2.includes('挺熟的') && !h2.includes('亲近度'))
 check('显示用户说话的样子', h2.includes('话不长，一两句') && h2.includes('data-lianxi-voice-style'))
 check('特征只列明显的（爱笑 0.60 有，几乎不用表情 0.02 不列）', h2.includes('笑 0.60') && !h2.includes('表情 0.02'))
 check('平均句长显示出来', h2.includes('23 字'))

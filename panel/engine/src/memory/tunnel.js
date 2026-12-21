@@ -316,6 +316,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     delete shell.captured
     delete shell.affectAt
     delete shell.reevoked
+    delete shell.superseded
+    delete shell.keywords
     delete shell.practiced
     delete shell.letGo
     // 记忆库关联：精神网保留神经元 id（不消失），但新内容在记忆库里的记录是另一个 id。
@@ -472,7 +474,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   // ---- 想起 ----
   function recall(query, { at = now(), boost = 0.1 } = {}) {
     const q = String(query || '')
-    const seeds = nodes.filter((m) => q && !m.copyOf && !m.shell && m.text.includes(q))
+    const seeds = nodes.filter((m) => q && !m.copyOf && !m.shell && !m.superseded && m.text.includes(q))
     for (const m of seeds) {
       m.keep = Math.min(1, m.keep + boost)
       excite(m, at)

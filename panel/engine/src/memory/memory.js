@@ -9,6 +9,10 @@ import { randomUUID } from 'node:crypto'
 
 export function createMemory(db) {
   db.exec(SCHEMA_SQL)
+  // 同一问题在新的经历或撤回之后应重新检索。此计数只使内存缓存失效，不承担持久化语义。
+  let revision = 0
+  const dataVersion = db.prepare('PRAGMA data_version')
+  const version = () => [revision, dataVersion.get().data_version]
 
   const insert = db.prepare(`
     INSERT INTO nodes (id, layer, content, created_at, updated_at, importance,
@@ -40,13 +44,26 @@ export function createMemory(db) {
       JSON.stringify(tags), JSON.stringify(conditionSpace), JSON.stringify(nonApplicable),
       0, 0, silent ? 1 : 0
     )
+    revision++
     return { id: nid, layer, content }
   }
 
+  const lookup = db.prepare('SELECT * FROM nodes WHERE id = ?')
+  const scopedLookups = new Map()
   function get(id) {
-    const row = db.prepare('SELECT * FROM nodes WHERE id = ?').get(id)
+    const row = lookup.get(id)
     if (!row) return null
     return hydrate(row)
+  }
+
+  // 联想和向量只给 ID。先在库中限定来源，再让调用方看到正文。
+  function getForSessions(id, sessions) {
+    if (!Array.isArray(sessions) || !sessions.length || sessions.length > 32) return null
+    const n = sessions.length
+    if (!scopedLookups.has(n)) scopedLookups.set(n, db.prepare(
+      `SELECT * FROM nodes WHERE id=? AND silenced=0 AND session IN (${sessions.map(() => '?').join(',')})`))
+    const row = scopedLookups.get(n).get(id, ...sessions)
+    return row ? hydrate(row) : null
   }
 
   function update(id, patch) {
@@ -59,10 +76,11 @@ export function createMemory(db) {
       JSON.stringify(next.tags), JSON.stringify(next.conditionSpace),
       JSON.stringify(next.nonApplicable), id
     )
+    revision++
     return get(id)
   }
 
-  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [] } = {}) {
+  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}) {
     if (limit <= 0) return []
     const clauses = ['silenced = 0']
     const args = []
@@ -80,17 +98,20 @@ export function createMemory(db) {
       if (!alternatives.length) return []
       clauses.push('(' + alternatives.join(' OR ') + ')')
     }
-    // Optional scoped literal fallback. Terms stay bound parameters; callers use this only
-    // after the recent candidate window is full and cannot satisfy the requested result count.
+    // 旧记录的定向查找。检索表达式只用固定 SQL，内容和更正主题都作为绑定参数。
     const terms = Array.isArray(containsAny)
       ? [...new Set(containsAny.filter((term) => typeof term === 'string' && term.length >= 2))].slice(0, 32)
       : []
     let order = 'created_at DESC, rowid DESC'
     if (terms.length) {
-      clauses.push('(' + terms.map(() => 'instr(content, ?) > 0').join(' OR ') + ')')
-      args.push(...terms)
-      order = terms.map(() => '(instr(content, ?) > 0)').join(' + ') + ' DESC, created_at DESC, rowid DESC'
-      args.push(...terms)
+      const tags = Array.isArray(tagAny) ? tagAny.filter(t => typeof t === 'string').slice(0, 8) : []
+      const checks = terms.map(term => /[a-z]/i.test(term) ? 'instr(lower(content), lower(?)) > 0' : 'instr(content, ?) > 0')
+        .concat(tags.map(() => 'instr(tags, ?) > 0'))
+      const argsForMatch = terms.concat(tags.map(t => JSON.stringify(t)))
+      clauses.push('(' + checks.join(' OR ') + ')')
+      args.push(...argsForMatch)
+      order = checks.map(c => '(' + c + ')').join(' + ') + ' DESC, created_at DESC, rowid DESC'
+      args.push(...argsForMatch)
     }
     const stmt = db.prepare('SELECT * FROM nodes WHERE ' + clauses.join(' AND ')
       + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?')
@@ -109,12 +130,16 @@ export function createMemory(db) {
 
   // 沉寂：可及性降到 0 但深度保留（对应「沉寂≠删除」）
   function silence(id) {
-    return db.prepare('UPDATE nodes SET silenced = 1 WHERE id = ?').run(id).changes > 0
+    const changed = db.prepare('UPDATE nodes SET silenced = 1 WHERE id = ?').run(id).changes > 0
+    if (changed) revision++
+    return changed
   }
 
   // 复燃：被共现激活，恢复可见
   function reactivate(id) {
-    return db.prepare('UPDATE nodes SET silenced = 0 WHERE id = ?').run(id).changes > 0
+    const changed = db.prepare('UPDATE nodes SET silenced = 0 WHERE id = ?').run(id).changes > 0
+    if (changed) revision++
+    return changed
   }
 
   function touch(id) {
@@ -135,15 +160,16 @@ export function createMemory(db) {
     return row.c
   }
 
-  return { add, get, update, list, all, silence, reactivate, touch, count }
+  return { add, get, getForSessions, update, list, all, silence, reactivate, touch, count, version }
 }
 
 function hydrate(row) {
+  const tags = safeParse(row.tags, [])
   return {
     ...row,
     protected: !!row.protected,
     silenced: !!row.silenced,
-    tags: safeParse(row.tags, []),
+    tags: Array.isArray(tags) ? tags.filter(t => typeof t === 'string') : [],
     conditionSpace: safeParse(row.condition_space, {}),
     nonApplicable: safeParse(row.non_applicable_conditions, []),
     verificationBasis: row.verification_basis ?? null,
@@ -156,7 +182,7 @@ function hydrate(row) {
 
 // origin 是材料来源，不是事实主体；只有可追溯原话才有发言锚。
 export function memoryMetadata(m) {
-  const tags = m.tags || []
+  const tags = Array.isArray(m.tags) ? m.tags.filter(t => typeof t === 'string') : []
   const origin = m.origin ?? (tags.includes('origin:self') ? 'self' : tags.includes('origin:user') ? 'user' : null)
   let recordType = m.recordType || tags.find((t) => t.startsWith('record:'))?.slice(7)
   if (!recordType) {
@@ -172,22 +198,45 @@ export function memoryMetadata(m) {
     at: recordType === 'speech' && valid ? recordAt : null, recordAt: valid ? recordAt : null }
 }
 
+// 无来源标记的旧资料也可能记录完整工作请求。原话、摘记和旧日结使用同一判定。
+const taskWords = /配置|文件|脚本|代码|插件|仓库|项目|部署|编译|回归|测试|接口|安装包|命令|日志|报错|数据库|修复|周报|报表|预算|合同|成本|字段|发布说明|发票|报价|客户|订单|[a-z0-9_-]+\.(?:js|ts|py|ya?ml|json)\b/iu
+const taskAction = /(?:请|帮我|麻烦|把|将|改为|改成|保存|修改|删除|更新|核对|生成|执行|提交|分析|整理|上传|导出|发布|部署|检查|修复|跑通)/u
+
+export function workInstruction(text, workMode = false) {
+  if (taskWords.test(text)) return workMode || taskAction.test(text)
+  // 工作模式里只把有明确日常含义的话按普通私聊处理。无法判定的输入留在原窗口。
+  if (!workMode) return false
+  return /^(?:请|帮我|麻烦|把|将)/u.test(text.trim())
+    || !/我叫|名字|生日|生辰|喜欢|讨厌|过敏|忌口|早安|晚安|想你|开心|难过|心情|吃饭|见面|碰头|集合|散步|约好|周末|明天见/u.test(text)
+}
+
+export function localWork(m) {
+  return m?.tags?.includes('scope:work') || memoryMetadata(m).recordType === 'work'
+    || workInstruction(m?.content ?? '')
+}
+
+export function shareable(m, meta = memoryMetadata(m)) {
+  return !localWork(m) && (meta.origin === 'user' || (meta.origin === 'self' && meta.recordType === 'speech'))
+}
+
 export function formatMemoryLabel(m, timezone = 'Asia/Shanghai') {
   const meta = memoryMetadata(m)
   const source = meta.origin === 'user' ? '用户' : meta.origin === 'self' ? '助手' : '未知'
-  if (meta.recordType !== 'speech') {
-    const type = { summary: '整理摘要', work: '工作记录', reflection: '反思', generalization: '泛化', retelling: '复述' }[meta.recordType]
-    return `${type || (meta.recordType === 'unknown' ? '来源未知；发言时间：时间未知' : '衍生记录')}；材料来源：${source}；无可靠发言锚`
-  }
   let time = '时间未知'
   let zone = timezone || 'Asia/Shanghai'
-  if (meta.at !== null) {
+  const at = meta.recordType === 'work' ? meta.recordAt : meta.at
+  if (at !== null) {
     const options = { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long',
       hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
     let dates
     try { dates = new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: zone }) }
     catch { zone = 'Asia/Shanghai'; dates = new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: zone }) }
-    time = dates.format(new Date(meta.at))
+    time = dates.format(new Date(at))
+  }
+  if (meta.recordType !== 'speech') {
+    const type = { summary: '整理摘要', work: '工作记录', reflection: '反思', generalization: '泛化', retelling: '复述' }[meta.recordType]
+    const stamp = meta.recordType === 'work' && at !== null ? `；记录时间：${time}（${zone}）` : ''
+    return `${type || (meta.recordType === 'unknown' ? '来源未知；发言时间：时间未知' : '衍生记录')}；材料来源：${source}${stamp}；无可靠发言锚`
   }
   return `${source === '未知' ? '来源未知' : source + '发言'}；发言时间：${time}（${zone}）`
 }

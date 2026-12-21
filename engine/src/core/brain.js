@@ -10,12 +10,15 @@ import { openStore } from './store.js'
 import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState } from './credentials.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
-import { createExperience, visibleSessions, eventKey, sessionKey } from './experience.js'
+import { createExperience, visibleSessions, eventKey, sessionKey, groupSession } from './experience.js'
 import { relationshipSignal } from './relationship.js'
-import { createOutreach } from './outreach.js'
+import { createExpressionStyle, containsExpressionCue } from './expression.js'
+import { createOutreach, contactWindow, inSpeakWindow } from './outreach.js'
+import { SPEAK_TTL } from './contact-delivery.js'
 import { evaluateExperience } from '../emotion/experience.js'
 import { recordInteraction } from '../emotion/interaction.js'
-import { createMemory, memoryMetadata } from '../memory/memory.js'
+import { createMemory, memoryMetadata, workInstruction } from '../memory/memory.js'
+import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from '../memory/corrections.js'
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
 import { createPaintings } from '../memory/paintings.js'
@@ -26,6 +29,7 @@ import { createCause } from '../memory/cause.js'
 import { createConsequence } from '../memory/consequence.js'
 import { createAudit } from '../governance/audit.js'
 import { createReview } from '../governance/review.js'
+import { createEvolution } from './evolution.js'
 import { checkWrite } from '../governance/write-gate.js'
 import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOKE_BRAKE } from '../emotion/emotion.js'
 import { createSelf, FORESEE } from '../self/self.js'
@@ -92,13 +96,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   const bus = createBus()
   const experience = createExperience({ store, config })
+  const expressionStyle = createExpressionStyle({ store, config, now })
   const memory = createMemory(store)
   // 悲让贴合更容易（隧道又短又宽就并成贴合，悲时阈值放宽）；emotion 在后面才建，调用时早已就绪
   const tunnel = createTunnel({ now, timezone: config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
   const notebook = createNotebook()
   const paintings = createPaintings({ dir: join(root, 'paintings') })   // 每张画单独存一个文件，不走快照
   const audit = createAudit(store, secret)
-  const review = createReview(store, audit)
+  const tuningKey = Symbol()
+  const review = createReview(store, audit, tuningKey)
+  const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
   const emotion = createEmotion({ now })
   const neurochem = createNeurochem()
   const psyche = createPsyche({ now, timezone: config.timezone })   // 聊天天数按配置时区分界
@@ -196,7 +203,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 向量持久化：从 sqlite vectors 表读回已有向量（重启不丢），saveVector 落盘。
   // 向量覆盖【全库】，召回才限制条数——这里只负责存/取，不设条数上限。
   let embedder = null
-  if (config.embedMode !== 'off') {
+  function embeddings() {
+    if (config.embedMode === 'off') return null
+    if (embedder) return embedder
     const savedVectors = {}
     try {
       for (const row of store.prepare('SELECT node_id, h, q, s, t FROM vectors').all()) {
@@ -217,8 +226,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         return Promise.resolve()
       },
     })
+    return embedder
   }
-  const learn = createLearn({ memory, audit, writeGate: config.writeGate, now, embedder })
+  const learn = createLearn({ memory, audit, writeGate: config.writeGate, now, getEmbedder: embeddings })
   let pendingIndexes = Promise.resolve()
   function indexMemories(items) {
     pendingIndexes = pendingIndexes.then(() => learn.buildIndex(items)).catch(() => 0)
@@ -361,10 +371,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   async function semanticCues(payload) {
-    if (!embedder || config.embedMode === 'off' || !tunnel.nodes.length) return null
+    if (!tunnel.nodes.length || !embeddings()) return null
     return bounded(async () => {
       await pendingIndexes
-      const near = await embedder.near(payload)
+      const near = await embeddings()?.near(payload)
       if (!near?.size) return null
       const mapped = new Map()
       for (const n of tunnel.nodes) {
@@ -428,6 +438,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
   }
 
+  function applyCorrection(oldId, fresh) {
+    if (!oldId) return
+    const old = tunnel.nodes.find(n => !n.copyOf && !n.shell && (n.memId || n.id) === oldId)
+    if (!old) return
+    recaller.extinguish(fresh.id, fresh.text, [old.id])
+    old.superseded = true
+    recaller.forget(old.id)
+    emotion.forget(old.id)
+  }
+
   // 正常运行每分钟保存大图。进程若在两份快照之间中断，只补齐已提交而尚未入图的经历。
   function recoverExperiences(snap = null) {
     const count = experience.recover(snap, (state, rows, recentRecall) => {
@@ -444,6 +464,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           ? 'self' : isImagePayload(text) ? 'image' : 'user'
         const recordType = metadata.recordType === 'work' ? 'work' : 'speech'
         const node = tunnel.plant(text, { id: memoryId, at, origin, recordType, emotion: tone ? JSON.parse(tone) : null })
+        if (superseded(saved)) node.superseded = true
+        const key = correctionInfo(saved)
+        if (key) {
+          node.keywords = cuesFor(text, key)
+          applyCorrection(saved.tags.find(t => t.startsWith('replaces:'))?.slice(9), node)
+        }
         recaller.stampContext(node)
         recaller.noteExcited(node.id)
       }
@@ -452,6 +478,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (r && !node.shell && !node.copyOf && node.at === r.born) node.reevoked = { n: r.n, at: r.at }
       }
     })
+    // 传输失败可能晚于上一份快照；恢复时不把这些消息算成没有回应。
+    for (const row of store.prepare("SELECT id,scope FROM contact_delivery WHERE phase='failed' AND sent IS NOT NULL").all()) {
+      self.cancelReach(row.scope, row.id)
+    }
     // 旧快照只有冲动标记。以现存且可见的原话为准，已取消、已送达的请求不能复活。
     outreach.reconcile()
     return count
@@ -569,15 +599,21 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let memoryId = null
     let retained = null
     let declined = false
-    let result, next
+    let result, next, correction
     store.exec('SAVEPOINT receive_human')
     const finishCapture = deferCapture()
     try {
       if (verdict.allow) {
+        if (!work && !groupSession(windowId)) correction = previousFact(memory, windowId, payload, at)
+        // 工具记录和工作指令仅供原会话使用。工作期间普通的生活交流仍遵守私聊绑定。
+        const workLocal = workInstruction(payload, work)
         memoryId = memory.add({ layer: 'contextual', content: '[' + windowId + '] ' + payload,
-          session: windowId, createdAt: at, tags: ['origin:user', 'record:speech'] }).id
+          session: windowId, createdAt: at, tags: ['origin:user', 'record:speech',
+            ...(workLocal ? ['scope:work'] : []),
+            ...(correction ? ['corrects:' + correction.key, 'replaces:' + correction.originalId] : [])] }).id
+        if (correction) markReplaced(memory, correction, memoryId)
         audit.record('write', { nodeId: memoryId, payload: { layer: 'contextual', verdict } })
-        retained = learn.retain(payload, { windowId, at })
+        if (!containsExpressionCue(payload)) retained = learn.retain(payload, { windowId, at, sourceId: memoryId, workLocal })
       }
       // 只识别独立、明确的指令，不从引用、假设或工具输出中替对方改偏好。
       const directive = payload.trim().replace(/[。！!]+$/u, '')
@@ -591,7 +627,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       psyche.meet(at)
       voice.listen(payload)
       self.needContact()
-      self.resolvePending(true, sessionKey(windowId))
+      if (declined) {
+        for (const id of visibleSessions(config, windowId)) self.cancelReach(sessionKey(id))
+      } else self.resolvePending(true, sessionKey(windowId))
       const markers = config.feelEnabled === false ? [] : cause.preactivateFor(payload).markers
       const relationSignal = !work && !declined && config.feelEnabled !== false ? relationshipSignal(payload) : null
       result = reactTo(payload, { vetoFeel, judged, userFeels, work, windowId, markers, contact: true, relationSignal })
@@ -622,6 +660,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       outreach.observe(windowId, memoryId, payload, declined)
       const { tone, reason, expression } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, relationSignal }, coreState())
+      expressionStyle.receive(windowId, payload, at, next.head.revision)
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)
@@ -647,7 +686,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let recalled = [], recalledState = null, novel = false
     if (config.feelEnabled !== false) {
       const rumination = emotion.snapshot().rumination
-      const { vivid } = hear(payload, { related: result.judged.cues, meaning: semantic })
+      const { vivid, items } = hear(payload, { related: result.judged.cues, meaning: semantic })
+      // 只保留本次候选的记录引用。回复前再次按会话、来源和可见性查询原件。
+      if (memoryId) cognition.noteCandidates(windowId, memoryId,
+        items.map(item => tunnel.node(item.id)?.memId || item.id))
       recalled = vivid.map(v => v.node).filter(n => n.emotion && !n.letGo && n.reevoked)
       if (recalled.length || rumination !== emotion.snapshot().rumination) recalledState = emotion.state()
     }
@@ -656,6 +698,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         id: memoryId, at, origin: isImagePayload(payload) ? 'image' : 'user', emotion: result.tone,
         joinAt: Math.min(0.95, 0.5 + 0.4 * (emotion.snapshot().dims.惊 || 0)),
       })
+      if (correction) {
+        node.keywords = cuesFor(payload, correction.key)
+        applyCorrection(correction.originalId, node)
+      }
       recaller.stampContext(node)
       recaller.noteExcited(node.id)
       if (!tunnel.linked(node.id)) {
@@ -669,7 +715,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       try { experience.saveRecall(next.head.revision, recalledState, recalled, neurochem.state()) }
       catch { console.error('[experience] 联想补记失败，恢复时沿用接收检查点') }
     }
-    if (retained && embedder) void indexMemories([retained])
+    // 即便简短原话没达到摘记门槛，原件也应能赶上下一轮检索，无需等到夜间全量建库。
+    if (memoryId && config.embedMode !== 'off' && !containsExpressionCue(payload)) {
+      const speech = { id: memoryId, content: '[' + windowId + '] ' + payload }
+      void indexMemories(retained ? [speech, retained] : [speech])
+    }
     bus.emit(type, { windowId, payload })
     const revision = next.head.revision
     bus.emit('experience:committed', { windowId, revision, memoryId, source, at })
@@ -908,7 +958,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 没有非负面活节点可想就返回 null（不走神）。这是内循环的无聊出口，不是把难受的记忆反复翻出来。
    */
   function drift({ random = Math.random, about = null, novelty = false } = {}) {
-    const nodes = tunnel.nodes.filter((n) => !n.copyOf && !n.shell)      // 职责变了留在原处的旧份、褪光的空壳，都很难再被想起
+    const nodes = tunnel.nodes.filter((n) => !n.copyOf && !n.shell && !n.superseded)
     const WEAK = 0.5                                          // WANDER.recall
     const fx = neurochem.effects()
     const { ht, energy } = feelCtx()
@@ -995,14 +1045,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const topFeel = Object.entries(dims).sort((a, b) => b[1] - a[1])[0]
     const topWant = loop.desire.snapshot().filter((d) => d.strength > 0).sort((a, b) => b.strength - a.strength)[0]
     const sleepiness = clock.snapshot().sleepiness
-    // 挑此刻信号最强的那一种下判断；都没信号就不预料（不为预料而硬猜）。把握 = 信号强度。
+    // 按动机、情绪和睡意依次看有没有信号。用同类的历史结果校准把握，不改变当下感受。
     let p = null
     if (topWant && topWant.strength >= 0.35) {
-      p = self.foresee({ kind: 'want', text: topWant.text, hours: 3, sure: Math.min(0.9, topWant.strength), yes: true })
+      p = self.foresee({ kind: 'want', text: topWant.text, hours: 3, sure: topWant.strength, calibrate: true })
     } else if (topFeel && topFeel[1] >= 0.4) {
-      p = self.foresee({ kind: 'feel', emotion: topFeel[0], hours: 1, sure: Math.min(0.9, topFeel[1]), yes: true })
+      p = self.foresee({ kind: 'feel', emotion: topFeel[0], hours: 1, sure: topFeel[1], calibrate: true })
     } else if (sleepiness >= 0.4) {
-      p = self.foresee({ kind: 'tired', hours: 2, sure: Math.min(0.9, sleepiness), yes: true })
+      p = self.foresee({ kind: 'tired', hours: 2, sure: sleepiness, calibrate: true })
     }
     if (p) { lastForeseeAt = nowMs; bus.emit('foresee', p) }
   }
@@ -1011,17 +1061,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 原来这条通路只有「出口」（speakQueue → speakIntent → followup）没有「来源」：
   // enqueueSpeak 生产路径从没人调，她永远不会主动开口。这里补上来源：
   // 答应过的事 / 被欲望牵着走，且模型真接通、在可说话窗口、冷却到了，才生成一句自然的话排进去。
-  const hhmm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : 0 }
-  function inSpeakWindow() {
-    const m = clock.hourOf() * 60
-    const within = (start, end) => {
-      const s = hhmm(start), e = hhmm(end)
-      return s <= e ? (m >= s && m < e) : (m >= s || m < e)   // 跨午夜
-    }
-    // 可说话窗口里，且不在免打扰时段（免打扰：不主动说话、不搜网、不花钱）
-    return within(config.speakStart || '12:00', config.speakEnd || '19:00')
-      && !within(config.quietStart || '22:00', config.quietEnd || '07:00')
-  }
   function buildSpontaneousPrompt(topic, reason, windowId) {
     const state = cognition.render({ message: '', windowId })
     const why = reason === 'promised' ? '对方曾明确请你联系，下面是原话。不要声称安排了定时任务或已经完成' : '有个念头牵着你，想跟用户聊聊'
@@ -1048,17 +1087,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const revision = experience.snapshot().revision
     const prompt = buildSpontaneousPrompt(topic, reason, targetWindow)
     outreach.attempted()
+    const id = outreach.delivery.start(targetWindow, request?.id)
     generating = true
     // 异步生成：等待时有了新经历、用户拒绝或切换模式，旧话就不再发。
     void (async () => {
       try {
         const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily' })
-        if (!r.ok || !String(r.text || '').trim()) return
+        if (store.isOpen === false) return
+        if (!r.ok || !String(r.text || '').trim()) {
+          outreach.delivery.move(id, targetWindow, 'failed')
+          return
+        }
         const text = String(r.text).trim().slice(0, 400)
-        if (store.isOpen === false || experience.snapshot().revision !== revision || !canSpeak(targetWindow)) return
-        if (request && !outreach.next(request.id)) return
-        enqueueSpeak(text, { kind: 'spontaneous', reason, windowId: targetWindow, requestId: request?.id, revision })
-      } catch { console.error('[speak] 主动说话生成失败（不影响心跳）') }
+        if (experience.snapshot().revision !== revision || !canSpeak(targetWindow) ||
+            (request && outreach.next(request.id)?.windowId !== targetWindow)) {
+          outreach.delivery.move(id, targetWindow, 'cancelled')
+          return
+        }
+        enqueueSpeak(text, { kind: 'spontaneous', reason, windowId: targetWindow, requestId: request?.id, revision }, id)
+      } catch {
+        try { outreach.delivery.move(id, targetWindow, 'failed') } catch {}
+        console.error('[speak] 主动说话生成失败（不影响心跳）')
+      }
       finally { generating = false }
     })()
     return true
@@ -1227,30 +1277,66 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // ---- 说话意图通路（规格 v1.3 §3.2 + G6 有限否决权）----
 
   /** 脑想说话：把意图排进队列，等神经层通过 speakIntent 取出、经否决闸后 followup。 */
-  function enqueueSpeak(text, meta = {}) {
+  function enqueueSpeak(text, meta = {}, generationId = null) {
     const intent = { id: `speak-${now()}-${speakQueue.length}`, text: String(text ?? ''), at: now(), ...meta }
+    if (contactWindow(intent.windowId)) {
+      intent.id = generationId ?? outreach.delivery.start(intent.windowId, intent.requestId)
+      if (!outreach.delivery.move(intent.id, intent.windowId, 'generated')) return null
+    }
     speakQueue.push(intent)
     return intent
   }
 
-  /** 还有多少想说的话排着。 */
+  /** 生成、交给宿主和宿主取件时分别核对当前窗口。 */
   function canSpeak(windowId) {
-    return store.isOpen !== false && !experience.snapshot().processing && !/^onebot-group-/i.test(windowId ?? '') && !experience.quiet(windowId) && config.engineEnabled !== false && config.speakEnabled !== false && !config.workModeEnabled
-      && !clock.snapshot().asleep && inSpeakWindow()
+    return store.isOpen !== false && !experience.snapshot().processing &&
+      (windowId === undefined || (contactWindow(windowId) && !experience.quiet(windowId))) &&
+      config.engineEnabled !== false && config.speakEnabled !== false && !config.workModeEnabled &&
+      !clock.snapshot().asleep && inSpeakWindow(config, now())
   }
 
   function staleIntent(intent) {
-    if (store.isOpen === false || experience.quiet(intent.windowId) || /^onebot-group-/i.test(intent.windowId ?? '')) return true
+    if (store.isOpen === false || experience.quiet(intent.windowId)) return true
+    if (intent.windowId != null && (!contactWindow(intent.windowId) ||
+        outreach.delivery.status(intent.id, intent.windowId)?.state !== 'generated')) return true
     if (intent.kind !== 'spontaneous') return false
-    return !intent.windowId || now() - intent.at >= 30 * 60e3 ||
+    return !intent.windowId || now() < intent.at || now() - intent.at >= SPEAK_TTL ||
       (intent.requestId ? outreach.next(intent.requestId)?.windowId !== intent.windowId : intent.revision !== experience.snapshot().revision)
   }
 
+  function beginSpeak(intent) {
+    return !!intent && canSpeak(intent.windowId) && !staleIntent(intent) && outreach.begin(intent)
+  }
+
+  // 兼容只调 acceptSpeak 的旧适配器。宿主接收入队时不推断对方收到，也不等待对方回应。
   function acceptSpeak(intent) {
-    if (store.isOpen === false || intent?.kind !== 'spontaneous') return
-    outreach.accepted(intent)
-    reachOut(intent.windowId)
-    bus.emit('spontaneous', { text: intent.text, reason: intent.reason })
+    if (!intent || store.isOpen === false) return false
+    const { id, windowId } = intent
+    if (outreach.delivery.status(id, windowId)?.state === 'generated' && !beginSpeak(intent)) return false
+    return outreach.delivery.move(id, windowId, 'queued')
+  }
+
+  // 持久化 inbox 在休息、拒绝或重启后仍可能交回旧消息。每个 ID 只允许一个模型回合接手。
+  function admitSpeak(id, windowId) {
+    const row = outreach.delivery.status(id, windowId)
+    if (!row || !['submitting', 'queued'].includes(row.state)) return false
+    if (!canSpeak(windowId) || now() < row.generatedAt || now() - row.generatedAt >= SPEAK_TTL) {
+      outreach.delivery.move(id, windowId, 'cancelled')
+      return false
+    }
+    return outreach.delivery.move(id, windowId, 'processing')
+  }
+
+  // 仅供可信宿主适配器直接调用。消息正文、普通工具结果和后来的真人消息都不是传输回执。
+  function reportSpeak(id, windowId, state) {
+    if (!contactWindow(windowId) || !['queued', 'output', 'sent', 'delivered', 'failed', 'unknown'].includes(state)) return false
+    const transition = outreach.report(id, windowId, state)
+    if (!transition) return false
+    if (transition.firstSend) {
+      if (!experience.quiet(windowId)) self.reachOut(sessionKey(windowId), id)
+      bus.emit('spontaneous', { id, state })
+    } else if (state === 'failed') self.cancelReach(sessionKey(windowId), id)
+    return true
   }
 
   function pendingSpeak() {
@@ -1264,21 +1350,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * @returns {boolean} 是否放回成功
    */
   function putDownSpeak(intent) {
-    if (!intent || typeof intent.text !== 'string' || staleIntent(intent)) return false
+    if (!intent || typeof intent.text !== 'string' || staleIntent(intent) || speakQueue.some(i => i.id === intent.id)) return false
     speakQueue.unshift(intent)
     return true
   }
 
   /**
    * 取出一条说话意图，经否决闸（G6 + §3.4 三铁律）决定放不放行。
-   * 放行 → 神经层拿 intent.text 去 followup（送达）；否决 → 不发出，且消耗意志力。
+   * 放行后由神经层尝试交给 followup，否决则不发出且消耗意志力。
    * @param {{ veto?: (intent: object) => boolean }} [options]
    *   veto 是「脑此刻想不想否决」的判断（上层注入；默认不否决）。真正的否决还要过三铁律。
    * @returns {{ ok: boolean, intent?: object, vetoed?: boolean, reason?: string, remaining?: number }}
    */
   function speakIntent({ veto = null } = {}) {
     // 已拒绝的意图直接作废，不能等开关重开再补发。否决配额不覆盖用户偏好。
-    while (speakQueue.length && staleIntent(speakQueue[0])) speakQueue.shift()
+    while (speakQueue.length && staleIntent(speakQueue[0])) {
+      const stale = speakQueue.shift()
+      outreach.delivery.move(stale.id, stale.windowId, 'cancelled')
+    }
     if (speakQueue.length === 0) return { ok: false, reason: 'empty' }
     // 铁律③：连续否决 2 次，第 3 次强制放行（不能一直憋着不说）
     if (consecutiveSpeakVetos >= 2) {
@@ -1310,7 +1399,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 说了一段话 / 用了一个工具：记下它用了哪种做法——最常用的几种就是它的习惯
   function noteReply(text, options = {}) {
     const { windowId = lastHumanWindow, eventId } = options
-    if (config.engineEnabled === false || !experience.acceptReply(windowId, eventId)) return null
+    if (config.engineEnabled === false ||
+        !expressionStyle.reply(options.windowId, text, () => experience.acceptReply(windowId, eventId))) return null
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')
     rememberTurn(windowId, '我', text)
@@ -1318,9 +1408,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     consequence.act(text, sessionKey(windowId))
     const result = psyche.noteReply(text)
     try {
-      const retained = learn.retain(text, { origin: 'self', windowId, at })
+      const retained = !containsExpressionCue(text) && learn.retain(text,
+        { origin: 'self', windowId, at, workLocal: config.workModeEnabled === true })
       if (retained) {
         const node = tunnel.plant(retained.content, { id: retained.id, at: retained.createdAt, origin: 'self' })
+        const cues = cuesFor(retained.content)
+        if (cues.length) node.keywords = cues
         recaller.stampContext(node)
         recaller.noteExcited(node.id)
         const indexed = learn.buildIndex([{ id: retained.id, content: retained.content }])
@@ -1363,7 +1456,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const node = tunnel.plant(retained.content, { id: retained.id, at, origin: 'self', recordType: 'work', emotion: result.tone })
       recaller.stampContext(node)
       recaller.noteExcited(node.id)
-      if (embedder) void indexMemories([retained])
+      if (config.embedMode !== 'off') void indexMemories([retained])
     }
     bus.emit('experience:committed', { windowId, revision: next.head.revision, memoryId: retained?.id ?? null, source: 'work', at })
     return retained ?? null
@@ -1434,6 +1527,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       experience: experience.view(windowId),
       quiet: experience.quiet(windowId),
       psyche: experience.relationship(windowId),
+      expressionStyle: expressionStyle.read(windowId),
       voice: localVoice.snapshot(),
       needs: self.snapshot().needs.filter((n) => n.felt).map((n) => n.text),
       emotion: emotion.snapshot(),
@@ -1448,6 +1542,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return {
       config: publicConfig,
       revision: current.revision,
+      relationshipSummary: experience.summary(),
       experience: current,
       emotion: frame,
       self: self.snapshot(),
@@ -1472,7 +1567,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         image: { enabled: !!config.imageEnabled, configured: imageReady(), provider: config.imageProvider, protocol: normalizeProtocol(config.imageProtocol), lastError: lastToolError.paint },
         search: { provider: config.searchProvider, configured: !!getSecret(store, 'search'), lastError: lastToolError.search },
       },
-      embed: embedder ? { ...embedder.status(), mode: config.embedMode, floor: config.embedFloor } : { ready: false, broken: null, vectors: 0, mode: 'off', floor: config.embedFloor },
+      embed: { ...(embeddings()?.status() ?? { ready:false, broken:null, vectors:0 }),
+        mode:config.embedMode, floor:config.embedFloor },
       cause: cause.snapshot(),
       reviewPending: review.count(),
       auditCount: audit.count(),
@@ -1505,8 +1601,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function view() { return status({ compact: true }) }
 
   const brain = {
+    beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
-    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, embedder, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, status, view,
+    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。
   cognition.attach(brain)

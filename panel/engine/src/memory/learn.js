@@ -8,8 +8,11 @@
 // 与治理层（governance/）分工：这里管「学什么」，治理层管「学进去的受不受审」。
 
 import { gateWrite } from '../governance/write-gate.js'
-import { memoryMetadata } from './memory.js'
+import { localWork, memoryMetadata, shareable } from './memory.js'
 import { cutWords } from './tokens.js'
+import { replyRecall, sourceText, validSource } from './reply.js'
+import { containsExpressionCue } from '../core/expression.js'
+import { isAppointment, superseded } from './corrections.js'
 
 /**
  * 判断一条话值不值得记，以及多值得记。
@@ -54,7 +57,8 @@ const RECALL_COARSE_STOP = new Set([
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
-export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder = null } = {}) {
+export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder: initial = null,
+  getEmbedder = () => initial } = {}) {
   // ---- 判断：这条话值不值得记 ----
   /**
    * @param {string} text
@@ -108,7 +112,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
    * @param {{ windowId?: string|null, origin?: 'user'|'self' }} [opts]
    * @returns {object|null} 记下了返回节点；不值得记 / 重复了返回 null
    */
-  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech' } = {}) {
+  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech', sourceId = null, workLocal = false } = {}) {
     const s = String(text || '').trim()
     if (s.length < 2) return null
 
@@ -118,6 +122,10 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
     if (recordType === 'work') {
       v.importance = Math.max(v.importance, IMPORTANCE.write)
       v.reasons.push('已完成的工作')
+    }
+    if (origin === 'self' && recordType === 'speech' && isAppointment(s)) {
+      v.importance = Math.max(v.importance, IMPORTANCE.write)
+      v.reasons.push('有具体时间的约定')
     }
     if (v.importance < IMPORTANCE.defer) return null
     origin = origin === 'self' ? 'self' : 'user'
@@ -137,7 +145,9 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       session: windowId,
       createdAt,
       importance: v.importance,
-      tags: ['jot', `origin:${origin}`, `record:${recordType}`, ...v.reasons.map((r) => `why:${r}`)],
+      tags: ['jot', `origin:${origin}`, `record:${recordType}`,
+        ...(sourceId ? ['source-id:' + sourceId] : []), ...(workLocal ? ['scope:work'] : []),
+        ...v.reasons.map((r) => `why:${r}`)],
     })
     audit.record('retain', { nodeId: node.id, payload: { importance: v.importance, reasons: v.reasons } })
     return { ...node, createdAt, importance: v.importance, reasons: v.reasons }
@@ -150,18 +160,20 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   //   - 语义：near() 从【全库向量】召回，不受 200 限制；不在字面候选里的，用 memory.get 取回来。
   //   - 建向量不在这里做——retain 后增量建、睡眠整理时全量建（见 brain.buildIndex）。
   // 未指定 sessions 时为内部全库检索。面向对话的调用必须走带会话校验的 cognition.recall。
-  async function recall(query, { limit = 5, sessions, excludeId = null, workSession } = {}) {
+  async function recall(query, { limit = 5, sessions, excludeId = null, workSession, reply } = {}) {
     const q = String(query || '').trim()
     if (!q) return []
     const scoped = sessions !== undefined
     const allowed = new Set(Array.isArray(sessions) ? sessions.filter((s) => typeof s === 'string') : [])
     if (scoped && allowed.size === 0) return []
+    const embedder = getEmbedder()
+    if (reply || (scoped && workSession !== undefined)) return replyRecall({ memory, embedder, now }, q, {
+      ...reply, sessions: [...allowed], excludeId, workSession, limit,
+    })
     const accessible = (m) => {
-      if (!m || m.id === excludeId || (scoped && (typeof m.session !== 'string' || !allowed.has(m.session)))) return false
+      if (!m || superseded(m) || m.id === excludeId || (scoped && (typeof m.session !== 'string' || !allowed.has(m.session)))) return false
       if (workSession === undefined || m.session === workSession) return true
-      const meta = memoryMetadata(m)
-      // 绑定组内的用户发言/摘要仍可共享；旧式自我衍生摘要可能混入其他窗口材料，工作记录始终按会话隔离。
-      return meta.recordType !== 'work' && !(meta.origin === 'self' && meta.recordType !== 'speech')
+      return shareable(m)
     }
     const literal = memory.list({ limit: 200, sessions: scoped ? [...allowed] : undefined, filter: accessible }) || []
     const maxResults = Math.max(0, Math.floor(Number(limit) || 0))
@@ -242,6 +254,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
 
   /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
   async function buildIndex(items) {
+    const embedder = getEmbedder()
     if (!embedder) return 0
     try {
       return await embedder.index(items)
@@ -255,8 +268,8 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
   function reflect() {
     const jots = memory.list({ layer: 'contextual', limit: 200,
-      filter: (m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
-        && memoryMetadata(m).recordType !== 'work' })
+      filter: (m) => !superseded(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
+        && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
 
     // 各窗口分开归纳：不同窗口的原话不合成同一个心智模型。
@@ -278,7 +291,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       // 心智模型是写入，必须过治理闸（self 层，需要 reflect+verify+human）
       const r = gateWrite(memory, audit, 'self',
         `# 心智模型\n${model}`,
-        { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null }
+        { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
       )
       if (!r.id) continue // 进入人工裁决的模型不消化原始碎片
 

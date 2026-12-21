@@ -220,7 +220,7 @@ check('点开后没有立刻写', writes.length === 0, `写了 ${JSON.stringify(
 const html2 = await getHtml()
 check('弹出了确认框', html2.includes('data-lianxi-dialog="confirm"'), html2.slice(0, 300))
 check('确认框标题正确', html2.includes('开启持续进化？'))
-check('确认框有警告文案', html2.includes('自我修改代码'),
+check('确认框说明只允许限定参数建议且需人工审批', html2.includes('指定参数') && html2.includes('人工审批') && html2.includes('不会自动修改代码'),
   html2.match(/lx-dialog-body[^>]*>([^<]*)/)?.[1])
 
 // 点取消
@@ -338,6 +338,148 @@ const tree17 = await getTree()
 findNode(tree17, (n) => n.props?.type === 'number' && n.props?.['aria-label'] === '每日调用上限').props.onBlur()
 await flush()
 check('越界值被夹到上限', writes.length === 1 && writes[0].dailyLimit === 999, JSON.stringify(writes))
+
+// 时段同时校验，只提交发生变化的值。旧配置中的一位小时应可见。
+writes.length = 0
+MiniReact.unmountAll()
+currentConfig = { ...currentConfig, quietEnd:'7:00', timezone:'Asia/Shanghai' }
+const hours = async () => findNode(await getTree(), n => n.props?.['data-lianxi-windows'])
+const time = (form, key) => findNode(form, n => n.props?.name === key)
+const editTime = async (key, value) => time(await hours(), key).props.onChange({ target: { value } })
+const saveHours = async () => (await hours()).props.onSubmit({ preventDefault() {} })
+const originalHours = await hours()
+check('旧配置小时补零且标明引擎时区', time(originalHours, 'quietEnd').props.value === '07:00' && (await getHtml()).includes('Asia/Shanghai'))
+for (const bad of ['', '24:00', '09:65', '7:03', 'bad']) {
+  await editTime('quietStart', bad)
+  await saveHours()
+  const form = await hours()
+  check('拦截非法时间 '+JSON.stringify(bad), !writes.length && time(form,'quietStart').props['aria-invalid']
+    && findNode(form,n=>n.props?.type === 'submit').props.disabled)
+}
+await editTime('quietStart','23:45')
+await editTime('speakStart','19:30')
+await editTime('speakEnd','01:15')
+check('编辑中不会提交半个时段', !writes.length)
+const online = globalThis.fetch
+globalThis.fetch = async (...args) => args[1]?.method === 'POST' ? { json:async()=>({ok:false,reason:'save-failed'}) } : online(...args)
+await saveHours()
+check('保存失败仍可编辑再试', time(await hours(), 'quietStart').props.value === '23:45' && (await getHtml()).includes('已保留修改'))
+globalThis.fetch = online
+await saveHours()
+await flush()
+check('保存时段只发送变化字段，未碰其它配置', writes.length===1
+  && JSON.stringify(writes[0])===JSON.stringify({quietStart:'23:45', speakStart:'19:30', speakEnd:'01:15'})
+  && currentConfig.quietEnd==='7:00' && currentConfig.deepTidyHour===4)
+await saveHours()
+check('无更改不重复提交', writes.length===1)
+await editTime('quietStart','07:00')
+await editTime('speakEnd','19:30')
+const empty = await getHtml()
+check('起止相同显示两种不同空时段语义', empty.includes('不设免打扰') && empty.includes('全天不主动联系'))
+findNode(await hours(), n=>n.props?.type === 'button').props.onClick()
+check('撤销恢复当前配置且不写入', time(await hours(),'quietStart').props.value==='23:45' && writes.length===1)
+MiniReact.unmountAll()
+
+// 真实设置组件 + 纯合成审批接口。这里不注册或访问任何在线服务。
+const pendingItem = { pid:'P1', key:'memoryLimit', before:5, after:3, at:1 }
+const activeItem = { pid:'P2', key:'excerptChars', before:120, after:90, at:2 }
+let reviewState = {
+  enabled:true, revision:5, settings:{ memoryLimit:5, excerptChars:90 },
+  pending:[], active:[activeItem], canPropose:true,
+}
+let evolutionError = null, reads = 0
+const proposals = []
+globalThis.fetch = async (url, init = {}) => {
+  if (String(url) !== '/api/lianxi/evolution') return online(url, init)
+  if (init.method === 'POST') proposals.push(JSON.parse(init.body))
+  else reads++
+  const result = evolutionError || {ok:true, state:structuredClone(reviewState)}
+  return { json: async () => result }
+}
+const reviewCard = async () => findNode(await getTree(), n => n.props?.['data-lianxi-group']==='evolution')
+const action = async name => findNode(await reviewCard(), n => n.props?.['data-lianxi-evolution-action']===name)
+const press = async name => { (await action(name)).props.onClick(); await flush() }
+const chooseDecision = async decision => {
+  findNode(await reviewCard(),n=>n.props?.['data-lianxi-confirm']===decision).props.onClick()
+  await flush()
+}
+const openReview = async () => {
+  const tab = findNode(await getTree(),n=>n.props?.['data-lianxi-subtab']==='gov')
+  tab.props.onClick()
+  await getTree()
+  await flush()
+}
+const proposeForm = async () => findNode(await reviewCard(), n=>n.type==='form')
+const typeNumber = async value => findNode(await proposeForm(),n=>n.type==='input').props.onChange({target:{value}})
+const propose = async () => { (await proposeForm()).props.onSubmit({preventDefault(){}}); await flush() }
+const exactPost = expected => JSON.stringify(proposals.at(-1)) === JSON.stringify(expected)
+currentConfig = { ...currentConfig, reviewEnabled:true, auditEnabled:true, selfEvolutionEnabled:true }
+await getTree()
+check('未进入治理页不请求审批数据', reads===0)
+await openReview()
+check('进入治理页仅拉取一次独立审批数据', reads===1 && (await getHtml()).includes('当前最多引用 5 条记忆'))
+for (const bad of ['', '0', '6', '3.5', '5']) {
+  await typeNumber(bad)
+  await propose()
+  check('无效或未变化的记忆条数不提交 '+bad, !proposals.length && (await action('propose')).props.disabled)
+}
+await typeNumber('3')
+check('提交前预览条数变化', (await getHtml()).includes('记忆条数 5 → 3'))
+reviewState = { ...reviewState, revision:6, pending:[pendingItem], canPropose:false }
+await propose()
+check('建议只发送参数和修订号', exactPost({action:'propose',key:'memoryLimit',value:3,revision:5}) && !await proposeForm())
+await press('approve')
+check('批准必须先显示差异确认，不能提前发请求', proposals.length===1 && (await getHtml()).includes('批准此项修改？'))
+await chooseDecision('cancel')
+check('取消不会批准', proposals.length===1)
+await press('approve')
+reviewState = { ...reviewState, revision:7, pending:[], active:[pendingItem], settings:{ memoryLimit:3, excerptChars:90 } }
+await chooseDecision('accept')
+check('批准只发 pid 和当前修订号', exactPost({action:'approve',pid:'P1',revision:6}))
+await press('rollback')
+check('回退确认清楚显示反向差异', proposals.length===2 && (await getHtml()).includes('记忆条数 3 → 5'))
+evolutionError = {ok:false, reason:'stale', message:'PRIVATE'}
+await chooseDecision('accept')
+check('回退带修订号且过期后提示刷新', exactPost({action:'rollback',pid:'P1',revision:7})
+  && (await getHtml()).includes('请刷新并核对') && !(await getHtml()).includes('PRIVATE'))
+evolutionError = null
+reviewState = { ...reviewState, revision:8, enabled:false, pending:[pendingItem], active:[activeItem] }
+await press('refresh')
+check('关闭时禁止提案与批准，拒绝及回退可用', !await proposeForm() && (await action('approve')).props.disabled
+  && !(await action('reject')).props.disabled && !(await action('rollback')).props.disabled)
+reviewState = { ...reviewState, revision:9, pending:[] }
+await press('reject')
+check('关闭时可拒绝待定建议', exactPost({action:'reject',pid:'P1',revision:8}))
+await press('rollback')
+reviewState = { ...reviewState, revision:10, active:[], settings:{memoryLimit:3,excerptChars:120} }
+await chooseDecision('accept')
+check('关闭时仍可回退', exactPost({action:'rollback',pid:'P2',revision:9}))
+reviewState = { ...reviewState, revision:11, enabled:true, canPropose:true }
+await press('refresh')
+findNode(await proposeForm(),n=>n.type==='select').props.onChange({target:{value:'excerptChars'}})
+await typeNumber('59')
+check('摘录字数下界', (await action('propose')).props.disabled)
+await typeNumber('121')
+check('摘录字数上界', (await action('propose')).props.disabled)
+await typeNumber('60')
+await propose()
+check('最少 60 字的建议可提交', exactPost({action:'propose',key:'excerptChars',value:60,revision:11}))
+for (const key of ['reviewEnabled','auditEnabled']) {
+  MiniReact.unmountAll()
+  currentConfig = { ...currentConfig, reviewEnabled:true, auditEnabled:true, [key]:false }
+  reviewState = { ...reviewState, pending:[pendingItem] }
+  await openReview()
+  check(key+' 关闭时不允许批准', (await action('approve')).props.disabled && !(await action('reject')).props.disabled)
+}
+for (const reason of ['unsupported','forbidden','unexpected']) {
+  evolutionError = {ok:false, reason, message:'PRIVATE'}
+  await press('refresh')
+  const body = await getHtml()
+  check(reason+' 仅影响审批卡并允许刷新', body.includes('data-lianxi-evolution-error=') && !body.includes('PRIVATE')
+    && body.includes('data-lianxi-group="features"') && !!await action('refresh'))
+}
+MiniReact.unmountAll()
+globalThis.fetch = online
 
 // ---------- 收尾 ----------
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)

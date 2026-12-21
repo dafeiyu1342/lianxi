@@ -23,6 +23,7 @@
 import { tokenize, similarity, fragmentTokens } from './tokens.js'
 import { memoryMetadata } from './memory.js'
 import { toneMatch } from './tone.js'
+import { specificity, literalEvidence } from './evidence.js'
 
 // 对齐 neuro.js
 export const CONTEXT = { halfLifeMinutes: 30, keep: 6, boost: 0.6, renewal: 0.6, literal: 0.5, semantic: 1 }
@@ -61,7 +62,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   let tips = []              // 话到嘴边：{ id, cue, at, ripe }
   let primed = new Map()     // 上一句的余温：id → 激活
 
-  const live = () => tunnel.nodes.filter((n) => !n.copyOf && !n.shell)   // 沉默的旧份、空壳都不浮现（空壳留着复用，但想不起内容）
+  const live = () => tunnel.nodes.filter((n) => !n.copyOf && !n.shell && !n.superseded)
 
   // ---------- 清晰度 ----------
 
@@ -126,8 +127,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     // 每个词出现在多少个神经元里：按对数特异度（IDF）加权
     const spread = new Map([...cues.keys()].map((t) => [t, 0]))
     for (const own of tokens.values()) for (const t of cues.keys()) if (own.has(t)) spread.set(t, spread.get(t) + 1)
-    const totalN = Math.max(10, all.length)
-    const logDen = Math.log(1 + totalN)
+    const specificityByTerm = new Map([...spread].map(([term, count]) => [term, specificity(count, all.length)]))
     const feel = feeling()
     const att = focus()
     const scene = contextNow()
@@ -137,11 +137,10 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       let weight = 0, evidence = 0
       for (const [t, w] of cues) {
         if (!tokens.get(n.id).has(t)) continue
-        const df = spread.get(t)
-        const idf = df / totalN > 0.35 ? 0.05 : Math.log(1 + totalN / df) / logDen
+        const idf = specificityByTerm.get(t)
         weight += w * idf
         // 只增强原话里有辨识力的词。半权保留一般说法，另一项强调稀有词。
-        if (direct && probe.has(t)) evidence += idf * (.5 + idf)
+        if (direct && probe.has(t)) evidence += literalEvidence(idf)
       }
       // 意思相近：和一个它自己联想到的说法一样算
       if (meaning && meaning.has(n.id)) weight += CONTEXT.semantic * meaning.get(n.id)
@@ -331,7 +330,10 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     }
     const fired = inhibit(active, { learn })
     const items = [...active]
-      .filter(([id]) => tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.node(id).shell && !tunnel.node(id).skill)
+      .filter(([id]) => {
+        const n = tunnel.node(id)
+        return n && !n.copyOf && !n.shell && !n.skill && !n.superseded
+      })
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
       .map(([id, value]) => {

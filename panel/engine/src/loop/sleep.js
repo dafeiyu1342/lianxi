@@ -11,7 +11,10 @@
 
 import { gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
-import { memoryMetadata } from '../memory/memory.js'
+import { localWork, memoryMetadata } from '../memory/memory.js'
+import { correctionInfo, isAppointment, superseded } from '../memory/corrections.js'
+import { sourceText } from '../memory/reply.js'
+import { containsExpressionCue } from '../core/expression.js'
 // 别名：createSleep 里已经有一个 sqlite 版的 retell()，同名会把这里的遮住
 import { retellBatch, retell as retellNode, reappraiseBatch, reappraise as reappraiseNode, closeWindows } from '../memory/reconsolidate.js'
 
@@ -26,12 +29,13 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   let sleptAt = 0   // 上次睡醒整理的时间（对应 psyche.sleptAt）
   let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
 
-  const isWorkMemory = (item) => !!item && memoryMetadata(item).recordType === 'work'
+  const skipSummary = item => !!item && (item.layer === 'rejected' || localWork(item) || superseded(item)
+    || containsExpressionCue(sourceText(item)) || correctionInfo(item) || isAppointment(sourceText(item)))
   function isEligibleTunnelNode(node) {
-    if (node?.recordType === 'work') return false
+    if (node?.recordType === 'work' || containsExpressionCue(node?.text)) return false
     const memoryId = node?.memId || node?.id
     const source = memoryId ? memory?.get?.(memoryId) : null
-    return !isWorkMemory(source)
+    return !skipSummary(source)
   }
 
   // Tunnel nodes do not retain session metadata. Resolve their source memory before
@@ -41,7 +45,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     for (const node of nodes) {
       const memoryId = node.memId || node.id
       const source = memoryId ? memory?.get?.(memoryId) : null
-      if (!source || source.silenced || isWorkMemory(source) || node.recordType === 'work'
+      if (!source || source.silenced || skipSummary(source) || node.recordType === 'work' || containsExpressionCue(node.text)
           || holds(memoryId) || typeof source.session !== 'string' || !source.session.trim()) continue
       if (!groups.has(source.session)) groups.set(source.session, [])
       groups.get(source.session).push(node)
@@ -63,14 +67,14 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function consolidate() {
     // 预算只计合格记录，jot 属于学习管线，不能挤占情景整理名额。
     const fresh = memory.list({ layer: 'contextual', limit: 200,
-      filter: (i) => !holds(i.id) && !isWorkMemory(i)
+      filter: (i) => !holds(i.id) && !skipSummary(i)
         && !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot') })
     if (fresh.length === 0) return { merged: 0, skipped: 0 }
 
     // 同一会话、同一来源才可合并。私聊授权日后可能解除，原始会话边界必须保留。
     const groups = new Map()
     for (const item of fresh) {
-      const origin = memoryMetadata(item).origin === 'self' ? 'self' : 'user'
+      const origin = memoryMetadata(item).origin ?? 'unknown'
       const session = item.session ?? null
       const key = JSON.stringify([session, origin])
       if (!groups.has(key)) groups.set(key, { session, origin, items: [] })
@@ -83,11 +87,11 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const prefix = '[' + session + '] '
       const texts = groupItems.map((i) => i.content.startsWith(prefix) ? i.content.slice(prefix.length) : i.content)
       const keywords = extractKeywords(texts, 5)
-      const originLabel = origin === 'user' ? '用户说的' : '我自己想的'
+      const originLabel = origin === 'user' ? '用户说的' : origin === 'self' ? '我自己想的' : '来源未知'
       const summary = `# 今日沉淀（${originLabel}）\n关键词：${keywords.join(' / ')}\n${texts.join('；')}`
       const r = gateWrite(memory, audit, 'knowledge',
         summary,
-        { session, reviewers: ['reflect'], mode: config.writeGate || 'warn' }
+        { session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now() }
       )
       // 产出标记来源（self 整理的产物，标 origin:self；user 的沉淀标 origin:user 保持可追溯）
       const producedNode = memory.get(r.id)
@@ -112,7 +116,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function reflect(insight) {
     const r = gateWrite(memory, audit, 'self',
       `# 反思\n${insight}`,
-      { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn' }
+      { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn', createdAt: now() }
     )
     if (r.id) {
       const node = memory.get(r.id)
@@ -127,7 +131,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   async function generalize({ llm = null } = {}) {
     const jots = memory.list({ layer: 'contextual', limit: 200,
       filter: (m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
-        && !(m.tags || []).includes('origin:self') && !isWorkMemory(m) })
+        && !(m.tags || []).includes('origin:self') && !skipSummary(m) })
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组
@@ -142,7 +146,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         : `和「${key}」有关的这类事，经历过好几次`  // 无模型：只留印象
       const r = gateWrite(memory, audit, 'knowledge',
         `# 常识\n${text}`,
-        { session: group[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn' }
+        { session: group[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now() }
       )
       if (r && r.id) {
         const node = memory.get(r.id)
@@ -164,7 +168,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // 重讲的结果写回——但只能变短（和 retellNodes 同一条铁律：模型不能借复述往记忆里塞新东西）。
   async function retell({ llm = null } = {}) {
     const toRetell = memory.list({ layer: 'contextual', limit: 100,
-      filter: (m) => !holds(m.id) && !isWorkMemory(m) && !(m.tags || []).includes('retold') })
+      filter: (m) => !holds(m.id) && !skipSummary(m) && !(m.tags || []).includes('retold') })
     if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0
     let byModel = 0

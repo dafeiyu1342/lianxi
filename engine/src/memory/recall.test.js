@@ -135,6 +135,24 @@ test('心境一致性：心情好时开心的事更容易想起，低落时难�
   assert.ok(Math.abs(seedScore(feeling.recall, '日落', 'joy') - base) < 0.005, '别的情绪不加成')
 })
 
+test('同类情绪只加强当时和此刻共同拥有的强度，微弱和无效记录不能借用强烈的当下感受', () => {
+  let current = null
+  const { tunnel, recall } = rig({ feeling: () => current })
+  filler(tunnel)
+  const n = tunnel.plant('下雨那天的日落', { id: 'sunset', emotion: { name: '悲', value: .8 } })
+  const score = () => seedScore(recall, '日落', n.id)
+  const base = score()
+  assert.ok(base > 0 && base < .6)
+  for (const [past, present, factor] of [
+    [.8, .8, 1.4], [.8, .1, 1.05], [.1, .8, 1.05], [0, .8, 1],
+    [NaN, .8, 1], [-.1, .8, 1], [.8, Infinity, 1],
+  ]) {
+    n.emotion.value = past
+    current = { name: '悲', value: present }
+    assert.ok(Math.abs(score() - base * factor) < 1e-8, [past, present, score(), base * factor].join(' / '))
+  }
+})
+
 test('活跃度：越活跃越容易被点亮（VIGOR.seed=0.3）；沉默的旧份不浮现', async () => {
   const { clk, tunnel, recall } = rig()
   filler(tunnel)

@@ -42,6 +42,7 @@ export const VIGOR_SEED = 0.3
 const HOUR = 3600e3
 const DAY = 24 * HOUR
 const round = (v) => Math.round(v * 100) / 100
+const toneStrength = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
 const fading = (strength, since, now, halfLifeDays) => strength * 0.5 ** (Math.max(0, now - since) / DAY / halfLifeDays)
 
 /**
@@ -144,8 +145,10 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       // 意思相近：和一个它自己联想到的说法一样算
       if (meaning && meaning.has(n.id)) weight += CONTEXT.semantic * meaning.get(n.id)
       if (!weight) continue
-      const tone = n.emotion ? { name: n.emotion.name, strength: Math.min(1, n.emotion.value) } : null
-      const mood = (feel && tone && tone.name === feel.name ? 1 + 0.5 * feel.value : 1) * moodFit(tone)
+      const tone = n.emotion ? { name: n.emotion.name, strength: toneStrength(n.emotion.value) } : null
+      // 同类感受的加成取双方共同达到的强度。微弱往事不能借用当下的全部情绪。
+      const shared = feel && tone && tone.name === feel.name ? Math.min(toneStrength(feel.value), tone.strength) : 0
+      const mood = (1 + .5 * shared) * moodFit(tone)
       const lively = 1 - VIGOR_SEED + VIGOR_SEED * tunnel.vigorOf(n, at)           // 越活跃越容易被点亮
       const sceneBoost = 1 + CONTEXT.boost * contextMatch(n.ctx, scene)            // 情境像，容易想起
       const clear = clarity(n, at)

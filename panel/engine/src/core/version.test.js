@@ -4,8 +4,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { openStore, getMeta, setMeta } from './store.js'
+import { DatabaseSync } from 'node:sqlite'
 import { migrate, registerMigration, SCHEMA_VERSION } from './version.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -50,4 +51,26 @@ test('S0.3：数据版本高于代码应拒绝（防降级）', () => {
   setMeta(db, 'SCHEMA_VERSION', '999')
   assert.throws(() => migrate(db, root), /高于代码支持/, '高版本应拒绝降级')
   rmSync(root, { recursive: true, force: true })
+})
+
+test('旧库写入新格式前保留完整副本，重复启动不重复备份，旧引擎不能混写', t => {
+  const root = freshRoot()
+  const db = openStore(root)
+  t.after(() => { db.close(); rmSync(root,{recursive:true,force:true}) })
+  setMeta(db,'SCHEMA_VERSION','2')
+  db.exec(`CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+    op TEXT NOT NULL, node_id TEXT, prev_hash TEXT, record_hash TEXT, payload TEXT NOT NULL)`)
+  const files = () => readdirSync(join(root,'backups')).filter(name => name.startsWith('state-v2-'))
+  const upgraded = migrate(db,root)
+  assert.deepEqual(upgraded,{migrated:true,from:2,to:3})
+  assert.ok(db.prepare('PRAGMA table_info(audit_log)').all().some(row=>row.name==='version'))
+  assert.equal(migrate(db,root).migrated,false)
+  assert.throws(()=>migrate(db,root,2),/高于代码支持/)
+  assert.equal(files().length,1)
+  const previous = new DatabaseSync(join(root,'backups',files()[0]),{readOnly:true})
+  try {
+    assert.equal(getMeta(previous,'SCHEMA_VERSION'),'2')
+    assert.ok(!previous.prepare('PRAGMA table_info(audit_log)').all().some(row=>row.name==='version'))
+    assert.equal(previous.prepare("SELECT COUNT(*) c FROM sqlite_master WHERE name='audit_log_tip'").get().c,0)
+  } finally { previous.close() }
 })

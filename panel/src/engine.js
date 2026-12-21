@@ -22,6 +22,68 @@ const ENGINE_ENTRY = 'src/index.js'
 /** 本面板包的目录（src/ 的上一层）。 */
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 
+// 只登记固定字段名。模型、渠道、端点、自定义请求头等一律不写入值，未知字段名也不得写入。
+const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider',
+  'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
+const AUDIT_FIELDS = [
+  'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled',
+  'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
+  'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'timezone', 'writeGate',
+  'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider',
+  'imageApiEndpoint', 'imageModel', 'searchProvider', 'searchApiEndpoint', 'retentionEnabled',
+  'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
+  'chatAutoConnect', ...MODEL_SETTINGS,
+]
+
+function governanceValues(config, patch) {
+  const result = {}
+  for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled']) {
+    if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
+  }
+  if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
+  const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
+  if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
+  for (const [key, members, valid] of [
+    ['llmLimits', ['sleep'], budget],
+    ['bucketShares', ['muse', 'speak', 'sleep', 'feel'], n => Number.isFinite(n) && n >= 0 && n <= 1],
+    ['retentionDays', ['events', 'evidence', 'review', 'audit', 'contextual'], n => budget(n) && n <= 3650],
+  ]) {
+    const values = {}
+    for (const sub of members) {
+      if (Object.hasOwn(patch[key] ?? {}, sub) && valid(config[key]?.[sub])) values[sub] = config[key][sub]
+    }
+    if (Object.keys(values).length) result[key] = values
+  }
+  return result
+}
+
+function auditConfig(brain, actor, patch, current, next) {
+  const { store, audit } = brain
+  const op = 'config_change'
+  const payload = { op, actor, fields: AUDIT_FIELDS.filter(key => Object.hasOwn(patch, key)),
+    before: governanceValues(current, patch), after: governanceValues(next, patch) }
+  const expected = JSON.stringify(payload)
+  const prior = audit.verify()
+  const tip = audit.lastHash() ?? '0'.repeat(64)
+  if (prior?.ok !== true || !Number.isSafeInteger(prior.count) ||
+      prior.count !== store.prepare('SELECT count(*) AS n FROM audit_log').get().n) throw new Error('audit')
+  const receipt = audit.record(op, { payload })
+  const checked = audit.verify()
+  const row = store.prepare('SELECT op, node_id, prev_hash, record_hash, payload FROM audit_log ORDER BY id DESC LIMIT 1').get()
+  if (checked?.ok !== true || checked.count !== prior.count + 1 || row?.op !== op ||
+      row.node_id !== null || row.payload !== expected || !receipt?.recordHash || row.record_hash !== receipt.recordHash ||
+      row.prev_hash !== tip || receipt.prevHash !== tip || audit.lastHash() !== receipt.recordHash) {
+    throw new Error('audit')
+  }
+  return receipt
+}
+
+// 其他子系统长期持有这个配置对象。就地替换数据属性，保留对象身份并避免调用继承的 setter。
+function replaceConfig(live, values) {
+  for (const key of Object.keys(live)) if (!Object.hasOwn(values, key)) delete live[key]
+  Object.defineProperties(live, Object.getOwnPropertyDescriptors(values))
+}
+
 /**
  * 没有显式配置引擎目录时去哪里找。按顺序，第一个里面有 src/index.js 的就用：
  *   1. 面板包内的 engine/    —— 对外发布的形态：引擎内嵌在面板包里（panel/engine/），装完即用
@@ -363,7 +425,11 @@ export class EngineHost {
       // src/core/config.js 里。直接用引擎自己的那个模块写配置——它才是
       // 「精确字段合并，绝不整段重写」那条规则的实现处。
       const configUrl = pathToFileURL(join(this.engineRoot, 'src/core/config.js')).href
-      this.configModule = await import(configUrl)
+      try { this.configModule = await import(configUrl) }
+      catch (error) {
+        if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(new URL(configUrl))) throw error
+        this.configModule = null
+      }
 
       // 凭据模块：用于在面板点击「获取模型 / 测试调用」而未重填密钥时，从凭据库读取已存的 main 密钥（绝不回传给前端）。
       try {
@@ -428,51 +494,50 @@ export class EngineHost {
   /**
    * 写配置：精确字段合并。
    *
-   * 走引擎自己的 saveConfig(patch, dataRoot)——它才是「浅合并、绝不整段重写」
-   * 那条规则的实现处。写完把 brain 手里的配置对象就地更新，这样
-   * brain.status() 立刻反映新值，不用等引擎重启。
+   * 使用引擎的原子配置发布接口。旧引擎缺少启动恢复能力时拒绝写入。
    *
    * @param {Record<string, unknown>} patch - 只包含要改的字段。
+   * @param {{ actor?: 'owner'|'authenticated' }} [options] - 由宿主根据已认证身份传入。
    * @returns {any} 合并后的完整配置。
    */
-  saveConfig(patch) {
-    if (this.brain === null) throw new Error('引擎未加载')
-    if (patch && typeof patch === 'object' && Object.prototype.hasOwnProperty.call(patch, 'privateSessionGroups')) {
-      throw new Error('privateSessionGroups 只允许管理员离线配置')
-    }
-    const write = this.configModule?.saveConfig
-    let next
-    if (typeof write === 'function') {
-      next = write(patch, this.dataRoot)
-    } else {
-      // 引擎没提供 config 模块（改了目录结构？）：退回到等价的浅合并，
-      // 并自己落盘，仍然是精确合并、绝不整段重写。
-      next = { ...this.brain.config, ...patch }
-      const file = join(this.dataRoot ?? '', 'config.json')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, JSON.stringify(next, null, 2))
-    }
-    // 就地更新 brain 手里的那份，让 status() 立刻看到新值。
-    const live = this.brain.config
-    if (live !== null && typeof live === 'object') {
-      for (const key of Object.keys(live)) delete live[key]
-      Object.assign(live, next)
-    }
-    this.configRevision++
-    // 模型配置联动：若关闭了模型开关，或者修改了端点/模型/渠道，先把旧闭包 provider 摘掉，
-    // 防止已连接的旧 provider 仍拿着老的端点/模型继续跑。
-    if (patch && typeof patch === 'object') {
-      const modelKeys = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider', 'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
-      if (modelKeys.some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
-        if ((live ?? next)?.modelEnabled === false) {
-          this.brain.model?.disconnect?.()
-        } else if (this.brain.model?.connected?.()) {
-          // 之前已连上，改了配置后摘掉旧闭包，让下次调用或 connectModel 用新配置重连
-          this.brain.model?.disconnect?.()
+  saveConfig(patch, options = {}) {
+    try {
+      const { actor = 'authenticated' } = options
+      if (!['owner', 'authenticated'].includes(actor) || !patch || typeof patch !== 'object' ||
+          Array.isArray(patch) || Object.hasOwn(patch, 'privateSessionGroups')) throw new Error('config')
+      const { config: live, store, model } = this.brain
+      if (!Object.isExtensible(live) || !store || store.isOpen === false ||
+          Object.values(Object.getOwnPropertyDescriptors(live)).some(d => !d.configurable || !d.writable)) throw new Error('config')
+      const commit = this.configModule?.commitConfig
+      if (typeof commit !== 'function' || typeof this.configModule.recoverConfig !== 'function') throw new Error('config')
+      const root = this.dataRoot || this.configModule?.defaultDataRoot?.()
+      const original = { ...live }
+      let committed = false
+      commit(patch, root, (current, next, publish) => {
+        // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
+        store.exec('BEGIN IMMEDIATE')
+        let changed = false
+        try {
+          const receipt = auditConfig(this.brain, actor, patch, current, next)
+          publish(receipt)
+          changed = true
+          replaceConfig(live, next)
+          if (MODEL_SETTINGS.some(k => Object.hasOwn(patch, k)) &&
+              (next.modelEnabled === false || model?.connected?.())) model?.disconnect?.()
+          store.exec('COMMIT')
+          committed = true
+        } catch (error) {
+          try { store.exec('ROLLBACK') } catch { /* 触发器可能已完成回滚 */ }
+          if (changed) replaceConfig(live, original)
+          throw error
         }
-      }
+      }, this.configModule?.DEFAULT_CONFIG ?? live)
+      if (!committed) throw new Error('config')
+      this.configRevision++
+      return publicConfig(live)
+    } catch {
+      throw new Error('config-save-failed')
     }
-    return publicConfig(live ?? next)
   }
 
   /**

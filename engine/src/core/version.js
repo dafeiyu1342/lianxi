@@ -10,9 +10,10 @@
 import { getMeta, setMeta } from './store.js'
 import { mkdirSync } from 'node:fs'
 import { migrateContacts } from './experience.js'
+import { ensureAuditSchema } from '../governance/audit.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -23,6 +24,8 @@ export function registerMigration(from, to, up, down) {
 
 // v1 → v2 只新增回执与关系表，保留旧数据。回退用迁移前副本，禁止删表强行降版。
 registerMigration(1, 2, migrateContacts)
+// 旧程序不能验证新格式的审计行。扩表之前备份并更新库版本，让旧程序拒绝混写。
+registerMigration(2, 3, ensureAuditSchema)
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0

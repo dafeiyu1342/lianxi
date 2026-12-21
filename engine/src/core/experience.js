@@ -9,7 +9,7 @@ const HEAD = 'experience:head'
 const RECALL = 'experience:recall'
 const RECENT_RECALL_LIMIT = 256
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
-export const groupSession = id => typeof id === 'string' && /^(?:(?:onebot|qq)[-:])?group[-:]/i.test(id.trim())
+export const groupSession = id => typeof id === 'string' && /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(id.trim())
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
 export function sessionKey(windowId) {

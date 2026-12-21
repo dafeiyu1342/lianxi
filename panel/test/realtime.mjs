@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
-import { invokeJson } from './mock-http.mjs'
+import { invokeJson, TEST_OWNER } from './mock-http.mjs'
 import { EngineHost } from '../src/engine.js'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
@@ -328,7 +328,7 @@ const writeBody = (await invokeJson(configRoute, new Request('http://x/api/lianx
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { dailyLimit: 77 } }),
-}))).body
+}), TEST_OWNER)).body
 check('配置写进去了', writeBody.config?.dailyLimit === 77, JSON.stringify(writeBody).slice(0, 120))
 check('写入配置不必等待心跳', res.chunks.length > before)
 const privateTextUpdate = 'SYNTHETIC_PRIVATE_BODY_UPDATE_4c02'
@@ -361,7 +361,7 @@ await invokeJson(configRoute2, new Request('http://x/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { dailyLimit: 88 } }),
-}))
+}), TEST_OWNER)
 await new Promise((resolve) => setTimeout(resolve, 1400))
 check('连接关掉后不再推', res.chunks.length === countAtClose,
   `关闭时 ${countAtClose} 块，现在 ${res.chunks.length} 块`)

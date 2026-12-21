@@ -12,7 +12,7 @@
 import { gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
-import { correctionInfo, isAppointment, superseded } from '../memory/corrections.js'
+import { correctionInfo, isAppointment, linkedCorrection, superseded } from '../memory/corrections.js'
 import { sourceText } from '../memory/reply.js'
 import { containsExpressionCue } from '../core/expression.js'
 // 别名：createSleep 里已经有一个 sqlite 版的 retell()，同名会把这里的遮住
@@ -30,7 +30,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
 
   const skipSummary = item => !!item && (item.layer === 'rejected' || localWork(item) || superseded(item)
-    || containsExpressionCue(sourceText(item)) || correctionInfo(item) || isAppointment(sourceText(item)))
+    || containsExpressionCue(sourceText(item)) || correctionInfo(item) || linkedCorrection(item) || isAppointment(sourceText(item)))
   function isEligibleTunnelNode(node) {
     if (node?.recordType === 'work' || containsExpressionCue(node?.text)) return false
     const memoryId = node?.memId || node?.id

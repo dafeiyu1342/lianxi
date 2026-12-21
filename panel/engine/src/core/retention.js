@@ -82,13 +82,7 @@ export function createRetention({ store, audit, config, dataRoot, now = Date.now
     },
     audit: {
       table: 'audit_log',
-      count: (cutoff) => {
-        const total = audit.count()
-        if (total <= AUDIT_KEEP_MIN) return 0
-        const ceiling = store.prepare('SELECT id FROM audit_log ORDER BY id DESC LIMIT 1 OFFSET ?').get(AUDIT_KEEP_MIN)
-        if (!ceiling) return 0
-        return store.prepare('SELECT COUNT(*) c FROM audit_log WHERE ts < ? AND id <= ?').get(cutoff, ceiling.id).c
-      },
+      count: (cutoff) => audit.previewCompact({ beforeTs: cutoff, keepMin: AUDIT_KEEP_MIN }).pruned,
       purge: (cutoff) => audit.compact({ beforeTs: cutoff, keepMin: AUDIT_KEEP_MIN }).pruned,
     },
   }

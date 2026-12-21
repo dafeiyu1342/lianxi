@@ -12,7 +12,7 @@ import { localWork, memoryMetadata, shareable } from './memory.js'
 import { cutWords } from './tokens.js'
 import { replyRecall, sourceText, validSource } from './reply.js'
 import { containsExpressionCue } from '../core/expression.js'
-import { isAppointment, superseded } from './corrections.js'
+import { isAppointment, linkedCorrection, superseded } from './corrections.js'
 
 /**
  * 判断一条话值不值得记，以及多值得记。
@@ -268,7 +268,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
   function reflect() {
     const jots = memory.list({ layer: 'contextual', limit: 200,
-      filter: (m) => !superseded(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
+      filter: (m) => !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
         && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
 

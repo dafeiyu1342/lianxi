@@ -168,7 +168,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
         if (meta.recordType !== s.recordType || meta.origin !== s.origin || meta.at !== s.at) return false
         if (meta.recordAt !== s.recordAt || correctionInfo(m) !== (s.correction ?? null)) return false
         if (m.session !== windowId && !shareable(m, meta)) return false
-        return s.content === sourceText(m) && !containsExpressionCue(s.content) && validSource(m, host.memory)
+        return s.content === sourceText(m) && !containsExpressionCue(s.content) && validSource(m, host.memory, req.sessions)
       } catch { return false }
     }).slice(0, parameters().count)
   }

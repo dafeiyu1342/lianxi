@@ -464,6 +464,14 @@ check('摘录字数上界', (await action('propose')).props.disabled)
 await typeNumber('60')
 await propose()
 check('最少 60 字的建议可提交', exactPost({action:'propose',key:'excerptChars',value:60,revision:11}))
+reviewState = { ...reviewState, revision:12, pending:[{...pendingItem,expired:true}] }
+await press('refresh')
+check('过期建议禁止批准，但可以拒绝后重提', (await action('approve')).props.disabled
+  && !(await action('reject')).props.disabled && (await getHtml()).includes('已过期'))
+evolutionError = {ok:false, reason:'expired'}
+await press('refresh')
+check('处理期间过期时提示刷新', (await getHtml()).includes('建议已过期'))
+evolutionError = null
 for (const key of ['reviewEnabled','auditEnabled']) {
   MiniReact.unmountAll()
   currentConfig = { ...currentConfig, reviewEnabled:true, auditEnabled:true, [key]:false }

@@ -5,7 +5,7 @@
 // 一个进程、一个 brain，所有窗口共享同一份状态。
 
 import { join } from 'node:path'
-import { loadConfig } from './config.js'
+import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
 import { openStore } from './store.js'
 import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState } from './credentials.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
@@ -64,9 +64,20 @@ function isImagePayload(text) {
 }
 
 export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now, embedLoad = undefined } = {}) {
-  const config = loadConfig(dataRoot)
-  const root = dataRoot || process.env.LIANXI_DATA_ROOT || `${process.env.HOME}/.lianxi-engine`
+  const root = dataRoot || defaultDataRoot()
   const store = openStore(root)
+  let config, audit
+  // 先核对上次未完成的配置发布，再让任何模块读取开关。无标志的旧库先按版本备份。
+  const getAudit = () => audit ??= createAudit(store, getOrCreateAuditSecret(store))
+  try {
+    recoverConfig(root, store, getAudit)
+    config = loadConfig(root)
+    migrate(store, root, undefined, { timezone: config.timezone })
+    getAudit()
+  } catch (cause) {
+    store.close()
+    throw cause
+  }
 
   // 单写者串行链（规格 v1.3 Q3）：receive / tickAll 两个入口排进同一条链，
   // 保证同一时刻只有一个在写状态/库。见 serial.js。
@@ -87,13 +98,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const speakQueue = []
   let consecutiveSpeakVetos = 0   // speakIntent 连续否决计数（铁律③：连续 2 次，第 3 次放行）
 
-  // 版本迁移（升级兜底）
-  try { migrate(store, root, undefined, { timezone: config.timezone }) }
-  catch (cause) { store.close(); throw cause }
-
-  // 审计密钥：从凭据库/环境变量取，绝不硬编码
-  const secret = getOrCreateAuditSecret(store)
-
   const bus = createBus()
   const experience = createExperience({ store, config })
   const expressionStyle = createExpressionStyle({ store, config, now })
@@ -102,7 +106,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const tunnel = createTunnel({ now, timezone: config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
   const notebook = createNotebook()
   const paintings = createPaintings({ dir: join(root, 'paintings') })   // 每张画单独存一个文件，不走快照
-  const audit = createAudit(store, secret)
   const tuningKey = Symbol()
   const review = createReview(store, audit, tuningKey)
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
@@ -466,9 +469,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const node = tunnel.plant(text, { id: memoryId, at, origin, recordType, emotion: tone ? JSON.parse(tone) : null })
         if (superseded(saved)) node.superseded = true
         const key = correctionInfo(saved)
-        if (key) {
+        if (key && !saved.tags.includes('bound-correction')) {
           node.keywords = cuesFor(text, key)
-          applyCorrection(saved.tags.find(t => t.startsWith('replaces:'))?.slice(9), node)
+          for (const tag of saved.tags) {
+            if (!tag.startsWith('replaces:')) continue
+            const old = memory.get(tag.slice(9))
+            if (old?.session === saved.session && !old.tags.includes('jot')) applyCorrection(old.id, node)
+          }
         }
         recaller.stampContext(node)
         recaller.noteExcited(node.id)
@@ -604,13 +611,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const finishCapture = deferCapture()
     try {
       if (verdict.allow) {
-        if (!work && !groupSession(windowId)) correction = previousFact(memory, windowId, payload, at)
         // 工具记录和工作指令仅供原会话使用。工作期间普通的生活交流仍遵守私聊绑定。
         const workLocal = workInstruction(payload, work)
+        if (!workLocal && !groupSession(windowId)) {
+          correction = previousFact(memory, windowId, payload, at, { sessions:visibleSessions(config,windowId), work })
+        }
         memoryId = memory.add({ layer: 'contextual', content: '[' + windowId + '] ' + payload,
           session: windowId, createdAt: at, tags: ['origin:user', 'record:speech',
             ...(workLocal ? ['scope:work'] : []),
-            ...(correction ? ['corrects:' + correction.key, 'replaces:' + correction.originalId] : [])] }).id
+            ...(correction?.bound ? ['bound-correction'] : []),
+            ...(correction?.bound && correction.bareDate ? ['bound-ellipsis'] : []),
+            ...(correction ? ['corrects:' + correction.key, ...correction.targets.map(m => 'replaces:' + m.id)] : [])] }).id
         if (correction) markReplaced(memory, correction, memoryId)
         audit.record('write', { nodeId: memoryId, payload: { layer: 'contextual', verdict } })
         if (!containsExpressionCue(payload)) retained = learn.retain(payload, { windowId, at, sourceId: memoryId, workLocal })
@@ -698,9 +709,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         id: memoryId, at, origin: isImagePayload(payload) ? 'image' : 'user', emotion: result.tone,
         joinAt: Math.min(0.95, 0.5 + 0.4 * (emotion.snapshot().dims.惊 || 0)),
       })
-      if (correction) {
+      if (correction && !correction.bound) {
         node.keywords = cuesFor(payload, correction.key)
-        applyCorrection(correction.originalId, node)
+        for (const id of correction.localIds) applyCorrection(id, node)
       }
       recaller.stampContext(node)
       recaller.noteExcited(node.id)

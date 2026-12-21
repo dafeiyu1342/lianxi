@@ -108,6 +108,108 @@ test('不把别人的陈述、假设、疑问、工作指令或超过半小时�
   assert.ok(!brain.memory.get(local.memoryId).tags.includes('superseded'))
 })
 
+test('生日改口可越过寒暄和无关偏好，重复旧值、摘记与过夜摘要都不能冒充当前事实', async t => {
+  const { brain, say, build, restart } = fixture(t)
+  const early = await say('我的生日是四月六号。')
+  const later = await say('我的生日是四月六号。')
+  await say('今天阳光真好。')
+  await say('我最喜欢的花是晚香玉。')
+  await say('不对，是四月九号。')
+  for (const item of [early,later]) assert.ok(brain.memory.get(item.memoryId).tags.includes('superseded'))
+  assert.match(await build('我最喜欢什么花？'),/晚香玉/)
+  await brain.sleepCycle()
+  restart()
+  const text = await build('我的生日是哪天？')
+  assert.match(text,/四月九号/)
+  assert.doesNotMatch(text,/四月六号/)
+})
+
+for (const change of ['不对，是四月九号。','更正一下，我的生日是四月九号。']) {
+  test('绑定私聊的改口只在授权范围生效，反复解绑、重启都复查来源 ' + change, async t => {
+    const { brain,say,build,restart } = fixture(t)
+    const original = await say('我的生日是四月六号。',A)
+    const options = {windowId:A,message:'我的生日是几号？'}
+    assert.match(await brain.cognition.build(options),/四月六号/)
+    await say(change,B)
+    assert.doesNotMatch(brain.cognition.render(options),/四月六号/)
+    assert.ok(!brain.memory.get(original.memoryId).tags.includes('superseded'))
+    for (const windowId of [A,B]) {
+      const text = await build(options.message,windowId)
+      assert.match(text,/四月九号/)
+      assert.doesNotMatch(text,/四月六号/)
+    }
+    await brain.sleepCycle()
+    const restored = restart()
+    assert.match(await build(options.message,A),/四月九号/)
+    restored.config.privateSessionGroups = []
+    assert.doesNotMatch(restored.cognition.render(options),/四月九号/)
+    assert.match(await build(options.message,A),/四月六号/)
+    assert.doesNotMatch(await build(options.message,A),/四月九号/)
+    const own = await build(options.message,B)
+    if (!change.includes('生日')) assert.doesNotMatch(own,/四月九号/)
+    assert.doesNotMatch(own,/四月六号/)
+    assert.doesNotMatch(await build(options.message,C),/四月九号|四月六号/)
+    restored.config.privateSessionGroups = [[A,B]]
+    assert.doesNotMatch(await build(options.message,A),/四月六号/)
+  })
+}
+
+test('裸日期不跨过其他日期、疑问或工作任务，错误日期不能作废旧值', async t => {
+  const { brain,say } = fixture(t)
+  for (const [other,correction] of [
+    ['下周的预约改到几号？','不对，是8月9号。'],
+    ['父亲生日是八月三号。','不对，是八月四号。'],
+    ['客户请我修改报表。','不对，是8月11日。'],
+    ['今天很晴朗。','不对，是二月三十号。'],
+  ]) {
+    const birthday = await say('我生日是八月五号。')
+    await say(other)
+    const attempt = await say(correction)
+    assert.ok(!brain.memory.get(birthday.memoryId).tags.includes('superseded'))
+    assert.ok(!brain.memory.get(attempt.memoryId).tags.includes('corrects:birthday'))
+  }
+})
+
+test('工作期间只认明确的个人更正和不带工作细节的日程陈述', async t => {
+  const { brain,say,build } = fixture(t)
+  await say('我生日是五月三号。')
+  brain.config.workModeEnabled = true
+  await say('不对，我生日是五月四号才对。')
+  await say('我生日那天要交周报。')
+  await say('我生日那天要交周报，合同金额是 768。')
+  await say('请把周报告知客户。')
+  const prompt = await build('我生日那天要交什么？',B)
+  assert.match(prompt,/五月四号/)
+  assert.match(prompt,/要交周报/)
+  assert.doesNotMatch(prompt,/五月三号|768|客户/)
+})
+
+test('约定的简短追问能找到原话，超过一天的模糊追问不激活陈旧约定', async t => {
+  const { brain,retrieve,say,add,advance } = fixture(t)
+  await say('商量一下明天的安排。')
+  brain.noteReply('好，明天下午三点在书店见。',{ windowId:A })
+  for (let i=0;i<203;i++) add('与见面安排无关的普通记录 '+i)
+  for (const q of ['我们约的什么时候？','几点来着？','我们约好几点见面？']) {
+    const matches = await retrieve(q,B)
+    assert.ok(matches.some(row=>row.origin==='self'&&row.content.includes('下午三点')),q)
+    assert.deepEqual(await retrieve(q,C),[])
+  }
+  advance(86_400_000)
+  assert.deepEqual(await retrieve('几点来着？',B),[])
+})
+
+test('新增宿主的 group 标识与误绑成员不能共享记忆或更改私聊事实', async t => {
+  const {brain,say,build,retrieve} = fixture(t)
+  await say('我生日是九月十号。',A)
+  for (const g of ['wechat-group-123','bridge:group:8','GROUP']) {
+    brain.config.privateSessionGroups = [[A,g]]
+    assert.deepEqual(await retrieve('我生日是几号？',g),[])
+    await say('不对，是九月六号。',g)
+    assert.equal(brain.canSpeak(g),false)
+    assert.doesNotMatch(await build('我的生日是哪天？',A),/九月六号/)
+  }
+})
+
 test('助手约定只代表说过，工作记录只带记录时间，不冒充用户或完成证明', async t => {
   const { brain, build, retrieve, restart } = fixture(t)
   brain.noteReply('好，明天下午三点在车站见。',{ windowId:A })

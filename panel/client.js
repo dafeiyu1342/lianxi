@@ -1159,6 +1159,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.approveTitle': '批准此项修改？',
       'settings.evolution.rollbackTitle': '回退到之前的值？',
       'settings.evolution.pending': '待审批',
+      'settings.evolution.expiry': '建议提交后 7 天内可批准。过期后请先拒绝，再重新提交。',
+      'settings.evolution.expired': '建议已过期，不能批准。请刷新后核对待办。',
+      'settings.evolution.expiredLabel': '已过期',
       'settings.evolution.active': '可回退的修改',
       'settings.evolution.refresh': '刷新',
       'settings.evolution.loading': '正在更新…',
@@ -1664,6 +1667,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.approveTitle': 'Approve this change?',
       'settings.evolution.rollbackTitle': 'Restore the previous value?',
       'settings.evolution.pending': 'Pending approval',
+      'settings.evolution.expiry': 'Suggestions expire after 7 days. Reject an expired suggestion before submitting a new one.',
+      'settings.evolution.expired': 'This suggestion has expired. Refresh to review the pending items.',
+      'settings.evolution.expiredLabel': 'Expired',
       'settings.evolution.active': 'Available rollbacks',
       'settings.evolution.refresh': 'Refresh',
       'settings.evolution.loading': 'Updating…',
@@ -5334,6 +5340,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             const reason = result?.reason
             setState(null)
             if (['stale','stale-revision'].includes(reason)) setError('stale')
+            else if (reason === 'expired') setError('expired')
             else if (reason === 'pending') setError('pendingKey')
             else if (reason === 'limit') setError('limit')
             else if (reason === 'verification-failed') setError('notSaved')
@@ -5374,15 +5381,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
       const row = (item, rollback) => {
         const action = rollback ? 'rollback' : 'approve'
+        const expired = !rollback && item.expired === true
         const change = rollback ? diff(item.key, item.after, item.before) : diff(item.key, item.before, item.after)
         const intent = { action, pid:item.pid, revision:state.revision }
         return h('li', { key:item.pid, className:'lx-evolution-entry', 'data-lianxi-evolution-item':action },
-          h('strong', null, change),
+          h('strong', null, change, expired ? ' · ' + tr('expiredLabel') : ''),
           h('div', { className:'lx-evolution-actions' },
             !rollback && h('button', { type:'button', className:'lx-light-act', disabled:busy,
               'data-lianxi-evolution-action':'reject', onClick:() => send({ ...intent, action:'reject' }) }, tr('reject')),
-            h('button', { type:'button', className:'lx-primary', disabled:busy || (rollback ? pendingFor(item.key) : !canApprove),
-              'data-lianxi-evolution-action':action, onClick:() => setConfirm({ intent, change }) }, tr(action))))
+            h('button', { type:'button', className:'lx-primary', disabled:busy || expired || (rollback ? pendingFor(item.key) : !canApprove),
+              'data-lianxi-evolution-action':action, onClick:() => !expired && setConfirm({ intent, change }) }, tr(action))))
       }
       return h('section', { className:'lx-section lx-evolution', 'data-lianxi-group':'evolution' },
         h('div', { className:'lx-evolution-title' },
@@ -5416,6 +5424,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h('button', { className:'lx-primary', type:'submit', disabled:busy || !changed,
                 'data-lianxi-evolution-action':'propose' }, tr('propose')))),
           state.pending.length > 0 && h('div', null, h('h4', null, tr('pending')),
+            h('p', { className:'lx-sub' }, tr('expiry')),
             h('ul', { className:'lx-list' }, state.pending.map(item=>row(item,false)))),
           state.active.length > 0 && h('div', null, h('h4', null, tr('active')),
             h('ul', { className:'lx-list' }, state.active.map(item=>row(item,true)))),

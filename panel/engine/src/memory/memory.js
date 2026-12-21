@@ -203,6 +203,8 @@ const taskWords = /配置|文件|脚本|代码|插件|仓库|项目|部署|编�
 const taskAction = /(?:请|帮我|麻烦|把|将|改为|改成|保存|修改|删除|更新|核对|生成|执行|提交|分析|整理|上传|导出|发布|部署|检查|修复|跑通)/u
 
 export function workInstruction(text, workMode = false) {
+  // 只放行没有项目、接收人、数值或具体内容的个人日程陈述。工具结果和明确的工作标记仍优先。
+  if (/^(?:我(?:的)?(?:生日|生辰|休假|放假|开学|毕业|搬家)(?:那天|当天)|(?:周末|假期|过节)我)(?:还|也)?(?:得|要|需要)(?:值班|开会|加班|交(?:日|周|月|年)报)[。！!]*$/u.test(text.trim())) return false
   if (taskWords.test(text)) return workMode || taskAction.test(text)
   // 工作模式里只把有明确日常含义的话按普通私聊处理。无法判定的输入留在原窗口。
   if (!workMode) return false
@@ -211,8 +213,10 @@ export function workInstruction(text, workMode = false) {
 }
 
 export function localWork(m) {
+  const content = m?.content ?? ''
+  const prefix = '[' + m?.session + '] '
   return m?.tags?.includes('scope:work') || memoryMetadata(m).recordType === 'work'
-    || workInstruction(m?.content ?? '')
+    || workInstruction(content.startsWith(prefix) ? content.slice(prefix.length) : content)
 }
 
 export function shareable(m, meta = memoryMetadata(m)) {

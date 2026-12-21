@@ -2,7 +2,7 @@
 import { localWork, memoryMetadata, shareable } from './memory.js'
 import { cutWords } from './tokens.js'
 import { specificity, literalEvidence } from './evidence.js'
-import { correctionInfo, correctionTags, cuesFor, superseded } from './corrections.js'
+import { correctionInfo, correctionTags, cuesFor, currentFact, isAppointment } from './corrections.js'
 import { ymdIn } from '../core/tz.js'
 import { hashOf } from './embed.js'
 
@@ -26,12 +26,12 @@ export function sourceText(m) {
 }
 
 // 一句原话有时另有一份便于整理的摘记。撤销原话后不能借摘记取回被撤销的内容。
-export function validSource(m, memory) {
-  if (superseded(m)) return false
+export function validSource(m, memory, sessions = [m.session]) {
+  if (!currentFact(m, memory, sessions)) return false
   const source = m.tags?.find?.(t => typeof t === 'string' && t.startsWith('source-id:'))
   if (!source) return true
   const original = memory.getForSessions ? memory.getForSessions(source.slice(10), [m.session]) : memory.get(source.slice(10))
-  if (!original || superseded(original) || original.silenced || original.layer === 'rejected'
+  if (!original || !currentFact(original, memory, sessions) || original.silenced || original.layer === 'rejected'
       || original.session !== m.session || original.createdAt !== m.createdAt || localWork(original) !== localWork(m)) return false
   const meta = memoryMetadata(original)
   return meta.recordType === 'speech' && meta.origin === 'user' && sourceText(original) === sourceText(m)
@@ -77,6 +77,8 @@ export async function replyRecall({ memory, embedder, now }, q, {
   const query = clean(q).toLowerCase()
   if (allowText && /^(?:你好呀?|嗨|早安|晚安|在吗|还在吗|好的?|明白了|谢谢你?|嗯+|哈+|继续|hello|hi|ok)[!?。！？.～~]*$/u.test(query)) return []
   const terms = responseTerms(query)
+  const asksMeeting = /^(?:咱们|我们|咱俩|你和我)?(?:之前|刚才)?约(?:好|定)?的?(?:是|在)?(?:什么时候|时间|几点)(?:见面|见|碰头|来着|呀|呢)?[？?。!！]*$/u.test(query)
+  const asksTime = /^(?:是|约在)?几点(?:钟)?(?:来着|见|见面|碰头|呢)[？?。!！]*$/u.test(query)
   const hinted = new Set(hints.slice(0, 8))
   const accessible = m => {
     if (!m || m.silenced || !allowed.has(m.session) || m.id === excludeId || m.layer === 'rejected') return false
@@ -84,7 +86,7 @@ export async function replyRecall({ memory, embedder, now }, q, {
     if (m.session !== workSession && !shareable(m, meta)) return false
     if (allowText && Number.isFinite(meta.recordAt) && meta.recordAt > at) return false
     const text = sourceText(m)
-    return text.trim() && clean(text).toLowerCase() !== query && (!allowText || allowText(text)) && validSource(m, memory)
+    return text.trim() && clean(text).toLowerCase() !== query && (!allowText || allowText(text)) && validSource(m, memory, sessions)
   }
   const scope = { sessions: [...allowed], filter: accessible, limit: 200 }
   const recent = memory.list(scope)
@@ -113,6 +115,10 @@ export async function replyRecall({ memory, embedder, now }, q, {
   // 即使眼前已有足够多的弱命中，仍给被直接提及的旧事实一次机会。
   if (recent.length === scope.limit && terms.length) {
     for (const m of memory.list({ ...scope, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+  }
+  if (recent.length === scope.limit && (asksMeeting || asksTime)) {
+    const meeting = m => accessible(m) && memoryMetadata(m).recordType === 'speech' && isAppointment(sourceText(m))
+    for (const m of memory.list({ ...scope, filter:meeting, limit:8 })) collect(m)
   }
   const extra = (id, fingerprint) => {
     if (pool.has(id) && !fingerprint) return pool.get(id)
@@ -144,7 +150,9 @@ export async function replyRecall({ memory, embedder, now }, q, {
       const exact = ascii.test(query) ? matches(row, query) : row.body.includes(query)
       // 常用称呼和单独的数字不应压过多个具体主题词。
       const phrase = phrases.some(t => ascii.test(t) ? matches(row, t) : row.body.includes(t))
-      const literal = exact ? 2 : phrase ? 1 : 0
+      const appointment = (asksMeeting || (asksTime && row.meta.at != null && at - row.meta.at < DAY))
+        && row.meta.recordType === 'speech' && isAppointment(row.body)
+      const literal = exact ? 2 : appointment ? 1.25 : phrase ? 1 : 0
       if (!literal && !row.semantic && (hits === 0 || (hits < 2 && evidence < .3))) {
         row.score = 0
         continue

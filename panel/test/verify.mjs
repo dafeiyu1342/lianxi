@@ -12,7 +12,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { invokeJson, invokeRoute } from './mock-http.mjs'
+import { invokeJson, invokeRoute, TEST_OWNER as ownerPeer } from './mock-http.mjs'
+import { EngineHost } from '../src/engine.js'
+import { EventEmitter } from 'node:events'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
@@ -83,7 +85,7 @@ check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution']) {
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
@@ -94,8 +96,7 @@ check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait
  * @param {RequestInit} [init] - fetch 选项。
  * @returns {Promise<{ status: number, body: any }>}
  */
-const ownerPeer = { principal: { kind:'owner' } }
-async function call(path, init, peer = ownerPeer) {
+async function call(path, init, peer) {
   const route = routes.get(path)
   if (route === undefined) throw new Error(`没有这条路由：${path}`)
   return invokeJson(route, new Request(`http://127.0.0.1${path}`, init), peer)
@@ -134,7 +135,7 @@ check('config 也在里面', s?.config?.engineEnabled !== undefined)
 
 // 只使用认证的固定动作，不能伪造对话或任意写情绪。
 const gesture = { kind: 'pat', eventId: 'pat-1' }
-const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, ownerPeer)
 check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
 check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
 for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {
@@ -156,7 +157,7 @@ check('醒来仍是同一个实例', (await post('sleep', { asleep: false })).bo
 
 // ---------- 4. 配置路由：读 ----------
 console.log('\n[4] GET /config')
-const configReply = await call('/api/lianxi/config')
+const configReply = await call('/api/lianxi/config', {}, ownerPeer)
 check('返回 200', configReply.status === 200)
 check('带 config', configReply.body.config?.engineEnabled !== undefined)
 check('带 secret 状态', configReply.body.secret !== undefined)
@@ -169,7 +170,7 @@ const writeReply = await call('/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { dailyLimit: 42, selfEvolutionEnabled: false } }),
-})
+}, ownerPeer)
 check('返回 200', writeReply.status === 200)
 check('写进去了', writeReply.body.config?.dailyLimit === 42, `实际 ${writeReply.body.config?.dailyLimit}`)
 // 面板读的是 /status 路由，所以核对「面板看到的值」，以及磁盘上确实落盘了
@@ -183,7 +184,7 @@ const badReply = await call('/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { totallyBogusField: 1 } }),
-})
+}, ownerPeer)
 check('未知字段被拒（400）', badReply.status === 400, `实际 ${badReply.status}`)
 check('拒绝原因标了字段名', Array.isArray(badReply.body.fields) && badReply.body.fields.includes('totallyBogusField'))
 
@@ -192,7 +193,7 @@ const brokenReply = await call('/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: '{not json',
-})
+}, ownerPeer)
 check('坏 JSON 被拒（400）', brokenReply.status === 400, `实际 ${brokenReply.status}`)
 
 // 精确合并：没写的字段不能丢
@@ -200,7 +201,7 @@ const mergeReply = await call('/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { museEnabled: false } }),
-})
+}, ownerPeer)
 check('精确合并：dailyLimit 还在', mergeReply.body.config?.dailyLimit === 42)
 check('精确合并：新值生效', mergeReply.body.config?.museEnabled === false)
 check('精确合并：其它字段没丢', mergeReply.body.config?.quietStart === '22:00')
@@ -227,10 +228,81 @@ check('午夜、23:59 与相等边界可保存', sameHours.status===200 && sameH
   && sameHours.body.config.speakEnd==='23:59' && sameHours.body.config.dailyLimit===42)
 check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvolutionEnabled:'true'}})).status===400)
 
+// 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
+const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
+  'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
+  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled']
+const invalidFields = {
+  ...Object.fromEntries(switches.map(k => [k,'false'])),
+  quietStart:'-1:30', quietEnd:'24:00', speakStart:'8:00', speakEnd:'00:60',
+  deepTidyHour:24, dailyLimit:0, bucketShares:{muse:.9}, timezone:'No/Such_Zone', writeGate:'disabled',
+  retentionDays:{audit:-1}, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageModel:12,
+  imageApiEndpoint:'http://:', searchProvider:'unknown', searchApiEndpoint:'https://a b', chatChannel:42,
+  chatChannelName:{}, chatHostProvider:'x\n', chatApiEndpoint:'not-a-url', chatModel:[], chatHeaders:{bad:null},
+  chatChannels:[{ id:'a',name:'ok',extra:true }], chatDiscoveredModels:[{id:'ok',secret:'PRIVATE'}],
+  modelTimeoutMs:999, modelMaxTokens:32001, modelTemperature:'1',
+}
+const beforeBad = readFileSync(configPath,'utf8')
+for (const [key, value] of Object.entries(invalidFields)) {
+  const r = await post('config', { patch: { engineEnabled:false, [key]:value } })
+  check('字段校验 '+key, r.status===400 && r.body.reason==='invalid-values' && r.body.fields.some(f=>f.field===key))
+}
+for (const [key, values] of Object.entries({
+  timezone:['',' UTC','Asia/Shanghai ','+08:00',1,[],{}],
+  deepTidyHour:[-1, 1.5, '12', null], dailyLimit:[-1,1000,1.5,'30',null],
+  bucketShares:[null, {}, [], {other:.1}, {muse:1.1}, {sleep:-.1}, {feel:'0.1'}, {speak:null},
+    {muse:.400001}, {muse:0,speak:0,feel:1,sleep:.1}],
+  writeGate:['WARN',false,null], modelTemperature:[false,[],3],
+})) {
+  for (const value of values) {
+    const r = await post('config', {patch:{[key]:value}})
+    check('拒绝越界或类型错误 '+key, r.status===400 && r.body.reason==='invalid-values')
+  }
+}
+check('坏值不触发部分落盘', readFileSync(configPath,'utf8')===beforeBad)
+for (const patch of [
+  { dailyLimit:1, deepTidyHour:0, timezone:'UTC', writeGate:'enforce' },
+  { dailyLimit:999, deepTidyHour:23, timezone:'America/New_York', writeGate:'off' },
+  { dailyLimit:42, deepTidyHour:4, timezone:'Asia/Shanghai', writeGate:'warn' },
+  { timezone:null, modelTemperature:null },
+]) {
+  const r = await post('config',{patch})
+  check('允许合法边界、IANA 时区及系统时区', r.status===200 && Object.entries(patch).every(([k,v])=>r.body.config[k]===v))
+}
+const shares = { muse:.25,speak:.25,sleep:.15,feel:.20 }
+check('分桶可保留未分配的额度', (await post('config',{patch:{bucketShares:shares}})).status===200)
+const adjusted = (await post('config',{patch:{bucketShares:{sleep:.3000000001}}})).body.config?.bucketShares
+check('部分调节保留其他桶且允许浮点误差', adjusted?.sleep===.3000000001 && adjusted?.muse===.25 && adjusted?.speak===.25 && adjusted?.feel===.20)
+check('按合并后的份额拒绝超支', (await post('config',{patch:{bucketShares:{speak:.26}}})).status===400)
+await post('config',{patch:{bucketShares:oldConfig.bucketShares}})
+
 // 参数治理。身份只来自宿主的第三个参数，不从请求体或请求头取。
 const route = '/api/lianxi/evolution'
 const ownerWrite = body => ({ method:'POST', headers:{'content-type':'application/json','x-role':'owner'}, body:JSON.stringify(body) })
-for (const peer of [null, {principal:{kind:'user'}}, {...ownerPeer,signal:{aborted:true}}]) {
+const member = { principal:{kind:'member'}, signal:new AbortController().signal }
+const modelPath = '/api/lianxi/model-connect'
+const configRoute = '/api/lianxi/config'
+const protectedFields = {
+  selfEvolutionEnabled:true,reviewEnabled:false,auditEnabled:false,encryptionEnabled:false,
+  writeGate:'off',retentionEnabled:false,retentionDays:{events:1},dailyLimit:555,bucketShares:{muse:.2},timezone:'UTC',
+}
+const snapshotBeforeDenied = readFileSync(configPath,'utf8')
+for (const [key,value] of Object.entries(protectedFields)) {
+  const patch = { modelEnabled:false, [key]:value }
+  const r = await call(configRoute,ownerWrite({patch}),member)
+  const denied = await call(modelPath,ownerWrite({patch}),member)
+  const scoped = await call(modelPath,ownerWrite({patch, apiKey:'PRIVATE_SENTINEL'}),ownerPeer)
+  check('普通账号不得调整 '+key, r.status===403 && denied.status===403)
+  check('模型连接只接受模型字段 '+key, scoped.status===400 && scoped.body.reason==='unknown-fields')
+}
+for (const patch of [null,{},[],false,{engineEnabled:false},{quietStart:'00:00'},{modelEnabled:false,chatAutoConnect:1},
+    {modelEnabled:false,chatHeaders:{'X-Trace':'bad\nvalue'}},{modelEnabled:false,chatChannels:[{id:'x',name:'x',apiKey:'PRIVATE'}]}]) {
+  const r = await post('model-connect',{patch,apiKey:'PRIVATE_SENTINEL'})
+  check('非法连接补丁无副作用且不回显', r.status===400 && !JSON.stringify(r.body).includes('PRIVATE'))
+}
+check('越权写不改配置及密钥', readFileSync(configPath,'utf8')===snapshotBeforeDenied && !(await call(configRoute, {}, ownerPeer)).body.secret.configured)
+for (const peer of [undefined, null, {}, member, {...ownerPeer,signal:AbortSignal.abort()}]) {
+  check('非所有者不能保存模型连接', (await call(modelPath,ownerWrite({patch:{modelEnabled:false}}),peer)).status===403)
   check('非所有者看不到参数', (await call(route, {}, peer)).status === 403)
   check('非所有者不能写参数', (await call(route, ownerWrite({action:'approve', actor:'owner'}), peer)).status === 403)
   check('非所有者不能开启进化', (await call('/api/lianxi/config',ownerWrite({patch:{selfEvolutionEnabled:true}}),peer)).status===403)
@@ -238,14 +310,183 @@ for (const peer of [null, {principal:{kind:'user'}}, {...ownerPeer,signal:{abort
 for (const key of ['reviewEnabled','auditEnabled']) {
   check('治理开关拒绝字符串 '+key, (await post('config',{patch:{[key]:'off'}})).status===400)
 }
-check('不能用跨域表单提交审批', (await call(route,{method:'POST',body:'{}'})).status===403)
+check('审批仅接收 JSON', (await call(route,{method:'POST',body:'{}'},ownerPeer)).status===415)
 const cross = ownerWrite({})
 cross.headers['sec-fetch-site'] = 'cross-site'
-check('拒绝跨站请求', (await call(route,cross)).status===403)
-check('限制审批报文长度', (await call(route,ownerWrite({x:'字'.repeat(900)}))).status===413)
-check('默认关闭', (await call(route)).body.state?.enabled===false)
+check('拒绝跨站请求', (await call(route,cross,ownerPeer)).status===403)
+check('限制审批报文长度', (await call(route,ownerWrite({x:'字'.repeat(900)}),ownerPeer)).status===413)
+check('同源非 JSON 415', (await call(route,{method:'POST',headers:{'content-type':'application/jsonp'},body:'{}'},ownerPeer)).status===415)
+check('JSON 语法错误 400', (await call(route,{...ownerWrite({}),body:'{'},ownerPeer)).status===400)
+for (const headers of [
+  {'sec-fetch-site':'same-site'}, {'sec-fetch-site':'cross-site'}, {origin:'null'}, {origin:'https://other.invalid'},
+  {origin:'http://127.0.0.1:3000'}, {origin:'https://other.invalid','sec-fetch-site':'same-origin'},
+]) {
+  const request = ownerWrite({patch:{modelEnabled:false}})
+  Object.assign(request.headers,headers)
+  const results = await Promise.all([route,configRoute,modelPath].map(path=>call(path,request,ownerPeer)))
+  check('拒绝异源写入且不可伪造身份', results.every(r=>r.status===403 && r.body.reason==='forbidden')
+    && (await call(route,{headers},ownerPeer)).status===403)
+}
+check('正常同源读取可用', (await call(route,{headers:{origin:'http://127.0.0.1','sec-fetch-site':'same-origin'}},ownerPeer)).status===200)
+
+// 仅替换本测试中的内存方法，校验宿主身份传递、失败枚举和异常脱敏，无模型调用。
+const originalSave = EngineHost.prototype.saveConfig
+const restoreMethods = []
+try {
+  let host
+  const actors = []
+  EngineHost.prototype.saveConfig = function(patch, options) {
+    actors.push(options?.actor)
+    host=this
+    return originalSave.call(this,patch,options)
+  }
+  const ordinary = ownerWrite({patch:{museEnabled:false}})
+  check('普通成员可写非治理项', (await call(configRoute,ordinary,member)).status===200)
+  check('所有者可配置预算', (await post('config',{patch:{dailyLimit:42}})).status===200)
+  const disconnect = await post('model-connect',{patch:{modelEnabled:false,chatModel:'fixture',modelMaxTokens:16}})
+  check('模型专用字段可保存并关闭连接', disconnect.status===200 && disconnect.body.config.chatAutoConnect===false)
+  check('审计角色只来自第三参', actors.join(',')==='authenticated,owner,owner')
+  // 同一份配置经读取、普通设置回执、状态轮询、睡眠回执和实时更新返回时都不能越权。
+  const privateValue = 'private-channel-sentinel'
+  const details = {
+    modelEnabled:false, chatChannel:privateValue, chatChannelName:privateValue, chatHostProvider:privateValue,
+    chatApiEndpoint:'https://'+privateValue+'.invalid', chatModel:privateValue, chatHeaders:{'X-Test':privateValue},
+    chatChannels:[{id:privateValue,name:privateValue,headers:{'X-Test':privateValue}}],
+    chatDiscoveredModels:[{id:privateValue}], chatAutoConnect:false,
+    modelTimeoutMs:60000, modelMaxTokens:900, modelTemperature:.5,
+    imageEnabled:false, imageProvider:'custom', imageApiEndpoint:'https://'+privateValue+'.invalid', imageModel:privateValue,
+    searchProvider:'free', searchApiEndpoint:'https://'+privateValue+'.invalid', embedMode:'off', embedFloor:.6,
+  }
+  check('所有者可保存模型与网络字段',(await post('config',{patch:details})).status===200)
+  const beforeNetwork = readFileSync(configPath,'utf8')
+  const noDetails = body => !JSON.stringify(body).includes(privateValue)
+  for (const key of Object.keys(details)) {
+    const r = await call(configRoute, ownerWrite({patch:{ engineEnabled:false, [key]:details[key] }}), member)
+    check('非所有者不可写入 '+key,r.status===403 && r.body.reason==='forbidden' && noDetails(r.body))
+  }
+  check('夹带网络项的普通更新整单不写',readFileSync(configPath,'utf8')===beforeNetwork)
+  for (const peer of [undefined,member]) {
+    for (const method of ['GET','HEAD']) {
+      const response = await call(configRoute,{method,headers:{'x-role':'owner'}},peer)
+      check(method+' 成员只读公开配置', response.status===200 && noDetails(response.body)
+        && !('secret' in response.body) && !('secrets' in response.body)
+        && JSON.stringify(response.body.config)===JSON.stringify((await panelStatus()).config))
+    }
+    const frame = (await call('/api/lianxi/status',{},peer)).body.status
+    check('成员状态只保留运行标志和计数',noDetails(frame) && 'connected' in frame.model &&
+      'configured' in frame.tools.image && !('provider' in frame.tools.image))
+  }
+  const ownerState=(await call('/api/lianxi/status',{},ownerPeer)).body.status
+  check('所有者保留原有模型和画图状态',ownerState.model.model===privateValue && ownerState.tools.image.provider==='custom')
+  const stream = peer => {
+    const req=Object.assign(new EventEmitter(),{method:'GET'})
+    const frames=[]
+    const res=Object.assign(new EventEmitter(),{
+      writeHead(){},
+      write(chunk){if(chunk.startsWith('data: '))frames.push(JSON.parse(chunk.slice(6)).status)},
+    })
+    routes.get('/api/lianxi/events').handler(req,res,peer)
+    return {frames,close:()=>req.emit('close')}
+  }
+  const publicStream=stream(member), ownerStream=stream(ownerPeer)
+  try {
+    const changed = await call(configRoute,ownerWrite({patch:{museEnabled:true}}),member)
+    check('成员可修改一般设置，成功回执不带渠道细节', changed.status===200 && changed.body.config.museEnabled
+      && noDetails(changed.body) && JSON.stringify(changed.body.config)===JSON.stringify((await panelStatus()).config))
+    check('相同 SSE 初始帧和后续帧按各自身份返回',publicStream.frames.length>=2 && noDetails(publicStream.frames)
+      && ownerStream.frames.length>=2 && ownerStream.frames.every(frame=>frame.model.model===privateValue))
+  } finally { publicStream.close(); ownerStream.close() }
+  const sleepResponse = await call('/api/lianxi/sleep',ownerWrite({asleep:false}),member)
+  check('睡眠回执不携带模型详情',sleepResponse.body.ok && noDetails(sleepResponse.body))
+  const ownerRead=(await call(configRoute,{},ownerPeer)).body
+  check('所有者渠道和自定义头仍然完好',ownerRead.config.chatHeaders['X-Test']===privateValue
+    && ownerRead.config.chatChannels[0].id===privateValue && ownerRead.config.chatApiEndpoint===details.chatApiEndpoint)
+
+  // 敏感操作使用假服务。拒绝路径不应读取、写入密钥或调用模型。
+  let touched=0
+  const modelMethods=['writeNamedSecret','fetchModelsFromEndpoint','testModelCall','connectModel']
+  const previousMethods=modelMethods.map(k=>host[k])
+  const synthetic = 'SYNTHETIC_NOT_FOR_RESPONSES'
+  const probes={
+    secret:{name:'main',value:synthetic},'model-models':{endpoint:details.chatApiEndpoint},
+    'model-test':{model:privateValue},'model-connect':{patch:{modelEnabled:false},apiKey:synthetic},
+  }
+  const provider = '/api/lianxi/models'
+  try {
+    for(const k of modelMethods) host[k]=()=>{touched++;throw Error(synthetic)}
+    ctx.llm = {
+      listProviders:()=>{touched++;return [{id:privateValue}]},
+      listModels:async()=>[{id:privateValue}],
+      listConfigurableProviders:()=>[{id:privateValue,defaultBaseURL:details.chatApiEndpoint}],
+    }
+    for(const peer of [undefined,member,{...ownerPeer,signal:AbortSignal.abort()}]){
+      const response=await call(provider,{},peer)
+      check('普通成员及无效身份不得枚举宿主模型',response.status===403&&noDetails(response.body))
+    }
+    check('所有者也不能跨域读取宿主模型',(await call(provider,{headers:{origin:'https://invalid.test'}},ownerPeer)).status===403)
+    check('模型列表禁止 POST',(await call(provider,ownerWrite({}),ownerPeer)).status===405)
+    const beforeProbes=readFileSync(configPath,'utf8')
+    for (const [name,body] of Object.entries(probes)){
+      const path='/api/lianxi/'+name
+      const request=ownerWrite(body)
+      for(const peer of [undefined,member,{...ownerPeer,signal:AbortSignal.abort()}]) {
+        const denied=await call(path,request,peer)
+        check(name+' 缺少所有者身份被拒绝',denied.status===403&&denied.body.reason==='forbidden')
+      }
+      for(const headers of [{'sec-fetch-site':'cross-site'},{origin:'https://invalid.test'}]) {
+        const denied=await call(path,{...request,headers:{...request.headers,...headers}},ownerPeer)
+        check(name+' 跨站被拒绝',denied.status===403&&denied.body.reason==='forbidden')
+      }
+      check(name+' 必须使用 JSON',(await call(path,{...request,headers:{'content-type':'text/plain'}},ownerPeer)).status===415)
+      check(name+' 仅接受 POST',(await call(path,{},ownerPeer)).status===405)
+    }
+    check('被拒绝的操作没有触发敏感服务或写盘',!touched && readFileSync(configPath,'utf8')===beforeProbes)
+    const known=await call(provider,{},ownerPeer)
+    check('同源所有者按 GET 枚举宿主模型',known.body.providers?.[0].baseURL===details.chatApiEndpoint)
+    for(const name of ['model-test','model-models','secret']) {
+      const r=await post(name,probes[name])
+      check(name+' 上游异常只返回固定短码',r.status===500 && !JSON.stringify(r.body).includes(synthetic))
+    }
+  } finally {
+    delete ctx.llm
+    modelMethods.forEach((k,i)=>{host[k]=previousMethods[i]})
+  }
+  const tuning=host.brain.evolution
+  const act=tuning.act
+  restoreMethods.push(() => { tuning.act=act })
+  for (const [reason,code,publicReason] of [['expired',409,'expired'],['PRIVATE_SENTINEL',500,'verification-failed'],
+      ['__proto__',500,'verification-failed'],['forbidden',403,'forbidden'],['limit',429,'limit']]) {
+    tuning.act=()=>({ok:false,reason,detail:'PRIVATE_SENTINEL'})
+    const r=await post('evolution',{})
+    check('审批返回受控错误 '+publicReason, r.status===code && r.body.reason===publicReason
+      && Object.keys(r.body).length===2 && !JSON.stringify(r.body).includes('PRIVATE_SENTINEL'))
+  }
+  const connect = host.connectModel
+  restoreMethods.push(() => { host.connectModel=connect })
+  const modelInput = {patch:{modelEnabled:true, chatHeaders:{ 'X-Test':'PRIVATE_SENTINEL' }}}
+  for (const simulated of [
+    async () => ({ ok:false, reason:'PRIVATE_SENTINEL' }),
+    async () => { throw Error('PRIVATE_SENTINEL') },
+  ]) {
+    host.connectModel = simulated
+    const r = await post('model-connect',modelInput)
+    check('模拟连接失败，仅返回固定短码', !r.body.ok && r.body.reason==='connect-failed'
+      && !('config' in r.body) && !JSON.stringify(r.body).includes('PRIVATE_SENTINEL'))
+  }
+  await post('model-connect',{patch:{modelEnabled:false,chatHeaders:{}}})
+  EngineHost.prototype.saveConfig=()=>{throw Error('PRIVATE_SENTINEL')}
+  for (const name of ['config','model-connect']) {
+    const r=await post(name,{patch:{modelEnabled:false}})
+    check('持久化失败不回显错误详情 '+name, r.status===500 && r.body.reason==='config-save-failed'
+      && !JSON.stringify(r.body).includes('PRIVATE_SENTINEL'))
+  }
+} finally {
+  EngineHost.prototype.saveConfig=originalSave
+  for (const restore of restoreMethods) restore()
+}
+check('默认关闭', (await call(route, {}, ownerPeer)).body.state?.enabled===false)
 await post('config',{patch:{selfEvolutionEnabled:true}})
-const initial = (await call(route)).body.state
+const initial = (await call(route, {}, ownerPeer)).body.state
 const draft = {action:'propose',key:'memoryLimit',value:3,revision:initial.revision}
 const proposed = (await post('evolution',draft)).body.state
 check('建议已进入队列，参数未变',proposed?.pending.length===1 && proposed.settings.memoryLimit===5)
@@ -255,7 +496,7 @@ const applied = (await post('evolution',{action:'approve',pid,revision:proposed.
 check('批准后立即应用',applied?.settings.memoryLimit===3 && applied?.active[0].pid===pid)
 check('状态订阅不含审批单',!JSON.stringify(await panelStatus()).includes(pid))
 await post('config',{patch:{selfEvolutionEnabled:false}})
-const disabled = (await call(route)).body.state
+const disabled = (await call(route, {}, ownerPeer)).body.state
 const rolled = (await post('evolution',{action:'rollback',pid,revision:disabled.revision})).body.state
 check('关闭后可回退，参数恢复',disabled.settings.memoryLimit===5 && rolled?.active.length===0)
 check('审批未改时段参数', (await panelStatus()).config.speakEnd==='23:59')
@@ -266,7 +507,7 @@ const secretReply = await call('/api/lianxi/secret', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ value: 'sk-test-abcdef123456' }),
-})
+}, ownerPeer)
 check('返回 200', secretReply.status === 200)
 check('变成已配置', secretReply.body.secret?.configured === true)
 check('只回掩码', typeof secretReply.body.secret?.masked === 'string')
@@ -274,16 +515,19 @@ check('掩码不是明文', secretReply.body.secret?.masked !== 'sk-test-abcdef1
 check('掩码不含原文', !secretReply.body.secret?.masked?.includes('abcdef123456'))
 
 // 再读一次配置，密钥状态应该是已配置，掩码一致
-const configAgain = await call('/api/lianxi/config')
+const configAgain = await call('/api/lianxi/config', {}, ownerPeer)
 check('再读：已配置', configAgain.body.secret?.configured === true)
 check('再读：掩码稳定', configAgain.body.secret?.masked === secretReply.body.secret?.masked)
+const afterSecret = await call(configRoute, {}, member)
+check('配置密钥后成员也看不到凭据掩码', afterSecret.status===200 && !('secret' in afterSecret.body)
+  && !('secrets' in afterSecret.body) && !JSON.stringify(afterSecret.body).includes(configAgain.body.secret.masked))
 
 // 空值被拒
 const emptySecret = await call('/api/lianxi/secret', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ value: '   ' }),
-})
+}, ownerPeer)
 check('空密钥被拒（400）', emptySecret.status === 400, `实际 ${emptySecret.status}`)
 
 // GET 不该被 secret 路由接受

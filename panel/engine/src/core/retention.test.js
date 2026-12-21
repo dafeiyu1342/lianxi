@@ -22,17 +22,26 @@ function rig(configExtra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-retention-'))
   const store = openStore(dir)
   const memory = createMemory(store)
-  const audit = createAudit(store, 'test-secret-test-secret-test-secret-00')
+  const clk = { t: NOW }
+  const audit = createAudit(store, 'test-secret-test-secret-test-secret-00', { now: () => clk.t })
   const review = createReview(store, audit)
   const config = { retentionEnabled: true, writeGate: 'warn', ...configExtra }
   const cause = createCause({ db: store, audit, review, config })
-  const clk = { t: NOW }
   const retention = createRetention({ store, audit, config, dataRoot: dir, now: () => clk.t })
   const q = (sql, ...p) => store.prepare(sql).all(...p)
   const one = (sql, ...p) => store.prepare(sql).get(...p)
   return { dir, store, memory, audit, review, cause, config, clk, retention, q, one }
 }
 const cleanup = (r) => rmSync(r.dir, { recursive: true, force: true })
+
+// 时间戳是审计字段，在写入时拨钟，不能事后改行。
+function writeAt(r, at, count) {
+  const saved = r.clk.t
+  r.clk.t = at
+  try {
+    for (let i = 0; i < count; i++) r.audit.record('write', { nodeId: `n${i}`, payload: { i } })
+  } finally { r.clk.t = saved }
+}
 
 test('events：超过保留天数的清掉，没超的留着', async () => {
   const r = rig()
@@ -99,10 +108,8 @@ test('情景记录：只清「已沉寂 + 已被消化 + 没受保护 + 沉寂�
 
 test('审计链压缩：压完仍可验签；检查点已签名；最近 keepMin 条永远保留', async () => {
   const r = rig()
-  for (let i = 0; i < AUDIT_KEEP_MIN + 300; i++) r.audit.record('write', { nodeId: `n${i}`, payload: { i } })
-  // 前 400 条是「老的」
-  r.store.prepare('UPDATE audit_log SET ts = ? WHERE id <= 400').run(NOW - 400 * DAY)
-  r.store.prepare('UPDATE audit_log SET ts = ? WHERE id > 400').run(NOW - DAY)
+  writeAt(r, NOW - 400 * DAY, 400)
+  writeAt(r, NOW - DAY, AUDIT_KEEP_MIN + 300 - 400)
   const before = r.audit.verify()
   assert.equal(before.ok, true)
   assert.equal(before.compacted, null, '没压缩过：链头是创世')
@@ -120,10 +127,39 @@ test('审计链压缩：压完仍可验签；检查点已签名；最近 keepMin
   cleanup(r)
 })
 
+test('审计清理预览与实删只计连续过期前缀，时钟回拨也保留较新的记录', t => {
+  const r = rig()
+  t.after(() => { r.store.close(); cleanup(r) })
+  writeAt(r, NOW - 400 * DAY, 3)
+  writeAt(r, NOW - DAY, 1)
+  writeAt(r, NOW - 400 * DAY, 5)
+  writeAt(r, NOW, AUDIT_KEEP_MIN)
+  const before = r.audit.count()
+  const preview = r.retention.run({ dryRun: true })
+  assert.equal(preview.purged.audit, 3)
+  assert.equal(r.audit.count(), before)
+  assert.equal(r.retention.run().purged.audit, preview.purged.audit)
+  assert.equal(r.one('SELECT min(id) AS first FROM audit_log').first, 4)
+  assert.equal(r.audit.verify().ok, true)
+  assert.equal(r.retention.plan().audit.wouldPurge, 0)
+})
+
+test('审计检查点写入失败时清理报告错误，原有记录和链尾不变', t => {
+  const r = rig()
+  t.after(() => { r.store.close(); cleanup(r) })
+  writeAt(r, NOW - 400 * DAY, AUDIT_KEEP_MIN + 2)
+  const before = r.q('SELECT * FROM audit_log ORDER BY id')
+  r.store.exec("CREATE TEMP TRIGGER skip_marker BEFORE INSERT ON audit_log WHEN NEW.op='audit_compact' BEGIN SELECT RAISE(IGNORE); END")
+  const result = r.retention.run()
+  assert.equal(result.purged.audit, 0)
+  assert.ok(result.errors.audit)
+  assert.deepEqual(r.q('SELECT * FROM audit_log ORDER BY id'), before)
+  assert.equal(r.audit.verify().ok, true)
+})
+
 test('审计链：最近 keepMin 条以内的，再老也不压缩', async () => {
   const r = rig()
-  for (let i = 0; i < 100; i++) r.audit.record('write', { payload: { i } })
-  r.store.prepare('UPDATE audit_log SET ts = ?').run(NOW - 999 * DAY)
+  writeAt(r, NOW - 999 * DAY, 100)
   const res = r.retention.run()
   assert.equal(res.purged.audit, 0, `总共才 100 条，不到 keepMin=${AUDIT_KEEP_MIN}`)
   assert.equal(r.audit.count(), 100)
@@ -144,8 +180,8 @@ test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造�
 
   // 正常压缩之后再改检查点内容 → 检查点的签名对不上
   const r2 = rig()
-  for (let i = 0; i < AUDIT_KEEP_MIN + 50; i++) r2.audit.record('write', { payload: { i } })
-  r2.store.prepare('UPDATE audit_log SET ts = ? WHERE id <= 40').run(NOW - 400 * DAY)
+  writeAt(r2, NOW - 400 * DAY, 40)
+  writeAt(r2, NOW, AUDIT_KEEP_MIN + 50 - 40)
   r2.retention.run()
   assert.equal(r2.audit.verify().ok, true)
   const marker = r2.q("SELECT id, payload FROM audit_log WHERE op = 'audit_compact'")[0]
@@ -155,8 +191,8 @@ test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造�
 
   // 压缩之后改剩下的某条记录 → 照样发现
   const r3 = rig()
-  for (let i = 0; i < AUDIT_KEEP_MIN + 50; i++) r3.audit.record('write', { payload: { i } })
-  r3.store.prepare('UPDATE audit_log SET ts = ? WHERE id <= 40').run(NOW - 400 * DAY)
+  writeAt(r3, NOW - 400 * DAY, 40)
+  writeAt(r3, NOW, AUDIT_KEEP_MIN + 50 - 40)
   r3.retention.run()
   const victim = r3.q('SELECT id FROM audit_log ORDER BY id LIMIT 1 OFFSET 100')[0].id
   r3.store.prepare("UPDATE audit_log SET payload = '{\"hacked\":1}' WHERE id = ?").run(victim)
@@ -168,15 +204,15 @@ test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造�
 
 test('审计链：可以反复压缩；每次检查点都接得上', async () => {
   const r = rig()
-  const fill = (n) => { for (let i = 0; i < n; i++) r.audit.record('write', { payload: { i } }) }
-  fill(AUDIT_KEEP_MIN + 200)
-  r.store.prepare('UPDATE audit_log SET ts = ? WHERE id <= 150').run(NOW - 400 * DAY)
+  writeAt(r, NOW - 400 * DAY, 150)
+  writeAt(r, NOW - 90 * DAY, 350)
+  writeAt(r, NOW, AUDIT_KEEP_MIN + 200 - 500)
   assert.equal(r.retention.run().purged.audit, 150)
   assert.equal(r.audit.verify().ok, true)
-  fill(300)
-  r.store.prepare('UPDATE audit_log SET ts = ? WHERE id <= 500').run(NOW - 400 * DAY)    // 又一批变老（含上一次的检查点）
+  r.clk.t += 100 * DAY
+  writeAt(r, r.clk.t, 300)
   const second = r.retention.run()
-  assert.ok(second.purged.audit > 0)
+  assert.equal(second.purged.audit, 350)
   const v = r.audit.verify()
   assert.equal(v.ok, true, `第二次压缩后仍可验签：${JSON.stringify(v)}`)
   assert.ok(v.compacted.throughId > 150, '链头现在接在第二个检查点上')

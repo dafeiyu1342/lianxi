@@ -58,11 +58,19 @@ function reviewOnly({ config, review, audit }) {
 const REVISION = 'reply-tuning:revision'
 const DAY = 86_400_000
 const ALLOWANCE = 6
+// 有效期从提出建议时算，过期后保留给所有者核对和拒绝，不允许继续批准。
+export const PROPOSAL_TTL = 7 * DAY
 const fail = reason => ({ ok: false, reason })
 const shape = (body, fields) => Object.keys(body).length === fields.length &&
   fields.every(k => Object.hasOwn(body, k))
 const valid = (key, value) => typeof key === 'string' && Object.hasOwn(REPLY_DEFAULTS, key)
   && verifyReplySettings({ ...REPLY_DEFAULTS, [key]: value })
+const draftOf = ({ key, before, after, at }) => ({ key, before, after, at })
+const validAction = body => body && typeof body === 'object' && !Array.isArray(body)
+  && Number.isSafeInteger(body.revision) && body.revision >= 0
+  && ['propose','approve','reject','rollback'].includes(body.action)
+  && (body.action === 'propose' ? shape(body, ['action','revision','key','value'])
+    : shape(body, ['action','revision','pid']) && typeof body.pid === 'string')
 
 export function createEvolution(options) {
   const { store, config, review, audit, tuningKey, now = Date.now } = options
@@ -79,6 +87,32 @@ export function createEvolution(options) {
     CREATE INDEX IF NOT EXISTS tuning_at ON reply_tuning(at);
     CREATE INDEX IF NOT EXISTS tuning_status ON reply_tuning(status, key);
   `)
+  // 独立保留实际批准内容。通用审核单可能按期清理，回退时仍须能核对原值。
+  // 迁移只处理升级前已经生效的条目。后续重启不能给缺少批准凭据的新条目补签。
+  if (!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reply_approvals'").get()) {
+    store.exec('SAVEPOINT init_approval_records')
+    try {
+      store.exec(`CREATE TABLE reply_approvals (
+        pid TEXT PRIMARY KEY, key TEXT NOT NULL, before INTEGER NOT NULL, after INTEGER NOT NULL,
+        at INTEGER NOT NULL, actor TEXT NOT NULL, approved_at INTEGER, revision INTEGER, rolled_back_at INTEGER
+      );
+      INSERT INTO reply_approvals(pid,key,before,after,at,actor)
+        SELECT pid,key,before,after,at,'legacy' FROM reply_tuning WHERE status='applied';`)
+      store.exec('RELEASE init_approval_records')
+    } catch (error) {
+      store.exec('ROLLBACK TO init_approval_records; RELEASE init_approval_records')
+      throw error
+    }
+  }
+  const approval = store.prepare('SELECT * FROM reply_approvals WHERE pid=?')
+  const saveApproval = store.prepare(`INSERT INTO reply_approvals(pid,key,before,after,at,actor,approved_at,revision)
+    VALUES(?,?,?,?,?,'owner',?,?)`)
+  const endApproval = store.prepare('UPDATE reply_approvals SET rolled_back_at=? WHERE pid=? AND rolled_back_at IS NULL')
+  function matchesApproval(item) {
+    const receipt = approval.get(item.pid)
+    return receipt?.rolled_back_at === null
+      && Object.entries(draftOf(item)).every(([key,value]) => receipt[key] === value)
+  }
   const last = store.prepare(`SELECT pid, key, before, after, at FROM reply_tuning
     WHERE key=? AND status='applied' ORDER BY rowid DESC LIMIT 1`)
   const waiting = store.prepare(`SELECT pid, key, before, after, at FROM reply_tuning
@@ -92,13 +126,18 @@ export function createEvolution(options) {
 
   function settings() {
     if (!governed()) return REPLY_DEFAULTS
-    const current = effective(active())
+    const rows = active()
+    if (!rows.every(matchesApproval)) return REPLY_DEFAULTS
+    const current = effective(rows)
     return verifyReplySettings(current) ? current : REPLY_DEFAULTS
   }
 
   function overview() {
     const applied = active()
-    const pending = waiting.all()
+    const timestamp = now()
+    const pending = waiting.all().map(row => ({
+      ...row, expiresAt:row.at + PROPOSAL_TTL, expired:timestamp >= row.at + PROPOSAL_TTL,
+    }))
     const rows = [...pending, ...applied]
     if (rows.some(r => !valid(r.key, r.before) || !valid(r.key, r.after)
         || !/^prop_[a-f0-9]{8}-[a-f0-9]{3}$/u.test(r.pid) || !Number.isSafeInteger(r.at))) {
@@ -110,7 +149,8 @@ export function createEvolution(options) {
     return {
       enabled: isEnabled(), revision: counter * 8 + flags,
       canPropose: governed() && pending.length < 2 && quota.get(now() - DAY).used < ALLOWANCE,
-      settings: governed() ? effective(applied) : REPLY_DEFAULTS, pending, active: applied,
+      settings: governed() && applied.every(matchesApproval) ? effective(applied) : REPLY_DEFAULTS,
+      pending, active: applied,
     }
   }
 
@@ -118,6 +158,7 @@ export function createEvolution(options) {
     const { action, key, value, pid } = body
     if (body.revision !== state.revision) return fail('stale')
     if ((action === 'propose' || action === 'approve') && !governed()) return fail('disabled')
+    if (action !== 'reject' && !state.active.every(matchesApproval)) return fail('stale')
     if (action === 'propose') {
       if (!valid(key, value) || value === state.settings[key]) return fail('invalid-value')
       if (state.pending.some(p => p.key === key)) return fail('pending')
@@ -134,15 +175,27 @@ export function createEvolution(options) {
     if (rollback) {
       if (state.pending.some(row => row.key === item.key)) return fail('pending')
       if (!change.run('rolled-back', pid, 'applied').changes) return fail('stale')
+      const time = now()
+      if (endApproval.run(time,pid).changes !== 1 || approval.get(pid)?.rolled_back_at !== time) throw new Error('receipt')
     } else {
-      const { pid: ignored, ...draft } = item
+      const draft = draftOf(item)
       const ticket = getTicket.get(pid)
       if (ticket?.status !== 'pending' || ticket.content !== JSON.stringify(draft)) return fail('stale')
-      if (action === 'approve' && state.settings[item.key] !== item.before) return fail('stale')
+      if (action === 'approve') {
+        const time = now()
+        if (time < item.at) return fail('stale')
+        if (time >= item.at + PROPOSAL_TTL) return fail('expired')
+        if (state.settings[item.key] !== item.before) return fail('stale')
+        if (!valid(item.key,item.after) || item.before === item.after) return fail('invalid-value')
+        const result = saveApproval.run(pid,item.key,item.before,item.after,item.at,time,state.revision)
+        const receipt = approval.get(pid)
+        if (result.changes !== 1 || !matchesApproval(item) || receipt.actor !== 'owner'
+            || receipt.approved_at !== time || receipt.revision !== state.revision) throw new Error('receipt')
+      }
       review.decide(pid, action === 'approve' ? 'accept' : 'reject', tuningKey)
       if (!change.run(action === 'approve' ? 'applied' : 'rejected', pid, 'pending').changes) throw new Error('stale')
     }
-    return { ok: true, item }
+    return { ok: true, item: { pid,...draftOf(item) } }
   }
 
   // SQLite 的触发器也可能忽略一次写入而没有异常。逐项重新读取，绝不只靠“没有抛错”。
@@ -162,18 +215,22 @@ export function createEvolution(options) {
   // 仅向宿主的所有者路由提供。版本检查、审批单、可回退前像和审计在同一个事务内提交。
   function act(body, peer) {
     if (peer?.principal?.kind !== 'owner' || peer.signal?.aborted) return fail('forbidden')
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !Number.isSafeInteger(body.revision)
-        || !['propose','approve','reject','rollback'].includes(body.action)
-        || !(body.action === 'propose' ? shape(body, ['action','revision','key','value'])
-          : shape(body, ['action','revision','pid']) && typeof body.pid === 'string')) return fail('bad-request')
     try {
       store.exec('SAVEPOINT change_reply_settings')
       const state = overview()
       const prior = audit.verify()
       if (!prior.ok) throw new Error('audit')
-      const change = apply(body, state)
+      const change = validAction(body) ? apply(body, state) : fail('bad-request')
       if (!change.ok) {
-        store.exec('ROLLBACK TO change_reply_settings; RELEASE change_reply_settings')
+        store.exec('ROLLBACK TO change_reply_settings')
+        if (['bad-request','invalid-value','expired','limit','pending'].includes(change.reason)) {
+          // 拒绝记录只含固定枚举，不能把路径、请求体、聊天内容或凭据抄进日志。
+          const op = 'reply_tuning_blocked'
+          const action = ['propose','approve','reject','rollback'].includes(body?.action) ? body.action : 'invalid'
+          const blocked = audit.record(op,{payload:{op, actor:'owner', action, reason:change.reason}})
+          if (audit.lastHash() !== blocked.recordHash || audit.count() !== prior.count + 1) throw new Error('audit')
+        }
+        store.exec('RELEASE change_reply_settings')
         return change
       }
       const { action } = body
@@ -184,11 +241,12 @@ export function createEvolution(options) {
       setMeta(store, REVISION, Math.floor(state.revision / 8) + 1)
       const op = 'reply_tuning_' + action
       const revision = state.revision + 8
-      const receipt = audit.record(op, { payload: { op, ...change.item, revision, decidedAt: now(), actor: 'owner' } })
+      const receipt = audit.record(op, { payload: { op, ...change.item, baseRevision:state.revision, revision,
+        expiresAt:change.item.at + PROPOSAL_TTL, decidedAt: now(), actor: 'owner' } })
       verifyChange(action, change.item)
       const next = overview()
       const actual = effective(next.active)
-      if (next.revision !== revision || !verifyReplySettings(actual)
+      if (next.revision !== revision || !verifyReplySettings(actual) || (action !== 'reject' && !next.active.every(matchesApproval))
           || Object.keys(expected).some(k => expected[k] !== actual[k])) throw new Error('readback')
       const checked = audit.verify()
       if (!checked.ok || checked.count !== prior.count + (action === 'rollback' ? 1 : 2)

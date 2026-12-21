@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
-import { invokeJson } from './mock-http.mjs'
+import { invokeJson, TEST_OWNER } from './mock-http.mjs'
 import { EngineHost } from '../src/engine.js'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
@@ -58,7 +58,7 @@ check('所有管理路由都明确要求 owner 鉴权', [
 async function call(path, init) {
   const route = routes.get(path)
   if (route === undefined) return { status: 404, body: { ok: false, reason: 'no-route' } }
-  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
+  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init), TEST_OWNER)
 }
 const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
@@ -265,7 +265,7 @@ globalThis.fetch = async (url, init) => {
   if (/^https?:\/\//i.test(path)) return realFetch(url, init)
   const route = routes.get(path)
   if (route === undefined) return { json: async () => ({ ok: false, reason: 'no-route' }) }
-  const { body } = await invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
+  const { body } = await invokeJson(route, new Request(`http://127.0.0.1${path}`, init), TEST_OWNER)
   return { json: async () => body }
 }
 class FakeEventSource {

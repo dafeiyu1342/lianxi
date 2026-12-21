@@ -173,6 +173,30 @@ test('插件头像内嵌同一份 PNG，介绍图在仓库和安装包中均可�
   }
 })
 
+test('市场支持从 Git 地址读取头像，安装目标不可引用可移动分支', () => {
+  const read = name => JSON.parse(readFileSync(join(PANEL_SRC,name),'utf8'))
+  const pkg = read('package.json')
+  const plugin = read('../index.json').plugins.find(p => p.name === pkg.name)
+  assert.ok(plugin)
+  const icon = plugin.icon.match(/^data:image\/webp;base64,([A-Za-z0-9+/]+=*)$/)
+  assert.ok(icon, 'Git 类型的索引不支持相对图标路径')
+  const bytes = Buffer.from(icon[1],'base64')
+  assert.ok(bytes.length > 12 && bytes.length <= 32 * 1024)
+  assert.equal(bytes.toString('ascii',0,4),'RIFF')
+  assert.equal(bytes.toString('ascii',8,12),'WEBP')
+  assert.equal(bytes.readUInt32LE(4) + 8,bytes.length)
+  assert.ok(plugin.versions.length)
+  assert.equal(new Set(plugin.versions.map(v => v.version)).size, plugin.versions.length)
+  for (const { source } of plugin.versions) {
+    if (source.type !== 'git') continue
+    assert.match(source.commit,/^[a-f0-9]{40}$/)
+    assert.equal(source.path,'panel')
+  }
+  for (const lang of ['zh','en']) {
+    assert.equal(plugin.description[lang],read('locale/' + lang + '.json').meta.description)
+  }
+})
+
 test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时数据启动一次、响应状态并干净关闭且无舞台', () => {
   const env = makeStandalonePanel()
   try {

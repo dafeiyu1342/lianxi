@@ -5,6 +5,7 @@
 | [INSTALL.md](INSTALL.md) | 候选版安装、私聊授权、升级与回滚 |
 | [RELEASING.md](RELEASING.md) | 版本号规则、发布流程、敏感信息检查 |
 | [design/REFACTOR-v2.md](design/REFACTOR-v2.md) | 当前架构、派工及新旧调用对照 |
+| [design/EMOTION.md](design/EMOTION.md) | 十三维结算、混合感受、重复适应、时间演化和六组离线轨迹 |
 | [design/REFACTOR-ACCEPTANCE.md](design/REFACTOR-ACCEPTANCE.md) | 回归测试、匿名样本、离线检索与验证边界 |
 | [design/](design/README.md) | 回放工具与历史设计 |
 | [../engine/docs/gap-analysis.md](../engine/docs/gap-analysis.md) | 历史实现与上游差异，涉及舞台的描述已过期 |

@@ -4,7 +4,7 @@
 
 > 已发布的 1.2.0 在开发机上装过。当前工作树包含尚未发布的情绪系统改动。候选版在临时目录中验证，先备份再试，勿让旧引擎与新引擎同时打开同一数据目录。
 >
-> 从候选源码包解压后在根目录开始。直接克隆默认分支得到的是远程版本，可能还没有此次改动。
+> 解压候选源码包后在项目根目录开始。也可直接获取总仓库的 [feat/lianxi-emotion 分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-emotion)。默认分支与市场包可能尚未包含这些改动。
 
 ## 0. 你需要什么
 
@@ -17,12 +17,22 @@
 
 ## 1. 先在本地确认测试能过
 
+如果尚未下载源码，可在空目录的上一级执行以下命令。
+
 ```bash
-cd /path/to/lianxi        # 换成已解压的项目根目录
-node --version            # >= 22.13
-npm test                  # 全部测试；有失败先别往下装
+git clone --branch feat/lianxi-emotion --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi-candidate
 ```
-*可被测试覆盖：是（这一步本身就是测试）。*
+
+进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
+
+```bash
+cd /path/to/lianxi        # 换成项目根目录，按上面示例克隆时为 lianxi-candidate
+node --version            # >= 22.13
+node scripts/emotion-trace.mjs
+npm test
+```
+
+回放使用六组合成输入和临时数据库，无需 API 密钥。参数和结果见[情绪计算与回放](design/EMOTION.md)。
 
 ## 2. 只想跑引擎（不装面板）
 

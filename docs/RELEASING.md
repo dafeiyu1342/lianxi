@@ -6,8 +6,9 @@
 
 | 地方 | 怎么保证一致 |
 |---|---|
-| `engine/package.json`、`panel/package.json` | `bump-version` 一起改 |
-| `CHANGELOG.md` 最新一节标题 `## [x.y.z]` | `bump-version` 自动加一节（**内容要你自己补**） |
+| `engine/package.json`、`panel/package.json`、`panel/engine/package.json` | 与根目录版本号一起更新，保留内嵌引擎的依赖配置 |
+| `engine/package-lock.json` | 只更新顶层与 `packages[""]` 的项目版本，不改变第三方依赖版本 |
+| `CHANGELOG.md` 最新一节标题 `## [x.y.z]` | 自动结转未发布内容。提交前核对版本日期、功能说明和升级限制 |
 | `README.md`、`docs/INSTALL.md` 里的 `<!--v-->x.y.z<!--/v-->` 标记 | `bump-version` 一起改 |
 | git 标签 `vX.Y.Z` | 手动打，见下 |
 
@@ -21,15 +22,14 @@ node scripts/check-version.mjs          # 检查，不一致退出码 1（CI 里
 
 1. 改代码，补测试。
 2. `node scripts/bump-version.mjs <x.y.z>`，**补全 `CHANGELOG.md` 新增的那一节**（写清楚改了什么、已知问题、**还有哪些没验证**）。
-3. 如果这一版的验证范围变了（比如终于真装机跑过了），**同步改 README 的“状态声明”和“验证了什么、没验证什么”表**——别让声明落后于事实。
+3. 更新 README 的验证范围、安装说明中的示例包名、插件中英文简介及详情图。历史验收记录保留当时使用的提交与版本。
 4. 按下节同步内嵌引擎，确认 `node scripts/check-engine.mjs` 通过。
 5. 运行 `npm run check` 和 `npm test`。记录跳过项。后者包括引擎双跑、合成回放和 6 组回复上下文检查。涉及记忆或情绪变更时另做同语料的召回对照。已安装 DSH 的验证机还应运行 `node scripts/verify-dsh.mjs` 与 `node scripts/verify-agent-loop.mjs`，记录实际宿主版本与未实测项。
-6. 核对暂存区，确保新增文件（包括检查脚本和两份源码中的新测试）已用 `git add` 显式加入。提交、打标签并推送。
+6. 核对暂存区，确保新增文件均已用 `git add` 显式加入。先推送开发分支，按下文核对市场索引。通过合并请求并验证主分支后，给已确认的提交打标签，单独推送本次标签。
    ```bash
-   git diff --cached --stat
-   git commit -m "release: vX.Y.Z"
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   git push && git push --tags
+   git fetch origin main
+   git tag -a vX.Y.Z <已验证的合并提交> -m "vX.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 7. 需要源码包时：`git archive --format=tar.gz --prefix=lianxi-X.Y.Z/ -o lianxi-X.Y.Z.tar.gz vX.Y.Z`。
 
@@ -46,10 +46,12 @@ node scripts/check-version.mjs          # 检查，不一致退出码 1（CI 里
 
 ## 面板独立安装包
 
-1. 核对九幅形象图的使用范围。源码和安装包均含图片，公开分发前需确认授权。候选版保留 `private: true`，市场索引和旧标签不会自动包含工作树里的修改。
+1. 核对九幅形象图、头像和截图的使用范围。源码和安装包均含图片，公开分发前需确认授权。保留 `private: true`，市场通过 Git 源安装。
 2. 执行 `node --test tests/standalone-panel.test.mjs`，核对实际 npm 文件清单与完整性。更新根目录许可内容时同步核对 `panel/LICENSE` 和 `panel/THIRD_PARTY_NOTICES.md`。保留 `panel/engine/.npmignore`，避免带入测试或运行数据。
 3. 从仓库根目录执行 `npm pack ./panel --ignore-scripts --pack-destination <已存在的输出目录>`。在空目录解包，确认 `package/art/` 包含 01–09、`package/src/portrait/` 含五个动画模块、`package/engine/src/index.js` 可加载。用临时数据目录验证带前缀和不带前缀的访问、重连、触摸与睡醒。
-4. 源码包另保留测试与文档。核对新增文件是否已进入将要发布的版本，尤其是立绘、动画脚本和新测试。切勿从旧提交执行 `git archive` 来代替未提交的候选代码。
+4. 源码包另保留测试与文档。核对新增文件是否已进入本次提交，尤其是立绘、头像、介绍截图、动画脚本和新测试。
+5. 先推送包含完整插件的提交，再在 `index.json` 中新增版本，使用该提交的 40 位 Git SHA 和秒级时间戳。保留历史版本。Git 来源的图标须使用绝对 HTTPS 地址或解码后不超过 32 KiB 的内嵌图片。两张介绍图随 `panel/docs/images/` 安装。
+6. 检查市场索引和插件包的实际安装目标，合并后再给通过验收的主分支提交打版本标签。
 
 ## 提交前的敏感信息检查
 

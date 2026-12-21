@@ -1,16 +1,16 @@
 # 安装说明
 
-版本 <!--v-->1.2.0<!--/v-->
+版本 <!--v-->1.3.0<!--/v-->
 
-> 已发布的 1.2.0 在开发机上装过。当前工作树包含尚未发布的情绪系统改动。候选版在临时目录中验证，先备份再试，勿让旧引擎与新引擎同时打开同一数据目录。
+> **升级前先停机并备份整个数据目录。** 本版使用数据库格式 3，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 解压候选源码包后在项目根目录开始。也可直接获取总仓库的 [feat/lianxi-emotion 分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-emotion)。默认分支与市场包可能尚未包含这些改动。
+> 第一次使用可直接从[总仓库](https://github.com/dafeiyu1342/lianxi)下载源码，解压后选择 `panel/` 目录。想先了解界面和互动，可查看[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
 | 需要 | 说明 |
 |---|---|
-| Node.js ≥ 22.13 | 候选版在隔离环境中使用 Node 22.13.0 和 24.24.0 验证。引擎用 `node:sqlite`，版本太旧会直接起不来。 |
+| Node.js ≥ 22.13 | 引擎使用 `node:sqlite`。本地测试覆盖 Node 22.13.0 和 24.24.0。 |
 | 一个能装本地 bundle 的 DSH | 面板是 DSH 的 bundle 插件。引擎本身**不依赖** DSH，也能独立运行。 |
 | 核心无需 `npm install` | 面板和基本引擎可独立运行。要启用本地向量检索，另需可选依赖与模型权重。 |
 | 大模型 API（可选） | 引擎不内置聊天模型。没有模型时，情绪判断回到本地规则，依赖文本生成的复述和主动联系受限。 |
@@ -20,13 +20,13 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch feat/lianxi-emotion --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi-candidate
+git clone --branch main --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
 
 ```bash
-cd /path/to/lianxi        # 换成项目根目录，按上面示例克隆时为 lianxi-candidate
+cd lianxi                 # 使用 ZIP 时换成解压后的项目目录
 node --version            # >= 22.13
 node scripts/emotion-trace.mjs
 node scripts/regulation-trace.mjs
@@ -51,7 +51,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ## 3. 装面板到 DSH
 
-建议使用独立测试实例，启动宿主前将 `LIANXI_DATA_ROOT` 指向新的测试目录。候选包保留了旧版本号，试装前核实文件来源。
+建议先在独立测试实例中安装。面板已内嵌引擎。如需从源码制作插件包，在项目根目录运行 `npm pack ./panel --offline --ignore-scripts`。生成的 `local-lianxi-panel-*.tgz` 可直接安装。
 
 - 拿到 `.tgz` 时，使用 DSH 的本地 bundle 压缩包安装入口。建议保留安装包及其原路径，重装时可能再次读取。pnpm 12.21.0 会截断包含 `#` 的本地压缩包路径，建议文件名和上级目录避开该字符。也可解压到空目录，选择含 `package.json`、`cordis.patch.yml` 的 `package/`。
 - 拿到源码 ZIP 时先解压，选择其中的 `panel/`。直接提交 ZIP 会被安装器拒绝。
@@ -65,7 +65,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 (
   set -eu
   umask 077
-  package="$PWD/lianxi-panel-candidate.tgz"
+  package="$PWD/local-lianxi-panel-1.3.0.tgz"
   test -f "$package"
   trial=$(mktemp -d)
   mkdir -p "$trial/home" "$trial/work" "$trial/data"

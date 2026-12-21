@@ -1,23 +1,59 @@
-# 鲢汐 Lianxi · 伴侣引擎
+<p align="center">
+  <img src="assets/icon-180.png" width="104" height="104" alt="鲢汐的花冠头像">
+</p>
 
-版本 <!--v-->1.2.0<!--/v-->
+<h1 align="center">鲢汐 · Lianxi</h1>
 
-> **当前工作树是情绪系统重构候选版，版本标记沿用上次发布号。**
-> 鲢汐把同一个人的感受带进聊天和工作。一次输入就能形成经历，已经移除舞台、抢焦点和每秒出队。接入方式、迁移步骤与回滚见[安装说明](docs/INSTALL.md)。
->
-> 已在独立的 DSH 0.3.0-rc.4 Web 实例中从本地安装包试装，验证左栏入口、九景互动、实时更新和重连。测试使用临时账号与数据目录。未改动用户实例，未向真实网页或 QQ 会话发消息。长期运行与外部服务仍需独立验证。
->
-> 代码许可限非商业用途，参阅 [LICENSE](LICENSE)。九张形象图由使用者提供，公开分发原图或衍生动画前需另行确认授权。
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.3.0<!--/v--></p>
+<p align="center">
+  <a href="docs/INSTALL.md">安装与升级</a> ·
+  <a href="panel/docs/DETAIL.md">面板导览</a> ·
+  <a href="docs/design/CONTINUITY.md">记忆与隐私</a> ·
+  <a href="CHANGELOG.md">更新记录</a>
+</p>
 
-**English summary.** Lianxi (鲢汐) is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (Node.js ≥ 22.13, optional local embeddings) and a `panel/` (a DSH sidebar bundle with the engine bundled inside, so a market install runs on its own). Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+鲢汐会记住你说过的事，听懂后来那句“我说错了”，也会在你忙的时候安静下来。打开面板，能看到她现在的心情、精力和困意。摸摸头，或等她睡着时轻点画面，看看梦泡飘起来。
 
----
+![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
-## 这是什么
+## 一起过一天
 
-**引擎保存经历，DSH 插件接入消息和工具，Agent 负责表达。** 感受、疲劳和睡眠在同一实例里连续变化。聊天原文和关系按会话隔离。只有管理员明确绑定的私聊会话可以互相调取记忆，群聊不能加入绑定。
+**聊到一半，也可以改口。** 你先说“我的生日是四月六号”，聊了两句天气，又补了一句“不对，是四月九号”。只要近期对话里指向明确，鲢汐下次会优先引用更正后的日期。你也可以说“这次简短一点”，或者“以后先说结论”，分别调整这一轮和以后的表达。
 
-比如，网页里道歉后，鲢汐可能还有些委屈，也松了口气。此时在已绑定的 QQ 私聊说“在吗”，回复可以柔和一些，不必复述前因后果。切到工作模式后仍然有感受，但优先交代工作结果，并暂停主动联系。工作记录按来源会话隔离，不会被其他私聊或群聊召回。
+**专心工作时，少一点打扰。** 打开工作模式，鲢汐会暂停主动联系。你仍可以继续对话、追问工具执行结果。任务记录留在原窗口，即使另一个私聊已经绑定，也不能调取这些工作内容。
+
+**到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有九幅会随状态切换的形象。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
+
+![手机视图。从左至右是专注工作、设置与偏好、夜间睡眠。](panel/docs/images/mobile.jpg)
+
+*以上界面取自本版面板的离线演示，使用合成数据。*
+
+## 开始使用
+
+需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
+
+1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
+2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
+3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
+
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 3。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+
+## 她能记住什么
+
+同一实例中的情绪和作息会延续。对话原文按会话隔离，只有管理员明确绑定的同一人的私聊才能共享普通记忆。群聊不能加入私聊绑定。回复最多引用五条历史片段，区分谁说过、什么时候说过。主动联系需要尊重拒绝和免打扰，外部送达还需可信的传输回执。
+
+引擎在本地保存经历、计算状态，DSH 提供会话和工具接线，聊天模型负责组织语言。没有接入外部模型时仍能体验规则判断、字面检索和面板互动。详见[回复与表达习惯](docs/design/CONTINUITY.md)、[十三维情绪](docs/design/EMOTION.md)和[身体与关系](docs/design/REGULATION.md)。
+
+<details>
+<summary>English introduction</summary>
+
+Lianxi is a companion plugin for DeepSeek Harness. See her mood, energy and sleep in nine interactive scenes. She can use corrected memories and adapt to feedback about how you like replies. Work mode pauses proactive messages. Chat history stays scoped to its original session unless an administrator links private conversations belonging to the same person.
+
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This version migrates older databases to schema 3. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+
+</details>
+
+## 项目结构
 
 | 目录 | 是什么 | 运行要求 |
 |---|---|---|
@@ -26,43 +62,31 @@
 | [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
 | `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
 
-## 引擎里有什么（都有自动化测试）
+## 引擎与验证
 
-- **直接接收经历**。同一会话有稳定消息 ID 时重投只处理一次。情绪评估有时限，本句的时间与感受随记忆保存。定时任务、回声与未知来源不当作真人。
-- **[回复中的记忆与表达习惯](docs/design/CONTINUITY.md)**。近期明确更正可跨过寒暄，绑定私聊也会重新核对权限。单独的一句“这次简短点”只管本轮，明确说“忘记我之前的表达偏好”可以撤回。面板仅显示来往汇总。
-- **回复参数审批**。默认关闭。宿主所有者可以建议调整记忆条数和摘录长度，核对差异后批准、拒绝或回退。代码和原话均不随审批改动。
-- **主动联系**。仅向原私聊发起，遵守拒绝、安静时段、冷却、工作和睡眠。明确请求按记忆引用保留，普通“记得”不会生成约定。精确定时请使用宿主的定时任务。
-- **[情绪与神经化学](docs/design/EMOTION.md)**。十三维感受同时结算，分别保留即时反应、余韵和心境。重复说同一件事时逐渐适应，对方情绪转折时重新响应。支持克制、反刍、混合感受及四种递质和两种激素的受体适应。
-- **[身体与关系](docs/design/REGULATION.md)**。同一句话在不同精力、压力和熟悉程度下会有不同的影响。各私聊分别记录来往、明确支持、冲突与修复，只有管理员绑定的会话可合看。熟悉度与信任不用于授权，免打扰始终优先。
-- **动态形象**　此刻页用九幅原画表现鲢汐的活动和感受。轻抚头顶、点脸颊或投喂，收到回执后她会做出相应动作。摸花冠、碰尾鳍和相册试播只改变本机画面。睡着时可以吹梦泡，唤醒由「叫醒」按钮控制。
-- **相册与点阵**　点右上角相册可查看全幅动画、试播每幅的专属动作、固定形象或恢复自动切换。动效可关，系统减少动态也会生效。相册左侧可切换点阵形象。详见[九个场景](panel/docs/DETAIL.md#九个场景)。
-- **记忆精神网**：8 个脑区（发育顺序、海马→皮层的巩固搬家、沉默旧份）、神经元与隧道、活跃度、久不用沉睡。
-- **突触标记与捕获**；**浮现**（字面 IDF + 联想 + 意思相近 + 情境 + 心境 + 清晰度 + 注意力、话到嘴边、去甲增益）；**竞争抑制与消退**；**提取即再巩固（改写窗口）**；睡眠回放 / 定型 / REM / 复述 / 重评。
-- **性格**由“在乎 / 习惯化 / 关切 / 感染 / 习惯清单”长出来（**故意没有性格轴**）；**自我模型**（能动感、利害、知不知道、“不对劲”信号）。
-- **欲望**（接多巴胺）、**因果学习**（防僵化五条）、**治理型记忆**（写闸分层、审批裁决、哈希链审计、遗忘四态、演化账本）。
-- **日志清理**：每类单独设保留天数；审计链**压缩而不是删除**（已签名的检查点，可验签）。
-- **崩溃恢复**：快照原子写、坏快照退到上一份、启动时恢复；`node engine/src/index.js` 可独立运行，收到 SIGTERM/SIGINT 存快照后退出。
-- 画图 / 搜索工具适配（没配 API 就静默降级）；API 密钥存凭据库，不进 `config.json`。
+- **情绪与作息**　同时计算十三维感受，保留即时反应、余韵和心境。一天里的睡眠、疲劳和互动会影响下一次回应。
+- **记忆与审批**　本地字面检索可搭配 BGE 向量。回复参数审批默认关闭。开启后，宿主所有者可调整引用条数和长度，每项建议需单独批准，七天后到期。可以逐项回退。
+- **恢复**　SQLite 保存经历和审计记录。快照用于恢复状态。保存设置时如遇中断，下次启动会核对文件与事务结果。
 
-## 验证了什么、没验证什么
+### 验证范围
 
 | 项目 | 状态 |
 |---|---|
 | 引擎单元 / 集成测试 | 本地双跑通过，缺少可选 BGE 模型时会有条件跳过 |
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
-| 引擎端到端（`engine/e2e-verify.mjs`） | ✅ 通过，但是**进程内**的，不是真部署 |
+| 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
 | 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、九幅动画、触摸、睡眠与工作模式 |
-| 独立运行入口 | ✅ 子进程测试过（启动、SIGTERM 存快照退出、下次启动恢复） |
+| 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
-| 真实 LLM / 画图 / 搜索 API | ❌ **没做**（只用假响应测过请求格式与降级） |
-| 时间演化 | 已模拟 7 天。尚未在真实服务上连续运行候选版 |
+| 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
+| 时间演化 | 已模拟 7 天。长期实机运行仍待验证 |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
 
-具体结果见[候选版验收记录](docs/design/REFACTOR-ACCEPTANCE.md)。运行 `npm test` 可查看当前计数。它会核对两份 `src` 的全部文件，引擎单元与集成套件连续执行两次。可选宿主验证脚本单独运行，不要求开发者安装 DSH。
+具体结果见[分阶段验收记录](docs/design/REFACTOR-ACCEPTANCE.md)。运行 `npm test` 可查看当前计数。它会核对两份 `src` 的全部文件，引擎单元与集成套件连续执行两次。可选宿主验证脚本单独运行，不要求开发者安装 DSH。
 
-## 快速开始（只是跑测试）
+### 在源码目录复验
 
 ```bash
 node --version          # 需要 >= 22.13，推荐和测试时一致：24.x
@@ -95,6 +119,6 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 
 ## 许可
 
-仅供非商业用途，见 [LICENSE](LICENSE)；上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+代码仅供非商业用途，见 [LICENSE](LICENSE)。上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。九幅形象原画由使用者提供，头像以其中的花冠形象为参考生成。原画、头像、截图与衍生动效的使用和再分发权限需另行核实。
 
 *内容由 AI 辅助生成，已脱敏。*

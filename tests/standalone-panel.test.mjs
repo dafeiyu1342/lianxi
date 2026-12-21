@@ -127,7 +127,8 @@ test('npm 交付清单包含九张原画、动画与运行时，排除测试和�
     const [archive] = JSON.parse(result.stdout)
     const paths = new Set(archive.files.map((item) => item.path))
     for (const name of ['package.json', 'client.js', 'icon.svg', 'src/index.js', 'cordis.patch.yml',
-      'locale/zh.json', 'locale/en.json', 'engine/src/index.js', 'engine/package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      'locale/zh.json', 'locale/en.json', 'engine/src/index.js', 'engine/package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+      'docs/DETAIL.md', 'docs/images/now.jpg', 'docs/images/mobile.jpg']) {
       assert.ok(paths.has(name), name)
     }
     for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
@@ -141,6 +142,34 @@ test('npm 交付清单包含九张原画、动画与运行时，排除测试和�
     }
   } finally {
     env.cleanup()
+  }
+})
+
+test('插件头像内嵌同一份 PNG，介绍图在仓库和安装包中均可离线读取', () => {
+  const file = name => readFileSync(join(PANEL_SRC, name))
+  const avatar = file('../assets/icon-180.png')
+  assert.equal(avatar.toString('hex',0,8),'89504e470d0a1a0a')
+  assert.equal(avatar.readUInt32BE(16),180)
+  assert.equal(avatar.readUInt32BE(20),180)
+  const iconPath = JSON.parse(file('package.json')).exports['./icon']
+  const icon = file(iconPath)
+  assert.ok(icon.length <= 256 * 1024)
+  const inline = icon.toString().match(/xlink:href="data:image\/png;base64,([^"]+)"/)
+  assert.ok(inline)
+  assert.deepEqual(Buffer.from(inline[1],'base64'),avatar)
+  const intro = file('../README.md').toString()
+  for (const locale of ['zh','en']) {
+    const { meta } = JSON.parse(file('locale/' + locale + '.json'))
+    assert.ok(meta.description.trim())
+    const images = [...file(meta.detail).toString().matchAll(/!\[([^\]]+)\]\(\.\/(images\/[^)]+\.jpg)\)/g)]
+    assert.equal(images.length,2)
+    for (const [,alt,path] of images) {
+      assert.ok(alt.length > 3 && !path.includes('..'))
+      const data = file('docs/' + path)
+      assert.equal(data.readUInt16BE(),0xffd8)
+      assert.ok(data.length < 5 * 1024 * 1024)
+      assert.ok(intro.includes('(panel/docs/' + path + ')'))
+    }
   }
 })
 

@@ -2,11 +2,13 @@
 
 2026-12-21 · 分支 `feat/lianxi-emotion` · 总仓库基线 `9654361`
 
-本次验收覆盖连续经历、[十三维情绪计算](EMOTION.md)、九景互动面板和独立插件包。候选版沿用 1.2.0 的版本标记，已装入临时 DSH Web 实例，未更改用户实例或发布到市场。安装、备份与回退见[安装说明](../INSTALL.md)。
+本页按提交保留各阶段的历史结果。1.3.0 的正式安装步骤见[安装说明](../INSTALL.md)。
+
+当时的验收覆盖连续经历、[十三维情绪计算](EMOTION.md)、九景互动面板和独立插件包。该阶段候选版沿用 1.2.0 的版本标记，已装入临时 DSH Web 实例，未更改用户实例或发布到市场。安装、备份与回退见[安装说明](../INSTALL.md)。
 
 ## 回复与审批联合复核
 
-本次核对 [`85d3d42`](https://github.com/dafeiyu1342/lianxi/commit/85d3d4273feddfe187045182f588b723cc52db3b) 和 [修复提交 `ebc55c1`](https://github.com/dafeiyu1342/lianxi/commit/ebc55c14bb6daa19229d64be7fd9110cf83703ef)。[持续集成四组检查](https://github.com/dafeiyu1342/lianxi/actions/runs/50825788637)均通过。当前插件版本标记仍为 1.2.0，**数据库格式已升至 3**。试装或回退前请先阅读[升级、备份、回滚](../INSTALL.md#6-升级备份回滚)。
+本次核对 [`85d3d42`](https://github.com/dafeiyu1342/lianxi/commit/85d3d4273feddfe187045182f588b723cc52db3b) 和 [修复提交 `ebc55c1`](https://github.com/dafeiyu1342/lianxi/commit/ebc55c14bb6daa19229d64be7fd9110cf83703ef)。[持续集成四组检查](https://github.com/dafeiyu1342/lianxi/actions/runs/50825788637)均通过。该提交的插件版本标记为 1.2.0，**数据库格式已升至 3**。试装或回退前请先阅读[升级、备份、回滚](../INSTALL.md#6-升级备份回滚)。
 
 ### 复现范围与修复
 

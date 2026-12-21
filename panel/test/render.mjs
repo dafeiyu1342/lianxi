@@ -180,10 +180,20 @@ check('左侧导航的 id 和主区页面的 key 一一对应（对不上点进�
   navSlots.every((s) => mainSlots.some((m) => m.options.key === s.options.id)))
 check('左侧导航的 label 是中文', navSlots.every((s) => /鲢汐/.test(s.options.label())))
 check('左侧导航排在插件市场之后（order 40~43）', navSlots.every((s) => s.options.order >= 40 && s.options.order <= 43))
-check('左侧导航图标是 svg（跟着主题色）', navSlots.every((s) => {
+check('工作和设置保留跟随主题色的功能图标', navSlots.filter(s => !s.options.id.endsWith('#nav-status')).every((s) => {
   const tree = MiniReact.renderToTree(s.component, { size: 18 })
   return tree !== null && tree.type === 'svg' && tree.props?.stroke === 'currentColor'
 }))
+const avatar = navSlots.find(s => s.options.id.endsWith('#nav-status'))?.component
+const guideIcon = registeredTabs.find(tab => tab.kind === 'lianxi-status')?.guide[0].icon
+check('状态入口和右栏引导共用鲢汐头像', typeof avatar === 'function' && typeof guideIcon === 'function'
+  && MiniReact.renderToTree(guideIcon, { size: 22 }).props.src === MiniReact.renderToTree(avatar, { size: 18 }).props.src)
+for (const size of [16, 18, 22, 26, 42]) {
+  const tree = MiniReact.renderToTree(avatar, { size })
+  check('头像按宿主尺寸渲染且可以离线使用 ' + size, tree?.type === 'img'
+    && tree.props.width === size && tree.props.height === size && tree.props.alt === ''
+    && tree.props.src?.startsWith('data:image/webp;base64,'))
+}
 check('注册了文案字典', registeredLocales.length === 1)
 check('字典有 zh 和 en', dicts.zh !== undefined && dicts.en !== undefined)
 check('zh 和 en 的 key 集一致',

@@ -1,9 +1,9 @@
 {
   "name": "@local/lianxi-panel",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "Lianxi (鲢汐) companion panel for DeepSeek Harness with live status, settings, portrait scenes, gentle interactions, and its bundled private engine.",
+  "description": "Lianxi (鲢汐) for DeepSeek Harness. Nine interactive scenes, mood and sleep, private chat memories, quiet hours and a bundled local engine.",
   "exports": {
     ".": "./src/index.js",
     "./client": "./client.js",

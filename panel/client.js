@@ -933,9 +933,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'type.status.label': '鲢汐 · 状态',
       'type.settings.label': '鲢汐 · 设置',
       'guide.status.title': '鲢汐状态',
-      'guide.status.description': '实时看她的情绪与心境、身体、想要的、脑区、性格、自我，以及本子和画册',
+      'guide.status.description': '看看鲢汐此刻的心情、精力和作息，打开相册或摸摸她的头。',
       'guide.settings.title': '鲢汐设置',
-      'guide.settings.description': '开关功能、改时段和预算、配画图和搜索、管密钥',
+      'guide.settings.description': '设置免打扰时段，管理模型、调用预算和记忆引用。',
 
       'head.sub.status': '此刻',
       'head.sub.settings': '设置',
@@ -1424,9 +1424,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'type.status.label': 'Lianxi · Status',
       'type.settings.label': 'Lianxi · Settings',
       'guide.status.title': 'Lianxi status',
-      'guide.status.description': 'Live view of her emotions and mood, body, wants, brain regions, character, self, notebook and paintings',
+      'guide.status.description': 'Check in on Lianxi’s mood, energy and sleep, open her gallery or give her a pat.',
       'guide.settings.title': 'Lianxi settings',
-      'guide.settings.description': 'Toggle features, set windows and budget, set up drawing and search, manage keys',
+      'guide.settings.description': 'Set quiet hours, manage models and budgets, and review how much memory a reply can use.',
       'type.work.label': 'Lianxi · Work',
       'guide.work.title': 'Lianxi work mode',
       'guide.work.description': 'Fewer work interruptions. Setbacks still have an emotional effect; responses focus on outcomes, and proactive messages pause.',
@@ -1896,7 +1896,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-signature{display:inline-flex;align-items:center;gap:10px;line-height:1;color:var(--lx-accent);width:max-content}
 .lx-signature h1{font:700 24px/1.05 var(--lx-serif);letter-spacing:.14em;color:var(--lx-ink);margin:0}
 .lx-signature small{display:block;font:600 9px/1.2 var(--lx-sans);margin-top:5px;color:var(--lx-accent);letter-spacing:.3em}
-.lx-motif-a{fill:var(--lx-orchid)}.lx-motif-b{fill:var(--lx-accent-hi)}.lx-motif-s{stroke:var(--lx-leaf);stroke-width:2.15;stroke-linecap:round}
+.lx-signature img{box-shadow:0 0 0 2px var(--lx-card),0 0 0 3px var(--lx-line)}
 .lx-motif-c{fill:var(--lx-gold)}
 .lx-shell-nav{display:flex;gap:5px;border-radius:30px;padding:5px;background:var(--lx-haze);border:1px solid var(--lx-card);box-shadow:var(--lx-shadow)}
 .lx-shell .lx-shell-nav-item{min-height:36px;border-radius:24px;padding:7px 23px;font-size:14px;font-weight:550;color:var(--lx-muted)}
@@ -2456,7 +2456,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
   .lx-shell .lx-shell-nav-item{flex:1;padding:8px 4px;border-radius:15px}
   .lx-shell-extra{gap:14px}
   .lx-signature h1{font-size:22px}
-  .lx-signature svg{width:37px;height:37px}
+  .lx-signature img{width:37px;height:37px}
   .lx-page .lx-work-cover{min-height:214px}
   .lx-work-cover .lx-work-art{width:77%;right:-16%}
   .lx-work-cover .lx-work-art[data-cameo="09"]{right:-4%}
@@ -2712,13 +2712,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('path', { d: GLYPH[name] || GLYPH.spark }))
     }
 
+    // 宿主导航在面板载入前就可以显示。小头像内嵌，离线和子路径安装都不请求外部图片。
+    const AVATAR_URL = 'data:image/webp;base64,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'
+    function LianxiAvatar({ size = 18 } = {}) {
+      return h('img', {
+        src: AVATAR_URL, width: size, height: size, alt: '', 'aria-hidden': 'true', draggable: false,
+        style: { display: 'block', flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' },
+      })
+    }
+
     function Brand({ title }) {
       return h('div', { className: 'lx-signature' },
-        h('svg', { width: 42, height: 41, viewBox: '0 0 48 44', fill: 'none', 'aria-hidden': true },
-          h('path', { className: 'lx-motif-a', d: 'M24 35C22 20 6 30 2 8 9 12 18 6 24 22 28 5 40 10 46 2 46 18 37 22 30 25Q24 28 24 35Z' }),
-          h('path', { className: 'lx-motif-b', d: 'M24 35C22 20 6 30 2 8 12 23 19 12 24 27Q30 18 34 18T45 7C42 26 26 19 24 35Z' }),
-          h('path', { className: 'lx-motif-s', d: 'M7 33Q15 29 22 34T41 33M12 38Q17 36 22 39T34 39' }),
-          h('path', { className: 'lx-motif-c', d: 'M19 0Q19.5 7 25 7.5 19.5 8 19 15 18 8 12 7.5 18 7 19 0M8 24l1.5 2.7L12 28 9.5 29.3 8 32l-1.5-2.7L4 28l2.5-1.3Z' })),
+        h(LianxiAvatar, { size: 42 }),
         h('div', null, h('h1', null, '鲢汐'), h('small', null, title || 'LIANXI')))
     }
 
@@ -5974,7 +5979,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }, paths.map((d, i) => h('path', { key: i, d })))
       }
     }
-    const NAV_STATUS = navIcon([GLYPH.heart])
+    const NAV_STATUS = LianxiAvatar
     const NAV_SETTINGS = navIcon([GLYPH.sliders])
     const NAV_WORK = navIcon([GLYPH.tool])
 
@@ -6001,6 +6006,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             id: 'status',
             order: 20,
             title: () => t('guide.status.title'),
+            icon: NAV_STATUS,
             description: () => t('guide.status.description'),
           }],
         }), 'lianxi-panel: 状态页类型')
@@ -6015,6 +6021,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             id: 'settings',
             order: 21,
             title: () => t('guide.settings.title'),
+            icon: NAV_SETTINGS,
             description: () => t('guide.settings.description'),
           }],
         }), 'lianxi-panel: 设置页类型')

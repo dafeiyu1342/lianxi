@@ -878,6 +878,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.noMotion': '开启动效即可预览动作',
       'portrait.systemStill': '系统已启用减少动态',
       'portrait.previewUnavailable': '无法预览动作，仍可选图',
+      'portrait.retryClip': '重试视频',
       'portrait.drift': '轻触画面',
       'portrait.patAck': '摸摸头',
       'portrait.pokeAck': '戳戳脸',
@@ -1371,6 +1372,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.noMotion': 'Turn on motion to preview',
       'portrait.systemStill': 'System motion reduced',
       'portrait.previewUnavailable': 'Motion preview unavailable. You can still choose a portrait.',
+      'portrait.retryClip': 'Retry video',
       'portrait.drift': 'Touch the scene',
       'portrait.patAck': 'Head pat',
       'portrait.pokeAck': 'Cheek tap',
@@ -2292,6 +2294,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-scene-title{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:1px}
 .lx-scene-title strong{font:700 18px/1.5 var(--lx-serif);color:var(--lx-ink);letter-spacing:.05em}
 .lx-scene-title span{font:400 12px/1.4 var(--lx-sans);color:var(--lx-muted)}
+.lx-gallery .lx-clip-retry{padding:8px 12px;min-height:36px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-accent);font:600 13px/1.3 var(--lx-sans);cursor:pointer}
 .lx-preview-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .lx-preview-row button{display:flex;align-items:center;justify-content:center;gap:5px;font:550 13px var(--lx-sans);background:var(--lx-soft);color:var(--lx-accent);padding:7px 2px;min-height:44px;border:0;border-radius:11px}
 .lx-preview-row button:is(:hover,[data-playing=true]){background:var(--lx-accent);color:var(--lx-white)}
@@ -2869,7 +2872,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return { dawn: '01', morning: '06', noon: '03', afternoon: '03', evening: '05', night: '08' }[dayPhase(status.clock?.hour ?? 12)]
     }
 
-    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, showClip = false, onLoad, onError, onMotionError }) {
+    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, showClip = false, onLoad, onError, onMotionError, onClipFailure }) {
       const picture = useRef(null)
       const holder = useRef(null)
       const instance = useRef(null)
@@ -2881,12 +2884,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         id,
         hit: event => instance.current?.hit(event),
         look: event => instance.current?.look(event),
+        retry: () => instance.current?.retry(),
         play: hit => {
           if (instance.current) instance.current.play(hit)
           else if (settings.current.active && settings.current.motion) queued.current = hit
         },
       }
-      settings.current = { activity, asleep, motion, active, feeling, stillArt: true }
+      settings.current = { activity, asleep, motion, active, feeling, stillArt: true, onClipFailure }
       useEffect(() => {
         const img = picture.current
         const node = holder.current
@@ -2909,7 +2913,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           // 只在主图与相册播放已审核的本地短片。离线演示不向宿主试探视频地址。
           const clip = showClip && runtime.clipName?.(id)
           const url = !clip ? '' : window.__LIANXI_PREVIEW__ === true
-            ? window.__LIANXI_CLIPS__?.[id] || '' : API_BASE + '/portrait/' + clip
+            ? () => window.__LIANXI_CLIPS__?.[id] : API_BASE + '/portrait/' + clip
           const actor = runtime.mountPortrait(node, img, id, settings.current, url)
           if (!actor) return fallback()
           instance.current = actor
@@ -2962,46 +2966,51 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     // 只有在头顶起手的横向抚摸会触发摸头。保留浏览器的纵向滚动和缩放。
     function usePortraitInput(control, onTouch) {
       const pointer = useRef(null)
-      const consumed = useRef(false)
+      const tap = useRef(null)
       return {
         onPointerDown(event) {
+          pointer.current = tap.current = null
           if (event.button !== 0 || event.isPrimary === false) return
-          consumed.current = false
           const actor = control.current
           actor?.look(event)
           const hit = actor?.hit(event)
-          pointer.current = hit?.kind === 'pat' ? { id:event.pointerId, x:event.clientX, y:event.clientY, actor, hit } : null
-          if (pointer.current) event.currentTarget?.setPointerCapture?.(event.pointerId)
+          if (!hit) return
+          // 首帧解码、横竖切换或睡醒可能改变触点。按下时就确定动作，不在 click 重新命中。
+          pointer.current = { id:event.pointerId, x:event.clientX, y:event.clientY, actor, hit }
+          if (hit.kind === 'pat') {
+            try { event.currentTarget?.setPointerCapture?.(event.pointerId) } catch { /* 系统可能已接管滚动 */ }
+          }
         },
         onPointerMove(event) {
           const actor = control.current
-          if (!actor || event.isPrimary === false) return
-          actor.look(event)
+          if (event.isPrimary === false) return
+          actor?.look(event)
           const down = pointer.current
           if (!down || down.id !== event.pointerId) return
           const dx = Math.abs(event.clientX-down.x), dy = Math.abs(event.clientY-down.y)
-          if (actor !== down.actor || (dy > 10 && dy >= dx)) {
-            pointer.current = null
-            consumed.current = true
-          } else if (dx > 13 && dx > dy && (event.buttons || event.pointerType === 'touch')) {
-            pointer.current = null
-            consumed.current = true
+          if (actor === down.actor && dx <= 13 && dy <= 10) return
+          pointer.current = null
+          if (actor === down.actor && down.hit.kind === 'pat' && dx > 13 && dx > dy &&
+              (event.buttons || event.pointerType === 'touch')) {
             onTouch(down.hit)
           }
         },
         onPointerUp(event) {
           if (event.isPrimary === false) return
+          const down = pointer.current
           pointer.current = null
+          tap.current = down && down.id === event.pointerId && down.actor === control.current &&
+            Math.abs(event.clientX - down.x) <= 13 && Math.abs(event.clientY - down.y) <= 10 ? down : null
           if (event.pointerType !== 'mouse') control.current?.look(null)
         },
-        onPointerCancel() { pointer.current=null; consumed.current=false; control.current?.look(null) },
+        onPointerCancel() { pointer.current=null; tap.current=null; control.current?.look(null) },
+        // 触屏在 pointerup 与 click 之间也会发 leave，保留已经完成的轻触。
         onPointerLeave() { pointer.current=null; control.current?.look(null) },
         onClick(event) {
-          pointer.current = null
-          if (consumed.current && event?.detail) { consumed.current=false; return }
-          consumed.current = false
-          const hit = event?.detail ? control.current?.hit(event) : { kind:'pat', side:1 }
-          if (hit) onTouch(hit)
+          const done = tap.current
+          pointer.current = tap.current = null
+          if (!event?.detail) onTouch({ kind:'pat', side:1 })
+          else if (done && done.actor === control.current) onTouch(done.hit)
         },
         onKeyDown(event) {
           const kind = { 1:'pat', 2:'poke', 3:'feed', 4:'special' }[event.key]
@@ -3038,6 +3047,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [preview, setPreview] = useState(null)
       const [unavailable, setUnavailable] = useState(false)
       const [motionFailed, setMotionFailed] = useState(false)
+      const [clipFailed, setClipFailed] = useState(false)
       const systemStill = useSystemStill()
       const allowPreview = motion && !systemStill && !unavailable && !motionFailed
       const previewHint = unavailable ? 'portrait.unavailable' : systemStill ? 'portrait.systemStill'
@@ -3062,15 +3072,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return () => clearTimeout(timer)
       }, [preview, allowPreview])
       useEffect(() => {
-        setUnavailable(false)
-        setMotionFailed(false)
-        const row = modal.current?.querySelector('.lx-thumbs')
-        const thumb = row?.querySelector('[aria-pressed=true]')
-        if (!thumb) return
-        const view = row.getBoundingClientRect(), box = thumb.getBoundingClientRect()
-        if (box.left < view.left + 3 || box.right > view.right - 3) row.scrollLeft += (box.left + box.right - view.left - view.right)/2
-      }, [selected])
-      useEffect(() => {
         const node = modal.current
         if (!node) return
         if (typeof node.showModal === 'function') node.showModal()
@@ -3080,11 +3081,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           opener.current?.focus?.({ preventScroll: true })
         }
       }, [])
+      // 必须在 showModal 后量宽度，否则窄屏重开时最后一幅会留在可视区域外。
+      useEffect(() => {
+        setUnavailable(false)
+        setMotionFailed(false)
+        setClipFailed(false)
+        const row = modal.current?.querySelector('.lx-thumbs')
+        const thumb = row?.querySelector('[aria-pressed=true]')
+        if (!thumb) return
+        const view = row.getBoundingClientRect(), box = thumb.getBoundingClientRect()
+        if (box.left < view.left + 3 || box.right > view.right - 3) row.scrollLeft += (box.left + box.right - view.left - view.right)/2
+        if (row.contains(document.activeElement)) thumb.focus({ preventScroll: true })
+      }, [selected])
       const activity = { '03':'listening','07':'working','08':'drowsy','09':'rest' }[selected] || 'awake'
       return h('dialog', { className: 'lx-gallery', ref: modal, 'aria-label': t('portrait.gallery'),
         onCancel: (e) => { e.preventDefault(); close() },
         onClick: (e) => { if (e.target === e.currentTarget) close() },
         onKeyDown: (e) => {
+          if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault()
+            select(e.key === 'Home' ? PORTRAITS[0] : PORTRAITS[PORTRAITS.length-1])
+          }
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault()
             move(e.key === 'ArrowRight' ? 1 : -1)
@@ -3103,13 +3120,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('div', { className: 'lx-gallery-picture' },
             h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
               h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true, showClip:true,
-                onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true) })),
+                onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
             [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button',
               onClick: () => move(n), 'aria-label': t(n < 0 ? 'portrait.prev' : 'portrait.next') },
               h(Glyph, { name: n < 0 ? 'left' : 'chevron' })))),
           h('div', { className:'lx-scene-title' },
             h('strong', null, selected + ' · ' + name(selected)),
-            h('span', { role:'status' }, t(previewHint))),
+            clipFailed && allowPreview ? h('button', { type:'button', className:'lx-clip-retry',
+              onClick:()=>{ setClipFailed(false); actor.current?.retry() } }, t('portrait.retryClip'))
+              : h('span', { role:'status' }, t(previewHint))),
           h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
             ['pat','poke','feed','special'].map(kind=>h('button', { key:kind, type:'button', 'data-preview-action':kind,
               'data-playing':preview?.kind===kind || (kind==='special' && preview?.kind==='ambient'), disabled:!allowPreview,

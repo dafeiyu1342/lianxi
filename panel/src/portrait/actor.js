@@ -16,60 +16,73 @@ const centerCrop = [WIDTH / 648, 1, -60 * WIDTH / 648, 0]
 
 // 仅加载面板给出的已审核地址。画面就绪前一直露出底图，拒播时不会切回变形动画。
 function clipPlayer(holder, src, { width, height }, onChange) {
-  let current = null, active = false, frame = null, timeout = null
-  function release() {
-    holder.dataset.renderer = 'still'
-    const video = current
-    if (!video) return
-    current = null
+  let current = null, state = 'off', generation = 0, frame = null, timeout = null
+  function pause(video) {
     window.clearTimeout(timeout)
     if (frame !== null) video.cancelVideoFrameCallback?.(frame)
     frame = null
     video.onplaying = video.onerror = video.onwaiting = null
     video.pause()
+  }
+  function release() {
+    holder.dataset.renderer = 'still'
+    const video = current
+    if (!video) return
+    current = null
+    pause(video)
     video.removeAttribute('src')
     video.load()
     video.remove()
   }
-  return enabled => {
-    if (enabled === active) return
-    active = enabled
-    release()
-    if (!enabled) return
-    const video = document.createElement('video')
-    current = video
-    video.muted = video.defaultMuted = video.loop = video.playsInline = true
-    video.disablePictureInPicture = true
-    video.tabIndex = -1
+  return (next, retry = false) => {
+    if (next === state && !(retry && !current && next === 'play')) return
+    state = next
+    const index = ++generation
+    // 横片与竖版原画高度不同。滚出视口时保留已显示的帧，防止缩放触发反复加载。
+    if (next === 'pause' && current && holder.dataset.renderer === 'video') return pause(current)
+    if (next !== 'play') return release()
+    const resume = !!current
+    const video = current || document.createElement('video')
+    if (!resume) {
+      current = video
+      video.muted = video.defaultMuted = video.loop = video.playsInline = true
+      video.disablePictureInPicture = true
+      video.tabIndex = -1
+      holder.prepend(video)
+    }
+    const stale = () => current !== video || generation !== index
     const fail = () => {
-      if (current !== video) return
+      if (stale()) return
       release()
-      onChange()
+      onChange(false)
     }
     const wait = () => {
-      if (current !== video) return
+      if (stale()) return
       window.clearTimeout(timeout)
       timeout = window.setTimeout(fail, 12000)
     }
     const reveal = () => {
-      if (current !== video) return
+      if (stale()) return
       frame = null
       if (video.videoWidth !== width || video.videoHeight !== height) return fail()
       window.clearTimeout(timeout)
       holder.dataset.renderer = 'video'
-      onChange()
+      onChange(true)
     }
     video.onerror = fail
     video.onwaiting = wait
     video.onplaying = () => {
-      if (current !== video || frame !== null) return
+      if (stale() || frame !== null) return
       if (video.requestVideoFrameCallback) frame = video.requestVideoFrameCallback(reveal)
       else reveal()
     }
-    holder.prepend(video)
     wait()
     try {
-      video.src = src
+      if (!resume) {
+        const url = typeof src === 'function' ? src() : src
+        if (!url) return fail()
+        video.src = url
+      }
       video.play()?.catch(fail)
     } catch { fail() }
   }
@@ -80,7 +93,10 @@ export function mountPortrait(holder, image, id, initial, clipUrl = '') {
   if (!Object.hasOwn(POSES, id)) return null
   const [width, height] = POSES[id].original || [WIDTH, HEIGHT]
   if (image.naturalWidth !== width || image.naturalHeight !== height) return null
-  const clip = clipUrl && CLIPS[id] ? clipPlayer(holder, clipUrl, CLIPS[id], refresh) : null
+  const clip = clipUrl && CLIPS[id] ? clipPlayer(holder, clipUrl, CLIPS[id], ok => {
+    options.onClipFailure?.(!ok)
+    refresh()
+  }) : null
   const [sx, sy, dx, dy] = clipViews[id] || centerCrop
   const toVideo = (x, y) => [x * sx + dx, y * sy + dy]
   // 新原画与短片只叠加触碰反馈，不变形。每张原画保留自己的尺寸。
@@ -99,6 +115,7 @@ export function mountPortrait(holder, image, id, initial, clipUrl = '') {
   const soft = () => !options.motion || reduce?.matches ||
     options.activity === 'paused' || options.activity === 'offline'
   const visible = () => !ended && inView && !document.hidden && options.active
+  const canPlay = () => options.active && !soft() && (!options.asleep || id === '09')
   const stop = () => {
     cancelAnimationFrame(timer)
     timer = 0
@@ -222,7 +239,7 @@ export function mountPortrait(holder, image, id, initial, clipUrl = '') {
     if (ended) return
     if (!mesh) {
       // 09 只含熟睡片段。固定其他场景时，一入睡就停止清醒短片。
-      clip?.(!!visible() && !soft() && (!options.asleep || id === '09'))
+      clip?.(!canPlay() ? 'off' : visible() ? 'play' : 'pause')
       if (!visible() || soft()) {
         if (inView !== null || soft()) motion = null
         ctx.clearRect(0, 0, WIDTH, HEIGHT)
@@ -270,6 +287,10 @@ export function mountPortrait(holder, image, id, initial, clipUrl = '') {
 
   return {
     id,
+    retry() {
+      // 由明确的点击直接触发，手机浏览器禁用自动播放时也能拿到用户手势。
+      if (visible() && canPlay()) clip?.('play', true)
+    },
     update(next) {
       const before = options
       const merged = { ...options, ...next }
@@ -316,7 +337,7 @@ export function mountPortrait(holder, image, id, initial, clipUrl = '') {
       document.removeEventListener('visibilitychange',refresh)
       if (mesh && !resizeObserver) window.removeEventListener('resize',scheduleResize)
       reduce?.removeEventListener?.('change',refresh)
-      clip?.(false)
+      clip?.('off')
       release()
       paper.remove()
       delete holder.dataset.action

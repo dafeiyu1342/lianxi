@@ -143,6 +143,19 @@ for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { 
   check('互动严格校验可写字段 ' + JSON.stringify(body), (await post('interact', body)).status === 400)
 }
 check('互动拒绝大请求', (await post('interact', { ...gesture, data: 'a'.repeat(1024) })).status === 413)
+for (const [path, body] of [['interact', gesture], ['sleep', { asleep: true }]]) {
+  const simulate = (extra, signal) => call('/api/lianxi/' + path, {
+    method: 'POST', headers: { 'content-type':'application/json', ...extra }, body: JSON.stringify(body),
+  }, { ...ownerPeer, signal })
+  check(path + ' 拒绝跨站动作', (await simulate({origin:'https://example.invalid'})).status === 403)
+  check(path + ' 不接受已经取消的动作', (await simulate({}, AbortSignal.abort())).status === 403)
+  check(path + ' 只接收 JSON', (await simulate({'content-type':'text/plain'})).status === 415)
+}
+check('睡眠只接收一个布尔字段', (await post('sleep', { asleep:true, extra:'ignored' })).status === 400)
+check('睡眠拒绝超长请求', (await post('sleep', { asleep:true, extra:'a'.repeat(1024) })).status === 413)
+const rejected = await panelStatus()
+check('拒绝的动作没有写入感受或改变睡眠', rejected.experience.revision === s.experience.revision &&
+  rejected.clock.asleep === s.clock.asleep)
 const touched = await post('interact', gesture)
 const afterTouch = await panelStatus()
 check('动作进入真实状态，感受和表达可见', touched.status === 200 && touched.body.revision === s.experience.revision + 1

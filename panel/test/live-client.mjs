@@ -462,6 +462,8 @@ check('点击图库后画廊打开', findNode(portraitTree, (node) => node.props
   move('ArrowRight', '11')
   move('ArrowRight', '01')
   move('ArrowLeft', '11')
+  move('Home', '01')
+  move('End', '11')
   check('切换预览不会保存偏好或提交互动', preferenceWrites.length === 0 && interactionCalls.length === 0)
 }
 const art08 = findNode(portraitTree, (node) => node.type === 'button' && node.props?.['data-art'] === '08')

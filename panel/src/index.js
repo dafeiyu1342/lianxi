@@ -810,10 +810,11 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/interact`,
     auth: 'required',
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       const reject = (code, reason) => sendJson(res, code, { ok: false, reason })
       if (req.method !== 'POST') return reject(405, 'method-not-allowed')
-      if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'] || '')) return reject(415, 'json-required')
+      if (!sameOrigin(req) || peer?.signal?.aborted) return reject(403, 'forbidden')
+      if (!jsonAction(req)) return reject(415, 'json-required')
       if (typeof engine.brain?.interact !== 'function') return reject(503, 'engine-unavailable')
       let data
       try { data = await readJsonBody(req, 1024) }
@@ -822,6 +823,7 @@ export async function apply(ctx, config) {
           typeof data.eventId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(data.eventId)) {
         return reject(400, 'bad-interaction')
       }
+      if (peer?.signal?.aborted) return reject(403, 'forbidden')
       try {
         const result = await engine.brain.interact(data.kind, { eventId: data.eventId })
         if (result.ok) return sendJson(res, 200, { ok: true, revision: result.revision, duplicate: !!result.duplicate })
@@ -839,23 +841,22 @@ export async function apply(ctx, config) {
     path: `${API_BASE}/sleep`,
     auth: 'required',
     handler: async (req, res, peer) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+      const reject = (code, reason) => sendJson(res, code, { ok: false, reason })
+      if (req.method !== 'POST') return reject(405, 'method-not-allowed')
+      if (!sameOrigin(req) || peer?.signal?.aborted) return reject(403, 'forbidden')
+      if (!jsonAction(req)) return reject(415, 'json-required')
+      if (engine.brain === null) return reject(503, 'engine-unavailable')
       let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
-      if (typeof body?.asleep !== 'boolean') return sendJson(res, 400, { ok: false, reason: 'bad-sleep-state' })
+      try { body = await readJsonBody(req, 1024) }
+      catch (cause) { return cause?.message === 'too-large' ? reject(413, 'too-large') : reject(400, 'bad-json') }
+      if (typeof body?.asleep !== 'boolean' || Object.keys(body).length !== 1) return reject(400, 'bad-sleep-state')
+      if (peer?.signal?.aborted) return reject(403, 'forbidden')
       const asleep = body.asleep
       try {
         const status = await engine.sleep(asleep)
         publishChange(asleep ? 'sleep' : 'wake')
         return sendJson(res, 200, { ok: true, asleep: status?.clock?.asleep ?? null, status: jsonSafe(statusForPeer(status, peer)) })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'sleep-failed', message: String(cause) })
-      }
+      } catch { return reject(500, 'sleep-failed') }
     },
   }), 'lianxi-panel: 入睡/叫醒路由')
 

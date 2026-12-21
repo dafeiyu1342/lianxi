@@ -225,6 +225,60 @@ for (const failure of ['rejected play','decode error','wrong aspect ratio','firs
   })
 }
 
+test('offscreen 10 keeps its frame and source without triggering an aspect ratio loop', t => {
+  let requests = 0
+  const s = scene(t, { id:'10', art:{ naturalWidth:853, naturalHeight:1280 },
+    clip: () => { requests++; return 'blob:local-test' } })
+  s.reduce(true)
+  s.visible(true)
+  assert.equal(requests, 0, 'no decode for reduced motion')
+  s.reduce(false)
+  s.playing(864,720)
+  s.frame()
+  const video = s.video(), staleError = video.onerror
+  video.currentTime = 3.25
+  for (let i=0; i<5; i++) {
+    s.visible(false)
+    s.stopped()
+    assert.equal(s.timers.size, 0)
+    assert.equal(s.data.renderer, 'video')
+    s.visible(true)
+    s.playing(864,720)
+    s.frame()
+    staleError()
+    assert.equal(s.video(), video)
+    assert.equal(video.currentTime, 3.25)
+    assert.equal(video.paused, false)
+  }
+  assert.equal(requests, 1)
+  s.visible(false)
+  s.update({active:false})
+  assert.ok(!video.src, 'switching away releases even an offscreen clip')
+  s.dispose()
+})
+
+test('a deliberate retry follows failed playback without affecting the motion preference', t => {
+  let available = false, reads = 0
+  const reports = []
+  const s = scene(t, { initial:{ onClipFailure: failed => reports.push(failed) },
+    clip: () => { reads++; return available ? src : '' } })
+  s.visible(true)
+  assert.deepEqual(reports,[true])
+  s.update({ feeling:.8 })
+  assert.equal(reads, 1)
+  available = true
+  s.actor.retry()
+  s.actor.retry()
+  s.playing()
+  s.frame()
+  assert.deepEqual(reports, [true,false])
+  assert.equal(s.data.renderer, 'video')
+  s.reduce(true)
+  s.actor.retry()
+  assert.equal(reads, 2, 'retry cannot override reduced motion')
+  s.dispose()
+})
+
 test('09 plays its sleeping clip without painting a second pair of eyelids', t => {
   const s = scene(t, { id:'09', initial:{ asleep:true, activity:'asleep' } })
   s.visible(true)

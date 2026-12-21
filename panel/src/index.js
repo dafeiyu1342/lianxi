@@ -15,6 +15,7 @@
 //   GET  /api/lianxi/status   → 引擎状态快照（只读）
 //   GET  /api/lianxi/portrait → 包内形象图
 //   GET  /api/lianxi/portrait/*.js → 固定的角色动画模块
+//   GET/HEAD /api/lianxi/portrait/*.mp4 → 已审核的包内短片，支持分段播放
 //   POST /api/lianxi/interact → 摸头、戳脸或投喂，按事件 ID 去重
 //   GET  /api/lianxi/config   → 公开配置；只有所有者可见渠道详情和密钥掩码
 //   POST /api/lianxi/config   → 精确字段合并写配置
@@ -27,6 +28,8 @@ import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
+import { CLIPS, clipName } from './portrait/clips.js'
+import { portraitVideo } from './portrait-video.js'
 
 export { SECTION_NAME }
 
@@ -45,12 +48,13 @@ const PORTRAIT_FILES = new Map([
   ['01', '01.jpg'],
   ['02', '02.jpg'],
   ['03', '03.jpg'],
-  ['04', '04.jpg'],
   ['05', '05.jpg'],
   ['06', '06.jpg'],
   ['07', '07.jpg'],
   ['08', '08.jpg'],
   ['09', '09.jpg'],
+  ['10', '10.jpg'],
+  ['11', '11.jpg'],
 ])
 
 /**
@@ -856,7 +860,7 @@ export async function apply(ctx, config) {
   }), 'lianxi-panel: 入睡/叫醒路由')
 
   // 浏览器只在打开立绘后请求动画。逐一注册固定文件，路径不取自请求参数。
-  for (const file of ['actor.js', 'rig.js', 'raster.js', 'paint.js', 'scenery.js']) {
+  for (const file of ['actor.js', 'rig.js', 'raster.js', 'paint.js', 'scenery.js', 'clips.js']) {
     const asset = new URL('./portrait/' + file, import.meta.url)
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
@@ -876,7 +880,19 @@ export async function apply(ctx, config) {
     }), 'lianxi-panel: 动画模块 ' + file)
   }
 
-  // 立绘原图（只读）：同源鉴权，固定白名单读取包内 art/01.jpg..09.jpg。
+  // 与浏览器共用审核清单。每个地址单独注册，不从请求路径解析文件名。
+  for (const id of Object.keys(CLIPS)) {
+    const file = clipName(id)
+    if (!file || !PORTRAIT_FILES.has(id)) continue
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: API_BASE + '/portrait/' + file,
+      auth: 'required',
+      resource: request => portraitVideo(request, id, CLIPS[id]),
+    }), 'lianxi-panel: 立绘短片 ' + id)
+  }
+
+  // 立绘原图（只读）：同源鉴权，按稳定的白名单编号读取包内原图。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/portrait`,

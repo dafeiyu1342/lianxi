@@ -859,8 +859,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.play.02': '落花',
       'portrait.scene.03': '侧耳倾听',
       'portrait.play.03': '回声',
-      'portrait.scene.04': '春风拂过',
-      'portrait.play.04': '起风',
       'portrait.scene.05': '午后茶点',
       'portrait.play.05': '甜星',
       'portrait.scene.06': '晨光蝶影',
@@ -871,6 +869,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.play.08': '暖阳',
       'portrait.scene.09': '枕边好梦',
       'portrait.play.09': '梦泡',
+      'portrait.scene.10': '花庭鲸影',
+      'portrait.play.10': '涟漪',
+      'portrait.scene.11': '晨光初醒',
+      'portrait.play.11': '晨辉',
       'portrait.hint': '摸摸头顶，点点脸颊或花冠',
       'portrait.audition': '动作预览 · 不影响感受',
       'portrait.noMotion': '开启动效即可预览动作',
@@ -1350,8 +1352,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.play.02': 'Blossoms',
       'portrait.scene.03': 'Listening',
       'portrait.play.03': 'Echo',
-      'portrait.scene.04': 'Spring breeze',
-      'portrait.play.04': 'Breeze',
       'portrait.scene.05': 'Tea time',
       'portrait.play.05': 'Sugar stars',
       'portrait.scene.06': 'Morning light',
@@ -1362,6 +1362,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.play.08': 'Sunlight',
       'portrait.scene.09': 'Dreaming',
       'portrait.play.09': 'Bubbles',
+      'portrait.scene.10': 'Garden whale',
+      'portrait.play.10': 'Ripples',
+      'portrait.scene.11': 'First light',
+      'portrait.play.11': 'Daybreak',
       'portrait.hint': 'Stroke her hair, tap a cheek or the flowers',
       'portrait.audition': 'Preview · no mood change',
       'portrait.noMotion': 'Turn on motion to preview',
@@ -1931,17 +1935,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-scenes,.lx-picture-layer,.lx-portrait-breath,.lx-garden-light,.lx-petals,.lx-starlight{display:block;position:absolute;pointer-events:none}
 .lx-scenes,.lx-garden-light,.lx-petals,.lx-starlight{inset:0;overflow:hidden}
 .lx-picture-layer{--lx-crop:0%;top:var(--lx-crop);left:0;width:100%;aspect-ratio:2/3;transform:translateY(calc(-1 * var(--lx-crop)))}
-/* 花廊是唯一需要触摸尾鳍的全身像。保留完整的头顶与尾叶，底部渐变避开触点。 */
-.lx-portrait[data-art="01"][data-pixel=false] .lx-portrait-frame{aspect-ratio:2/3}
-.lx-portrait[data-art="01"][data-pixel=false] .lx-portrait-frame:after{background:linear-gradient(0deg,var(--lx-photo-underlay),transparent 17%)}
+/* 两张全身像都能触摸尾鳍。保留头顶与尾叶，底部渐变避开触点。 */
+.lx-portrait:is([data-art="01"],[data-art="10"])[data-pixel=false] .lx-portrait-frame{aspect-ratio:2/3}
+.lx-portrait:is([data-art="01"],[data-art="10"])[data-pixel=false] .lx-portrait-frame:after{background:linear-gradient(0deg,var(--lx-photo-underlay),transparent 17%)}
+.lx-picture-layer[data-pic="11"]{aspect-ratio:9/16}
+/* 视频沿用片源比例。花庭横片预留上下操作区，以免时间牌遮住脸。 */
+.lx-picture-layer:not([data-pic="03"],[data-pic="10"]):has(.lx-actor[data-renderer=video]){aspect-ratio:9/16}
+.lx-picture-layer[data-pic="01"]:has(.lx-actor[data-renderer=video]){width:auto;height:100%;left:50%;transform:translateX(-50%)}
+.lx-portrait[data-art="10"][data-pixel=false] .lx-portrait-frame:has(.lx-picture-layer[data-pic="10"] .lx-actor[data-renderer=video]){aspect-ratio:auto;padding-top:calc(83.3333% + 132px)}
+.lx-picture-layer[data-pic="10"]:has(.lx-actor[data-renderer=video]){aspect-ratio:6/5;top:60px;transform:none}
 .lx-picture-layer[data-pic="08"]{--lx-crop:41%}
 .lx-picture-layer[data-pic="09"]{--lx-crop:55%}
-.lx-picture-layer[data-front=true]{transition:opacity .5s ease}
 .lx-picture-layer[data-loaded=false]{opacity:0}
-.lx-portrait-breath,.lx-actor,.lx-actor canvas{position:absolute;display:block;inset:0;width:100%;height:100%;pointer-events:none}
+.lx-portrait-breath,.lx-actor,.lx-actor canvas,.lx-actor video{position:absolute;display:block;inset:0;width:100%;height:100%;pointer-events:none}
+.lx-actor video{object-fit:contain;opacity:0}
+.lx-actor[data-renderer=video] video{opacity:1}
 .lx-actor:not([data-renderer]){visibility:hidden}
 .lx-portrait-img{object-fit:cover;-webkit-user-drag:none;user-select:none}
-.lx-portrait-breath:has(.lx-actor[data-fallback]){transform-origin:50% 60%;animation:lxBreath 6s ease-in-out infinite}
 :is(.lx-work-art,.lx-preferences-intro-mark):disabled .lx-portrait-breath{animation:none}
 .lx-petals{container-type:size}
 .lx-portrait .lx-live-art,.lx-gallery .lx-scene-full{touch-action:pan-y pinch-zoom;user-select:none;-webkit-tap-highlight-color:transparent}
@@ -1998,7 +2008,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-gallery .lx-motion[aria-pressed=false]{color:var(--lx-muted);background:transparent;box-shadow:inset 0 0 0 1px var(--lx-line)}
 .lx-page .lx-meter[data-lianxi-bipolar]{grid-template-columns:max-content minmax(30px,1fr) minmax(4.5em,max-content)}
 .lx-page .lx-meter[data-lianxi-bipolar] .lx-bar-value{overflow-wrap:anywhere;max-width:8em}
-@keyframes lxBreath{0%,100%{transform:scale(1.003)}45%{transform:translateY(-.22%) scale(1.026)}}
 @keyframes lxSunlight{0%,100%{opacity:.05}50%{opacity:.38}}
 @keyframes lxDrift{
   0%{opacity:0;transform:translate(0,0) rotate(5deg) rotateX(0)}
@@ -2268,14 +2277,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-preferences-result:hover, .lx-preferences-result:focus-visible { outline: 0; background: var(--lx-soft); }
 .lx-preferences-result > span:nth-child(2) { flex: 1; min-width: 0; }
 .lx-preferences-result-path { color: var(--lx-muted); font-size: 11px; }
-.lx-preferences-no-results { margin: 0; padding: 13px 12px; color: var(--lx-muted); font-size: 13px; }/* 相册只在打开时装入另外八张图。 */
-.lx-gallery{border:0;padding:0;width:min(490px,94vw);max-width:96vw;max-height:94dvh;background:var(--lx-card);color:var(--lx-ink);border-radius:25px;box-shadow:var(--lx-deep-shadow);overflow:auto;overscroll-behavior:contain}
+.lx-preferences-no-results { margin: 0; padding: 13px 12px; color: var(--lx-muted); font-size: 13px; }
+/* 相册只在打开时装入其余原画。 */
+.lx-gallery{border:0;padding:0;width:min(552px,94vw);max-width:96vw;max-height:94dvh;background:var(--lx-card);color:var(--lx-ink);border-radius:25px;box-shadow:var(--lx-deep-shadow);overflow:auto;overscroll-behavior:contain}
 .lx-gallery::backdrop{background:var(--lx-scrim);backdrop-filter:blur(9px)}
 .lx-gallery-sheet{display:flex;flex-direction:column;gap:13px;padding:15px 19px 19px}
 .lx-gallery-head,.lx-gallery-head strong,.lx-gallery-choices{display:flex;align-items:center;gap:9px}
 .lx-gallery-head strong{font-size:16px;margin-inline-end:auto}.lx-gallery-head>span{color:var(--lx-muted);font-size:12px}
 .lx-gallery-picture{position:relative;display:flex;justify-content:center;align-items:center;background:linear-gradient(140deg,var(--lx-snow),var(--lx-mist));border-radius:16px;overflow:hidden}
 .lx-gallery .lx-scene-full{position:relative;display:block;flex:none;width:min(100%,36.67dvh);aspect-ratio:2/3;background:var(--lx-soft);padding:0;border:0;cursor:grab}
+.lx-gallery .lx-scene-full[data-scene="11"],.lx-gallery .lx-scene-full:not([data-scene="03"],[data-scene="10"]):has(.lx-actor[data-renderer=video]){aspect-ratio:9/16;max-width:30.94dvh}
+.lx-gallery .lx-scene-full[data-scene="10"]:has(.lx-actor[data-renderer=video]){width:min(100%,66dvh);aspect-ratio:6/5}
 .lx-gallery .lx-scene-full .lx-portrait-img{max-height:none;max-width:none}
 .lx-scene-title{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:1px}
 .lx-scene-title strong{font:700 18px/1.5 var(--lx-serif);color:var(--lx-ink);letter-spacing:.05em}
@@ -2311,7 +2323,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
 .lx-gallery .lx-gallery-picture .lx-icon-button{position:absolute;left:9px;background:var(--lx-glass);border:0;color:var(--lx-ink)}
 .lx-gallery .lx-gallery-picture .lx-icon-button:last-child{left:auto;right:9px}
-.lx-thumbs{display:grid;grid-template-columns:repeat(9,minmax(44px,1fr));gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
+.lx-thumbs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,1fr);gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
 .lx-thumbs button{padding:0;border:0;overflow:hidden;display:block;aspect-ratio:4/5;border-radius:9px;background:var(--lx-soft);scroll-snap-align:center}
 .lx-gallery-choices button{min-height:44px}
 .lx-thumbs img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 15%}
@@ -2805,7 +2817,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('canvas', { ref: waveRef, className: 'lx-wave-canvas', width: 220, height: 16, 'aria-hidden': 'true' }))
     }
 
-    const PORTRAITS = ['01','02','03','04','05','06','07','08','09']
+    // 存储的是稳定的原画编号。移除项会回到自动选择，其后的编号不变。
+    const PORTRAITS = ['01','02','03','05','06','07','08','09','10','11']
     const PORTRAIT_KEY = 'lianxi.portrait.v1'
     function getPreference(key) {
       try { return window.localStorage?.getItem(key) || '' } catch { return '' }
@@ -2851,12 +2864,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       if (status.clock?.asleep) return '09'
       const scene = { listening: '03', drowsy: '08', rest: '08', working: '07', eager: '06' }[activity]
       if (scene) return scene
-      const themed = { joy: '04', warm: '02', hot: '01', sad: '08', think: '07' }[theme]
+      const themed = { joy: '02', warm: '02', hot: '01', sad: '08', think: '07' }[theme]
       if (themed) return themed
       return { dawn: '01', morning: '06', noon: '03', afternoon: '03', evening: '05', night: '08' }[dayPhase(status.clock?.hour ?? 12)]
     }
 
-    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, onLoad, onError, onMotionError }) {
+    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, showClip = false, onLoad, onError, onMotionError }) {
       const picture = useRef(null)
       const holder = useRef(null)
       const instance = useRef(null)
@@ -2873,7 +2886,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           else if (settings.current.active && settings.current.motion) queued.current = hit
         },
       }
-      settings.current = { activity, asleep, motion, active, feeling }
+      settings.current = { activity, asleep, motion, active, feeling, stillArt: true }
       useEffect(() => {
         const img = picture.current
         const node = holder.current
@@ -2893,7 +2906,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
         Promise.all([ready, import(API_BASE + '/portrait/actor.js')]).then(([,runtime]) => {
           if (disposed) return
-          const actor = runtime.mountPortrait(node, img, id, settings.current)
+          // 只在主图与相册播放已审核的本地短片。离线演示不向宿主试探视频地址。
+          const clip = showClip && runtime.clipName?.(id)
+          const url = !clip ? '' : window.__LIANXI_PREVIEW__ === true
+            ? window.__LIANXI_CLIPS__?.[id] || '' : API_BASE + '/portrait/' + clip
+          const actor = runtime.mountPortrait(node, img, id, settings.current, url)
           if (!actor) return fallback()
           instance.current = actor
           const pending = queued.current
@@ -2908,7 +2925,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           instance.current?.dispose()
           instance.current = null
         }
-      }, [id])
+      }, [id, showClip])
       useEffect(() => {
         if (!active || !motion || asleep) queued.current = null
         instance.current?.update(settings.current)
@@ -2924,30 +2941,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     // 保留旧画面到目标图载入，快速连续推送时忽略已经过时的加载回调。
     function PortraitLayers({ id, t, asleep, activity, motion, control, active, feeling, onError }) {
       const [ready, setReady] = useState(null)
-      const [under, setUnder] = useState(null)
-      // A → B → A 发生在淡入期间，React 会复用底层已加载的 A，不再触发 onLoad。
-      useEffect(() => {
-        if (under === id && ready !== id) {
-          setUnder(ready)
-          setReady(id)
-        }
-      }, [id, ready, under])
       const target = useRef(id)
       target.current = id
-      useEffect(() => {
-        if (under === null) return
-        const timer = setTimeout(() => setUnder(null), 550)
-        return () => clearTimeout(timer)
-      }, [under, ready])
-      const previous = ready !== id ? ready : under
-      const visible = previous && previous !== id ? [previous, id] : [id]
+      // 保留上一张到新原图就绪；立即移除旧层，避免不同角度的脸同时出现。
+      const visible = ready && ready !== id ? [ready, id] : [id]
       return h('span', { className: 'lx-scenes', 'aria-hidden': 'true' },
         visible.map((pic) => h('span', { className: 'lx-picture-layer', key: pic, 'data-pic': pic,
           'data-front': pic === id, 'data-loaded': pic !== id || !ready || ready === id },
-          h(ActorSurface, { id:pic, t, control, motion, activity, asleep, feeling, active:active && pic===id,
+          h(ActorSurface, { id:pic, t, control, motion, activity, asleep, feeling, showClip:true, active:active && pic===id,
             onLoad: () => {
               if (pic !== target.current || pic === ready) return
-              setUnder(ready)
               setReady(pic)
             },
             onError: () => { if (pic === target.current) onError(pic) } }))),
@@ -3092,20 +3095,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('div', { className: 'lx-gallery-sheet' },
           h('div', { className: 'lx-gallery-head' },
             h('strong', null, h(Glyph, { name: 'gallery' }), t('portrait.gallery')),
-            h('span', { 'aria-live': 'polite' }, selected + ' / 09'),
+            h('span', { 'aria-live': 'polite' }, (PORTRAITS.indexOf(selected) + 1) + ' / ' + PORTRAITS.length),
             h('button', { type: 'button', className: 'lx-motion', 'aria-pressed': motion && !systemStill, disabled:systemStill, onClick: toggleMotion },
               h(Glyph, { name: 'spark', size: 14 }), ' ', t('presence.motion')),
             h('button', { type: 'button', className: 'lx-icon-button', onClick: close, 'aria-label': t('portrait.close') },
               h(Glyph, { name: 'close' }))),
           h('div', { className: 'lx-gallery-picture' },
-            h('button', { type:'button', className:'lx-scene-full', disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
-              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
+            h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
+              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true, showClip:true,
                 onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true) })),
             [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button',
               onClick: () => move(n), 'aria-label': t(n < 0 ? 'portrait.prev' : 'portrait.next') },
               h(Glyph, { name: n < 0 ? 'left' : 'chevron' })))),
           h('div', { className:'lx-scene-title' },
-            h('strong', null, name(selected)),
+            h('strong', null, selected + ' · ' + name(selected)),
             h('span', { role:'status' }, t(previewHint))),
           h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
             ['pat','poke','feed','special'].map(kind=>h('button', { key:kind, type:'button', 'data-preview-action':kind,

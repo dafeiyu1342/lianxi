@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.3.0<!--/v--></p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.3.0<!--/v--> · 十景视频预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -16,13 +16,19 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 十景视频预览
+
+在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
+
+这是基于 1.3.0 的预览分支。市场仍指向已发布的版本。体验本分支请用下方的分支源码或对应预览包。
+
 ## 一起过一天
 
 **聊到一半，也可以改口。** 你先说“我的生日是四月六号”，聊了两句天气，又补了一句“不对，是四月九号”。只要近期对话里指向明确，鲢汐下次会优先引用更正后的日期。你也可以说“这次简短一点”，或者“以后先说结论”，分别调整这一轮和以后的表达。
 
 **专心工作时，少一点打扰。** 打开工作模式，鲢汐会暂停主动联系。你仍可以继续对话、追问工具执行结果。任务记录留在原窗口，即使另一个私聊已经绑定，也不能调取这些工作内容。
 
-**到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有九幅会随状态切换的形象。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
+**到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有十个场景，可以随状态自动切换。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
 
 ![手机视图。从左至右是专注工作、设置与偏好、夜间睡眠。](panel/docs/images/mobile.jpg)
 
@@ -32,7 +38,7 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
+1. 下载并解压[视频预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-portrait-video.zip)，或克隆仓库。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
@@ -47,7 +53,7 @@
 <details>
 <summary>English introduction</summary>
 
-Lianxi is a companion plugin for DeepSeek Harness. See her mood, energy and sleep in nine interactive scenes. She can use corrected memories and adapt to feedback about how you like replies. Work mode pauses proactive messages. Chat history stays scoped to its original session unless an administrator links private conversations belonging to the same person.
+Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. See her mood, energy and sleep in the panel. She can use corrected memories and adapt to feedback about how you like replies. Work mode pauses proactive messages. Chat history stays scoped to its original session unless an administrator links private conversations belonging to the same person.
 
 Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This version migrates older databases to schema 3. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
@@ -76,7 +82,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
-| 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、九幅动画、触摸、睡眠与工作模式 |
+| 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
@@ -119,6 +125,6 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 
 ## 许可
 
-代码仅供非商业用途，见 [LICENSE](LICENSE)。上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。九幅形象原画由使用者提供，头像以其中的花冠形象为参考生成。原画、头像、截图与衍生动效的使用和再分发权限需另行核实。
+代码仅供非商业用途，见 [LICENSE](LICENSE)。上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。十幅形象原画及 Gemini 视频由使用者提供。面板使用经剪辑、静音的循环片段，头像以其中的花冠形象为参考生成。原画、头像、截图与衍生动效的使用和再分发权限需另行核实。
 
 *内容由 AI 辅助生成，已脱敏。*

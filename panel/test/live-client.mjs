@@ -318,17 +318,6 @@ globalThis.fetch = async (url, options = {}) => {
   if (path.endsWith('/sleep')) return { json: async () => ({ ok: true }) }
   return { json: async () => ({ ok: true, status: makeStatus() }) }
 }
-MiniReact.unmountAll()
-FakeEventSource.instances = []
-MiniReact.resetInstances()
-let portraitHtml = MiniReact.renderToMarkup(StatusBody, { t })
-const portraitSource = FakeEventSource.instances[0]
-liveSource = portraitSource
-portraitSource?.fire('message', { data: JSON.stringify({ type: 'status', status: makeStatus({ emotion: { dims: { 喜: 0.5 }, moodText: '平和' } }) }) })
-portraitHtml = MiniReact.renderToMarkup(StatusBody, { t })
-check('默认使用立绘而不是像素 canvas', portraitHtml.includes('class=\"lx-portrait-img\"') && portraitHtml.includes('data-art=\"04\"') && !portraitHtml.includes('class=\"lx-face-canvas\"'))
-check('默认插画模式未写入用户选择', preferenceWrites.length === 0)
-let portraitTree = MiniReact.renderToTree(StatusBody, { t })
 const findNode = (node, predicate) => {
   if (!node || typeof node !== 'object') return null
   if (predicate(node)) return node
@@ -338,6 +327,41 @@ const findNode = (node, predicate) => {
   }
   return null
 }
+// 历史偏好指向已撤下的 04 时按自动模式显示，只有用户明确选择才允许改写本地存储。
+{
+  MiniReact.unmountAll()
+  FakeEventSource.instances = []
+  MiniReact.resetInstances()
+  portraitPreference = '04'
+  MiniReact.renderToMarkup(StatusBody, { t })
+  const source = FakeEventSource.instances[0]
+  const push = patch => {
+    source.fire('message', { data: JSON.stringify({ type:'status', status:makeStatus(patch) }) })
+    return MiniReact.renderToTree(StatusBody, { t })
+  }
+  const shown = tree => findNode(tree, n => n.props?.className === 'lx-portrait')?.props['data-art']
+  const joy = push({ emotion:{ dims:{ 喜:.5 } } })
+  const listening = push({ experience:{ processing:true } })
+  check('旧偏好 04 按自动模式开心显示 02，倾听切到 03', shown(joy) === '02' && shown(listening) === '03')
+  findNode(listening, n => n.props?.['data-lianxi-gallery'])?.props.onClick()
+  const tree = MiniReact.renderToTree(StatusBody, { t })
+  const auto = findNode(tree, n => n.props?.className === 'lx-light-act')
+  check('旧偏好 04 以自动选中，不回写偏好、不再请求原图', auto?.props['aria-pressed'] === true &&
+    portraitPreference === '04' && preferenceWrites.length === 0 &&
+    [joy, listening, tree].every(view => !findNode(view, n => n.props?.src?.includes('/portrait?id=04'))))
+  portraitPreference = null
+}
+MiniReact.unmountAll()
+FakeEventSource.instances = []
+MiniReact.resetInstances()
+let portraitHtml = MiniReact.renderToMarkup(StatusBody, { t })
+const portraitSource = FakeEventSource.instances[0]
+liveSource = portraitSource
+portraitSource?.fire('message', { data: JSON.stringify({ type: 'status', status: makeStatus({ emotion: { dims: { 喜: 0.5 }, moodText: '平和' } }) }) })
+portraitHtml = MiniReact.renderToMarkup(StatusBody, { t })
+check('默认使用立绘而不是像素 canvas', portraitHtml.includes('class=\"lx-portrait-img\"') && portraitHtml.includes('data-art=\"02\"') && !portraitHtml.includes('class=\"lx-face-canvas\"'))
+check('默认插画模式未写入用户选择', preferenceWrites.length === 0)
+let portraitTree = MiniReact.renderToTree(StatusBody, { t })
 // 用真实订阅、真实组件和传给绘制层的参数，区分用户选择、短时动作和情绪切景。
 const pushFeeling = (dims, coreAffect, overrides = {}) => {
   activeActor = null
@@ -365,8 +389,9 @@ check('同分、近似同分、颠倒键序均不闪图', new Set(close.map(item
 const warm = { valence: .25, arousal: .36, energy: 1, text: '放松、满足' }
 const tied = [{ 感激: .5, 喜: .5 }, { 喜: .5, 感激: .5 }, { 感激: .51, 喜: .5 }]
   .map(dims => pushFeeling(dims, warm))
-check('同向感受接近时保持主图，明确领先后正常切换',
-  tied.every(item => item.id === '04') && pushFeeling({ 感激: .6, 喜: .5 }, warm).id === '02')
+const grateful = pushFeeling({ 感激: .6, 喜: .5 }, warm)
+check('同向感受接近时保持喜悦，感激明确领先后切换为温暖主题',
+  tied.every(item => item.id === '02' && item.theme === 'joy') && grateful.id === '02' && grateful.theme === 'warm')
 // 首先有明确正向感受，随后收到真实的混合帧。上一帧的方向不应抢走新帧的混合表达。
 const dual = { 喜: .216, 悲: .102 }
 const interwoven = { valence: .08, arousal: .44, energy: 1, text: '心绪交织' }
@@ -377,7 +402,7 @@ pushFeeling({ 喜: .225, 悲: .15 }, { ...interwoven, valence: .05 })
 const faded = pushFeeling({ 喜: .1157, 悲: .0954 }, { ...neutral, valence: .02 })
 check('混合余韵回落到平静时，清除混合文案并回到时段图', faded.name === '平静' && faded.id === '03')
 check('仅文案或旧帧缺少核心数值时，继续按维度选图',
-  pushFeeling(dual, { text: '平和' }).id === '04' && pushFeeling(dual, undefined).id === '04')
+  pushFeeling(dual, { text: '平和' }).id === '02' && pushFeeling(dual, undefined).id === '02')
 pushFeeling({ 喜: .000519, 悲: .001611 }, neutral)
 const settled = MiniReact.renderToMarkup(StatusBody, { t })
 check('长期无新刺激后，低于显示精度的余量不留下 0.00 情绪条',
@@ -389,7 +414,7 @@ check('两位小数能显示的微弱感受仍保留', residual.includes('class=
 const old = { text: '平和' }
 const boundary = [.121, .119, .121, .119, .07].map(喜 => pushFeeling({ 喜 }, old))
 check('旧帧只有文字时沿用原画驱动，阈值附近不反复换景',
-  boundary.map(item => item.id).join() === '04,04,04,04,03' && boundary[0].feeling > 0)
+  boundary.map(item => item.id).join() === '02,02,02,02,03' && boundary[0].feeling > 0)
 check('核心感受不覆盖工作、倾听、睡眠优先级',
   pushFeeling(complex, tense, { config: { workModeEnabled: true } }).id === '07'
   && pushFeeling(complex, tense, { experience: { processing: true } }).id === '03'
@@ -402,6 +427,43 @@ check('图库按钮存在且可打开', typeof galleryButton?.props?.onClick ===
 galleryButton?.props?.onClick()
 portraitTree = MiniReact.renderToTree(StatusBody, { t })
 check('点击图库后画廊打开', findNode(portraitTree, (node) => node.props?.className === 'lx-gallery') !== null)
+{
+  const ids = ['01', '02', '03', '05', '06', '07', '08', '09', '10', '11']
+  const gallery = () => findNode(portraitTree, n => n.props?.className === 'lx-gallery')
+  const thumbs = () => findNode(gallery(), n => n.props?.className === 'lx-thumbs')?.children || []
+  const thumb = id => thumbs().find(n => n.props?.['data-art'] === id)
+  check('相册十张缩略图按原编号排序，图片地址与按钮一一对应', thumbs().length === ids.length &&
+    thumbs().every((n, i) => n.props['data-art'] === ids[i] && n.children[0]?.props.src.endsWith('/portrait?id=' + ids[i])))
+  check('相册无 04，新增两张原画有独立名称', !thumb('04') &&
+    thumb('10')?.props.title === '花庭鲸影' && thumb('11')?.props.title === '晨光初醒')
+  const select = id => {
+    thumb(id)?.props.onClick()
+    portraitTree = MiniReact.renderToTree(StatusBody, { t })
+  }
+  const move = (key, id) => {
+    let prevented = false
+    gallery()?.props.onKeyDown({ key, preventDefault() { prevented = true } })
+    portraitTree = MiniReact.renderToTree(StatusBody, { t })
+    const header = findNode(gallery(), n => n.props?.className === 'lx-gallery-head')
+    const counter = findNode(header, n => n.props?.['aria-live'] === 'polite')?.children.join('').replace(/\s/g, '')
+    const ordinal = ids.indexOf(id) + 1
+    const title = findNode(gallery(), n => n.props?.className === 'lx-scene-title')?.children[0]?.children.join('')
+    const preview = findNode(gallery(), n => n.props?.className === 'lx-scene-full')
+    check(key + ' 切到 ' + id + ' 并显示实际位置 ' + ordinal + '/10', prevented &&
+      thumb(id)?.props['aria-pressed'] === true && thumbs().filter(n => n.props['aria-pressed']).length === 1 &&
+      preview?.props['data-scene'] === id && title === id + ' · ' + t('portrait.scene.' + id) &&
+      counter === ordinal + '/10', counter)
+  }
+  select('03')
+  move('ArrowRight', '05')
+  move('ArrowLeft', '03')
+  select('09')
+  move('ArrowRight', '10')
+  move('ArrowRight', '11')
+  move('ArrowRight', '01')
+  move('ArrowLeft', '11')
+  check('切换预览不会保存偏好或提交互动', preferenceWrites.length === 0 && interactionCalls.length === 0)
+}
 const art08 = findNode(portraitTree, (node) => node.type === 'button' && node.props?.['data-art'] === '08')
 art08?.props?.onClick()
 portraitTree = MiniReact.renderToTree(StatusBody, { t })

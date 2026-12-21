@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { invokeJson, invokeRoute, TEST_OWNER as ownerPeer } from './mock-http.mjs'
 import { EngineHost } from '../src/engine.js'
+import { CLIPS, clipName } from '../src/portrait/clips.js'
 import { EventEmitter } from 'node:events'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
@@ -78,8 +79,8 @@ const ctx = {
 // 单独引擎释放独占锁后，面板插件才能接管同一数据目录。
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
-const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js']
-check('注册了 12 条状态与操作路由以及 5 个动画模块', routes.size === 12 + animationFiles.length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
+check('只注册 12 条状态与操作路由、固定动画模块和已审核短片', routes.size === 12 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
@@ -537,6 +538,17 @@ check('GET /secret 被拒（405）', secretGet.status === 405, `实际 ${secretG
 // ---------- 7. 立绘图片路由 ----------
 console.log('\n[7] GET /portrait')
 const portraitRoute = routes.get('/api/lianxi/portrait')
+check('已移除和未知编号没有短片地址', ['00','3','04','12','../03','constructor','__proto__'].every(id => clipName(id) === null))
+check('已移除场景未登记短片路由', !Object.hasOwn(CLIPS, '04') && ![...routes.keys()].some(path => path.startsWith('/api/lianxi/portrait/04.')))
+for (const id of Object.keys(CLIPS)) {
+  const file = clipName(id)
+  const path = '/api/lianxi/portrait/' + file
+  const route = routes.get(path)
+  check('短片只在固定路径向登录者开放 ' + id, !!file && route?.kind === 'exact' && route?.auth === 'required')
+  const res = await invokeRoute(route, new Request('http://127.0.0.1' + path, { headers: { range: 'bytes=0-1' } }))
+  check('短片按范围返回已审核文件 ' + id, res.status === 206 &&
+    Buffer.from(await res.arrayBuffer()).equals(readFileSync(join(PANEL_ROOT, 'art', 'clips', id + '.mp4')).subarray(0,2)))
+}
 for (const file of animationFiles) {
   const path = '/api/lianxi/portrait/' + file
   const route = routes.get(path)
@@ -549,7 +561,7 @@ for (const file of animationFiles) {
     (await res.text()) === readFileSync(join(PANEL_ROOT, 'src', 'portrait', file), 'utf8'))
   check('只允许 GET ' + file, (await invokeRoute(route, new Request('http://127.0.0.1'+path, {method:'POST'}))).status === 405)
 }
-const portraitIds = ['01', '02', '03', '04', '05', '06', '07', '08', '09']
+const portraitIds = ['01', '02', '03', '05', '06', '07', '08', '09', '10', '11']
 let allPortraitsMatch = true
 let portraitMismatchDetail = ''
 for (const id of portraitIds) {
@@ -558,20 +570,22 @@ for (const id of portraitIds) {
   const expected = readFileSync(join(PANEL_ROOT, 'art', `${id}.jpg`))
   const ct = res.headers.get('content-type') || ''
   const cc = res.headers.get('cache-control') || ''
-  if (res.status !== 200 || ct !== 'image/jpeg' || !cc.includes('private') || !buf.equals(expected)) {
+  if (res.status !== 200 || ct !== 'image/jpeg' || !cc.includes('private') || !buf.equals(expected) || buf[0] !== 0xff || buf[1] !== 0xd8) {
     allPortraitsMatch = false
     portraitMismatchDetail = `id=${id} status=${res.status} ct=${ct} cc=${cc} eq=${buf.equals(expected)}`
     break
   }
 }
-check('9 张立绘（01..09）均可访问，mime=image/jpeg，private 缓存，二进制与原图完全一致', allPortraitsMatch, portraitMismatchDetail)
+check('10 张立绘（沿用原编号，跳过 04）均可访问，mime=image/jpeg，private 缓存，二进制与原图完全一致', allPortraitsMatch, portraitMismatchDetail)
 
 // 非法参数与重复参数
 const badPortraitQueries = [
   '',
   '?id=',
   '?id=00',
-  '?id=10',
+  '?id=04',
+  '?id=%30%34',
+  '?id=12',
   '?id=1',
   '?id=01.jpg',
   '?id=../package.json',

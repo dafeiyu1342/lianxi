@@ -29,10 +29,11 @@ git clone --branch feat/lianxi-emotion --single-branch https://github.com/dafeiy
 cd /path/to/lianxi        # 换成项目根目录，按上面示例克隆时为 lianxi-candidate
 node --version            # >= 22.13
 node scripts/emotion-trace.mjs
+node scripts/regulation-trace.mjs
 npm test
 ```
 
-回放使用六组合成输入和临时数据库，无需 API 密钥。参数和结果见[情绪计算与回放](design/EMOTION.md)。
+两个脚本各用六组合成输入和临时数据库，无需 API 密钥。见[情绪计算与回放](design/EMOTION.md)和[身体与关系联动](design/REGULATION.md)。
 
 ## 2. 只想跑引擎（不装面板）
 
@@ -133,6 +134,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 - 同一会话只能出现在一组里。群聊、重叠分组、无效标识都不能扩大权限。不要用昵称、消息正文或让用户自己传来的 ID 作为授权依据。面板没有绑定写入口。
 - 感受判断默认等 1500 毫秒，可选范围 50–3000 毫秒。未接模型、超时或结果无效时回到本地规则。
 - 某个已绑定窗口明确拒绝主动联系，其他绑定窗口也会遵守。重新允许联系不会重新排入旧请求。插件受时间窗口和预算约束，需要准时送达的事件请交给宿主定时功能。
+- 解绑后，关系证据和最近感受按当前来源重新筛选。已经明确拒绝主动联系的窗口仍保持免打扰，直到收到明确的恢复指令。
+- 首次启动时，引擎在本地 SQLite 中建立 `relationship_days`，用已有每日来往计数估算熟悉度。旧原话不会被重新打分。旧库缺少间隔时，高频来往的熟悉度可能低于旧版。回退时使用配套的旧代码和备份数据。
 - 状态和实时推送使用 DSH 登录权限，供可信管理员查看。不要把面板或数据目录暴露给聊天参与者。
 
 ### 可选的宿主验证

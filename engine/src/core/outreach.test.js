@@ -1,0 +1,531 @@
+// 主动联系回归：明确约定才进入队列；拒绝、发送接受与冷却跨重启保持一致。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrain } from './brain.js'
+import { contactDue, isContactRequest, inSpeakWindow } from './outreach.js'
+
+const MINUTE = 60e3
+const KEY = 'sk-outreach-fixture-abcdefghij'
+const BASE_TIME = Date.parse('2026-12-10T14:00:00+08:00')
+
+function response(text = '在的') {
+  const body = JSON.stringify({ choices: [{ message: { content: text } }] })
+  return { ok: true, status: 200, text: async () => body }
+}
+
+function fixture(t, { connected = false, privateSessionGroups = [], fetchFn = null } = {}) {
+  let time = BASE_TIME
+  const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-outreach-'))
+  const calls = []
+  const config = {
+    timezone: 'Asia/Shanghai', embedMode: 'off', sleepEnabled: false,
+    backupEnabled: false, modelEnabled: connected,
+    chatModel: connected ? 'fixture-model' : '',
+    chatApiEndpoint: 'https://fixture.invalid/v1',
+    speakStart: '12:00', speakEnd: '19:00', quietStart: '22:00', quietEnd: '07:00',
+    privateSessionGroups,
+  }
+  writeFileSync(join(dataRoot, 'config.json'), JSON.stringify(config))
+  const chatFetch = async (url, init, options) => {
+    calls.push(JSON.parse(init.body))
+    return fetchFn ? fetchFn(url, init, options) : response()
+  }
+  const brain = createBrain({ dataRoot, now: () => time, chatFetch })
+  if (connected) brain.saveSecret('main', KEY)
+  t.after(() => {
+    try { if (brain.store.isOpen !== false) brain.store.close() } catch {}
+    rmSync(dataRoot, { recursive: true, force: true })
+  })
+  const requestCount = () => brain.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n
+  return { brain, dataRoot, calls, now: () => time, advance: (ms) => { time += ms }, requestCount }
+}
+
+async function receive(brain, windowId, payload) {
+  return brain.receive({ source: 'human', windowId, payload,
+    judged: { feelings: {}, wants: [], got: [] }, meaning: new Map() })
+}
+
+async function waitFor(predicate, message) {
+  for (let i = 0; i < 100; i++) {
+    if (predicate()) return
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  assert.fail(message)
+}
+
+async function connect(brain) {
+  assert.equal(await brain.model.connect(), true, '本地假模型应通过真实 model probe')
+}
+
+function enqueueRequest(brain, result, windowId = 'web:outreach') {
+  return brain.enqueueSpeak('fixture promise reminder', {
+    kind: 'spontaneous', reason: 'promised', windowId,
+    requestId: result.memoryId, revision: brain.view().revision,
+  })
+}
+
+test('“记得/下周”普通叙述不建立主动联系约定', async (t) => {
+  const { brain, requestCount } = fixture(t)
+  await receive(brain, 'web:outreach', '我记得下周要去看牙')
+  await receive(brain, 'web:outreach', '记得我下周要交报告')
+  await receive(brain, 'web:outreach', '下周我可能比较忙')
+  assert.equal(requestCount(), 0)
+  assert.equal(brain.loop.status().promised, 0)
+})
+
+test('以配置时区的日历为准，明天、下周和明确钟点前不主动提醒', () => {
+  const zone = 'Asia/Shanghai'
+  const due = (text, date) => contactDue(text, BASE_TIME, Date.parse(date + '+08:00'), zone)
+  assert.equal(due('答应我，明天提醒我喝水', '2026-12-10T23:59:00'), false)
+  assert.equal(due('答应我，明天提醒我喝水', '2026-12-11T00:00:00'), true)
+  assert.equal(due('下周三下午三点半提醒我出门', '2026-12-16T15:29:00'), false)
+  assert.equal(due('下周三下午三点半提醒我出门', '2026-12-16T15:30:00'), true)
+  assert.equal(due('明晚八点联系我', '2026-12-11T19:59:00'), false)
+  assert.equal(due('后天14:15通知我', '2026-12-12T14:14:00'), false)
+  assert.equal(due('稍后通知我', '2026-12-10T14:29:00'), false)
+  assert.equal(due('请提醒我，明早八点取书', '2026-12-11T07:59:00'), false)
+  assert.equal(due('请提醒我，明早八点取书', '2026-12-11T08:00:00'), true)
+  assert.equal(due('提醒我明天下午三点半出门', '2026-12-11T15:29:00'), false)
+  assert.equal(due('提醒我稍后去取书', '2026-12-10T14:20:00'), false)
+  assert.equal(due('今天下午三点提醒我下周的事', '2026-12-10T15:00:00'), true)
+  assert.equal(isContactRequest('明天25:99提醒我'), false)
+  for (const text of ['联系我的是小林', '提醒我三天后取件', '提醒我明天25:99去取书', '提醒我周三开会', '你通知我了吗']) {
+    assert.equal(isContactRequest(text), false, text)
+  }
+  assert.equal(isContactRequest('她说“提醒我喝水”'), false)
+})
+
+test('未到期的请求不花模型预算，也不挡住另一会话已经到期的提醒', async (t) => {
+  const { brain, calls, requestCount, advance } = fixture(t, { connected: true })
+  await receive(brain, 'later', '明天提醒我去取书')
+  await connect(brain)
+  const afterProbe = calls.length
+  await brain.tickAll()
+  assert.equal(brain.pendingSpeak(), 0)
+  assert.equal(calls.length, afterProbe)
+  assert.equal(brain.loop.status().promised, 1)
+  assert.equal(requestCount(), 1)
+  await receive(brain, 'now', '请提醒我倒水')
+  advance(31 * MINUTE)
+  await brain.tickAll()
+  await brain.tickAll()
+  await waitFor(() => brain.pendingSpeak() > 0, '当前请求应能先送到原会话')
+  const sent = brain.speakIntent()
+  assert.equal(sent.intent.windowId, 'now')
+  brain.acceptSpeak(sent.intent)
+  assert.equal(requestCount(), 1)
+})
+
+test('明确请求经过睡眠整理和快照重启后仍在约定队列', async (t) => {
+  const { brain: first, dataRoot, now, requestCount } = fixture(t)
+  const req = await receive(first, 'web:outreach', '下周三提醒我给小王打电话')
+  assert.ok(req.memoryId)
+  assert.equal(requestCount(), 1)
+  assert.equal(first.loop.status().promised, 1)
+  await first.sleepCycle({ reason: 'manual' })
+  assert.equal(requestCount(), 1, '睡眠整理不能删除仍未送达的约定')
+  first.watchdog.snapshot()
+  first.store.close()
+
+  const restored = createBrain({ dataRoot, now })
+  t.after(() => { try { if (restored.store.isOpen !== false) restored.store.close() } catch {} })
+  assert.equal(restored.watchdog.restore().ok, true)
+  assert.equal(restored.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n, 1)
+  assert.equal(restored.loop.status().promised, 1)
+})
+
+test('绑定会话拒绝会撤销组内约定；重新允许也不复活旧约定', async (t) => {
+  const { brain, requestCount } = fixture(t, { privateSessionGroups: [['web:a', 'web:b']] })
+  await receive(brain, 'web:a', '下周提醒我去买药')
+  assert.equal(requestCount(), 1)
+  await receive(brain, 'web:b', '以后别主动找我了')
+  assert.equal(requestCount(), 0, '组内任何会话拒绝都撤销已排队约定')
+  assert.equal(brain.loop.status().promised, 0)
+  await receive(brain, 'web:a', '恢复主动联系')
+  assert.equal(requestCount(), 0, '重新开放只影响未来约定，不恢复旧记录')
+  assert.equal(brain.loop.status().promised, 0)
+})
+
+for (const gate of ['refusal', 'work mode', 'sleep']) {
+  test(`生成中切换到${gate}会丢弃尚未入队的主动话`, async (t) => {
+    let release
+    let generationStarted = false
+    let generationReturned = false
+    const deferred = new Promise((resolve) => { release = resolve })
+    const fetchFn = async (_url, init) => {
+      const body = JSON.parse(init.body)
+      const prompt = body.messages.map((m) => m.content).join('\n')
+      if (prompt.includes('主动跟用户说一句话')) {
+        generationStarted = true
+        await deferred
+        generationReturned = true
+      }
+      return response('我记得这件事')
+    }
+    const { brain, calls } = fixture(t, { connected: true, fetchFn })
+    await receive(brain, 'web:outreach', '请提醒我去体检')
+    await connect(brain)
+    brain.loop.setPromised(true)
+    await brain.tickAll({ at: BASE_TIME + MINUTE })
+    await waitFor(() => generationStarted, '应启动真实 LLM 层的异步主动生成')
+
+    if (gate === 'refusal') {
+      await receive(brain, 'web:outreach', '以后别主动找我了')
+    } else if (gate === 'work mode') {
+      brain.config.workModeEnabled = true
+    } else {
+      brain.forceAsleep()
+    }
+    release()
+    await waitFor(() => generationReturned, '假模型响应应已结束')
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(brain.pendingSpeak(), 0, '生成结果应被过期检查挡住')
+    assert.ok(calls.length >= 2, '探针和延迟生成均走本地假模型')
+    if (gate === 'refusal') {
+      assert.equal(brain.loop.status().promised, 0)
+      assert.equal(brain.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n, 0)
+    } else {
+      assert.equal(brain.loop.status().promised, 1, '工作/睡眠只延后，不撤销明确约定')
+    }
+  })
+}
+
+test('无模型时不生成或消耗明确约定', async (t) => {
+  const { brain, calls, requestCount } = fixture(t)
+  await receive(brain, 'web:outreach', '下周提醒我回电话')
+  brain.loop.setPromised(true)
+  await brain.tickAll({ at: BASE_TIME + MINUTE })
+  assert.equal(brain.model.connected(), false)
+  assert.equal(calls.length, 0)
+  assert.equal(brain.pendingSpeak(), 0)
+  assert.equal(requestCount(), 1)
+  assert.equal(brain.loop.status().promised, 1)
+})
+
+test('主动联系后重启，别的窗口不能替原窗口确认回应', async (t) => {
+  const { brain: first, dataRoot, now } = fixture(t)
+  const req = await receive(first, 'web:outreach', '请提醒我喝水')
+  enqueueRequest(first, req)
+  const sent = first.speakIntent()
+  assert.equal(sent.ok, true)
+  first.acceptSpeak(sent.intent)
+  assert.equal(first.self.snapshot().pending, 0, '宿主入队不应启动等待回应')
+  assert.equal(first.reportSpeak(sent.intent.id, 'web:outreach', 'sent'), true)
+  assert.equal(first.self.snapshot().pending, 1)
+  assert.doesNotMatch(JSON.stringify(first.self.state().me.pending), /web:outreach/)
+  first.watchdog.snapshot()
+  first.store.close()
+
+  const restored = createBrain({ dataRoot, now })
+  t.after(() => restored.store.close())
+  assert.equal(restored.watchdog.restore().ok, true)
+  await receive(restored, 'other', '收到啦')
+  assert.equal(restored.self.snapshot().pending, 1)
+  await receive(restored, 'web:outreach', '收到啦')
+  assert.equal(restored.self.snapshot().pending, 0)
+  assert.equal(restored.self.snapshot().agency.find(a => a.name === 'reach').hit, 1)
+})
+
+test('移交前 putDown 保留约定；入队后不重发且冷却跨快照重启保留', async (t) => {
+  const { brain: first, dataRoot, now, calls } = fixture(t, { connected: true })
+  const req = await receive(first, 'web:outreach', '请提醒我续药')
+  const intent = enqueueRequest(first, req)
+  const admitted = first.speakIntent()
+  assert.equal(admitted.ok, true)
+  assert.equal(first.putDownSpeak(admitted.intent), true)
+  assert.equal(first.pendingSpeak(), 1)
+  assert.equal(first.loop.status().promised, 1, '发送失败重排不能清除原约定')
+
+  const sent = first.speakIntent()
+  assert.equal(sent.ok, true)
+  first.acceptSpeak(sent.intent)
+  assert.equal(first.pendingSpeak(), 0)
+  assert.equal(first.loop.status().promised, 0, '已移交的约定不得再次生成')
+  assert.equal(first.store.prepare("SELECT value FROM meta WHERE key = 'outreach:handoff'").get().value, String(now()))
+  assert.equal(first.store.prepare("SELECT value FROM meta WHERE key = 'outreach:sent'").get(), undefined)
+  assert.equal(first.speakStatus(intent.id, intent.windowId).state, 'queued')
+  first.watchdog.snapshot()
+  first.store.close()
+
+  const restored = createBrain({ dataRoot, now, chatFetch: async (_url, init) => {
+    calls.push(JSON.parse(init.body))
+    return response()
+  } })
+  t.after(() => { try { if (restored.store.isOpen !== false) restored.store.close() } catch {} })
+  assert.equal(restored.watchdog.restore().ok, true)
+  assert.equal(restored.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n, 0)
+  assert.equal(restored.store.prepare("SELECT value FROM meta WHERE key = 'outreach:handoff'").get().value, String(now()))
+  assert.equal(restored.speakStatus(intent.id, intent.windowId).state, 'unknown')
+  assert.equal(restored.speakStatus(intent.id, intent.windowId).queuedAt, now())
+  assert.equal(restored.admitSpeak(intent.id, intent.windowId), false)
+  await connect(restored)
+  await receive(restored, 'web:outreach', '请提醒我看书')
+  const afterProbe = calls.length
+  restored.loop.setPromised(true)
+  await restored.tickAll({ at: now() + MINUTE })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, afterProbe, 'accept 后四小时冷却在重启后阻止新生成')
+  assert.equal(intent.requestId, req.memoryId)
+})
+
+test('说话时段按配置时区逐分钟判定，跨午夜、静默优先、起止相同为空', (t) => {
+  const { brain, advance } = fixture(t)
+  Object.assign(brain.config, { speakStart: '23:37', speakEnd: '01:09', quietStart: '23:55', quietEnd: '00:12' })
+  advance(9 * 3600e3 + 59e3)
+  for (let i = 0; i < 1440; i++) {
+    const m = (23 * 60 + i) % 1440
+    const expected = (m >= 23 * 60 + 37 || m < 69) && m >= 12 && m < 23 * 60 + 55
+    assert.equal(brain.canSpeak('web:test'), expected, '本地分钟 ' + m)
+    advance(MINUTE)
+  }
+  const at = Date.parse('2026-12-11T00:01:00+08:00')
+  const config = { ...brain.config, quietEnd: '23:55' }
+  assert.equal(inSpeakWindow(config, at), true)
+  assert.equal(inSpeakWindow({ ...config, timezone: 'UTC' }, at), false)
+  assert.equal(inSpeakWindow({ ...config, speakEnd: config.speakStart }, at), false)
+  assert.equal(inSpeakWindow({ ...config, quietStart: 'wrong' }, at), false)
+  assert.equal(inSpeakWindow({ ...config, speakEnd: '24:00' }, at), false)
+})
+
+test('分钟截点前不生成，刚到截点可生成；宿主取件时已静默则不再进入会话', async t => {
+  const { brain, advance, calls } = fixture(t, { connected: true })
+  Object.assign(brain.config, { speakStart: '14:31', speakEnd: '14:33', quietStart: '14:32', quietEnd: '14:33' })
+  await receive(brain, 'minute', '请提醒我散步')
+  await connect(brain)
+  const start = calls.length
+  advance(1000)
+  await brain.tickAll()
+  // 内循环可以按原节奏休息 30 分钟。让它在开始前 1 毫秒自然醒来。
+  advance(31 * MINUTE - 1001)
+  await brain.tickAll()
+  assert.equal(calls.length, start)
+  assert.equal(brain.speakStatus(null, 'minute'), null)
+  advance(1)
+  await brain.tickAll()
+  await waitFor(() => brain.pendingSpeak() === 1, '窗口开始后应有草稿')
+  assert.equal(calls.length, start + 1)
+  const { intent } = brain.speakIntent()
+  assert.equal(brain.speakStatus(intent.id, 'minute').state, 'generated')
+  assert.equal(brain.beginSpeak(intent), true)
+  assert.equal(brain.acceptSpeak(intent), true)
+  advance(MINUTE)
+  assert.equal(brain.admitSpeak(intent.id, 'minute'), false)
+  assert.equal(brain.speakStatus(intent.id, 'minute').state, 'cancelled')
+})
+
+test('已生成不等于宿主受理，受理不等于发送，只有原窗口的直接传输回执能证明送达', async t => {
+  const { brain, now, advance } = fixture(t)
+  const idOf = 'web:outreach'
+  const request = await receive(brain, idOf, '请提醒我喝水')
+  const intent = enqueueRequest(brain, request)
+  const status = () => brain.speakStatus(intent.id, idOf)
+  const report = state => brain.reportSpeak(intent.id, idOf, state)
+  assert.equal(status().state, 'generated')
+  assert.equal(report('sent'), false)
+  assert.equal(brain.speakIntent().ok, true)
+  assert.equal(brain.beginSpeak(intent), true)
+  assert.equal(brain.beginSpeak(intent), false)
+  assert.equal(brain.putDownSpeak(intent), false)
+  assert.equal(status().state, 'submitting')
+  assert.equal(brain.acceptSpeak(intent), true)
+  assert.equal(brain.acceptSpeak(intent), false)
+  assert.equal(status().queuedAt, now())
+  assert.equal(status().transport, 'unknown')
+  assert.equal(status().sentAt, null)
+  assert.equal(status().deliveredAt, null)
+  assert.equal(brain.self.snapshot().pending, 0)
+  assert.equal(brain.speakStatus(intent.id, 'different'), null)
+  assert.equal(brain.reportSpeak(intent.id, 'different', 'sent'), false)
+  assert.equal(brain.reportSpeak('wrong', idOf, 'sent'), false)
+  assert.equal(brain.reportSpeak(intent.id, 'onebot-group-1', 'delivered'), false)
+  assert.equal(report('invented'), false)
+  assert.equal(report('sent'), true)
+  const sent = now()
+  assert.equal(report('sent'), false)
+  assert.equal(status().sentAt, sent)
+  assert.equal(status().transport, 'sent')
+  assert.equal(status().deliveredAt, null)
+  assert.equal(brain.self.snapshot().pending, 1)
+  advance(500)
+  assert.equal(report('delivered'), true)
+  assert.equal(report('delivered'), false)
+  assert.equal(report('failed'), false)
+  assert.equal(status().deliveredAt, now())
+  assert.equal(status().transport, 'delivered')
+  assert.equal(status().sentAt, sent)
+  assert.equal(brain.self.snapshot().pending, 1)
+  assert.equal(brain.store.prepare("SELECT value FROM meta WHERE key='outreach:sent'").get().value, String(sent))
+  assert.doesNotMatch(JSON.stringify(brain.store.prepare('SELECT * FROM contact_delivery').all()), /喝水|web:outreach|fixture promise reminder/)
+})
+
+test('送出后收到失败回执，仅撤销对应等待。较早快照重启也不归因给用户', async t => {
+  const { brain, dataRoot, now } = fixture(t)
+  const request = await receive(brain, 'web:outreach', '提醒我浇花')
+  const { id, windowId } = enqueueRequest(brain,request)
+  brain.acceptSpeak(brain.speakIntent().intent)
+  brain.reachOut('private:other')
+  assert.equal(brain.reportSpeak(id,windowId,'sent'),true)
+  assert.equal(brain.self.snapshot().pending,2)
+  brain.watchdog.snapshot()
+  assert.equal(brain.reportSpeak(id,windowId,'failed'),true)
+  assert.equal(brain.self.snapshot().pending,1)
+  assert.equal(brain.reportSpeak(id,windowId,'failed'),false)
+  brain.store.close()
+  const restored = createBrain({ dataRoot, now })
+  t.after(()=>restored.store.close())
+  assert.equal(restored.watchdog.restore().ok,true)
+  assert.equal(restored.self.snapshot().pending,1)
+  await receive(restored,'web:outreach','好')
+  assert.equal(restored.self.snapshot().pending,1)
+  assert.ok(!restored.self.snapshot().agency.some(a=>a.name==='reach'))
+})
+
+test('在绑定的另一私聊谢绝联系时不把拒绝记为积极回应', async t => {
+  const { brain } = fixture(t,{ privateSessionGroups:[['web:outreach','qq:bound']] })
+  const request = await receive(brain,'web:outreach','请提醒我浇花')
+  const { id,windowId } = enqueueRequest(brain,request)
+  brain.acceptSpeak(brain.speakIntent().intent)
+  brain.reportSpeak(id,windowId,'delivered')
+  await receive(brain,'qq:bound','不要再联系我')
+  assert.equal(brain.self.snapshot().pending,0)
+  assert.ok(!brain.self.snapshot().agency.some(a=>a.name==='reach'))
+})
+
+test('移交前删除约定被忽略也必须保留原待办，不能假报成功', async t => {
+  const { brain,requestCount } = fixture(t)
+  const request = await receive(brain,'web:outreach','提醒我看书')
+  const intent = enqueueRequest(brain, request)
+  brain.store.exec('CREATE TEMP TRIGGER ignored BEFORE DELETE ON contact_requests BEGIN SELECT RAISE(IGNORE); END')
+  assert.throws(()=>brain.beginSpeak(brain.speakIntent().intent),/移交/)
+  assert.equal(brain.speakStatus(intent.id,intent.windowId).state,'generated')
+  assert.equal(requestCount(),1)
+  brain.store.exec('DROP TRIGGER ignored')
+  assert.equal(brain.beginSpeak(intent),true)
+  assert.equal(requestCount(),0)
+})
+
+test('移交前账本写入失败原子回滚；移交后断电不会复活约定，迟到回执可核对', async t => {
+  const { brain, dataRoot, now, requestCount } = fixture(t)
+  const req = await receive(brain, 'web:outreach', '请提醒我看书')
+  const intent = enqueueRequest(brain, req)
+  brain.speakIntent()
+  brain.store.exec("CREATE TEMP TRIGGER refuse_checkout BEFORE DELETE ON contact_requests BEGIN SELECT RAISE(ABORT,'fixture abort'); END")
+  assert.throws(() => brain.beginSpeak(intent), /fixture abort/)
+  assert.equal(requestCount(), 1)
+  assert.equal(brain.speakStatus(intent.id, intent.windowId).state, 'generated')
+  assert.equal(brain.putDownSpeak(intent), true)
+  brain.store.exec('DROP TRIGGER refuse_checkout')
+  assert.equal(brain.beginSpeak(brain.speakIntent().intent), true)
+  assert.equal(requestCount(), 0)
+  brain.store.close()
+  const restored = createBrain({ dataRoot, now })
+  t.after(() => restored.store.close())
+  restored.recoverExperiences()
+  const { id, windowId } = intent
+  assert.equal(restored.speakStatus(id, windowId).state, 'unknown')
+  assert.equal(restored.speakStatus(id, windowId).queuedAt, null)
+  assert.equal(restored.pendingSpeak(), 0)
+  assert.equal(restored.loop.status().promised, 0)
+  assert.equal(restored.admitSpeak(id, windowId), false)
+  assert.equal(restored.reportSpeak(id, windowId, 'delivered'), true)
+  assert.equal(restored.reportSpeak(id, windowId, 'sent'), false)
+  assert.equal(restored.self.snapshot().pending, 1)
+})
+
+test('入队后拒绝并重新开放，宿主旧输入仍不会恢复；其他会话正常保留', async t => {
+  const { brain, requestCount } = fixture(t, { privateSessionGroups: [['web:outreach', 'qq:bound']] })
+  const req = await receive(brain, 'web:outreach', '请提醒我喝水')
+  await receive(brain, 'other', '明天提醒我散步')
+  const intent = enqueueRequest(brain, req)
+  brain.acceptSpeak(brain.speakIntent().intent)
+  await receive(brain, 'qq:bound', '以后别主动找我了')
+  await receive(brain, 'web:outreach', '恢复主动联系')
+  assert.equal(brain.speakStatus(intent.id, intent.windowId).state, 'cancelled')
+  assert.equal(brain.admitSpeak(intent.id, intent.windowId), false)
+  assert.equal(requestCount(), 1)
+  assert.equal(brain.self.snapshot().pending, 0)
+})
+
+test('生成失败和预算拦截不消耗移交权或冒充发送，原文与错误详情不入账本', async t => {
+  const { brain, advance, requestCount } = fixture(t)
+  const windowId = 'web:generate'
+  await receive(brain, windowId, '请提醒我出门')
+  brain.model.connected = () => true
+  brain.llm.checkBudget = () => false
+  let release
+  let calls = 0
+  brain.llm.call = () => {
+    calls++
+    return new Promise(resolve => { release = resolve })
+  }
+  advance(1000)
+  await brain.tickAll()
+  assert.equal(calls, 0)
+  assert.equal(brain.speakStatus(null, windowId), null)
+  brain.llm.checkBudget = () => true
+  advance(31 * MINUTE)
+  await brain.tickAll()
+  advance(1000)
+  await brain.tickAll()
+  assert.equal(calls, 1)
+  assert.equal(brain.speakStatus(null, windowId).state, 'generating')
+  release({ ok: false, reason: 'FIXTURE_PRIVATE_EXCEPTION' })
+  await waitFor(() => brain.speakStatus(null, windowId).state === 'failed', '失败应可核对')
+  const status = brain.speakStatus(null, windowId)
+  assert.equal(status.transport, 'not-submitted')
+  assert.equal(status.submittedAt, null)
+  assert.equal(brain.pendingSpeak(), 0)
+  assert.equal(requestCount(), 1)
+  assert.equal(brain.loop.status().promised, 1)
+  assert.equal(brain.self.snapshot().pending, 0)
+  assert.doesNotMatch(JSON.stringify(brain.store.prepare('SELECT * FROM contact_delivery').all()), /出门|web:generate|PRIVATE_EXCEPTION/)
+})
+
+test('更新发送冷却失败回滚回执，再次核实只开始一次等待回应', async t => {
+  const { brain } = fixture(t)
+  const request = await receive(brain, 'web:outreach', '请提醒我整理书架')
+  const { id, windowId } = enqueueRequest(brain, request)
+  brain.acceptSpeak(brain.speakIntent().intent)
+  brain.store.exec("CREATE TEMP TRIGGER abort_receipt BEFORE INSERT ON meta WHEN NEW.key='outreach:sent' BEGIN SELECT RAISE(ABORT,'receipt fault'); END")
+  assert.throws(() => brain.reportSpeak(id, windowId, 'sent'), /receipt fault/)
+  assert.equal(brain.speakStatus(id, windowId).state, 'queued')
+  assert.equal(brain.self.snapshot().pending, 0)
+  brain.store.exec('DROP TRIGGER abort_receipt')
+  assert.equal(brain.reportSpeak(id, windowId, 'sent'), true)
+  assert.equal(brain.reportSpeak(id, windowId, 'sent'), false)
+  assert.equal(brain.self.snapshot().pending, 1)
+})
+
+test('旧账本的已发冷却仍有效；原窗口、约定引用和群聊门禁不能替换', async t => {
+  const { brain, now, advance, requestCount } = fixture(t)
+  const request = await receive(brain, 'web:outreach', '请提醒我出门')
+  const other = await receive(brain, 'other', '请提醒我整理')
+  await receive(brain, 'onebot-group-22', '请提醒我浇花')
+  assert.equal(requestCount(), 2)
+  assert.equal(brain.canSpeak('onebot-group-22'), false)
+  assert.equal(brain.canSpeak(' ONEBOT-GROUP-22'), false)
+  const intent = enqueueRequest(brain, request)
+  brain.speakIntent()
+  assert.equal(brain.beginSpeak({ ...intent, requestId: other.memoryId, windowId: 'other' }), false)
+  assert.equal(brain.beginSpeak({ ...intent, requestId: undefined, windowId: 'web:outreach' }), false)
+  brain.store.prepare("INSERT INTO meta (key, value) VALUES ('outreach:sent', ?)").run(String(now() - 4 * 3600e3 + MINUTE))
+  assert.equal(brain.beginSpeak(intent), false)
+  assert.equal(requestCount(), 2)
+  advance(MINUTE)
+  assert.equal(brain.beginSpeak(intent), true)
+  assert.equal(requestCount(), 1)
+})
+
+test('账本只保留固定数量的脱敏记录，过期回执不再生效', t => {
+  const { brain } = fixture(t)
+  const windowId = 'test:temporary'
+  const first = brain.enqueueSpeak('合成内容', { windowId })
+  for (let i = 0; i < 260; i++) brain.enqueueSpeak('合成内容', { windowId })
+  assert.equal(brain.store.prepare('SELECT count(*) AS n FROM contact_delivery').get().n, 256)
+  assert.equal(brain.speakStatus(first.id, windowId), null)
+  assert.equal(brain.reportSpeak(first.id, windowId, 'sent'), false)
+})

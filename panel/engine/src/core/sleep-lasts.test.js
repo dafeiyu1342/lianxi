@@ -165,6 +165,40 @@ test('手动 sleepCycle() 照旧：整理完就醒（不留在睡着里）', () 
   assert.ok(r2.offline)
 }))
 
+test('手动哄睡至少休息十分钟，显式叫醒仍立即生效', () => withVirtualTime('2026-12-11T19:30:00+08:00', async (ctx) => {
+  const brain = createBrain({ dataRoot: ctx.dir })
+  assert.equal(await brain.goToSleep(), true)
+  brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
+  ctx.advance(MIN)
+  await brain.tickAll({ at: ctx.now() })
+  assert.equal(asleep(brain), true, '低压力不能让刚手动睡着的她下一拍醒来')
+  ctx.advance(9 * MIN)
+  await brain.tickAll({ at: ctx.now() })
+  assert.equal(asleep(brain), false, '满十分钟后，已睡够就正常醒来')
+  assert.equal(brain.status().sleeping.woke.rested, 1)
+
+  await brain.goToSleep()
+  assert.equal(brain.wakeUp(), true, '明确叫醒不受最短休息限制')
+  assert.equal(asleep(brain), false)
+}))
+
+test('手动最短休息截止时间随睡眠快照恢复', () => withVirtualTime('2026-12-11T19:30:00+08:00', async (ctx) => {
+  const a = createBrain({ dataRoot: ctx.dir })
+  assert.equal(await a.goToSleep(), true)
+  a.clock.loadState({ ...a.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
+  a.watchdog.snapshot()
+
+  const b = createBrain({ dataRoot: ctx.dir })
+  assert.equal(b.watchdog.restore().ok, true)
+  assert.equal(asleep(b), true)
+  ctx.advance(MIN)
+  await b.tickAll({ at: ctx.now() })
+  assert.equal(asleep(b), true, '重启不能丢掉剩余的最短休息时间')
+  ctx.advance(9 * MIN)
+  await b.tickAll({ at: ctx.now() })
+  assert.equal(asleep(b), false, '截止时间到后仍按睡够规则醒来')
+}))
+
 test('整理出错不能卡在睡着里：出错就醒', () => withVirtualTime('2026-12-10T01:00:00+08:00', async (ctx) => {
   const brain = createBrain({ dataRoot: ctx.dir })
   brain.cause.reflect = () => { throw new Error('boom') }

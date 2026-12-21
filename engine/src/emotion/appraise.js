@@ -24,6 +24,73 @@ const KNOWN = new Set(EMOTIONS)
 /** 规则版每种触发的基础强度（和原来的 0.1 / 0.2 同量级）；一维最多到 CAP。 */
 const CAP = 0.4
 
+// 只排除明确属于他人或被引用的内容，转折后用户自己的感受仍参与判断。
+const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他|她|他们|她们|朋友|同事|同学|老板|用户|对方)/gu
+const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经)*(?:告诉我|提到|表示|说过|说|觉得)/u
+const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
+
+function reportedRanges(text) {
+  const ranges = []
+  const addUntilClauseEnd = (from) => {
+    const tail = text.slice(from)
+    const end = tail.search(/[，。！？!?；;\n]/u)
+    ranges.push([from, end < 0 ? text.length : from + end])
+  }
+
+  // 第三方转述只屏蔽当前分句，保留转折后的本人感受。
+  REPORTER.lastIndex = 0
+  for (const reporter of text.matchAll(REPORTER)) {
+    const start = reporter.index + reporter[0].length
+    const tail = text.slice(start, Math.min(text.length, start + 12))
+    const verb = REPORT_VERB.exec(tail)
+    if (verb) addUntilClauseEnd(start + verb.index + verb[0].length)
+  }
+
+  // 他人归属或明确说明为引用的引文不作为用户本人的情绪。
+  for (const [open, close] of QUOTES) {
+    let cursor = 0
+    while (cursor < text.length) {
+      const from = text.indexOf(open, cursor)
+      if (from < 0) break
+      const to = text.indexOf(close, from + open.length)
+      if (to < 0) break
+      const before = text.slice(Math.max(0, from - 16), from)
+      const after = text.slice(to + close.length, Math.min(text.length, to + close.length + 16))
+      const attributed = /(?:他|她|他们|她们|你|用户|对方|我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象))(?:刚才|刚刚|之前)?(?:说|表示|觉得|提到|告诉我)\s*$/u.test(before)
+      const cited = /(?:只是|就是|不过)?(?:在)?引用|(?:只是|就是|不过)?转述/u.test(after)
+      if (attributed || cited) ranges.push([from + open.length, to])
+      cursor = to + close.length
+    }
+  }
+  return ranges
+}
+
+function isNegated(text, start) {
+  // 只在当前分句识别否定，允许中间带“说”“承认”等动词。
+  const before = text.slice(Math.max(0, start - 12), start).split(/[，。！？!?；;\n]/u).at(-1)
+  return /(?:不|没|没有|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于|说|讲|表达|表示|承认|觉得|认为|算|算是|要|会|想)*$|(?<![特分告离区辞])别(?:太|再|那么)?$/u.test(before)
+}
+
+function isNegatedApology(text, start) {
+  const before = text.slice(Math.max(0, start - 24), start)
+    .split(/[，。！？!?；;\n]/u).at(-1)
+    .replace(/[\s“”‘’「」『』"':：]/gu, '')
+  return /(?:没(?:有)?|不(?:想|用)?|并不|未)[^，。！？!?；;\n]{0,12}(?:说|讲|表达|承认|道歉)$/u.test(before)
+}
+
+function isQuestionAboutYou(text, start, end) {
+  const left = text.slice(0, start)
+  const boundary = Math.max(...['，', '。', '！', '？', '!', '?', '；', ';', '\n', '：', ':'].map((c) => left.lastIndexOf(c)))
+  const before = left.slice(boundary + 1).replace(/^[\s“‘「『"']+/u, '')
+  const after = (text.slice(end).split(/[，。！？!?；;\n]/u)[0] || '').replace(/[\s”’」』"']/gu, '')
+  const asksAboutYou = /^你(?:现在|最近|是不是|是否|有点|很|也|怎么|为什么|到底|真的?)*$/u.test(before)
+  return asksAboutYou && (/[？?]$/u.test(after) || /[吗呢]$/u.test(after))
+}
+
+function isReportedHit(ranges, start, end) {
+  return ranges.some(([from, to]) => start >= from && end <= to)
+}
+
 /**
  * 触发规则。每条：id、label（这句话里没有别的「事」时，用它当 about：被夸/被骂这类）、subject（用户是感受的人：「我怕…」里的「我」不是事的一部分）、re 匹配、her 她自己的反应、user 她觉得用户的情绪、at 是不是冲着她说的、
  * noNeg 不查否定（安慰那条本身带「别」）、corrected 是不是在说她弄错了。
@@ -33,6 +100,9 @@ const RULES = [
   { id: 'comfort', noNeg: true, label: '被安慰',
     re: /(?<![特分告离区辞])别(?:太|再|那么)?(?:难过|伤心|哭|怕|担心|生气|着急|焦虑|自责)|不要(?:难过|伤心|担心|怕)|没事的|会好的|有我在/g,
     her: { 感激: 0.1, 喜: 0.05 }, user: {} },
+  { id: 'apology', label: '收到道歉',
+    re: /对不起|抱歉|不好意思|向你道歉|道个歉|我错了|(?:刚才|刚刚)?我?(?:说话|话)(?:太)?重了|是我不对|怪我/g,
+    her: { 感激: 0.1, 喜: 0.08 }, user: { 内疚: 0.4 } },
   { id: 'wrong', corrected: true, label: '被指出弄错',
     re: /你(?:弄错|搞错|说错|记错|想错|理解错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
     her: { 羞愧: 0.15 }, user: {} },
@@ -40,16 +110,16 @@ const RULES = [
     re: /(?:是不是|你)(?:真的)?不(?:爱|喜欢|在乎|关心|想理|理)我/g,
     her: { 内疚: 0.15, 忧: 0.1 }, user: { 悲: 0.4 } },
   { id: 'insult', label: '被骂',
-    re: /你(?:真|太|好)?(?:烦|笨|蠢|没用|差劲|讨厌|废物)|讨厌你|滚|闭嘴|烦死你|(?:对你)?(?:很)?失望/g,
+    re: /^\s*你(?:真是|就是|是|这个|真|太)?(?:一?个)?(?:废物|蠢货|垃圾|混蛋|没用的东西|没用|蠢)[啊了]*(?=[。！!.\s]*$)|你(?:真|太|好)?(?:烦|笨|蠢|差劲|讨厌|废物|没用(?=了|啊|[，。！!,\s]|$))|讨厌你|(?<![回翻摇打圆水])滚(?![动筒烫雪球石落屏])|闭嘴|烦死你|(?:对你)?(?:很)?失望/g,
     her: { 悲: 0.15, 怒: 0.15 }, user: { 怒: 0.5 } },
   { id: 'praise', label: '被夸',
-    re: /你(?:真|好|太)?(?:厉害|棒|牛|聪明|可爱|贴心|温柔)|干得好|做得好|夸你|你最好/g,
+    re: /你(?:真|好|太)?(?:厉害|棒|牛|聪明|可爱|贴心|温柔)|(?:你|(?<![\p{L}\p{N}]))(?:干|做)得(?:真|太|很|特别|非常)?好[了呀啊呢啦哦]?(?=$|[，。！!,；;～~\s])|夸你|你最好(?:了|呀|啊|呢)?(?=$|[，。！？!?；;\s])/gu,
     her: { 自豪: 0.15, 喜: 0.1 }, user: { 喜: 0.4 } },
   { id: 'thanks', label: '被感谢',
     re: /谢谢|感谢|多亏|幸好有你|辛苦(?:了|啦)/g,
     her: { 感激: 0.2, 喜: 0.1 }, user: {} },
   { id: 'affection', label: '被喜欢',
-    re: /爱你|喜欢你|想你|亲亲|亲你|么么|mua|抱抱/gi,
+    re: /爱你|喜欢你|想你(?:了|啦|呀|啊|呢|哦)?(?=$|[，。！？!?；;\s])|亲亲|亲你|么么|mua|抱抱/gi,
     her: { 喜: 0.2, 感激: 0.1 }, user: { 喜: 0.5 } },
   { id: 'goodnews', subject: true,
     re: /考上|录取|升职|加薪|拿到了|中奖|成功了|搞定了|通过了|好消息|开心|高兴|太棒了|happy/gi,
@@ -79,9 +149,6 @@ const RULES = [
     re: /晚安|困了|想睡|睡觉|睡了|睡不着|累|休息|歇会/g,
     her: { 思: 0.1 }, user: { 思: 0.4 } },
 ]
-
-/** 否定：触发词前面紧挨着「不 / 没 / 别 / 并不 / 不是很」之类。 */
-const NEGATED = /(?:不|没|没有|(?<![特分告离区辞])别|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于)*$/
 
 const STRONG = /(?:特别|非常|超级|极其|太|好|真的?|巨|万分)$/
 const WEAK = /(?:有点|有些|稍微|略|一点点|不太)$/
@@ -178,6 +245,7 @@ export function aboutOf(text, hits = []) {
  */
 export function appraiseText(text) {
   const raw = String(text ?? '')
+  const reported = reportedRanges(raw)
   const feelings = {}
   const userFeels = {}
   const taken = []             // 已被前面的规则占用的区间 [from, to)
@@ -193,13 +261,18 @@ export function appraiseText(text) {
       const from = m.index
       const to = from + m[0].length
       if (overlaps(from, to)) continue
-      if (!rule.noNeg && NEGATED.test(raw.slice(Math.max(0, from - 5), from))) continue
+      if (isReportedHit(reported, from, to)) continue
+      if (rule.id === 'apology' && isNegatedApology(raw, from)) continue
+      // 条件句里的表扬尚未发生，不把“如果你做得好”当作已经被夸。
+      if (rule.id === 'praise' && /(?:如果|假如|要是|只要|除非)[^，。！？!?；;\n]{0,10}$/u.test(raw.slice(Math.max(0, from - 12), from))) continue
+      if (rule.subject && isQuestionAboutYou(raw, from, to)) continue
+      if (!rule.noNeg && isNegated(raw, from)) continue
       taken.push([from, to])
       const k = degree(raw, from, to)
       for (const [n, x] of Object.entries(rule.her)) feelings[n] = round3(Math.min(CAP, Math.max(feelings[n] || 0, x * k)))
       for (const [n, x] of Object.entries(rule.user)) userFeels[n] = round3(clamp01(Math.max(userFeels[n] || 0, x * Math.min(k, 1.3))))
       if (rule.corrected) corrected = true
-      hits.push({ index: from, text: m[0], subject: !!rule.subject, label: rule.label })
+      hits.push({ id: rule.id, index: from, text: m[0], subject: !!rule.subject, label: rule.label })
       if (whys.length < 3) whys.push(m[0])
     }
   }
@@ -208,7 +281,9 @@ export function appraiseText(text) {
   return {
     feelings,
     userFeels,
-    about: has ? aboutOf(raw, hits.sort((a, b) => a.index - b.index)) : '',
+    about: hits.some((hit) => hit.id === 'apology')
+      ? '收到道歉'
+      : has ? aboutOf(raw, hits.sort((a, b) => a.index - b.index)) : '',
     why: has ? `这句话里有「${whys.join('」「')}」` : '',
     corrected,
     hold: false,

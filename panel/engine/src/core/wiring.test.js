@@ -56,6 +56,9 @@ test('接线：睡眠整理真用模型——接通后 retell/reframe 走模型�
   const { root, brain, fetchFn } = await connectedBrain()
   try {
     // 造一个开着改写窗口的节点（复述候选）和一个平静时想起、仍难受的节点（重评候选）
+    // 模型只能接收有明确会话来源的节点。源记录和精神网沿用同一记忆 ID。
+    brain.memory.add({ id: 'm_0', content: '这是一段足够长的记忆内容，用来复述', session: 'sample-session' })
+    brain.memory.add({ id: 'm_1', content: '另一段难受的事', session: 'sample-session' })
     const n1 = brain.tunnel.plant('这是一段足够长的记忆内容，用来复述', { id: 'm_0', at: Date.now() })
     n1.rewrite = true
     n1.openUntil = Date.now() + 3600e3
@@ -92,13 +95,13 @@ test('接线：复述写回只能变短——模型回短文本才写回，回�
     const store = openStore(root)
     const memory = createMemory(store)
     const orig = '这是一段比较长的原始记忆内容，包含若干细节'
-    const m = memory.add({ layer: 'contextual', content: orig, tags: [] })
+    const m = memory.add({ layer: 'contextual', content: orig, session: 'sample-session', tags: [] })
     const sleep = createSleep({ memory, audit: { record() {} }, config: {} })
     // 模型回短文本 → 写回
     await sleep.retell({ llm: async () => ({ text: '短重讲' }) })
     assert.equal(memory.get(m.id).content, '短重讲', '短的重讲写回')
     // 再来一条，模型回比原文长的 → 不写回
-    const m2 = memory.add({ layer: 'contextual', content: '短原文', tags: [] })
+    const m2 = memory.add({ layer: 'contextual', content: '短原文', session: 'sample-session', tags: [] })
     await sleep.retell({ llm: async () => ({ text: '这是一段比原文长得多的重讲内容，塞进了新东西' }) })
     assert.equal(memory.get(m2.id).content, '短原文', '变长了不写回（模型不能借复述塞东西）')
   } finally { rmSync(root, { recursive: true, force: true }) }
@@ -164,7 +167,6 @@ test('接线：feelEnabled 关着——消息照样记，但不动情绪', async
   const { root, brain } = freshBrain({ feelEnabled: false })
   try {
     await brain.receive({ windowId: 'A', payload: '我爱你呀' })
-    brain.step()
     const dims = brain.status().emotion.dims
     assert.ok(Object.values(dims).every((v) => v === 0), '情绪全 0（没感受）')
     assert.ok(brain.status().memory > 0, '记忆照样写')
@@ -184,7 +186,6 @@ test('接线：答应过的事真被记下——命中共约定信号 → promis
   const { root, brain } = freshBrain()
   try {
     await brain.receive({ windowId: 'A', payload: '答应我，明天提醒我喝水' })
-    brain.step()
     assert.equal(brain.loop.status().promised, 1, '答应过的事被记下，内循环优先做它')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
@@ -240,7 +241,6 @@ test('接线：无聊的「被抓住」真喂进去——没人找时自己涨�
     assert.ok(idle.engagement < 0.35, `没人找、没事做、多巴胺平时：不算被抓住（实际 ${idle.engagement}）`)
     assert.ok(idle.bored > 0.2, `没人找时无聊自己涨（实际 ${idle.bored}）`)
     await brain.receive({ windowId: 'A', payload: '在干嘛呀' })
-    brain.step()
     T += 60e3
     await brain.tickAll({ at: T })
     const after = brain.loop.status().boredom
@@ -257,7 +257,7 @@ test('接线：内循环走神可观察——muse 事件广播，走神后歇着
   let brain
   try {
     brain = createBrain({ dataRoot: root, now: () => T })
-    brain.tunnel.plant('和苏苏去海边的那次', { id: 'sea', at: T })
+    brain.tunnel.plant('和小岚去海边的那次', { id: 'sea', at: T })
     brain.emotion.stir('喜', 0.8)   // 心绪乱度由真实状态算出来（>0.5 → 走神）
     const events = []
     brain.bus.on('muse', (e) => events.push(e))
@@ -278,7 +278,7 @@ test('接线：无聊驱动的走神真触发——普通记忆不含「找点/�
   try {
     brain = createBrain({ dataRoot: root, now: () => T })
     // 普通记忆，字面不含「找点/新鲜」；不带情绪（非负面，可被找新鲜走神挑中）
-    brain.tunnel.plant('和苏苏去海边的那次', { id: 'sea', at: T })
+    brain.tunnel.plant('和小岚去海边的那次', { id: 'sea', at: T })
     const events = []
     brain.bus.on('muse', (e) => events.push(e))
     T += 3600e3   // 静置 1 小时：无聊过阈值，restless 仍 0（没动情绪）

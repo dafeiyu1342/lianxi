@@ -61,9 +61,9 @@ test('组装是现算的：text 是个函数，调一次出一次（不是固定
   assert.equal(typeof section.text, 'function', 'text 必须是函数，否则就不会随状态变')
 
   await sec.prime('s1', '今天好累')
-  const a = section.text({})
+  const a = section.text({ agent: { id: 's1' } })
   await sec.prime('s1', '明天面试')
-  const b = section.text({})
+  const b = section.text({ scope: { id: 's1' } })
   assert.match(a, /鲢汐/)
   assert.notEqual(a, b, '换了一句话，内容应当跟着变')
   assert.deepEqual(cog.rendered, ['今天好累', '明天面试'], '渲染时拿到的应当是当下那句话')
@@ -137,13 +137,13 @@ test('组装上下文带 agent.id：按会话取各自那句话，不再串', as
   assert.doesNotMatch(text({ agent: { id: 'a' } }), /乙说的话/, 'A 不该读到 B 的')
 })
 
-test('裸组装（没有 agent 也没有 scope）：退回最近那条，不抛', async () => {
+test('裸组装（没有 agent 也没有 scope）：不借用任何窗口', async () => {
   const cog = mockCognition()
   const sec = createSection({ cognition: cog })
   const ctx = mockCtx()
   sec.register(ctx)
   await sec.prime('a', '甲说的话')
   await sec.prime('b', '乙说的话')
-  assert.match(ctx.registered[0].text({}), /乙说的话/, '裸组装用最近那句')
-  assert.match(ctx.registered[0].text({ scope: undefined, agent: undefined }), /乙说的话/)
+  assert.doesNotMatch(ctx.registered[0].text({}), /甲说的话|乙说的话/)
+  assert.doesNotMatch(ctx.registered[0].text({ scope: undefined, agent: undefined }), /甲说的话|乙说的话/)
 })

@@ -6,7 +6,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-export function createReview(db, audit) {
+export function createReview(db, audit, tuningKey = Symbol()) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS pending (
       pid TEXT PRIMARY KEY,
@@ -25,16 +25,18 @@ export function createReview(db, audit) {
   const byPid = db.prepare('SELECT * FROM pending WHERE pid = ?')
   const setStatus = db.prepare('UPDATE pending SET status = ? WHERE pid = ?')
 
-  function propose({ nodeId, kind, content }) {
+  function propose({ nodeId, kind, content }, key) {
+    if (kind === 'reply-tuning' && key !== tuningKey) throw new Error('请通过参数审批提交')
     const pid = `prop_${randomUUID().slice(0, 12)}`
     insert.run(pid, nodeId, kind, content, Date.now())
     audit.record('propose', { nodeId, payload: { pid, kind } })
     return pid
   }
 
-  function decide(pid, decision) {
+  function decide(pid, decision, key) {
     const row = byPid.get(pid)
     if (!row) throw new Error(`提案不存在：${pid}`)
+    if (row.kind === 'reply-tuning' && key !== tuningKey) throw new Error('请通过参数审批裁决')
     if (row.status !== 'pending') throw new Error(`提案已裁决：${row.status}`)
     if (!['accept', 'reject', 'edit', 'merge'].includes(decision)) {
       throw new Error(`非法裁决：${decision}`)

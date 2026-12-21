@@ -1,0 +1,29 @@
+License: MIT-based, with an added non-commercial restriction
+
+Copyright (c) 2026 Lianxi contributors
+
+本项目的代码采用 MIT 许可，但附加以下**非商业用途约束**：
+本项目及其衍生品仅供非商业用途，禁止用于任何商业、盈利、收费场景。
+
+NOTE: Because of this additional restriction, this is NOT the standard OSI-approved
+MIT License. The components derived from third-party MIT-licensed projects keep their
+own terms and copyright notices; see THIRD_PARTY_NOTICES.md, which must be retained
+in all copies and substantial portions of this software.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction (except the non-commercial restriction above),
+including without limitation the rights to use, copy, modify, merge, publish,
+distribute, and sublicense copies of the Software, and to permit persons to whom
+the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

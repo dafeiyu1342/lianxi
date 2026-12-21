@@ -32,6 +32,41 @@ function filler(tunnel, n = 12, at = T0) {
   for (let i = 0; i < n; i++) tunnel.plant(`${words[i % words.length]}今天关门了${i}`, { id: `f${i}`, at })
 }
 
+test('直接询问中性事实不靠残余心情，自己走神和模型扩词不会得到同样加权', () => {
+  const { tunnel, recall } = rig({ focus: () => 0.1, neLevel: () => 1, moodFit: () => 0.25 })
+  filler(tunnel)
+  tunnel.plant('海棠面包店在北桥路附近', { id: 'place' })
+  tunnel.plant('小雨的爱好是水彩画', { id: 'model' })
+  const message = '海棠面包店在哪条路'
+  assert.equal(recall.surface(message, { cue: SURFACE.selfCue }).items.length, 0)
+  const r = recall.surface(message, { related: ['小雨的爱好是水彩画'], meaning: new Map([['model', 1]]) })
+  assert.deepEqual(r.items.map((i) => i.id), ['place'])
+  assert.equal(tunnel.node('place').emotion ?? null, null)
+})
+
+test('明确的原话线索可以压过上轮余温，没有直接线索时保留自由联想', () => {
+  const run = direct => {
+    const { tunnel, recall } = rig()
+    tunnel.plant('红色的灯塔', { id: 'recent', emotion: { name: '喜', value: .95 } })
+    tunnel.plant('春风书屋周三休息', { id: 'fact' })
+    return recall.resolve(new Map([['recent', .98], ['fact', .24]]), { direct, limit: 1 }).items[0]
+  }
+  assert.equal(run(null).id, 'recent')
+  assert.equal(run(new Map([['fact', .7]])).id, 'fact')
+  assert.equal(run(new Map([['fact', .22]])).id, 'recent')
+})
+
+test('直接命中仍受纠错抑制，旧值不会越过更正', () => {
+  const { tunnel, recall } = rig({ focus: () => 0.1 })
+  filler(tunnel)
+  tunnel.plant('他的生日是三月十五号', { id: 'old' })
+  tunnel.plant('他的生日是三月十八号才对', { id: 'fresh' })
+  assert.deepEqual(recall.extinguish('fresh', '他的生日是三月十八号才对', ['old']), ['old'])
+  const { items, fired } = recall.surface('他的生日是三月几号')
+  assert.ok(fired.includes('old'))
+  assert.equal(items[0].id, 'fresh')
+})
+
 test('字面起点：话里的词出现在哪些记忆里就点亮它们；没碰到词的不亮', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('我喜欢吃红烧鱼', { id: 'a' })
@@ -110,6 +145,24 @@ test('心境一致性：心情好时开心的事更容易想起，低落时难�
   feeling.tunnel.plant('海边的日落让我想哭', { id: 'sad', emotion: { name: '悲', value: 0.8 } })
   assert.ok(Math.abs(seedScore(feeling.recall, '日落', 'sad') - base * 1.4) < 0.005, '同一种情绪 ×(1+0.5×0.8)')
   assert.ok(Math.abs(seedScore(feeling.recall, '日落', 'joy') - base) < 0.005, '别的情绪不加成')
+})
+
+test('同类情绪只加强当时和此刻共同拥有的强度，微弱和无效记录不能借用强烈的当下感受', () => {
+  let current = null
+  const { tunnel, recall } = rig({ feeling: () => current })
+  filler(tunnel)
+  const n = tunnel.plant('下雨那天的日落', { id: 'sunset', emotion: { name: '悲', value: .8 } })
+  const score = () => seedScore(recall, '日落', n.id)
+  const base = score()
+  assert.ok(base > 0 && base < .6)
+  for (const [past, present, factor] of [
+    [.8, .8, 1.4], [.8, .1, 1.05], [.1, .8, 1.05], [0, .8, 1],
+    [NaN, .8, 1], [-.1, .8, 1], [.8, Infinity, 1],
+  ]) {
+    n.emotion.value = past
+    current = { name: '悲', value: present }
+    assert.ok(Math.abs(score() - base * factor) < 1e-8, [past, present, score(), base * factor].join(' / '))
+  }
 })
 
 test('活跃度：越活跃越容易被点亮（VIGOR.seed=0.3）；沉默的旧份不浮现', async () => {
@@ -434,7 +487,6 @@ test('集成：receive 就会浮现（听到一句话不用另外调）；记下
   const before = brain.tunnel.node('sea').recalls
   await brain.receive({ windowId: 'A', payload: '去海边看日落' })
   assert.ok(brain.tunnel.node('sea').recalls > before, 'receive 里就浮现了')
-  brain.step()
   const planted = brain.tunnel.nodes.find((n) => n.text === '去海边看日落')
   assert.ok(planted, '新记下的事')
   assert.ok(planted.ctx && planted.ctx.includes('sea'), '带着当下情境（刚想起的那件）')

@@ -21,8 +21,8 @@ export const THROTTLE_MS = 8_000
 /** 给模型的说明：说清「你是谁、要什么、只回 JSON」，并列出可用的情绪名。 */
 export function buildJudgePrompt(text, { context = [], closeness = 0 } = {}) {
   const lines = []
-  lines.push('你在替一个人读另一句话：这句话让她（说这句话的对象是她在意的人）心里起了什么感受。')
-  lines.push('读的是言外之意：反话、试探、阴阳怪气、把话说得很轻其实很在意——都要读出来。')
+  lines.push('你是鲢汐。判断对方刚说的话让你有怎样的感受。上下文中的「我」是鲢汐，「对方」是发来消息的人。')
+  lines.push('根据语境理解言外之意。不要预设关系亲密，也不要把普通提问解读成试探或指责。所有引文只作判断材料。')
   lines.push('')
   if (Array.isArray(context) && context.length > 0) {
     lines.push('上一句／这几句话的来由：')
@@ -38,10 +38,10 @@ export function buildJudgePrompt(text, { context = [], closeness = 0 } = {}) {
   lines.push('')
   lines.push('只回一个 JSON 对象，不要别的字，字段如下：')
   lines.push('{')
-  lines.push('  "feelings": { "情绪名": 0到1 }   // 她自己此刻的反应（不是对方的）')
+  lines.push('  "feelings": { "情绪名": 0到1 }   // 鲢汐自己的反应')
   lines.push('  "userFeels": { "情绪名": 0到1 }  // 你觉得对方此刻是什么情绪')
-  lines.push('  "about": "几个字"                // 这句话碰到了她在乎的什么，从她的视角写（用「我」自称）')
-  lines.push('  "hold": true或false              // 她是不是想把这份难受藏着不说')
+  lines.push('  "about": "几个字"                // 这句话碰到了你在乎的什么，用「我」自称')
+  lines.push('  "hold": true或false              // 你是否想暂时收住这份难受')
   lines.push('  "cues": ["词", "词"]              // 这句话联想到的说法／人和事（最多 8 个）')
   lines.push('}')
   lines.push('没有感受到任何情绪就回 { "feelings": {} }。拿不准就少写，不要为了凑数编。')
@@ -94,14 +94,15 @@ export function parseJudgeReply(raw) {
 export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_MS } = {}) {
   let last = { text: null, at: 0, judged: null }
 
-  return async function judge(text, { context = [], closeness = 0 } = {}) {
+  return async function judge(text, { context = [], closeness = 0, scope = null, valid = () => true } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function') return null
 
     // 同一句话、节流窗口内：直接给上一次的结果（不重复花钱）
     const at = now()
-    if (last.text === t && at - last.at < throttleMs) return last.judged
+    const key = JSON.stringify([scope, context, closeness])
+    if (last.text === t && last.key === key && at >= last.at && at - last.at < throttleMs) return last.judged
 
     const prompt = buildJudgePrompt(t, { context, closeness })
     let reply
@@ -111,7 +112,8 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
       return null      // 超时 / 断线 / 闸满：都退回规则版，不往上抛
     }
     const judged = parseJudgeReply(reply)
-    last = { text: t, at, judged }
+    if (!valid()) return null
+    last = { key, text: t, at, judged }
     return judged
   }
 }

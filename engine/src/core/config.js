@@ -7,8 +7,9 @@
 //   3. 精确字段合并（浅合并），绝不做「整段截断重写」
 //   4. 敏感值（密钥）只存凭据库，不进 config.json
 
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { basename, join, dirname } from 'node:path'
 
 export const DEFAULT_CONFIG = {
   engineEnabled: true,
@@ -38,9 +39,10 @@ export const DEFAULT_CONFIG = {
   modelMaxTokens: 800,
   // temperature：null = 不发（交给模型默认）。claude-sonnet-5.5 等新模型弃用了它，默认发 0.7 会 400。
   modelTemperature: null,
-  // 工作模式（面板总开关）：开着时她「放假」——神经接线不再把 user/message 转进脑，
-  // 这些对话不进她的情绪、记忆、性格，她也不主动说话；DSH 的 agent 照常写代码。
+  // 工作时仍然感受、记忆和消耗脑力，暂停自主发言。
   workModeEnabled: false,
+  // 管理员核实为同一人的私聊会话才可放在一组。缺省只共享心境，不共享对话。
+  privateSessionGroups: [],
   // 意志力每日上限（规格 v1.3 §3.4 铁律①）：否决权一天最多否这么多次，用完放行。0 = 永不否决
   willpowerLimit: 3,
   // 三格滚动全量备份（规格 v1.3 Q4）：整个 dataRoot 每 backupIntervalHours 小时备份一次，三个槽位滚动。
@@ -88,24 +90,172 @@ function homedirSafe() {
   return process.env.HOME || process.env.USERPROFILE || '/tmp'
 }
 
-export function loadConfig(dataRoot = defaultDataRoot()) {
-  const file = join(dataRoot, 'config.json')
-  if (!existsSync(file)) {
-    // 首次运行：写出默认配置（只写一次，此后永不覆盖）
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(DEFAULT_CONFIG, null, 2))
-    return { ...DEFAULT_CONFIG }
-  }
-  let user = {}
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const PENDING = '.config.pending'
+const ZERO = '0'.repeat(64)
+const digest = bytes => bytes === null ? null : createHash('sha256').update(bytes).digest('hex')
+const validHash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+const validName = value => typeof value === 'string' &&
+  /^\.config-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/.test(value)
+
+function syncDirectory(dir) {
+  if (process.platform === 'win32') return
+  const fd = openSync(dir, 'r')
+  try { fsyncSync(fd) } finally { closeSync(fd) }
+}
+
+function readBytes(file) {
+  let stat
   try {
-    user = JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    // 配置损坏：不覆盖、不崩溃，用默认兜底并告警
-    console.error(`[config] 配置损坏（${file}），用默认值兜底，不覆盖原文件`)
-    return { ...DEFAULT_CONFIG }
+    stat = lstatSync(file)
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
   }
-  // 浅合并：用户值优先，缺失项用默认补（但绝不写回）
-  return { ...DEFAULT_CONFIG, ...user }
+  if (!stat.isFile()) throw new Error('invalid-config')
+  return readFileSync(file)
+}
+
+function parse(bytes) {
+  const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  if (!object(data)) throw new Error('invalid-config')
+  return data
+}
+
+function discard(path) {
+  if (path) try { unlinkSync(path) } catch { /* 仅清理本次独占创建的临时文件 */ }
+}
+
+function stage(file, bytes) {
+  const temp = join(dirname(file), '.config-' + randomUUID() + '.tmp')
+  const fd = openSync(temp, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(fd, bytes)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    return temp
+  } catch {
+    discard(temp)
+    throw new Error('config-save-failed')
+  }
+}
+
+function markerInfo(bytes) {
+  if (!bytes || bytes.length > 1024) throw new Error('pending')
+  const info = parse(bytes)
+  const { prepared, backup, oldHash, newHash, recordHash, prevHash } = info
+  if (Object.keys(info).length !== 6 || !validName(prepared) || !validHash(newHash) ||
+      !validHash(recordHash) || !validHash(prevHash) || recordHash === ZERO || recordHash === prevHash ||
+      (oldHash === null ? backup !== null : !validHash(oldHash) || !validName(backup) || backup === prepared)) {
+    throw new Error('pending')
+  }
+  return info
+}
+
+// 标记完整落盘后才能发布配置。已存在的标记不允许被另一笔保存覆盖。
+function mark(root, bytes) {
+  const file = join(root, PENDING)
+  const temp = stage(file, bytes)
+  try { linkSync(temp, file) } finally { discard(temp) }
+}
+
+function finish(root, marker, committed, beforeCleanup) {
+  const file = join(root, 'config.json')
+  const pending = join(root, PENDING)
+  const { prepared, backup, oldHash, newHash } = markerInfo(marker)
+  const draft = join(root, prepared)
+  const copy = backup && join(root, backup)
+  const old = copy ? readBytes(copy) : null
+  const next = readBytes(draft)
+  const current = readBytes(file)
+  if (digest(old) !== oldHash || !readBytes(pending)?.equals(marker)) throw new Error('pending')
+  if (old !== null) parse(old)
+  let action = 'cleanup'
+  if (next !== null) {
+    // 已有标记、尚未改名，或原来没有配置且已把新文件移回临时名。
+    if (committed || digest(next) !== newHash || digest(current) !== oldHash) throw new Error('pending')
+  } else if (!committed && copy && current?.equals(old) && lstatSync(file).ino === lstatSync(copy).ino) {
+    // 回滚刚刚完成、标记尚未清除时再次中断。只认可与私有前像同一文件的原值。
+    action = 'rollback'
+  } else {
+    if (digest(current) !== newHash) throw new Error('pending')
+    parse(current)
+    if (!committed) {
+      if (copy) {
+        // 用前像的硬链接原子替换，保留前像到标记清除为止。
+        const restore = join(root, '.config-' + randomUUID() + '.tmp')
+        linkSync(copy, restore)
+        try { renameSync(restore, file) } finally { discard(restore) }
+      } else renameSync(file, draft)
+      syncDirectory(root)
+      action = 'rollback'
+    }
+  }
+  beforeCleanup?.()
+  unlinkSync(pending)
+  syncDirectory(root)
+  discard(copy)
+  discard(draft)
+  return { recovered: true, action }
+}
+
+// 启动时须在 loadConfig 之前调用。旧库没有待恢复标记时不创建审计实例，不改变迁移顺序。
+export function recoverConfig(root, store, auditOrFactory) {
+  let opened = false
+  try {
+    const path = join(root, PENDING)
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (!stat) return { recovered: false }
+    if (!stat.isFile() || stat.size > 1024 || (process.platform !== 'win32' && (stat.mode & 0o077))) throw new Error('pending')
+    store.exec('BEGIN IMMEDIATE')
+    opened = true
+    const marker = readBytes(path)
+    const { recordHash, prevHash } = markerInfo(marker)
+    const audit = typeof auditOrFactory === 'function' ? auditOrFactory() : auditOrFactory
+    const verified = audit.verify()
+    const last = store.prepare('SELECT op, record_hash, prev_hash, payload FROM audit_log ORDER BY id DESC LIMIT 1').get()
+    if (verified?.ok !== true || verified.count !== store.prepare('SELECT count(*) AS n FROM audit_log').get().n ||
+        audit.lastHash() !== (last?.record_hash ?? null)) throw new Error('audit')
+    const tip = last?.record_hash ?? ZERO
+    const committed = tip === recordHash
+    if (committed ? last.op !== 'config_change' || last.prev_hash !== prevHash ||
+        JSON.parse(last.payload)?.op !== 'config_change' : tip !== prevHash) throw new Error('audit')
+    // 工厂初始化审计时可能需要补表，提交成功前不能丢弃恢复证据。
+    return finish(root, marker, committed, () => {
+      store.exec('COMMIT')
+      opened = false
+    })
+  } catch {
+    if (opened) try { store.exec('ROLLBACK') } catch {}
+    throw new Error('config-recovery-failed')
+  }
+}
+
+export function loadConfig(dataRoot = defaultDataRoot()) {
+  if (lstatSync(join(dataRoot, PENDING), { throwIfNoEntry: false })) throw new Error('config-recovery-failed')
+  const file = join(dataRoot, 'config.json')
+  let bytes = readBytes(file)
+  if (bytes === null) {
+    // 首次创建也只发布完整的私有文件。另一个进程先创建成功时，读取它的版本。
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    const temp = stage(file, JSON.stringify(DEFAULT_CONFIG, null, 2))
+    try {
+      linkSync(temp, file)
+      return structuredClone(DEFAULT_CONFIG)
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      bytes = readBytes(file)
+    } finally { discard(temp) }
+  }
+  try {
+    return { ...structuredClone(DEFAULT_CONFIG), ...parse(bytes) }
+  } catch {
+    console.error('[config] 配置损坏，使用默认值，保留原文件')
+    return structuredClone(DEFAULT_CONFIG)
+  }
 }
 
 /**
@@ -129,12 +279,79 @@ export function mergeNested(current, patch) {
   return out
 }
 
-export function saveConfig(patch, dataRoot = defaultDataRoot()) {
-  // 精确字段合并，绝不整段重写（U1 铁律的落地）；嵌套的几项按 mergeNested 只合并一层
+// 允许宿主把发布动作放入同步审计事务。先备妥原始字节，事务失败时回滚不依赖再次分配磁盘空间。
+export function commitConfig(patch, dataRoot = defaultDataRoot(), transaction, defaults = DEFAULT_CONFIG) {
+  let prepared, backup, marker, installed = false, committed = false
   const file = join(dataRoot, 'config.json')
-  const current = loadConfig(dataRoot)
-  const next = { ...current, ...mergeNested(current, patch) }
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, JSON.stringify(next, null, 2))
-  return next
+  try {
+    if (!object(patch) || lstatSync(join(dataRoot, PENDING), { throwIfNoEntry: false })) throw new Error('invalid-config')
+    const original = readBytes(file)
+    // 保存必须直接读取磁盘；不能把 loadConfig 的损坏兜底值当作有效配置覆盖。
+    const current = { ...structuredClone(defaults), ...(original === null ? {} : parse(original)) }
+    const update = mergeNested(current, patch)
+    for (const key of ['bucketShares', 'llmLimits']) {
+      if (object(update[key]) && object(current[key])) update[key] = { ...current[key], ...update[key] }
+    }
+    const bytes = Buffer.from(JSON.stringify({ ...current, ...update }, (_, value) => {
+      if (['undefined', 'function', 'symbol'].includes(typeof value) ||
+          (typeof value === 'number' && !Number.isFinite(value))) throw new Error('invalid-config')
+      return value
+    }, 2))
+    const next = parse(bytes)
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    prepared = stage(file, bytes)
+    if (transaction && original !== null) backup = stage(file, original)
+    const publish = receipt => {
+      if (!readBytes(prepared)?.equals(bytes) || (backup && !readBytes(backup)?.equals(original))) {
+        throw new Error('config-readback-failed')
+      }
+      const previous = readBytes(file)
+      if (original === null ? previous !== null : !previous?.equals(original)) throw new Error('config-changed')
+      if (transaction) {
+        const bytesToMark = Buffer.from(JSON.stringify({
+          prepared: basename(prepared), backup: backup ? basename(backup) : null,
+          oldHash: digest(original), newHash: digest(bytes), recordHash: receipt?.recordHash, prevHash: receipt?.prevHash,
+        }))
+        markerInfo(bytesToMark)
+        mark(dataRoot, bytesToMark)
+        marker = bytesToMark
+        syncDirectory(dataRoot)
+        if (digest(readBytes(file)) !== digest(original) || !readBytes(join(dataRoot, PENDING))?.equals(marker)) {
+          throw new Error('config-changed')
+        }
+      }
+      renameSync(prepared, file)
+      prepared = null
+      installed = true
+      if (transaction) syncDirectory(dataRoot)
+    }
+    if (transaction) transaction(current, next, publish)
+    else publish()
+    if (!installed) throw new Error('config-save-failed')
+    committed = true
+    if (marker) {
+      finish(dataRoot, marker, true)
+      marker = null
+    }
+    return next
+  } catch {
+    if (marker && !committed) {
+      try {
+        finish(dataRoot, marker, false)
+        marker = null
+      } catch {
+        console.error('[config] 配置恢复待核查，保留标记与原始材料')
+      }
+    }
+    throw new Error('config-save-failed')
+  } finally {
+    if (!marker) {
+      discard(prepared)
+      discard(backup)
+    }
+  }
+}
+
+export function saveConfig(patch, dataRoot = defaultDataRoot()) {
+  return commitConfig(patch, dataRoot)
 }

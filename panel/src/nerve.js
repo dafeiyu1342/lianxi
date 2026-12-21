@@ -4,15 +4,25 @@
 // 分流表（G5）和传出路由（G3）的纯逻辑在引擎的 nerve-route.js；这里只调 ctx + brain，
 // 不判断、不感受（G1 神经守门：脑自驱，神经只转发）。
 //
-// 传入：session/event 的 user/message → routeIncoming(source.kind) →
-//        receive → brain.receive；其余来源 → 丢弃。
-// 传出：趁有消息经过，顺手 drain brain 的 speakQueue → speakIntent（经 G6 否决闸）
-//        → pickOutgoing（lastActiveAt 优先 + disposed fallback）→ agent.followup。
-//        挑不到目标 → putDownSpeak 放回（V9），不丢话。
-// 传入无独立 tick（Q5）：只在 session/event 到来时转发，不自己开定时器。
-// 传出例外：speakQueue 有低频 drain 定时器（60s）——主动说的话不能等下一条用户消息才送得出去。
+// 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
+// session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
+import { oneBotInput } from './onebot.js'
+import { randomUUID } from 'node:crypto'
+import { createDeliveryObserver, handoff } from './nerve-delivery.js'
 
-export function createNerve({ ctx, brain, route, log = null }) {
+export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
+  const active = new Set()
+  const handled = new WeakMap()
+  // 新宿主 append 时可能复制对象或补发 ID。以当前回合是否走过准入钩子选择唯一入口。
+  const managed = new Set()
+  const delivered = new Map()
+  let offStep = null
+  let offDiscard = null
+  let stopped = false
+  let draining = false
+  const sessionId = (s) => typeof s === 'string' ? s : s?.session?.id ?? s?.id
+  const delivery = createDeliveryObserver({ brain, sessionId, log })
+  const enabled = () => brain.config?.engineEnabled !== false
   let off = null
   let drainTimer = null
   // 主动说话的出口：低频看一眼队列，有话就送。这不是 Q5 说的「独立 tick」（那指消息转发不建定时器）——
@@ -29,53 +39,105 @@ export function createNerve({ ctx, brain, route, log = null }) {
     return String(msg?.text ?? '')
   }
 
-  function handleEvent(subject, event) {
+  // 收件人由宿主事件提供。不使用昵称或正文推断身份，也不将空 ID 归给最近用户。
+  function inputFor(windowId, msg) {
+    if (!msg || (msg.role && msg.role !== 'user')) return null
+    const kind = msg.source?.kind
+    const text = textOf(msg).trim()
+    if (!text) return null
+    // 同一个桥还会发自动问候、旁听回顾。只接收宿主标记且符合真人消息格式的输入。
+    if (kind === 'plugin:dsh-onebot') return oneBotInput(windowId, text)
+    return route.routeIncoming(kind) === 'receive' ? { text, eventId: msg.id } : null
+  }
+
+  async function receive(windowId, msg, input, signal) {
+    if (!windowId || signal?.aborted || !enabled()) return
+    const text = input.text.trim()
+    const eventId = input.eventId ?? msg.id
+    const key = eventId == null ? null : JSON.stringify([windowId, eventId])
+    if (handled.get(msg) === windowId || (key && delivered.has(key))) return
+    const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal })
+    if (result?.disabled || signal?.aborted || !enabled()) return
+    handled.set(msg, windowId)
+    if (key) {
+      delivered.set(key, true)
+      if (delivered.size > 1024) delivered.delete(delivered.keys().next().value)
+    }
+    if (result?.duplicate) return
+    active.add(windowId)
+    if (active.size > 256) active.delete(active.values().next().value)
+    // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
+    if (!(route.groupSession?.(windowId) ?? /^onebot-group-/i.test(windowId)) && route.detectBedtime?.(text)) {
+      void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
+    }
+    if (section) {
+      let timer
+      try {
+        await Promise.race([section.prime(windowId, text, result?.memoryId),
+          new Promise((resolve) => { timer = setTimeout(resolve, 250) })])
+      } finally { clearTimeout(timer) }
+    }
+  }
+
+  // 先让后续中间件完成准入检查。被拒绝的输入不会在记忆里凭空出现。
+  async function beforeStep(input, next) {
+    const { agent, signal } = input
+    const decision = delivery.admit(input, await next())
+    if (decision?.kind !== 'enter' || signal?.aborted || !enabled()) return decision
+    const windowId = sessionId(agent)
+    if (!windowId) return decision
+    managed.add(windowId)
+    if (managed.size > 256) managed.delete(managed.values().next().value)
     try {
-      // 引擎总开关（设置 engineEnabled）：关着大脑停摆，消息不转发（宿主 DSH 照常）。
-      if (brain.config?.engineEnabled === false) return
-      // agent 的回复就是「她说的话」：记下这一句是怎么做的（后果学习等用户紧接着的反应来结算）、
-      // 更新习惯统计、上次说话时刻（能动感「被接住」）、对话上下文。原来这条没接——
-      // noteReply 生产路径从没人调，后果学习/习惯在真实运行里永远是空的。
-      // 工作模式她睡着，不记；只取 text 块（tool-call 这些中间产物不是说话）。
-      if (event?.type === 'assistant/message') {
-        if (brain.config?.workModeEnabled === true) return
-        const content = event.data?.message?.content
-        const text = Array.isArray(content)
-          ? content.filter((c) => c?.type === 'text').map((c) => c.text ?? '').join('').trim()
-          : (typeof content === 'string' ? content.trim() : '')
-        if (text) {
-          try { brain.noteReply(text) } catch (cause) { log?.warn?.(`[nerve] 记下回复失败：${cause?.message}`) }
-        }
-        void drainSpeak()   // 她刚说完一句，趁空档把想说的送出去
+      for (const message of decision.messages ?? []) {
+        const input = inputFor(windowId, message)
+        if (input) await receive(windowId, message, input, signal)
+      }
+    } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
+    return decision
+  }
+
+  async function handleEvent(subject, event) {
+    const windowId = sessionId(subject)
+    if (!windowId) return
+    try {
+      const type = event?.type
+      delivery.observe(windowId, event)
+      if (type === 'turn/start' || type === 'turn/end' || !enabled()) {
+        managed.delete(windowId)
+        active.delete(windowId)
+        section?.said?.delete(windowId)
         return
       }
-      if (event?.type !== 'user/message') return
-      // 工作模式（面板总开关）：她「放假」，这些消息不进脑（不触发情绪/记忆/性格），
-      // 她也不主动说话（drainSpeak 一并跳过）。DSH 的 agent 照常处理（写代码），只是她不「听到」。
-      // brain.config 由 engine.saveConfig 就地更新，开关实时生效，不用重启。
-      if (brain.config?.workModeEnabled === true) return
-      const msg = event.data
-      if (!msg) return
-      const action = route.routeIncoming(msg.source?.kind)
-      if (action === 'receive') {
-        const text = textOf(msg).trim()
-        // DSH 的 session/event 第一个参数是 Session 对象（不是字符串 id）。
-        // windowId 会一路写进 sqlite 的 session 列（TEXT），对象绑不上去
-        // （ERR_INVALID_ARG_TYPE: parameter 11），必须取它的 id 字符串。
-        // 测试里的假 ctx 传的是字符串，两种都兼容。
-        const windowId = typeof subject === 'string' ? subject : (subject?.id ?? null)
-        if (text) {
-          void brain.receive({ windowId, payload: text })          // 先记下这句话（包括「晚安」本身）
-          // 道晚安同步入睡：用户睡了，鲢汐也睡。宁可漏判不误判（检测规则在引擎 bedtime.js）。
-          if (route.detectBedtime?.(text)) void brain.goToSleep?.()
+      if (type === 'user/message') {
+        const msg = event.data
+        const input = inputFor(windowId, msg)
+        if (!input) {
+          const kind = msg?.source?.kind
+          // 宿主动态上下文和时间提示可以跟在真人消息之后，不属于新的发起方。
+          if (!['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt'].includes(kind)) {
+            active.delete(windowId)
+            section?.said?.delete(windowId)
+          }
+          return
         }
+        if (!managed.has(windowId)) await receive(windowId, msg, input)
+        await drainSpeak()
+        return
       }
-      // action === 'drop'：不认识的来源丢弃（V11 schedule 不进 stage）
-      // 传出：趁有消息经过，顺手把脑想说的话送出去（Q5 神经不建独立 tick）
-      void drainSpeak()
-    } catch (cause) {
-      log?.warn?.(`[nerve] 消息处理失败：${cause?.message}`)
-    }
+      // 没有人发起的任务、定时通知以及自身回声不能被当作与人的互动。
+      if (!active.has(windowId)) return
+      if (type === 'assistant/message') {
+        if (event.data?.interrupted) return
+        const msg = event.data?.message
+        const text = textOf(msg).trim()
+        if (text && (!msg?.source || msg.source.kind === 'model')) {
+          brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq })
+        }
+      } else if (type === 'tool/call' || type === 'tool/result') {
+        workNote?.onEvent(event, windowId)
+      }
+    } catch { log?.warn?.('[nerve] 会话事件处理失败') }
   }
 
   /**
@@ -86,58 +148,98 @@ export function createNerve({ ctx, brain, route, log = null }) {
   function wrapSelfSpeech(text, reason) {
     return [
       '（这是你自己的时间，不是对方发来的话。）',
-      reason === 'promised' ? '你答应过对方一件事，现在主动提起来。' : '你想跟对方说点什么，就说了。',
+      reason === 'promised' ? '对方曾请你联系。按当前时间自然回应，不要声称已经设置或执行定时任务。' : '你想跟对方说点什么，就说了。',
       text,
     ].join('\n')
   }
 
   async function drainSpeak() {
+    if (stopped || draining || !enabled() || brain.config?.workModeEnabled || brain.canSpeak?.() === false) return
+    draining = true
+    const held = []
     try {
-      const agents = ctx.agents?.list?.() ?? []
-      while (brain.pendingSpeak() > 0) {
-        const r = brain.speakIntent()   // 经 G6 否决闸
-        if (!r.ok) break                 // empty / vetoed：停下，下次再试（意图留队首）
-        const target = route.pickOutgoing(agents)
-        if (!target) {
-          // V9 putDown 补发：挑不到目标（会话都关了/disposed），意图放回，等有会话再发
-          brain.putDownSpeak(r.intent)
-          break
+      // 一次只检查进入时已有的意图。暂时离线的会话不阻塞其他人的消息。
+      for (let left = brain.pendingSpeak(); left > 0; left--) {
+        if (stopped || !enabled() || brain.config?.workModeEnabled || brain.canSpeak?.() === false) break
+        const r = brain.speakIntent()
+        if (!r.ok) break
+        const { intent } = r
+        let target, message
+        try {
+          const agents = ctx.agents?.list?.() ?? []
+          const eligible = agents.filter((a) => intent.windowId && sessionId(a) === intent.windowId)
+          target = route.pickOutgoing(eligible)
+          if (!target || brain.canSpeak?.(intent.windowId) === false) {
+            held.push(intent)
+            continue
+          }
+          message = {
+            id: intent.id ?? randomUUID(), role: 'user', source: { kind: 'companion-self' },
+            content: [{ type: 'text', text: wrapSelfSpeech(intent.text, intent.reason) }],
+          }
+          if (brain.beginSpeak && !brain.beginSpeak(intent)) {
+            held.push(intent)
+            continue
+          }
+        } catch {
+          held.push(intent)
+          log?.warn?.('[nerve] 主动消息暂未入队')
+          continue
         }
-        target.followup({
-          role: 'user',
-          source: { kind: 'companion-self' },
-          content: [{ type: 'text', text: wrapSelfSpeech(r.intent.text, r.intent.reason) }],
-        })
+        // 自这里起可能已有宿主副作用。即使超时、异常或记账失败也不可重新排队。
+        const result = await handoff(target, message, handoffTimeoutMs)
+        try {
+          if (result === 'queued') brain.acceptSpeak?.(intent)
+          // DSH 可能先同步发出 inbox 已插入事件，再由后续监听器抛错。不能覆盖更准确的事实。
+          else if (brain.speakStatus?.(message.id, intent.windowId)?.queuedAt == null) {
+            brain.reportSpeak?.(message.id, intent.windowId, result)
+          }
+        } catch { log?.warn?.('[nerve] 主动联系交接后记账失败，不重复提交') }
       }
-    } catch (cause) {
-      log?.warn?.(`[nerve] 传出失败：${cause?.message}`)
+    } finally {
+      try { for (const intent of held.reverse()) brain.putDownSpeak(intent) }
+      finally { draining = false }
     }
   }
 
   function start() {
     if (off) return
+    stopped = false
     if (typeof ctx.on !== 'function') {
       // 宿主没给 session/event 监听（面板测试的假 ctx / 非 DSH 环境）：神经接线跳过，不阻塞面板。
       log?.warn?.('[nerve] ctx.on 不可用，神经接线未启用')
       return
     }
-    off = ctx.on('session/event', handleEvent)
+    off = ctx.on('session/event', handleEvent) ?? (() => {})
+    try { offStep = ctx.on('agent/pre-step', beforeStep) }
+    catch { log?.warn?.('[nerve] 宿主没有请求前钩子，改用会话事件') }
+    try { offDiscard = ctx.on('agent/inbox/discarded', delivery.discarded) }
+    catch { /* 老版宿主不能确认丢弃时，仍以未知结果处理 */ }
     if (drainTimer === null) {
       drainTimer = setInterval(() => {
         try {
           if (brain.config?.workModeEnabled === true || brain.config?.engineEnabled === false) return
-          if (brain.pendingSpeak() > 0) void drainSpeak()
-        } catch (cause) { log?.warn?.(`[nerve] 主动说话检查失败：${cause?.message}`) }
+          if (brain.pendingSpeak() > 0) void drainSpeak().catch(() => log?.warn?.('[nerve] 主动说话交接失败'))
+        } catch { log?.warn?.('[nerve] 主动说话检查失败') }
       }, DRAIN_EVERY_MS)
       if (typeof drainTimer.unref === 'function') drainTimer.unref()   // 不拖住进程退出
     }
   }
 
   function stop() {
+    stopped = true
     if (typeof off === 'function') off()
     off = null
+    if (typeof offStep === 'function') offStep()
+    offStep = null
+    if (typeof offDiscard === 'function') offDiscard()
+    offDiscard = null
+    delivery.clear()
+    active.clear()
+    managed.clear()
+    delivered.clear()
     if (drainTimer !== null) { clearInterval(drainTimer); drainTimer = null }
   }
 
-  return { start, stop, handleEvent, drainSpeak }
+  return { start, stop, handleEvent, drainSpeak, transportReceipt: delivery.receipt }
 }

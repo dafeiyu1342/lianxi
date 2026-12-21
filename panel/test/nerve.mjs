@@ -62,7 +62,7 @@ test('G5 传入：user 消息 → brain.receive', async () => {
   assert.equal(brain.received[0].payload, '晚安')
 })
 
-test('V11 传入：schedule 不进 stage（brain.receive 不被调）', async () => {
+test('V11 传入：定时任务不进入真人接收链', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()
   const nerve = createNerve({ ctx, brain, route })
@@ -84,7 +84,7 @@ test('V7 传出：speakIntent 放行 → pickOutgoing → followup', async () =>
   const followed = []
   const agent = { id: 'a', followup: (m) => followed.push(m) }
   const brain = mockBrain()
-  brain.queue.push({ id: 's1', text: '想跟你说句话' })
+  brain.queue.push({ windowId: 'a', id: 's1', text: '想跟你说句话' })
   const ctx = mockCtx([agent])
   const nerve = createNerve({ ctx, brain, route })
   await nerve.drainSpeak()
@@ -99,20 +99,20 @@ test('传出：主动说话包「自己的时间」——答应过的事用对�
   const followed = []
   const agent = { id: 'a', followup: (m) => followed.push(m) }
   const brain = mockBrain()
-  brain.queue.push({ id: 's1', text: '上次答应你的那件事，我记着呢', reason: 'promised' })
-  brain.queue.push({ id: 's2', text: '忽然想到一个好玩的事', reason: 'desire' })
+  brain.queue.push({ windowId: 'a', id: 's1', text: '上次答应你的那件事，我记着呢', reason: 'promised' })
+  brain.queue.push({ windowId: 'a', id: 's2', text: '忽然想到一个好玩的事', reason: 'desire' })
   const ctx = mockCtx([agent])
   const nerve = createNerve({ ctx, brain, route })
   await nerve.drainSpeak()
   assert.equal(followed.length, 2)
-  assert.ok(followed[0].content[0].text.includes('你答应过对方一件事'), 'promised 用答应事的引导语')
+  assert.ok(followed[0].content[0].text.includes('对方曾请你联系'), 'promised 用答应事的引导语')
   assert.ok(followed[1].content[0].text.includes('你想跟对方说点什么'), 'desire 用想说话的引导语')
   assert.ok(followed.every((m) => m.content[0].text.startsWith('（这是你自己的时间，不是对方发来的话。）')), '两条都包了自己的时间')
 })
 
 test('V9 传出：挑不到目标 → putDownSpeak 放回，不丢话', async () => {
   const brain = mockBrain()
-  brain.queue.push({ id: 's1', text: '想跟你说句话' })
+  brain.queue.push({ windowId: 'a', id: 's1', text: '想跟你说句话' })
   const ctx = mockCtx([])   // 没有 agent
   const nerve = createNerve({ ctx, brain, route })
   await nerve.drainSpeak()
@@ -132,6 +132,108 @@ test('传出：speakIntent 否决（ok=false）→ 停下，不 followup', async
   assert.equal(followed.length, 0, '被否决，不发出')
 })
 
+test('获准后立即处理，宿主复制或补上 id 的事件不再入脑，重复说同样的话仍是两次经历', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const inputs = []
+  const section = { prime: (id, text) => inputs.push([id, text]) }
+  const nerve = createNerve({ ctx, brain, route, section })
+  nerve.start()
+  const event = ctx.listeners['session/event']
+  const before = ctx.listeners['agent/pre-step']
+  const session = { id: 'same' }
+  for (let i = 1; i <= 2; i++) {
+    await event(session, { type: 'turn/start' })
+    const msg = userMsg('同样的话').data
+    const decision = { kind: 'enter', messages: [msg] }
+    assert.equal(await before({ agent: { session }, turn: i }, async () => decision), decision)
+    assert.equal(brain.received.length, i)
+    assert.equal(inputs.length, i)
+    await event(session, { type: 'user/message', data: { ...msg, id: 'filled-' + i } })
+    await event(session, assistantMsg('嗯，我听见了'))
+    await event(session, { type: 'turn/end' })
+    assert.equal(brain.received.length, i)
+    assert.equal(brain.replied.length, i)
+  }
+  nerve.stop()
+  assert.equal(ctx.listeners['agent/pre-step'], undefined)
+})
+
+test('拒绝、取消、自动化、无上下文的回复和自己的回声不写入真人经历', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  const event = ctx.listeners['session/event']
+  const before = ctx.listeners['agent/pre-step']
+  const agent = { id: 's' }
+  const messages = [userMsg('这轮不应该进入').data]
+  await before({ agent, messages }, async () => ({ kind: 'reject' }))
+  await before({ agent, signal: AbortSignal.abort() }, async () => ({ kind: 'enter', messages }))
+  await event(null, userMsg('没有会话'))
+  for (const kind of ['schedule', 'companion-self', 'runtime-context', 'unknown', undefined]) {
+    await event(agent, { type: 'user/message', data: { source: { kind }, content: '回声' } })
+    await event(agent, assistantMsg('任务已完成'))
+  }
+  assert.equal(brain.received.length, 0)
+  assert.equal(brain.replied.length, 0)
+  nerve.stop()
+})
+
+test('真实 QQ 桥接来源只记正文，消息编号去重，忽略自动问候和跨身份伪造', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  const event = ctx.listeners['session/event']
+  const send = (id, content) => event('onebot-private-1234', { type: 'user/message',
+    data: { id, role: 'user', source: { kind: 'plugin:dsh-onebot' }, content } })
+  const message = '[08:35] <user_message qq="1234" nickname="昵称" mid="84">\n早呀\n</user_message>'
+  await send('host-1', message)
+  await send('host-2', message)
+  await send('host-3', '刚开了一个新会话，主动打个招呼')
+  await send('host-4', message.replace('1234', '5678'))
+  assert.equal(brain.received.length, 1)
+  assert.equal(brain.received[0].payload, '早呀')
+  assert.equal(brain.received[0].eventId, 'onebot:84')
+  nerve.stop()
+})
+
+test('指定窗口离线不改投，交接前路由异常可重试，并发排空也只发一次', async () => {
+  const brain = mockBrain()
+  const calls = []
+  const agents = [{ id: 'wrong', followup: () => calls.push('wrong') }]
+  const ctx = mockCtx(agents)
+  const nerve = createNerve({ ctx, brain, route })
+  brain.queue.push({ windowId: 'right', text: '原会话专属' })
+  await nerve.drainSpeak()
+  assert.equal(brain.queue.length, 1)
+  ctx.agents.list = () => { throw new Error('offline') }
+  await nerve.drainSpeak()
+  assert.equal(brain.queue.length, 1)
+  agents.push({ id: 'right', followup: async () => { calls.push('right') } })
+  ctx.agents.list = () => agents
+  await Promise.all([nerve.drainSpeak(), nerve.drainSpeak()])
+  assert.deepEqual(calls, ['right'])
+  assert.equal(brain.queue.length, 0)
+})
+
+test('离线窗口不阻塞其他窗口，入队后记账失败也不重复发送', async () => {
+  const brain = mockBrain()
+  const admitted = []
+  brain.acceptSpeak = (i) => { admitted.push(i.text); throw new Error('cannot record') }
+  const received = []
+  const ctx = mockCtx([{ id: 'online', followup: (m) => { received.push(m) } }])
+  const nerve = createNerve({ ctx, brain, route })
+  brain.queue.push({ windowId: 'a', text: 'A' }, { windowId: 'b', text: 'B' }, { windowId: 'online', text: 'C' })
+  await nerve.drainSpeak()
+  await nerve.drainSpeak()
+  assert.deepEqual(brain.queue.map((i) => i.text), ['A', 'B'])
+  assert.deepEqual(admitted, ['C'])
+  assert.equal(received.length, 1)
+  assert.equal(received[0].source.kind, 'companion-self')
+})
+
 test('stop() 注销监听；重复 start 不重复注册', () => {
   const brain = mockBrain()
   const ctx = mockCtx()
@@ -145,23 +247,23 @@ test('stop() 注销监听；重复 start 不重复注册', () => {
   assert.ok(ctx.listeners['session/event'], '重复 start 不重复注册')
 })
 
-test('工作模式开着：user 消息不进脑，她也不说话（放假）', async () => {
+test('工作模式开着：仍接收真人消息，但不主动打扰', async () => {
   const brain = mockBrain()
   brain.config.workModeEnabled = true
-  brain.queue.push({ text: '本该说的话' })   // 有话说，但工作模式下不该往外送
-  const ctx = mockCtx([{ followup: (m) => brain.followed.push(m) }])
+  brain.queue.push({ windowId: 'sid', text: '本该说的话' })   // 有话说，但工作模式下不该往外送
+  const ctx = mockCtx([{ id: 'sid', followup: (m) => brain.followed.push(m) }])
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
   await ctx.listeners['session/event']('sid', userMsg('帮我写个函数'))
-  assert.equal(brain.received.length, 0, '工作模式：不进脑')
+  assert.equal(brain.received.length, 1, '工作模式仍要处理真人输入')
   assert.equal(brain.followed.length, 0, '工作模式：也不主动说话')
 })
 
 test('工作模式关着：恢复普通，进脑且说话', async () => {
   const brain = mockBrain()
   brain.config.workModeEnabled = false
-  brain.queue.push({ text: '想说的话' })
-  const ctx = mockCtx([{ followup: (m) => brain.followed.push(m) }])
+  brain.queue.push({ windowId: 'sid', text: '想说的话' })
+  const ctx = mockCtx([{ id: 'sid', followup: (m) => brain.followed.push(m) }])
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
   await ctx.listeners['session/event']('sid', userMsg('你好呀'))
@@ -207,10 +309,11 @@ test('接线：agent 回复 → brain.noteReply（记下她是怎么做的）', 
   const ctx = mockCtx()
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('在吗'))
   await ctx.listeners['session/event']('sid', assistantMsg('抱歉，是我弄错了'))
   assert.equal(brain.replied.length, 1, 'noteReply 被调')
   assert.equal(brain.replied[0], '抱歉，是我弄错了')
-  assert.equal(brain.received.length, 0, '回复不是用户消息，不进 receive')
+  assert.equal(brain.received.length, 1, '只有最初的真人输入进 receive')
 })
 
 test('接线：assistant/message 只取 text 块，tool-call 这些中间产物不算说话', async () => {
@@ -218,19 +321,36 @@ test('接线：assistant/message 只取 text 块，tool-call 这些中间产物�
   const ctx = mockCtx()
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('在吗'))
   await ctx.listeners['session/event']('sid', { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'bash' }, { type: 'text', text: '改好了' }] } } })
   assert.equal(brain.replied.length, 1)
   assert.equal(brain.replied[0], '改好了', '只取 text')
 })
 
-test('接线：工作模式睡着，agent 回复不记进她', async () => {
+test('中断的助手输出不参与偏好或记忆学习', async () => {
+  const brain = mockBrain()
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('在吗'))
+  const interrupted = assistantMsg('尚未说完的片段')
+  interrupted.data.interrupted = true
+  await ctx.listeners['session/event']('sid', interrupted)
+  assert.deepEqual(brain.replied, [])
+  await ctx.listeners['session/event']('sid', assistantMsg('完整的答复'))
+  assert.deepEqual(brain.replied, ['完整的答复'])
+  nerve.stop()
+})
+
+test('接线：工作模式也能记下自己的回复', async () => {
   const brain = mockBrain()
   brain.config.workModeEnabled = true
   const ctx = mockCtx()
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('在吗'))
   await ctx.listeners['session/event']('sid', assistantMsg('写代码中'))
-  assert.equal(brain.replied.length, 0, '工作模式不记')
+  assert.equal(brain.replied.length, 1, '工作模式照常记录回复')
 })
 
 test('接线：engineEnabled 关着——user 消息和 agent 回复都不转发', async () => {
@@ -250,6 +370,177 @@ test('接线：空回复（没有 text）不调 noteReply', async () => {
   const ctx = mockCtx()
   const nerve = createNerve({ ctx, brain, route })
   nerve.start()
+  await ctx.listeners['session/event']('sid', userMsg('在吗'))
   await ctx.listeners['session/event']('sid', { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'bash' }] } } })
   assert.equal(brain.replied.length, 0, '没有话就不记')
+})
+
+// 离线回放 DSH 0.3.0-rc.4 的事件顺序。仅跟临时 SQLite 和合成消息交互。
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+const engineRoot = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
+const { createBrain } = await import(pathToFileURL(join(engineRoot, 'src/core/brain.js')))
+const liveRoute = await import(pathToFileURL(join(engineRoot, 'src/core/nerve-route.js')))
+
+async function deliveryFixture(t, handler = () => {}) {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-contact-'))
+  writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+    timezone: 'Asia/Shanghai', embedMode: 'off', modelEnabled: false, sleepEnabled: false, backupEnabled: false,
+  }))
+  let time = Date.parse('2026-01-01T14:01:00+08:00')
+  const brain = createBrain({ dataRoot, now: () => time, chatFetch: () => assert.fail('unexpected network') })
+  const windowId = 'contact-fixture'
+  const request = await brain.receive({ source: 'human', windowId, payload: '请提醒我浇花', eventId: 'request' })
+  const intent = brain.enqueueSpeak('合成草稿', {
+    kind: 'spontaneous', reason: 'promised', windowId, requestId: request.memoryId, revision: request.revision,
+  })
+  const inbox = []
+  const agent = { id: 'different-agent-name', session: { id: windowId },
+    followup(message) { inbox.push(message); return handler(message) } }
+  const ctx = mockCtx([agent])
+  const nerve = createNerve({ ctx, brain, route: liveRoute, handoffTimeoutMs: 20 })
+  nerve.start()
+  t.after(() => {
+    nerve.stop()
+    brain.store.close()
+    rmSync(dataRoot, { recursive: true, force: true })
+  })
+  const state = () => brain.speakStatus(intent.id, windowId)
+  const emit = (type, data, session = windowId) => ctx.listeners['session/event']({ id: session }, { type, data })
+  const admit = (messages = inbox, decision = { kind: 'enter', messages }) =>
+    ctx.listeners['agent/pre-step']({ agent, turn: 1, step: 1, messages }, async () => decision)
+  return { brain, inbox, intent, agent, ctx, nerve, state, emit, admit, advance: ms => { time += ms } }
+}
+
+test('宿主受理、开始处理、输出文本和发送送达各有证据，聊天文字与工具事件不能代替回执', async t => {
+  const { brain, inbox, intent, agent, nerve, state, emit, admit } = await deliveryFixture(t)
+  await nerve.drainSpeak()
+  assert.equal(inbox.length, 1)
+  const message = inbox[0]
+  assert.match(message.id, /^[0-9a-f-]{36}$/)
+  assert.equal(message.id, intent.id)
+  assert.equal(state().state, 'queued')
+  await emit('agent/inbox/spliced', { inserted: inbox })
+  await emit('turn/start', { turn: 1 })
+  const accepted = await admit()
+  assert.deepEqual(accepted.messages, inbox)
+  assert.equal(state().state, 'processing')
+  await emit('user/message', message)
+  await emit('assistant/message', { turn: 1, step: 1,
+    message: { source: { kind: 'model' }, content: [{ type: 'text', text: '合成输出' }] } })
+  await emit('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal(state().state, 'output')
+  assert.equal(state().sentAt, null)
+  assert.equal(state().deliveredAt, null)
+  assert.equal(brain.self.snapshot().pending, 0)
+  const ack = { id: message.id, state: 'delivered' }
+  await emit('session-log-deepseek/delivery-accepted', ack)
+  await emit('team/message/delivered', ack)
+  await emit('tool/result', ack)
+  await emit('user/message', { role: 'user', source: { kind: 'user' }, id: 'ordinary',
+    content: [{ type: 'text', text: JSON.stringify(ack) }] })
+  assert.equal(state().state, 'output')
+  assert.equal(nerve.transportReceipt({ id: 'other' }, ack), false)
+  assert.equal(nerve.transportReceipt(agent.session, { ...ack, state: 'sent' }), true)
+  assert.equal(brain.self.snapshot().pending, 1)
+  assert.equal(nerve.transportReceipt(agent.session, ack), true)
+  assert.equal(nerve.transportReceipt(agent.session, ack), false)
+  assert.equal(brain.self.snapshot().pending, 1)
+  assert.equal(state().state, 'delivered')
+})
+
+for (const [label, handler] of [
+  ['同步抛错', () => { throw new Error('maybe inserted') }],
+  ['异步拒绝', async () => { throw new Error('maybe inserted') }],
+  ['超时', () => new Promise(() => {})],
+]) test(label + ' 不能证明没有入队，不重发或冒充送达', async t => {
+  const { brain, inbox, nerve, state, admit } = await deliveryFixture(t, handler)
+  await Promise.all([nerve.drainSpeak(), nerve.drainSpeak()])
+  await nerve.drainSpeak()
+  assert.equal(inbox.length, 1)
+  assert.equal(brain.pendingSpeak(), 0)
+  assert.equal(state().state, 'unknown')
+  assert.equal(state().queuedAt, null)
+  assert.equal(state().sentAt, null)
+  assert.equal(brain.self.snapshot().pending, 0)
+  assert.deepEqual((await admit()).messages, [])
+})
+
+for (const mode of ['工作', '静默', '拒绝', '关闭', '睡眠', '过期', '混合']) {
+  test('入队后再次核对' + mode + '，不允许旧消息开启新回合', async t => {
+    const { brain, inbox, nerve, state, admit, advance } = await deliveryFixture(t)
+    await nerve.drainSpeak()
+    if (mode === '工作') brain.config.workModeEnabled = true
+    if (mode === '静默') brain.config.quietStart = '14:01'
+    if (mode === '关闭') brain.config.engineEnabled = false
+    if (mode === '拒绝') await brain.receive({ windowId: 'contact-fixture', payload: '以后别主动找我了', eventId: 'no' })
+    if (mode === '睡眠') brain.forceAsleep()
+    if (mode === '过期') advance(30 * 60e3)
+    const other = mode === '混合' ? [{ id: 'regular', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '测试消息' }] }] : []
+    assert.deepEqual((await admit([...inbox, ...other])).messages, other)
+    assert.ok(['failed', 'cancelled', 'unknown'].includes(state().state))
+    assert.deepEqual((await admit()).messages, [])
+    assert.equal(brain.self.snapshot().pending, 0)
+  })
+}
+
+for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'duplicate']) {
+  test('宿主回合结束边界 ' + mode, async t => {
+    const { brain, agent, ctx, inbox, nerve, state, emit, admit } = await deliveryFixture(t)
+    await nerve.drainSpeak()
+    if (mode === 'discarded') ctx.listeners['agent/inbox/discarded']({ agent, message: inbox[0] })
+    else if (mode === 'blocked') await admit(inbox, { kind: 'reject' })
+    else {
+      await emit('turn/start', { turn: 1 })
+      await admit()
+      await emit('user/message', inbox[0])
+      if (mode === 'interrupted') await emit('assistant/message', { turn: 1, interrupted: true,
+        message: { source: { kind: 'model' }, content: [{ type: 'text', text: '半句话' }] } })
+      if (mode === 'duplicate') assert.deepEqual((await admit()).messages, [])
+      await emit('turn/end', { turn: 1, reason: { kind: mode === 'interrupted' ? 'aborted' : 'error' } })
+    }
+    assert.equal(state().state, mode === 'interrupted' ? 'unknown' : 'failed')
+    assert.equal(state().deliveredAt, null)
+    assert.equal(brain.self.snapshot().pending, 0)
+    await nerve.drainSpeak()
+    assert.equal(inbox.length, 1)
+  })
+}
+
+test('宿主明确拒绝接收，记录失败；普通异步错误仍视为未知', async t => {
+  const { nerve, state, inbox } = await deliveryFixture(t, () => ({ accepted: false }))
+  await nerve.drainSpeak()
+  assert.equal(state().state, 'failed')
+  assert.equal(state().queuedAt, null)
+  assert.equal(state().sentAt, null)
+  await nerve.drainSpeak()
+  assert.equal(inbox.length, 1)
+})
+
+test('收件箱先记录入队，后续监听器抛异常也不重复交接或丢失证据', async t => {
+  const fixture = await deliveryFixture(t, message => {
+    void fixture.emit('agent/inbox/spliced', { inserted: [message] })
+    throw Error('synthetic observer error')
+  })
+  await fixture.nerve.drainSpeak()
+  assert.equal(fixture.state().state, 'queued')
+  assert.notEqual(fixture.state().queuedAt, null)
+  await fixture.nerve.drainSpeak()
+  assert.equal(fixture.inbox.length, 1)
+})
+
+test('同一会话只有子代理时不改投，顶层原窗口恢复后才交接', async t => {
+  const { agent, nerve, state, brain, inbox } = await deliveryFixture(t)
+  agent.session.header = { delegationDepth: 1 }
+  await nerve.drainSpeak()
+  assert.equal(brain.pendingSpeak(), 1)
+  assert.equal(state().state, 'generated')
+  assert.equal(inbox.length, 0)
+  agent.session.header.delegationDepth = 0
+  await nerve.drainSpeak()
+  assert.equal(inbox.length, 1)
+  assert.equal(state().state, 'queued')
 })

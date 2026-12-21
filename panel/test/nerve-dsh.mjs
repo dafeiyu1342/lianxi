@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+// 可选的本机 DSH 验收。仅创建进程内临时会话，无外部模型、传输、账号或服务。
+// node panel/test/nerve-dsh.mjs --root <DSH package directory>
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createNerve } from '../src/nerve.js'
+import { createBrain } from '../../engine/src/core/brain.js'
+import * as route from '../../engine/src/core/nerve-route.js'
+
+if (process.argv[2] !== '--root' || !process.argv[3]) throw new Error('expected --root <DSH package directory>')
+const file = resolve(process.argv[3], 'package.json')
+const pkg = JSON.parse(readFileSync(file, 'utf8'))
+assert.equal(pkg.name, '@deepseek-ai/dsh')
+const local = createRequire(file)
+const [{ Context, Service }, data, projections, store, prompt, agent, loop, llm] = await Promise.all(
+  ['cordis', 'dsh-session-data-persisted', 'dsh-session-projection', 'dsh-session-store', 'dsh-system-prompt',
+    'dsh-agent', 'dsh-agent-loop', 'dsh-llm'].map(name => import(pathToFileURL(local.resolve('@deepseek-ai/' + name)))))
+const ctx = new Context()
+let requests = 0, external = 0
+const noNetwork = async () => { external++; throw Error('no network in fixture') }
+globalThis.fetch = noNetwork
+class FixtureTools extends Service {
+  constructor(context) { super(context, 'tools') }
+  getAll() { return [] }
+  async execute() { throw Error('no tools in fixture') }
+}
+class FixedReply extends llm.LlmAdapter {
+  async *stream() {
+    requests++
+    const text = 'synthetic-output'
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-host-inbox-'))
+let brain, nerve, handle, unregister
+try {
+  for (const [service, cfg] of [
+    [data.default], [projections.default], [store.SessionStore],
+    [prompt.default, { includeHarnessIdentity: false, includeRuntimeContext: true }],
+    [FixtureTools], [llm.LlmRuntime], [agent.AgentRegistry], [loop.AgentLoop],
+  ]) await ctx.plugin(service, cfg)
+  unregister = ctx.llm.registerAdapter(['in-memory'], new FixedReply())
+  writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+    timezone: 'UTC', modelEnabled: false, embedMode: 'off', backupEnabled: false, sleepEnabled: false,
+  }))
+  let time = Date.UTC(2026, 0, 1, 13)
+  brain = createBrain({ dataRoot, now: () => time, chatFetch: noNetwork })
+  nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  const windowId = 'web:contact-synthetic'
+  handle = await ctx.agents.create({ sessionId: windowId, agentOptions: { provider: 'in-memory', model: 'fixed' } })
+  const events = []
+  ctx.on('session/event', (session, event) => {
+    if (session.id === windowId && ['agent/inbox/spliced', 'turn/start', 'user/message', 'assistant/message', 'turn/end'].includes(event.type)) {
+      events.push(event.type)
+    }
+  })
+  const dispatch = async () => {
+    const intent = brain.enqueueSpeak('synthetic-input', { kind: 'spontaneous', reason: 'desire', windowId, revision: brain.view().revision })
+    await nerve.drainSpeak()
+    await handle.agent.whenIdle()
+    return brain.speakStatus(intent.id, windowId)
+  }
+  const first = await dispatch()
+  assert.equal(first.state, 'output')
+  assert.notEqual(first.queuedAt, null)
+  assert.equal(first.sentAt, null)
+  assert.equal(first.deliveredAt, null)
+  assert.equal(brain.self.snapshot().pending, 0)
+  assert.equal(brain.memory.count(), 0)
+  assert.equal(requests, 1)
+  time += 4 * 3600e3
+  ctx.on('agent/pre-step', () => ({ kind: 'reject' }))
+  const second = await dispatch()
+  assert.equal(second.state, 'failed')
+  assert.equal(second.sentAt, null)
+  assert.equal(requests, 1)
+  assert.equal(external, 0)
+  console.log(JSON.stringify({ dsh: pkg.version, states: [first.state, second.state], fixedReplies: requests, external, events }))
+} finally {
+  nerve?.stop()
+  await handle?.dispose()
+  unregister?.()
+  brain?.store.close()
+  rmSync(dataRoot, { recursive: true, force: true })
+}

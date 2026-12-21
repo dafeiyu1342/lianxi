@@ -19,7 +19,10 @@ import { NATURE, AROUSAL, BODY } from './emotion.js'
 import { dayKey } from '../core/day.js'
 
 export const CARE = { start: 0.5, rate: 0.3, halfDays: 30, floor: 0.05, sameAt: 0.35, max: 40, shown: 6 }
-export const HABIT = { halfDays: 3, fade: 0.35, sensitize: 0.15, maxSense: 4, strongAt: 0.6 }
+export const HABIT = {
+  halfDays: 3, fade: 0.35, sensitize: 0.15, maxSense: 4, strongAt: 0.6,
+  burstHalfMinutes: 8, burstWeight: 1.6, limit: 160,
+}
 export const CONTAGION = { rate: 0.25 }
 export const CONCERN = { self: 0.5 }
 export const HABITS = { shown: 4, minTimes: 3 }
@@ -64,21 +67,36 @@ export function closenessText(c) {
   return c < 0.15 ? '刚认识' : c < 0.4 ? '有点熟了' : c < 0.7 ? '挺熟的' : '很熟'
 }
 
-/**
- * 核心感受：好受还是难受，激动还是平静（对齐 coreAffect）。
- * valence = 心境和当下情绪各占一半；arousal = 平静底 + 最激动的那种 - 累了的拖累。
- */
-export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
-  let v = 0
-  let a = 0
-  for (const name of Object.keys(NATURE)) {
-    const x = dims[name] || 0
-    v += NATURE[name].v * x
-    a = Math.max(a, (AROUSAL[name] || 0) * x)
+const unit = (n, fallback = 0) => Number.isFinite(n) ? clamp(n, 0, 1) : fallback
+
+// 睡眠和面板共用这份激动度。困意已由身体时钟独立计算，不能再从挡睡信号里扣一次。
+export function emotionArousal(dims) {
+  let quiet = 1, peak = 0
+  for (const [name, weight] of Object.entries(AROUSAL)) {
+    const activation = weight * unit(dims?.[name])
+    peak = Math.max(peak, activation)
+    quiet *= 1 - activation
   }
-  const valence = round(clamp(0.5 * mood + 0.5 * v, -1, 1))
-  const arousal = round(clamp(BODY.rest + BODY.feel * a - BODY.tiredDrag * (1 - energy), 0, 1))
-  const text = valence >= 0.1 ? (arousal >= 0.5 ? '兴奋' : '放松、满足')
+  const active = .7 * peak + .3 * (1 - quiet)
+  return 1 - (1 - active) ** 1.6
+}
+
+// 弱感受按原强度计入，强烈的混合感受按正负占比计算，避免多一个近义维度就推向极端。
+export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
+  energy = unit(energy, 1)
+  mood = Number.isFinite(mood) ? clamp(mood, -1, 1) : 0
+  let balance = 0, magnitude = 0, positive = 0, negative = 0
+  for (const [name, spec] of Object.entries(NATURE)) {
+    const strength = unit(dims?.[name])
+    balance += spec.v * strength
+    magnitude += Math.abs(spec.v) * strength
+    if (spec.v < 0) negative = Math.max(negative, strength)
+    if (spec.v > 0) positive = Math.max(positive, strength)
+  }
+  const valence = round(.35 * mood + .65 * balance / Math.max(1, magnitude))
+  const arousal = round(clamp(BODY.rest + BODY.feel * emotionArousal(dims) - BODY.tiredDrag * (1 - energy), 0, 1))
+  const mixed = Math.abs(valence) < .1 && Math.min(positive, negative) >= .1
+  const text = mixed ? '心绪交织' : valence >= 0.1 ? (arousal >= 0.5 ? '兴奋' : '放松、满足')
     : valence <= -0.1 ? (arousal >= 0.5 ? '紧张、烦躁' : '低落、没劲')
       : arousal >= 0.5 ? '心里绷着' : energy < 0.4 ? '犯困、没精神' : '平静'
   return { valence, arousal, energy, text }
@@ -86,7 +104,7 @@ export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
 
 export function createPsyche({ now = Date.now, timezone = null } = {}) {
   let cares = []          // { text, w, v, n, at }
-  let habit = {}          // { key: { n, s } } 习惯化 / 敏感化
+  let habit = Object.create(null)   // 主题只作内部索引，短时重复与长期习惯分别衰减
   let used = {}           // { actTag: 次数 } 它实际用过的做法
   let chatDays = new Set()
   let turns = 0
@@ -133,32 +151,53 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
 
   /** 它在乎的事，越在乎越靠前。 */
   function caresView(limit = CARE.shown) {
-    return [...cares].sort((x, y) => y.w - x.w).slice(0, limit).map((c) => ({ text: c.text, weight: c.w, valence: c.v, n: c.n }))
+    return [...cares].sort((x, y) => y.w - x.w).slice(0, limit).map((c) => ({ text: c.text, weight: round3(c.w), valence: c.v, n: c.n }))
   }
 
   // ---------- 习惯化与敏感化 ----------
 
-  /**
-   * 同一类事又来了：习惯化和敏感化同时在走。每来一次都习惯一点；够强烈的（不分好受难受）同时在敏感化。
-   * 谁占上风看强度，不看好坏。返回这次的倍数。
-   */
-  function habituate(key, intensity) {
+  // 对自己的反应和对方的情绪分别判断转折。自己仍在思考时，也能听出对方已经转悲为喜。
+  function repetition(last, peak, valence, at) {
+    const direction = Math.sign(valence)
+    const elapsed = Number.isFinite(last?.at) ? at - last.at : Infinity
+    const same = elapsed >= 0 && last?.direction === direction
+    const burst = same ? (last.burst || 0) * .5 ** (elapsed / (60000 * HABIT.burstHalfMinutes)) : 0
+    const novelty = peak > 0 ? clamp((peak - (last?.peak || 0)) / peak, 0, 1) : 0
+    const recent = 1 / (1 + HABIT.burstWeight * burst * (1 - novelty))
+    return { recent, state: { at, direction, burst: Math.min(12, burst + 1), peak } }
+  }
+
+  // 一件事只累积一次长期习惯。短时折减只作用于同向的重复，新转折立即恢复敏感度。
+  function adapt(key, intensity, valence = 0, incoming = null) {
     const h = habit[key] || { n: 0, s: 0 }
     const x = clamp(Number(intensity) || 0, 0, 1)
-    const k = (1 / (1 + HABIT.fade * h.n)) * (1 + HABIT.sensitize * Math.min(h.s || 0, HABIT.maxSense))
-    // 越弱的越容易习惯，越强的越难习惯（Groves & Thompson）
-    habit[key] = { n: round3(h.n + 1 - x), s: round3((h.s || 0) + (x >= HABIT.strongAt ? 1 : 0)) }
-    return k
+    const k = (1 + HABIT.sensitize * Math.min(h.s || 0, HABIT.maxSense)) / (1 + HABIT.fade * h.n)
+    const at = now()
+    const own = repetition(h, x, valence, at)
+    const other = incoming ? repetition(h.other, incoming.peak, incoming.valence, at) : null
+    // 用插入顺序限制主题总量，避免大量一次性描述无限增长。
+    delete habit[key]
+    habit[key] = { n: h.n + Math.max(.25, 1 - x), s: (h.s || 0) + (x >= HABIT.strongAt ? 1 : 0),
+      ...own.state }
+    if (other || h.other) habit[key].other = other?.state ?? h.other
+    if (Object.keys(habit).length > HABIT.limit) delete habit[Object.keys(habit)[0]]
+    return { scale: k * own.recent, recent: own.recent, contagion: other?.recent ?? own.recent }
+  }
+
+  function habituate(key, intensity, valence) {
+    return adapt(key, intensity, valence).scale
   }
 
   /** 按真实时间：在乎慢慢淡（有下限）、习惯化/敏感化的次数淡忘。 */
   function step(hours) {
     if (!(hours > 0)) return
-    for (const c of cares) c.w = round3(CARE.floor + (c.w - CARE.floor) * 0.5 ** (hours / 24 / CARE.halfDays))
+    // 每秒的变化通常不到千分之一，内部保留精度，避免真实心跳把长期变化抹掉。
+    const fade = 0.5 ** (hours / 24 / CARE.halfDays)
+    for (const c of cares) c.w = CARE.floor + (c.w - CARE.floor) * fade
     for (const [key, h] of Object.entries(habit)) {
       const k = 0.5 ** (hours / 24 / HABIT.halfDays)
-      h.n = round3(h.n * k)
-      h.s = round3((h.s || 0) * k)
+      h.n *= k
+      h.s = (h.s || 0) * k
       if (h.n < 0.05 && h.s < 0.05) delete habit[key]
     }
   }
@@ -205,8 +244,8 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
    * 感染：它觉得用户此刻是什么情绪（{情绪: 0~1}），那份情绪会传过来一点，越熟传得越多。
    * 返回要传过来的 { 情绪: 量 }（调用方交给 emotion 去 stir）。
    */
-  function contagion(userFeels = {}) {
-    const k = CONTAGION.rate * (0.3 + 0.7 * closenessNow())
+  function contagion(userFeels = {}, familiarity = closenessNow()) {
+    const k = CONTAGION.rate * (0.3 + 0.7 * familiarity)
     const out = {}
     for (const [name, x] of Object.entries(userFeels)) {
       if (NATURE[name] && Number(x) > 0) out[name] = Number(x) * k
@@ -232,7 +271,7 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
       closenessText: closenessText(c),
       chatDays: chatDays.size,
       turns,
-      habituated: Object.entries(habit).map(([key, h]) => ({ key, n: h.n, s: h.s })).sort((a, b) => b.n - a.n).slice(0, 6),
+      habituated: Object.entries(habit).map(([key, h]) => ({ key, n: round3(h.n), s: round3(h.s) })).sort((a, b) => b.n - a.n).slice(0, 6),
     }
   }
 
@@ -243,7 +282,12 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   function loadState(s) {
     if (!s) return
     if (Array.isArray(s.cares)) cares = s.cares.map((c) => ({ ...c }))
-    if (s.habit) habit = JSON.parse(JSON.stringify(s.habit))
+    if (s.habit && typeof s.habit === 'object') {
+      habit = Object.create(null)
+      for (const [key, value] of Object.entries(s.habit).slice(-HABIT.limit)) {
+        if (value && Number.isFinite(value.n) && value.n >= 0) habit[key] = { ...value }
+      }
+    }
     if (s.used) used = { ...s.used }
     if (Array.isArray(s.chatDays)) chatDays = new Set(s.chatDays)
     if (Number.isFinite(Number(s.turns))) turns = Number(s.turns)
@@ -251,5 +295,5 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   }
 
   const reframe = () => reframeSkill
-  return { reframe, practiceReframe, careFor, careAbout, caresView, habituate, step, noteReply, noteTool, habits, meet, closeness: closenessNow, contagion, snapshot, state, loadState }
+  return { reframe, practiceReframe, careFor, careAbout, caresView, habituate, adapt, step, noteReply, noteTool, habits, meet, closeness: closenessNow, contagion, snapshot, state, loadState }
 }

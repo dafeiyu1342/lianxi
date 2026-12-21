@@ -9,7 +9,8 @@
 //
 // 跑法：node test/cognition-live.mjs [引擎目录]
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mock } from 'node:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -25,6 +26,11 @@ function check(name, condition, detail = '') {
 }
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-cog-live-'))
+// 只推进受测时钟，避免真实心跳和跨分钟刷新混在输入来源的断言中。
+mock.timers.enable({ apis:['Date','setInterval'], now:Date.UTC(2026,11,21,15,16,59,950) })
+writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+  modelEnabled:false, embedMode:'off', timezone:'UTC', sleepEnabled:false,
+}))
 const { apply, SECTION_NAME } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
 
 /** 假宿主：只给 panel 需要的那几个口子，外加真的 systemPrompt.section。 */
@@ -69,7 +75,6 @@ const fire = async (sid, text) => {
   }
 }
 await fire('s1', '我胃不好，别给我点辣的')
-await new Promise((r) => setTimeout(r, 120))
 // 宿主组装时带 agent.id（assembleContextFor 的返回）——按会话取，不串
 const t2 = sec.text({ agent: { id: 's1' } })
 check('用户说了话，段落跟着变', t2 !== t1)
@@ -77,28 +82,33 @@ check('那句话进了提示词', t2.includes('胃不好'), t2.slice(0, 300))
 
 // 多会话：s1 说了胃不好，s2 说了别的；s2 的组装不该读到 s1 的
 await fire('s2', '帮我改一下面板配色')
-await new Promise((r) => setTimeout(r, 120))
 const tS2 = sec.text({ agent: { id: 's2' } })
 check('s2 的组装读 s2 的话', tS2.includes('面板配色'), tS2.slice(0, 300))
 check('s2 不串 s1 的', !tS2.includes('胃不好'))
+check('没有会话时不借用最近的话', !/胃不好|面板配色/.test(sec.text({})))
 
 // 注入消息（time-context / runtime-context / skill-catalog）不是人话，不该进提示词
-const beforeInject = sec.text({ agent: { id: 's1' } })
+const s1 = { agent: { id: 's1' } }
+const beforeInject = sec.text(s1)
+check('注入前原会话确实有用户输入', beforeInject.includes('胃不好') && !beforeInject.includes('面板配色'))
 for (const fn of h.listeners['session/event'] ?? []) {
   await fn('s1', { type: 'user/message', data: { source: { kind: 'time-context' }, content: [{ type: 'text', text: 'Time sampled while preparing turn' }] } })
   await fn('s1', { type: 'user/message', data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '<system-reminder> session info' }] } })
   await fn('s1', { type: 'user/message', data: { source: { kind: 'agent-instructions' }, content: [{ type: 'text', text: 'AGENTS.md 注入' }] } })
 }
-await new Promise((r) => setTimeout(r, 120))
-check('注入消息不覆盖当下那句话', sec.text({ agent: { id: 's1' } }) === beforeInject)
+check('注入消息不覆盖当下那句话', sec.text(s1) === beforeInject)
+// 复现 15:16:59.950 到 15:17:00.070 的边界。当前输入不变，提示中的时间应正常刷新。
+mock.timers.tick(120)
+const nextMinute = sec.text(s1)
+check('跨分钟仅刷新时间，保留真人原话', beforeInject.includes('15:16，醒着')
+  && nextMinute === beforeInject.replace('15:16，醒着', '15:17，醒着'))
 
 // 非 user/message 的事件不该进提示词
-await fire('清理用的假事件')
-const beforeNonUser = sec.text({})
+const beforeNonUser = sec.text(s1)
 for (const fn of h.listeners['session/event'] ?? []) {
   await fn('s1', { type: 'tool/call', data: { name: 'bash', arguments: { command: 'ls' } } })
 }
-check('工具事件不覆盖当下那句话', sec.text({}) === beforeNonUser)
+check('工具事件不覆盖当下那句话', sec.text(s1) === beforeNonUser)
 
 // ---------- [2] 引擎没起来：整块跳过，面板照常 ----------
 console.log('\n[2] 引擎没起来时不接（面板照常）')
@@ -114,13 +124,14 @@ const h3 = host()
 delete h3.ctx.systemPrompt
 let threw = null
 try {
-  await apply(h3.ctx, { engineRoot: ENGINE_ROOT, dataRoot })
+  await apply(h3.ctx, { engineRoot: ENGINE_ROOT, dataRoot: join(dataRoot, 'legacy-host') })
 } catch (cause) {
   threw = cause
 }
 check('不抛错（面板照常）', threw === null, String(threw))
 check('面板路由照样注册', h3.routes.size > 0)
 
+mock.timers.reset()
 rmSync(dataRoot, { recursive: true, force: true })
 rmSync(badRoot, { recursive: true, force: true })
 

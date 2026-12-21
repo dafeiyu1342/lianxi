@@ -13,9 +13,9 @@ import { createBrain } from './brain.js'
 import { paint, search } from './tools.js'
 import { router, resp, bingPage, publicLookup } from './_fake-web.js'
 
-function freshBrain() {
+function freshBrain(now = Date.now) {
   const root = mkdtempSync(join(tmpdir(), 'lianxi-degrade-'))
-  return { root, brain: createBrain({ dataRoot: root }) }
+  return { root, brain: createBrain({ dataRoot: root, now }) }
 }
 function configuredImage(brain) {
   brain.config.imageApiEndpoint = 'https://api.example.com/v1'
@@ -77,15 +77,20 @@ test('V6 超时：画图 / 搜索的 API 挂住不回，也要在 timeoutMs 内�
 })
 
 test('V6 没有模型：收话 / 浮现 / 走神 / 回想 / 走一遍时间 / 睡一觉，全都不抛，状态没有 NaN', async () => {
-  const { root, brain } = freshBrain()
+  // 用本地正午推进一分钟。凌晨 4 点的心跳会先触发自动整理，与下方手动整理重叠。
+  let at = new Date(2026, 11, 10, 12).getTime()
+  const { root, brain } = freshBrain(() => at)
   try {
     brain.tunnel.plant('我喜欢吃鱼', { id: 'a', emotion: { name: '喜', value: 0.6 } })
     brain.tunnel.plant('鱼汤很好喝', { id: 'b' })
     await brain.receive({ windowId: 'A', payload: '今天想吃鱼，有点难过' })   // 没传 related/meaning：只有字面起点
     brain.hear('鱼汤')
     brain.drift()
-    await brain.tickAll({ at: Date.now() + 60e3 })
+    at += 60e3
+    await brain.tickAll()
+    assert.equal(brain.clock.snapshot().asleep, false, '手动整理前没有自动入睡')
     const slept = await brain.sleepCycle()                                    // 不传 llm / reframe
+    assert.ok(slept.reappraised, '无模型时也应完成整理并返回重评统计')
     assert.equal(slept.reappraised.reframed, 0, '没有模型：重评不造看法')
     assert.ok(typeof slept.reappraised.waiting === 'number', '只报有几件在等')
     const json = JSON.stringify(brain.status())

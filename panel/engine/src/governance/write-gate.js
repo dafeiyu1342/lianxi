@@ -38,7 +38,7 @@ export function checkWrite(layer, reviewers = [], mode = 'warn') {
 
 // 写入入口：记忆写入前过这道闸
 // 若 enforce 下缺 human 复核 → 不 throw，而是返回 deferHuman，由调用方转 review 队列
-export function gateWrite(memory, audit, layer, content, { reviewers = [], mode = 'warn' } = {}) {
+export function gateWrite(memory, audit, layer, content, { reviewers = [], mode = 'warn', session = null, createdAt = Date.now() } = {}) {
   const verdict = checkWrite(layer, reviewers, mode)
   if (!verdict.allow && !verdict.deferHuman) {
     throw new Error(`写入被拒：${verdict.reason}`)
@@ -47,7 +47,7 @@ export function gateWrite(memory, audit, layer, content, { reviewers = [], mode 
     // 待人工裁决：不落库，返回 deferHuman 让调用方出单进 review
     return { deferred: true, verdict, layer, content }
   }
-  const r = memory.add({ layer, content })
+  const r = memory.add({ layer, content, session, createdAt })
   audit.record('write', { nodeId: r.id, payload: { layer, verdict } })
   return { ...r, verdict }
 }

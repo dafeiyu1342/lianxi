@@ -18,6 +18,8 @@
 
 import { mkdirSync, writeFileSync, readdirSync, statSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { dateIn } from '../src/core/tz.js'
 import { join } from 'node:path'
 
 process.env.TZ = 'Asia/Shanghai'
@@ -43,8 +45,11 @@ Date.now = () => V
 function mulberry32(a) {
   return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 }
+// 合成输入、回复和引擎各自消耗随机数。改动内部联想的次数不能改变下一天的测试问题。
 const rnd = mulberry32(SEED)
-Math.random = rnd
+const responses = mulberry32(SEED ^ 0x5ca17)
+Math.random = mulberry32(SEED ^ 0x61af4)
+const inputHash = createHash('sha256')
 const pick = (arr) => arr[Math.floor(rnd() * arr.length)]
 const between = (a, b) => a + rnd() * (b - a)
 
@@ -167,16 +172,18 @@ for (let d = 0; d < DAYS; d++) {
     // 这一个心跳之前到点的对话
     while (ei < events.length && events[ei].at <= tickAt) {
       const e = events[ei++]
+      const reply = responses() < 0.85 ? REPLIES[Math.floor(responses() * REPLIES.length)] : null
+      const takeNote = responses() < 0.02
+      inputHash.update(JSON.stringify([e.at, e.text, reply, takeNote]))
       V = Math.max(V, Math.round(e.at))
       try {
         const t = hr()
         await brain.receive({ windowId: 'soak', payload: e.text })
         recvMs.push(hr() - t)
         totalReceived++
-        for (let k = 0; k < 4 && brain.step(); k++);           // 舞台上的事处理掉（真实是每秒一次）
         V = Math.round(V) + 3000
-        if (rnd() < 0.85) brain.noteReply(pick(REPLIES))        // 她回一句（后果学习要有「做法」）
-        if (rnd() < 0.02) brain.notebook.write(`记一笔：${e.text.slice(0, 20)}`, { title: '随手' })
+        if (reply) brain.noteReply(reply)        // 她回一句（后果学习要有「做法」）
+        if (takeNote) brain.notebook.write(`记一笔：${e.text.slice(0, 20)}`, { title: '随手' })
       } catch (err) { noteError('receive', err) }
     }
     V = Math.max(Math.round(V), tickAt)
@@ -184,7 +191,6 @@ for (let d = 0; d < DAYS; d++) {
       const t = hr()
       await brain.tickAll({ at: V })
       tickMs.push(hr() - t)
-      for (let k = 0; k < 4 && brain.step(); k++);
     } catch (err) { noteError('tick', err) }
 
     // 采样（每 10 虚拟分钟）
@@ -240,7 +246,7 @@ for (let d = 0; d < DAYS; d++) {
   const stuckZero = DIMS.filter((k) => samples && sampled[k].zero === samples)
   const row = {
     day: d + 1,
-    date: new Date(dayStart).toISOString().slice(0, 10),
+    date: dateIn(dayStart, 'Asia/Shanghai'),
     msgs: events.length,
     tickMs: { avg: Math.round(tickMs.reduce((s, x) => s + x, 0) / (tickMs.length || 1) * 100) / 100, p99: Math.round(q(tickMs, 0.99) * 100) / 100, max: Math.round(Math.max(0, ...tickMs) * 100) / 100 },
     recvMsAvg: Math.round(recvMs.reduce((s, x) => s + x, 0) / (recvMs.length || 1) * 100) / 100,
@@ -249,7 +255,7 @@ for (let d = 0; d < DAYS; d++) {
     cares: brain.psyche.caresView(99).length, desires: brain.status().loop.desires.length,
     habits: brain.consequence.habits().length, lessons: brain.consequence.lessons().length, notes: brain.notebook.list().length,
     speakQueue: (brain.pendingSpeak ? brain.pendingSpeak().length ?? 0 : 0),
-    stagePending: brain.stage.pending(),
+    experience: (() => { const s = brain.status().experience; return { revision: s.revision, source: s.source, processing: s.processing } })(),
     dbMB: mb(fileSize(join(DATA, 'state.db')) + fileSize(join(DATA, 'state.db-wal'))),
     snapshotsMB: mb(dirSize(join(DATA, 'snapshots'))),
     dataMB: mb(dirSize(DATA)),
@@ -287,7 +293,7 @@ const everStuckZero = [...new Set(days.flatMap((x) => x.stuckZero))]
 // 恒零要看整段时间：某个维度 N 天里每一天都恒零才算「一直没起来过」
 const neverMoved = DIMS.filter((k) => days.every((x) => x.emo[k][1] <= 0.001))
 const summary = {
-  days: DAYS, seed: SEED, received: totalReceived, realSeconds: Math.round((hr() - t0Real) / 100) / 10,
+  days: DAYS, seed: SEED, inputHash: inputHash.digest('hex'), received: totalReceived, realSeconds: Math.round((hr() - t0Real) / 100) / 10,
   errors,
   emotion: { moodLowDays: days.filter((x) => x.moodLow).length, stuckHighDims: everStuckHigh, stuckHighDays: days.filter((x) => x.stuckHigh.length).length, neverMovedDims: neverMoved, moodRange: [Math.min(...days.map((x) => x.mood[0])), Math.max(...days.map((x) => x.mood[1]))] },
   growthPerDay: {

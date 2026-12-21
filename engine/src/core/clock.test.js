@@ -91,6 +91,21 @@ test('身体时钟：睡着状态机——入睡把熬过头记成急债，睡�
   assert.equal(time.t, 32 * 3600e3)
 })
 
+test('疲劳按真实时间消退，秒级与分钟心跳一致，中途读档保留小量', () => {
+  for (const seconds of [1, 60, 120]) {
+    const { time, c } = make()
+    c.exert(.600125)
+    for (let i = 0; i < 1200; i += seconds) {
+      time.t += seconds * 1000
+      c.tick()
+      if (i === 600) c.loadState(JSON.parse(JSON.stringify(c.state())))
+    }
+    assert.ok(Math.abs(c.state().strain - .3000625) < 1e-10)
+    assert.equal(c.snapshot().strain, .3)
+    assert.equal(c.snapshot().fatigue, .3)
+  }
+})
+
 test('身体时钟：脑力疲劳——费脑子攒，歇着退，睡着退得快', () => {
   const { c, advance } = make(0)
   c.exert(0.3)

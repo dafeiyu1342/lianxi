@@ -1,0 +1,6 @@
+/*
+!/src
+!/package.json
+**/*.test.js
+**/*.test.mjs
+**/_fake-web.js

@@ -64,7 +64,6 @@ test('回路刹住了，但不是麻木了：落下去之后，新的害怕的�
   assert.ok(calm < 0.15, `一天之后平静了：${calm}`)
   for (const t of ['我好怕黑', '真的好怕明天的考试', '有点担心我妈的身体']) {
     await brain.receive({ windowId: 'A', payload: t })
-    for (let i = 0; i < 3 && brain.step(); i++);
     ctx.advance(3000)
   }
   assert.ok((brain.emotion.snapshot().dims.恐 || 0) > calm + 0.25, `新的事件照样起得来：${calm} → ${brain.emotion.snapshot().dims.恐}`)

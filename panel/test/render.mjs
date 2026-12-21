@@ -48,6 +48,18 @@ const brain = instance.brain
 brain.emotion.apply({ 喜: 0.2, 感激: 0.1, 孤单: 0.15 })
 brain.loop.setRestless(0.35)
 const realStatus = brain.status()
+const realBoredom = realStatus.loop.boredom
+const recentFeelingAt = new Date(Date.now() - (Date.now() % 60_000))
+realStatus.experience = {
+  revision: 2,
+  at: recentFeelingAt.getTime(),
+  source: 'human',
+  reason: '对方表达歉意，心里更踏实了一些',
+  expression: '语气温和体谅，自然接住对方',
+  processing: false,
+}
+// 兼容旧式或外部状态中的数字型 0，不应作为 React 裸文本节点输出。
+realStatus.loop.boredom = 0
 console.log('      emotion.dims:', JSON.stringify(realStatus.emotion.dims))
 console.log('      clock:', JSON.stringify(realStatus.clock))
 
@@ -94,6 +106,7 @@ check('工厂返回 inject', Array.isArray(exports.inject))
 check('inject 含 slots', exports.inject.includes('slots'))
 check('inject 含 sidebarRightTabs', exports.inject.includes('sidebarRightTabs'))
 check('inject 含 locale', exports.inject.includes('locale'))
+check('主导航依赖的 layout 已注入', exports.inject.includes('layout'))
 
 // ---------- 3. 注册到假 ctx ----------
 console.log('\n[3] 注册两个侧边栏入口')
@@ -102,10 +115,10 @@ const registeredSlots = []
 const registeredLocales = []
 let dicts = {}
 
-/** 绑定到 zh 词典的文案函数（按注册进去的字典取）。 */
-function makeT() {
+/** 绑定到指定语言词典的文案函数。 */
+function makeT(language = 'zh') {
   return (key, args) => {
-    let text = dicts.zh?.[key] ?? key
+    let text = dicts[language]?.[key] ?? key
     if (args !== undefined) {
       for (const [name, value] of Object.entries(args)) {
         text = text.replace(`{${name}}`, String(value))
@@ -167,10 +180,20 @@ check('左侧导航的 id 和主区页面的 key 一一对应（对不上点进�
   navSlots.every((s) => mainSlots.some((m) => m.options.key === s.options.id)))
 check('左侧导航的 label 是中文', navSlots.every((s) => /鲢汐/.test(s.options.label())))
 check('左侧导航排在插件市场之后（order 40~43）', navSlots.every((s) => s.options.order >= 40 && s.options.order <= 43))
-check('左侧导航图标是 svg（跟着主题色）', navSlots.every((s) => {
+check('工作和设置保留跟随主题色的功能图标', navSlots.filter(s => !s.options.id.endsWith('#nav-status')).every((s) => {
   const tree = MiniReact.renderToTree(s.component, { size: 18 })
   return tree !== null && tree.type === 'svg' && tree.props?.stroke === 'currentColor'
 }))
+const avatar = navSlots.find(s => s.options.id.endsWith('#nav-status'))?.component
+const guideIcon = registeredTabs.find(tab => tab.kind === 'lianxi-status')?.guide[0].icon
+check('状态入口和右栏引导共用鲢汐头像', typeof avatar === 'function' && typeof guideIcon === 'function'
+  && MiniReact.renderToTree(guideIcon, { size: 22 }).props.src === MiniReact.renderToTree(avatar, { size: 18 }).props.src)
+for (const size of [16, 18, 22, 26, 42]) {
+  const tree = MiniReact.renderToTree(avatar, { size })
+  check('头像按宿主尺寸渲染且可以离线使用 ' + size, tree?.type === 'img'
+    && tree.props.width === size && tree.props.height === size && tree.props.alt === ''
+    && tree.props.src?.startsWith('data:image/webp;base64,'))
+}
 check('注册了文案字典', registeredLocales.length === 1)
 check('字典有 zh 和 en', dicts.zh !== undefined && dicts.en !== undefined)
 check('zh 和 en 的 key 集一致',
@@ -187,8 +210,14 @@ check('注入样式', injectedCss.length > 0)
   const decls = [...injectedCss.matchAll(/--lx-[\w-]+\s*:[^;]+;/g)].length
   check('颜色只出现在变量定义里，其余走 var()', stray.length === 0, stray.slice(0, 5).join('、'))
   check('调色板是声明出来的（不是散落的字面量）', decls >= 10, String(decls))
-  check('面板是浅色主题（白色 + color-scheme:light）', /color-scheme:light/.test(injectedCss) && /--lx-bg:#f8f9f7/i.test(injectedCss))
+  check('面板背景使用声明的主题令牌', /--lx-bg:\s*#[0-9a-f]{6}/i.test(injectedCss) && injectedCss.includes('var(--lx-bg)'))
   check('主要颜色都走 var(--lx-*)', (injectedCss.match(/var\(--lx-/g) || []).length > 20, String((injectedCss.match(/var\(--lx-/g) || []).length))
+  check('感受卡用主题颜色变量并可在窄栏换行', injectedCss.includes('.lx-experience-summary{')
+    && injectedCss.includes('background:var(--lx-surface)')
+    && injectedCss.includes('color:var(--lx-ink)')
+    && injectedCss.includes('min-width:0')
+    && injectedCss.includes('overflow-wrap:anywhere'))
+  check('头像互动采用四列等宽布局', injectedCss.includes('.lx-face-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));'))
 }
 
 const StatusBody = registeredSlots.find((s) => s.options.key.endsWith('#status'))?.component
@@ -240,11 +269,43 @@ console.log('      状态面板 HTML 长度:', statusHtml.length)
 
 // 状态面板该有的东西
 check('状态面板有脸', statusHtml.includes('data-lianxi-face'))
+check('头像动作含摸头、戳脸、投喂和作息入口', ['pat', 'poke', 'feed'].every((kind) => statusHtml.includes(`data-lianxi-interact="${kind}"`))
+  && statusHtml.includes('data-lianxi-sleep'))
 check('状态面板有情绪条', statusHtml.includes('data-lianxi-emotions'))
 check('状态面板有身体时钟', statusHtml.includes('data-lianxi-clock'))
 check('状态面板有内循环', statusHtml.includes('data-lianxi-loop'))
 check('状态面板有记忆治理', statusHtml.includes('data-lianxi-memory'))
 check('状态面板渲染完成', statusHtml.includes('data-lianxi-status="ready"'), statusHtml.slice(0, 300))
+const faceIndex = statusHtml.indexOf('data-lianxi-face')
+const experienceIndex = statusHtml.indexOf('data-lianxi-experience-summary')
+const deckIndex = statusHtml.indexOf('data-lianxi-subtab="vitals"')
+check('最近感受卡在 FacePanel 之后、切换栏之前', faceIndex >= 0 && faceIndex < experienceIndex && experienceIndex < deckIndex)
+check('最近感受卡以原因为主、表达为辅并显示时间', statusHtml.includes('对方表达歉意，心里更踏实了一些')
+  && statusHtml.includes('语气温和体谅，自然接住对方')
+  && statusHtml.includes('data-lianxi-experience-time="true"'))
+const experienceFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+check('最近一次感受使用中文年/月/日/时/分格式', statusHtml.includes('最近一次感受')
+  && statusHtml.includes(`>${recentFeelingAt.toLocaleString('zh-CN', experienceFormatOptions)}<`))
+check('内循环只保留 revision，不重复原因和表达', statusHtml.includes('data-lianxi-experience-revision="true">2')
+  && statusHtml.split('对方表达歉意，心里更踏实了一些').length === 2
+  && statusHtml.split('语气温和体谅，自然接住对方').length === 2)
+check('外部 loop.boredom = 0 渲染成完整无聊计', statusHtml.includes('data-lianxi-boredom="0"') && statusHtml.includes('无聊'))
+MiniReact.unmountAll()
+MiniReact.resetInstances()
+const tEn = makeT('en')
+const englishStatusHtml = await renderSettled(StatusBody, { t: tEn })
+check('最近一次感受英文时间格式跟随 en-US', englishStatusHtml.includes('Most recent feeling')
+  && englishStatusHtml.includes(`>${recentFeelingAt.toLocaleString('en-US', experienceFormatOptions)}<`))
+MiniReact.unmountAll()
+MiniReact.resetInstances()
+const withExperience = realStatus.experience
+realStatus.experience = { revision: 0, at: null, source: null, reason: '', expression: '', processing: false }
+realStatus.loop.boredom = realBoredom
+const noExperienceHtml = await renderSettled(StatusBody, { t })
+check('没有已记录体验时不显示空摘要卡', !noExperienceHtml.includes('data-lianxi-experience-summary'))
+MiniReact.unmountAll()
+MiniReact.resetInstances()
+realStatus.experience = withExperience
 
 // 情绪：喜 0.2 应该排第一（最高）
 check('主情绪是喜', statusHtml.includes('现在是 喜'),
@@ -280,6 +341,30 @@ check('情绪主题联动属性已挂载（喜 -> joy）', statusHtml.includes('
 const settingsHtml = await renderSettled(SettingsBody, { t })
 console.log('      设置面板 HTML 长度:', settingsHtml.length)
 check('设置面板渲染完成', settingsHtml.includes('data-lianxi-settings="ready"'))
+const englishSettingsHtml = await renderSettled(SettingsBody, { t: tEn })
+check('设置入口英文文案完整', englishSettingsHtml.includes('Preferences') && englishSettingsHtml.includes('Search settings'))
+check('设置页包含花园日记入口与快速搜索', settingsHtml.includes('lx-preferences-intro') && settingsHtml.includes('data-lianxi-settings-search="true"'))
+check('设置页保留三组导航锚点', ['core', 'ai', 'gov'].every((id) => settingsHtml.includes(`data-lianxi-subtab="${id}"`)))
+let settingsTree = MiniReact.renderToTree(SettingsBody, { t: tEn })
+const findNode = (node, predicate) => {
+  if (!node || typeof node !== 'object') return null
+  if (predicate(node)) return node
+  for (const child of node.children || []) {
+    const found = findNode(child, predicate)
+    if (found) return found
+  }
+  return null
+}
+const searchNode = findNode(settingsTree, (node) => node.props?.['data-lianxi-settings-search'] === true)
+check('设置搜索有可用输入事件', typeof searchNode?.props?.onChange === 'function')
+searchNode?.props?.onChange({ target: { value: 'memory' } })
+settingsTree = MiniReact.renderToTree(SettingsBody, { t: tEn })
+const resultNode = findNode(settingsTree, (node) => node.props?.['data-lianxi-settings-result'] === 'retention')
+check('英文记忆搜索能定位到保留与清理', resultNode !== null)
+resultNode?.props?.onClick()
+settingsTree = MiniReact.renderToTree(SettingsBody, { t: tEn })
+const activeGovPane = findNode(settingsTree, (node) => node.props?.['data-lianxi-pane'] === 'gov')
+check('搜索结果切换到治理分组', activeGovPane !== null && activeGovPane.props.hidden === false)
 check('有功能开关组', settingsHtml.includes('data-lianxi-group="features"'))
 check('有时段组', settingsHtml.includes('data-lianxi-group="windows"'))
 check('有预算组', settingsHtml.includes('data-lianxi-group="budget"'))
@@ -295,7 +380,13 @@ check('没有明文密钥回显', !settingsHtml.includes('sk-'))
 check('每日上限显示 30', settingsHtml.includes(`value="${realStatus.config.dailyLimit}"`),
   [...settingsHtml.matchAll(/<input[^>]*type="number"[^>]*>/g)].map((m) => m[0]).join(' | '))
 check('深度整理时刻显示 4', settingsHtml.includes(`value="${realStatus.config.deepTidyHour}"`))
-check('免打扰时段显示 22:00 – 07:00', settingsHtml.includes('22:00 – 07:00'))
+check('时段组有四个可编辑的原生时间输入，已有值完整',
+  ['quietStart','quietEnd','speakStart','speakEnd'].every(key => settingsHtml.includes('type="time" name="'+key+'"')
+    && settingsHtml.includes('value="'+realStatus.config[key]+'"')))
+check('时段说明包含跨午夜与空时段的语义', settingsHtml.includes('次日结束') && settingsHtml.includes('起止相同则时段为空'))
+check('英文时段与参数建议文案完整', englishSettingsHtml.includes('Quiet hours') && englishSettingsHtml.includes('Proactive contact')
+  && englishSettingsHtml.includes('Save hours') && englishSettingsHtml.includes('Human approval is required')
+  && englishSettingsHtml.includes('Code never changes automatically') && !englishSettingsHtml.includes('edit her own code'))
 check('写闸下拉有三个档位',
   settingsHtml.includes('>warn<') && settingsHtml.includes('>enforce<') && settingsHtml.includes('>off<'))
 check('设置面板已挂载模型接口工作台（自定义渠道/自定义请求地址/自定义请求头/获取模型/测试调用/保存连接）',

@@ -205,14 +205,15 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
     // 脑力疲劳慢慢退，睡着时退得快
     if (running && strain) {
       const half = (asleep ? STRAIN.asleepHalfMinutes : STRAIN.restHalfMinutes) * MINUTE
-      strain = round3(strain * 0.5 ** (running / half))
+      // 秒级心跳的单步变化可能小于 0.0005。舍入只用于展示，否则疲劳会一直卡住。
+      strain *= 0.5 ** (running / half)
     }
     return snapshot()
   }
 
   /** 费了一点脑子。 */
   function exert(amount) {
-    if (amount > 0 && !tireless) strain = round3(Math.min(1, strain + amount))
+    if (amount > 0 && !tireless) strain = Math.min(1, strain + amount)
   }
 
   /** 睡着了：熬过头的那部分记成急债。 */
@@ -238,8 +239,8 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
       pressure: round3(pressure()),
       load: round3(load()),
       focus: focus(),            // 注意力（前额叶）：累了最先不灵
-      strain,
-      fatigue: strain,           // 旧名，保留兼容
+      strain: round3(strain),
+      fatigue: round3(strain),   // 旧名，保留兼容
       debt: round1(debt / HOUR),          // 急债（小时）
       debtHours: round1(debt / HOUR),
       debtMs: Math.round(debt),
@@ -259,6 +260,11 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
       blockedSince,                        // 挡睡的起点（毫秒）；进快照，崩溃恢复后接着算
       blockedMinutes: round1(blockedMinutes()),
     }
+  }
+
+  function state() {
+    // 回滚或恢复后无聊和投入程度仍以最近一次成功来往为准。
+    return { ...snapshot(), strain, fatigue: strain, lastSeen }
   }
 
   function loadState(s) {
@@ -286,7 +292,7 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   return {
     hour, hourOf, circadian, inWakeZone, pressure, tired, load, focus, restedEnough,
     sleepyEnough, sleepBlocked, exhausted, blockedMinutes, noteSleepPressure,
-    awakeHours, gapHours, meet, tick, exert, fallAsleep, wakeUp, snapshot, loadState,
+    awakeHours, gapHours, meet, tick, exert, fallAsleep, wakeUp, snapshot, state, loadState,
     SLEEP_BLOCK, SLEEP,
   }
 }

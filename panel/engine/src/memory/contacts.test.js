@@ -260,9 +260,9 @@ test('接线：说了几乎一样的话 → 贴着长，不算新奇；和什么
     let novel = 0
     const orig = brain.self.noteNovel
     brain.self.noteNovel = (...a) => { novel++; return orig(...a) }
-    await brain.receive({ windowId: 'A', payload: '我怕炉子烫' }); brain.step()
+    await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
     assert.equal(novel, 1, '第一句和什么都不像：新奇')
-    await brain.receive({ windowId: 'A', payload: '我又怕炉子烫着' }); brain.step()
+    await brain.receive({ windowId: 'A', payload: '我又怕炉子烫着' })
     assert.equal(novel, 1, '几乎一样：贴着长，不是新奇的')
     assert.equal(brain.tunnel.contacts.length, 1)
     assert.equal(brain.tunnel.tunnels.length, 0)
@@ -273,7 +273,7 @@ test('接线：贴合进快照，重启后还在，分团也对', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-contacts-'))
   try {
     const a = createBrain({ dataRoot: dir })
-    for (const t of ['我怕炉子烫', '我又怕炉子烫着', '又怕炉子烫着了手']) { await a.receive({ windowId: 'A', payload: t }); a.step() }
+    for (const t of ['我怕炉子烫', '我又怕炉子烫着', '又怕炉子烫着了手']) await a.receive({ windowId: 'A', payload: t })
     assert.ok(a.tunnel.contacts.length >= 2)
     a.watchdog.snapshot()
     const b = createBrain({ dataRoot: dir })

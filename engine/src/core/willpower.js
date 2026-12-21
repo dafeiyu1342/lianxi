@@ -7,8 +7,13 @@
 
 import { dayKey } from './day.js'
 
+const unit = (v, fallback = 0) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback
+
 export function createWillpower({ limit = 3, store = null, now = Date.now, timezone = null } = {}) {
-  let day = dayKey(now(), timezone)
+  const ceiling = Number.isSafeInteger(Number(limit)) ? Math.max(0, Number(limit)) : 0
+  limit = ceiling
+  let lastAt = now()
+  let day = dayKey(lastAt, timezone)
   let used = readStored(day)
 
   function metaKey(d) {
@@ -27,7 +32,9 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
   }
 
   function roll() {
-    const today = dayKey(now(), timezone)
+    // 校时回拨时不再领取前一天的配额。
+    lastAt = Math.max(lastAt, now())
+    const today = dayKey(lastAt, timezone)
     if (today !== day) {
       day = today
       used = readStored(today)   // 新的一天从头算，旧的一天留在库里不删
@@ -39,10 +46,19 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
     return Math.max(0, limit - used)
   }
 
+  // 自动克制的有效程度，按当下状态计算，无额外计时器或可透支的第二份额度。
+  // 清醒、平静且额度完整时保留原力度。显式否决只走 spend()。
+  function reserve({ energy = 1, stress = 0, valence = 0, arousal = 0 } = {}) {
+    const left = remaining()
+    if (!left || !limit) return 0
+    const strain = Math.max(unit(stress), unit(-valence) * unit(arousal))
+    return (.75 + .25 * left / limit) * (.5 + .5 * unit(energy, 1)) * (1 - .4 * strain)
+  }
+
   /**
    * 消耗 1 点意志力（表示「这次否决生效了」）。
-   * @returns {{ ok: boolean, remaining: number, unlimited?: boolean }}
-   *   ok=false 表示耗尽（或用 0 表示不限）——调用方据此放行，不再否决。
+   * @returns {{ ok: boolean, remaining: number }}
+   *   ok=false 表示耗尽或额度为 0，调用方据此放行。
    */
   function spend() {
     roll()
@@ -60,14 +76,19 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
 
   function snapshot() {
     roll()
-    return { day, limit, used, remaining: remaining() }
+    return { day, limit, used, remaining: Math.max(0, limit - used) }
   }
 
   function loadState(s) {
-    if (s && Number.isFinite(Number(s.used))) used = Number(s.used)
-    if (s && Number.isFinite(Number(s.limit))) limit = Number(s.limit)
+    roll()
+    // 事务回滚后库内计数已还原。旧快照不能抹去之后已提交的否决，也不跨日结转。
+    if (s?.day != null && s.day !== day) return snapshot()
+    if (s && Number.isSafeInteger(s.used) && s.used >= 0) {
+      used = Math.max(s.used, readStored(day))
+    }
+    if (s && Number.isSafeInteger(s.limit) && s.limit >= 0) limit = Math.min(ceiling, s.limit)
     return snapshot()
   }
 
-  return { spend, remaining, snapshot, loadState }
+  return { spend, remaining, reserve, snapshot, loadState }
 }

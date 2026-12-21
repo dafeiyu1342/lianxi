@@ -148,7 +148,6 @@ test('boot()：第一次没有快照正常启动；停机落最后一份；再 b
     assert.equal(first.restored.ok, false, '第一次启动：没有快照')
     assert.equal(first.restored.reason, 'no_snapshots')
     await grow(first.brain)
-    first.brain.step()
     first.stop()
     assert.ok(readdirSync(join(dir, 'snapshots')).some((f) => f.endsWith('.json')), '停机落了最后一份快照')
 

@@ -8,7 +8,11 @@
 // 与治理层（governance/）分工：这里管「学什么」，治理层管「学进去的受不受审」。
 
 import { gateWrite } from '../governance/write-gate.js'
-import { memoryMetadata } from './memory.js'
+import { localWork, memoryMetadata, shareable } from './memory.js'
+import { cutWords } from './tokens.js'
+import { replyRecall, sourceText, validSource } from './reply.js'
+import { containsExpressionCue } from '../core/expression.js'
+import { isAppointment, linkedCorrection, superseded } from './corrections.js'
 
 /**
  * 判断一条话值不值得记，以及多值得记。
@@ -46,10 +50,15 @@ const SIGNALS = [
 
 const FILLER = /^(?:嗯+|哦+|啊+|哈+|嘿+|好|好的|好吧|行|可以|收到|在吗|在不在|谢谢|谢了|没事|有趣|哈哈+|笑死|😄|👍|[?？!！。,.\s]){1,6}$/
 const QUESTION_ONLY = /[?？]\s*$/
+const RECALL_COARSE_STOP = new Set([
+  '之前', '回想', '我们', '你们', '告诉', '回答', '地点', '什么', '如何', '时候', '事情', '内容',
+  '需要', '请问', '是否', '有没有', '还是', '然后', '关于', '那个', '这个', '以及', '应该', '可以',
+])
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
-export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder = null } = {}) {
+export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder: initial = null,
+  getEmbedder = () => initial } = {}) {
   // ---- 判断：这条话值不值得记 ----
   /**
    * @param {string} text
@@ -86,9 +95,9 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   }
 
   /** 已经有一模一样的记忆了吗（同一件事不记两遍）。 */
-  function duplicate(s, origin, recordType) {
+  function duplicate(s, origin, recordType, session) {
     try {
-      const rows = memory.list({ limit: 200 }) || []
+      const rows = memory.list({ limit: 200, sessions: [session], filter: (r) => (r.session ?? null) === session }) || []
       return rows.find((r) => String(r.content || '').trim() === s
         && ((r.tags || []).includes('origin:self') ? 'self' : 'user') === origin
         && (memoryMetadata(r).recordType === 'unknown' ? 'speech' : memoryMetadata(r).recordType) === recordType) || null
@@ -103,14 +112,24 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
    * @param {{ windowId?: string|null, origin?: 'user'|'self' }} [opts]
    * @returns {object|null} 记下了返回节点；不值得记 / 重复了返回 null
    */
-  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech' } = {}) {
+  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech', sourceId = null, workLocal = false } = {}) {
     const s = String(text || '').trim()
     if (s.length < 2) return null
 
+    if (recordType === 'work') origin = 'self'
     const v = judge(s)
+    // 适配器已经按成功结果筛过的工作事实不依赖某一种自然语言模板。
+    if (recordType === 'work') {
+      v.importance = Math.max(v.importance, IMPORTANCE.write)
+      v.reasons.push('已完成的工作')
+    }
+    if (origin === 'self' && recordType === 'speech' && isAppointment(s)) {
+      v.importance = Math.max(v.importance, IMPORTANCE.write)
+      v.reasons.push('有具体时间的约定')
+    }
     if (v.importance < IMPORTANCE.defer) return null
     origin = origin === 'self' ? 'self' : 'user'
-    if (duplicate(s, origin)) return null
+    if (duplicate(s, origin, recordType, windowId ?? null)) return null
 
     // 碎片进 contextual 层（jot）。它属于第 0 层（不治理），
     // 真正升层是 reflect 干的活——那里过治理闸。
@@ -126,7 +145,9 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       session: windowId,
       createdAt,
       importance: v.importance,
-      tags: ['jot', `origin:${origin}`, `record:${recordType}`, ...v.reasons.map((r) => `why:${r}`)],
+      tags: ['jot', `origin:${origin}`, `record:${recordType}`,
+        ...(sourceId ? ['source-id:' + sourceId] : []), ...(workLocal ? ['scope:work'] : []),
+        ...v.reasons.map((r) => `why:${r}`)],
     })
     audit.record('retain', { nodeId: node.id, payload: { importance: v.importance, reasons: v.reasons } })
     return { ...node, createdAt, importance: v.importance, reasons: v.reasons }
@@ -138,20 +159,61 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   //   - 字面/关键词：候选池限 200（这是「召回」的粗筛，快、兜底）。
   //   - 语义：near() 从【全库向量】召回，不受 200 限制；不在字面候选里的，用 memory.get 取回来。
   //   - 建向量不在这里做——retain 后增量建、睡眠整理时全量建（见 brain.buildIndex）。
-  async function recall(query, { limit = 5 } = {}) {
+  // 未指定 sessions 时为内部全库检索。面向对话的调用必须走带会话校验的 cognition.recall。
+  async function recall(query, { limit = 5, sessions, excludeId = null, workSession, reply } = {}) {
     const q = String(query || '').trim()
     if (!q) return []
-    const literal = memory.list({ limit:200 }) || []
+    const scoped = sessions !== undefined
+    const allowed = new Set(Array.isArray(sessions) ? sessions.filter((s) => typeof s === 'string') : [])
+    if (scoped && allowed.size === 0) return []
+    const embedder = getEmbedder()
+    if (reply || (scoped && workSession !== undefined)) return replyRecall({ memory, embedder, now }, q, {
+      ...reply, sessions: [...allowed], excludeId, workSession, limit,
+    })
+    const accessible = (m) => {
+      if (!m || superseded(m) || m.id === excludeId || (scoped && (typeof m.session !== 'string' || !allowed.has(m.session)))) return false
+      if (workSession === undefined || m.session === workSession) return true
+      return shareable(m)
+    }
+    const literal = memory.list({ limit: 200, sessions: scoped ? [...allowed] : undefined, filter: accessible }) || []
+    const maxResults = Math.max(0, Math.floor(Number(limit) || 0))
+    const terms = q.match(/[一-鿿]{2,}|[A-Za-z0-9_-]{3,}/g) || []
+    // Drop common prompt words and cap bound terms; short generic words otherwise make a
+    // fallback match nearly every row in a large session. Chinese pairs and longer Latin terms remain.
+    const grams = [...cutWords(q)]
+      .filter((term) => term.length >= 2 && !RECALL_COARSE_STOP.has(term))
+      .slice(0, 32)
     const scored = new Map()  // id -> { memory, score }
-    for (const m of literal) {
-      const content = String(m.content || '')
-      let score = 0
-      if (content.includes(q)) score += 3          // 整句包含
-      const terms = (q.match(/[\u4e00-\u9fa5]{2,}|[A-Za-z0-9_-]{3,}/g) || [])
-      for (const t of terms) if (content.includes(t)) score += 1
+    const scoreMemory = (m) => {
+      const prefix = '[' + m.session + '] '
+      const content = m.content.startsWith(prefix) ? m.content.slice(prefix.length) : m.content
+      let score = content.includes(q) ? 3 : 0
+      for (const term of terms) if (content.includes(term)) score++
+      // 长问句常把关键词嵌在句中。至少两个词片命中才作为弱线索，完整原句仍优先。
+      if (score === 0 && grams.length >= 2) {
+        const hits = grams.filter((g) => content.includes(g)).length
+        if (hits >= 2) score = hits / grams.length
+      }
       const ageDays = (now() - (m.createdAt || 0)) / 86400e3
       const recency = Math.max(0, 1 - ageDays / 90)
-      scored.set(m.id, { memory: m, score: score * (0.5 + 0.5 * recency) })
+      return score * (0.5 + 0.5 * recency)
+    }
+    for (const m of literal) scored.set(m.id, { memory: m, score: scoreMemory(m) })
+
+    // Recover older authorized context only when the recent window is saturated and has
+    // too few positive literal hits. memory.list applies session/silence filters in SQL;
+    // accessible repeats excludeId and scope checks, and the map deduplicates overlap.
+    if (scoped && maxResults > 0 && literal.length === 200
+        && [...scored.values()].filter((x) => x.score > 0).length < maxResults && grams.length) {
+      const older = memory.list({
+        limit: 200,
+        sessions: [...allowed],
+        filter: accessible,
+        containsAny: grams,
+      }) || []
+      for (const m of older) {
+        if (!scored.has(m.id)) scored.set(m.id, { memory: m, score: scoreMemory(m) })
+      }
     }
 
     // 语义：从全库向量召回，融合（不影响字面分兜底）
@@ -165,7 +227,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
             } else {
               // 语义召回了字面候选之外的历史记忆，取出来补上
               const m = memory.get(id)
-              if (m) scored.set(id, { memory: m, score: semScore * 2 })
+              if (accessible(m) && !m.silenced) scored.set(id, { memory: m, score: semScore * 2 })
             }
           }
         }
@@ -177,16 +239,22 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
     return [...scored.values()]
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
-      .map((x) => ({
-        id: x.memory.id, content: x.memory.content, score: x.score, at: x.memory.createdAt,
-        origin: (x.memory.tags || []).includes('origin:self') ? 'self'
-          : (x.memory.tags || []).includes('origin:user') ? 'user' : null,
-      }))
+      .slice(0, maxResults)
+      .map((x) => {
+        const meta = memoryMetadata(x.memory)
+        const session = x.memory.session
+        let content = String(x.memory.content || '')
+        if (typeof session === 'string') {
+          const escaped = session.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          content = content.replace(new RegExp(`^\\[${escaped}\\]\\s*`), '')
+        }
+        return { id: x.memory.id, content, score: x.score, ...meta, at: x.memory.createdAt }
+      })
   }
 
   /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
   async function buildIndex(items) {
+    const embedder = getEmbedder()
     if (!embedder) return 0
     try {
       return await embedder.index(items)
@@ -199,30 +267,55 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   // 规则版：从多条 jot 碎片里找「反复出现的对象 + 稳定的述谓」，
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
   function reflect() {
-    const jots = memory.list({ layer: 'contextual', limit: 200 })
-      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self'))
+    const jots = memory.list({ layer: 'contextual', limit: 200,
+      filter: (m) => !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
+        && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
 
-    // 规则归纳：抽出「(主体) + (高频动词/形容词)」的粗模式
-    const patterns = extractPatterns(jots.map((m) => m.content))
-    if (patterns.length === 0) return { reflected: 0 }
-
-    const model = patterns.map((p) => `· ${p.subject}${p.predicate}`).join('\n')
-    // 心智模型是写入，必须过治理闸（self 层，需要 reflect+verify+human）
-    const r = gateWrite(memory, audit, 'self',
-      `# 心智模型\n${model}`,
-      { reviewers: ['reflect', 'verify'], mode: writeGate }
-    )
-
-    // 碎片标记已消化
-    for (const j of jots) {
-      const cur = memory.get(j.id)
-      if (cur) {
-        memory.update(j.id, { tags: [...(cur.tags || []), 'reflected'] })
-        memory.silence(j.id)
-      }
+    // 各窗口分开归纳：不同窗口的原话不合成同一个心智模型。
+    const groups = new Map()
+    for (const jot of jots) {
+      const session = jot.session ?? null
+      if (!groups.has(session)) groups.set(session, [])
+      groups.get(session).push(jot)
     }
-    return { reflected: jots.length, node: r.id, patterns }
+    const nodes = []
+    const allPatterns = []
+    let reflected = 0
+    for (const group of groups.values()) {
+      if (group.length < 2) continue
+      const patterns = extractPatterns(group.map((m) => m.content))
+      if (patterns.length === 0) continue
+
+      const model = patterns.map((p) => `· ${p.subject}${p.predicate}`).join('\n')
+      // 心智模型是写入，必须过治理闸（self 层，需要 reflect+verify+human）
+      const r = gateWrite(memory, audit, 'self',
+        `# 心智模型\n${model}`,
+        { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
+      )
+      if (!r.id) continue // 进入人工裁决的模型不消化原始碎片
+
+      const derived = memory.get(r.id)
+      if (derived) {
+        const tags = new Set(derived.tags || [])
+        tags.add('origin:self')
+        tags.add('record:reflection')
+        memory.update(r.id, { tags: [...tags] })
+      }
+
+      // 碎片标记已消化
+      for (const j of group) {
+        const cur = memory.get(j.id)
+        if (cur) {
+          memory.update(j.id, { tags: [...(cur.tags || []), 'reflected'] })
+          memory.silence(j.id)
+        }
+      }
+      reflected += group.length
+      if (r.id) nodes.push(r.id)
+      allPatterns.push(...patterns)
+    }
+    return reflected ? { reflected, node: nodes[0], nodes, patterns: allPatterns } : { reflected: 0 }
   }
 
   return { retain, recall, reflect, buildIndex, judge, IMPORTANCE }

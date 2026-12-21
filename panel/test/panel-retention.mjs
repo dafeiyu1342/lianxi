@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
-import { invokeJson } from './mock-http.mjs'
+import { invokeJson, TEST_OWNER } from './mock-http.mjs'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
@@ -32,7 +32,7 @@ await apply({
 async function call(path, init) {
   const route = routes.get(path)
   if (route === undefined) return { status: 404, body: { ok: false, reason: 'no-route' } }
-  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
+  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init), TEST_OWNER)
 }
 const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const configNow = async () => (await call('/api/lianxi/config')).body.config
@@ -98,7 +98,7 @@ const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).comp
 globalThis.fetch = async (url, init) => {
   const route = routes.get(String(url))
   if (!route) return { json: async () => ({ ok: false, reason: 'no-route' }) }
-  const { body } = await invokeJson(route, new Request(`http://127.0.0.1${url}`, init))
+  const { body } = await invokeJson(route, new Request(`http://127.0.0.1${url}`, init), TEST_OWNER)
   return { json: async () => body }
 }
 class FakeEventSource {

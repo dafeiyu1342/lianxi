@@ -29,7 +29,8 @@ test('规则版：该有感受的有（喜 / 感激 / 恐 / 悲 / 惊 / 思 / �
 })
 
 test('不拿一个字当触发：想吃饭 / 天气 / 客气 / 力气 / 恐怕 / 我去吃饭 / 睡眠 都不带来感受（原来的正则会）', () => {
-  for (const t of ['我想吃饭', '今天天气不错', '你太客气了', '他很有力气', '恐怕要下雨了', '我去吃饭了', '睡眠质量怎么样', '空气很好', '这个问题想了很久']) none(t)
+  for (const t of ['我想吃饭', '今天天气不错', '你太客气了', '他很有力气', '恐怕要下雨了', '我去吃饭了', '睡眠质量怎么样', '空气很好', '这个问题想了很久', '刚才回滚了版本', '滚动备份完成']) none(t)
+  assert.ok(feel('滚！').怒 > 0)
 })
 
 test('否定：不难过 / 没生气 / 不怕 / 并不开心 / 不是很累 → 不算；「别难过」是安慰不是难过', () => {
@@ -68,6 +69,21 @@ test('冲着她的几类：说她弄错了 / 说她不在乎 / 夸她 / 感谢',
   assert.equal(appraiseText('你真厉害').about, '被夸')
   assert.equal(appraiseText('谢谢你').about, '被感谢')
   assert.equal(appraiseText('今天天气好').corrected, false)
+})
+
+test('道歉规则：对方道歉给出温和正向与内疚线索；否定不触发且不抢「你错了」', () => {
+  const a1 = appraiseText('刚才我话重了，对不起')
+  assert.ok(a1.feelings.感激 > 0 && a1.feelings.喜 > 0)
+  assert.ok(a1.userFeels.内疚 > 0)
+  assert.equal(a1.about, '收到道歉')
+  assert.equal(a1.corrected, false)
+  const a2 = appraiseText('抱歉，是我不对')
+  assert.ok(a2.feelings.感激 > 0)
+  assert.equal(a2.corrected, false)
+  assert.deepEqual(appraiseText('别不好意思').feelings, {})
+  const w = appraiseText('你错了，不是这样')
+  assert.equal(w.corrected, true)
+  assert.ok(w.feelings.羞愧 > 0)
 })
 
 test('程度：特别 > 平常 > 有点；连着的感叹号再放大一点；一维最多 0.4', () => {

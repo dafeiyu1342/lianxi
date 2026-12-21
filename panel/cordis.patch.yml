@@ -1,8 +1,8 @@
 # 鲢汐面板 —— 往 DSH 里插一行插件。
 #
 # engineRoot / dataRoot 用 !!js 表达式，这样用户改配置走 YAML 里的
-# 环境变量，不用改代码。两个都有默认值：engineRoot 依次找面板包同级的
-# engine/、repo/，最后是 <工作目录>/lianxi-engine-src；dataRoot 默认 ~/.lianxi-engine。
+# 环境变量，不用改代码。engineRoot 默认先找包内 engine/，再找同级 engine/ 和 repo/，
+# 最后找 <工作目录>/lianxi-engine-src。dataRoot 默认 ~/.lianxi-engine。
 #
 # 插件本身不挂 webServer 之外的依赖；webServer 是宿主提供的服务，
 # 通过 ctx.inject 拿到（见 src/index.js）。

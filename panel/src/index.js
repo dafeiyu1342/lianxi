@@ -3,7 +3,7 @@
 //
 // 职责：
 //   1. 拉起鲢汐（在 DSH 进程里，成为一个插件）
-//   2. 注册三条 HTTP 路由，把引擎能力以窄接口暴露给浏览器面板
+//   2. 注册鉴权路由，把引擎能力以窄接口暴露给浏览器面板
 //   3. 插件卸载时停掉引擎
 //
 // 为什么不走 Typert Remote：那条路要生成 typert.host.js / typert.remote-client.js
@@ -13,10 +13,15 @@
 //
 // 路由（都挂在 /api/lianxi 前缀下）：
 //   GET  /api/lianxi/status   → 引擎状态快照（只读）
-//   GET  /api/lianxi/config   → 当前配置 + 密钥状态（密钥只有掩码）
+//   GET  /api/lianxi/portrait → 包内形象图
+//   GET  /api/lianxi/portrait/*.js → 固定的角色动画模块
+//   POST /api/lianxi/interact → 摸头、戳脸或投喂，按事件 ID 去重
+//   GET  /api/lianxi/config   → 公开配置；只有所有者可见渠道详情和密钥掩码
 //   POST /api/lianxi/config   → 精确字段合并写配置
+//   GET/POST /api/lianxi/evolution → 仅宿主所有者可读写回复参数审批
 //   POST /api/lianxi/secret   → 写密钥明文（响应只回掩码）；body 可带 name：main（默认）| image | search
 
+import { readFile } from 'node:fs/promises'
 import { EngineHost } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
@@ -34,38 +39,109 @@ export const API_BASE = '/api/lianxi'
 /** 具名密钥：画图 / 搜索各一把，和主密钥分开存。 */
 const NAMED_SECRETS = ['image', 'search']
 
+/** 立绘原图白名单：仅允许固定 ID 映射到包内 art/ 下的对应文件。 */
+const PORTRAIT_DIR = new URL('../art/', import.meta.url)
+const PORTRAIT_FILES = new Map([
+  ['01', '01.jpg'],
+  ['02', '02.jpg'],
+  ['03', '03.jpg'],
+  ['04', '04.jpg'],
+  ['05', '05.jpg'],
+  ['06', '06.jpg'],
+  ['07', '07.jpg'],
+  ['08', '08.jpg'],
+  ['09', '09.jpg'],
+])
+
 /**
  * 配置字段的取值校验。白名单只管「哪些字段能改」，这里管「改成什么算合法」。
  * 返回错误文案；合法返回 null。
  */
+const timeError = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+  ? null : '请输入 00:00 至 23:59 之间的时间（HH:MM）'
+const booleanError = value => typeof value === 'boolean' ? null : '开关只能是 true / false'
+const integerRange = (min, max) => value =>
+  Number.isInteger(value) && value >= min && value <= max ? null : `必须是 ${min}~${max} 的整数`
+const textLimit = max => value =>
+  typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? null : `文本最长 ${max} 个字符，不能含控制字符`
+
+function timezoneError(value) {
+  if (value === null) return null // 跟随系统时区
+  if (typeof value === 'string' && value.length <= 100 && /^[A-Za-z][\w.+/-]*$/.test(value)) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: value })
+      return null
+    } catch { /* 当前运行时不认识的时区不能写入 */ }
+  }
+  return '请使用有效的 IANA 时区或 null'
+}
+
+// 与引擎 LLM 的默认分桶一致。先补全未编辑项，再检查总份额，允许剩余额度不分配。
+const DEFAULT_SHARES = { muse: .4, speak: .2, sleep: .2, feel: .2 }
+function mergedShares(value, previous) {
+  const merged = { ...DEFAULT_SHARES }
+  for (const k of Object.keys(merged)) if (previous && Object.hasOwn(previous, k)) merged[k] = previous[k]
+  return { ...merged, ...value }
+}
+function sharesError(value, config) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length ||
+      Object.keys(value).some(k => !Object.hasOwn(DEFAULT_SHARES, k))) return '分桶只允许 muse、speak、sleep、feel'
+  const parts = Object.values(mergedShares(value, config.bucketShares))
+  return parts.every(n => Number.isFinite(n) && n >= 0 && n <= 1) && parts.reduce((sum,n) => sum+n, 0) <= 1 + 1e-9
+    ? null : '每个分桶的份额须在 0 到 1 之间，合计不能超过 1'
+}
+
+// 路由只认有明确取值规则的字段。模型连接另用窄表，不能借它写普通设置。
+const MODEL_RULES = {
+  modelEnabled: booleanError,
+  chatChannel: textLimit(64),
+  chatChannelName: textLimit(80),
+  chatHostProvider: textLimit(80),
+  chatApiEndpoint: endpointError,
+  chatModel: textLimit(100),
+  chatHeaders: chatHeadersError,
+  chatChannels: chatChannelsError,
+  chatDiscoveredModels: chatDiscoveredModelsError,
+  chatAutoConnect: booleanError,
+  modelTimeoutMs: integerRange(1000, 600000),
+  modelMaxTokens: integerRange(16, 32000),
+  modelTemperature: v => v === null || (Number.isFinite(v) && v >= 0 && v <= 2) ? null : '温度必须是 0~2 的数或 null',
+}
+const OWNER_RULES = {
+  ...MODEL_RULES,
+  selfEvolutionEnabled: booleanError,
+  reviewEnabled: booleanError,
+  auditEnabled: booleanError,
+  encryptionEnabled: booleanError,
+  retentionEnabled: booleanError,
+  retentionDays: retentionDaysError,
+  writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
+  dailyLimit: integerRange(1, 999),
+  bucketShares: sharesError,
+  timezone: timezoneError,
+  imageEnabled: booleanError,
+  imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
+  searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
+  imageApiEndpoint: endpointError,
+  searchApiEndpoint: endpointError,
+  imageModel: textLimit(100),
+  embedMode: v => ['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off',
+  embedFloor: v => Number.isFinite(v) && v >= .2 && v <= .95 ? null : '门槛必须是 0.2~0.95 的数',
+}
 const FIELD_RULES = {
-  imageProvider: (v) => (['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom'),
-  searchProvider: (v) => (['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free'),
-  imageApiEndpoint: (v) => endpointError(v),
-  searchApiEndpoint: (v) => endpointError(v),
-  imageModel: (v) => (typeof v === 'string' && v.length <= 100 && !/[\r\n]/.test(v) ? null : '模型名最长 100 个字符，不能换行'),
-  imageEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  retentionEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  retentionDays: (v) => retentionDaysError(v),
-  // 真实模型（规格 2.5 / 2.6）：接一个 OpenAI 兼容的 /chat/completions
-  modelEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  chatChannel: (v) => (typeof v === 'string' && v.length <= 64 && !/[\r\n]/.test(v) ? null : '渠道标识最长 64 个字符，不能换行'),
-  chatChannelName: (v) => (typeof v === 'string' && v.length <= 80 && !/[\r\n]/.test(v) ? null : '渠道名称最长 80 个字符，不能换行'),
-  chatHostProvider: (v) => (typeof v === 'string' && v.length <= 80 && !/[\r\n]/.test(v) ? null : '宿主渠道名最长 80 个字符，不能换行'),
-  chatApiEndpoint: (v) => endpointError(v),
-  chatModel: (v) => (typeof v === 'string' && v.length <= 100 && !/[\r\n]/.test(v) ? null : '模型名最长 100 个字符，不能换行'),
-  chatHeaders: (v) => chatHeadersError(v),
-  chatChannels: (v) => chatChannelsError(v),
-  chatDiscoveredModels: (v) => chatDiscoveredModelsError(v),
-  chatAutoConnect: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  modelTimeoutMs: (v) => (Number.isInteger(v) && v >= 1000 && v <= 600000 ? null : '超时必须是 1000~600000 的整数（毫秒）'),
-  modelMaxTokens: (v) => (Number.isInteger(v) && v >= 16 && v <= 32000 ? null : '最大字数必须是 16~32000 的整数'),
-  modelTemperature: (v) => (v === null || v === undefined || v === '' ? null : (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 2 ? null : '温度必须是 0~2 的数')),
-  workModeEnabled: (v) => (typeof v === 'boolean' ? null : '开关只能是 true / false'),
-  // 嵌入：local / cloud（目前同一个本地模型）/ off（只用字面检索）
-  embedMode: (v) => (['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off'),
-  // 语义召回门槛：0.4~0.9 都好用；给个宽区间挡住 -1、2 这种明显不对的
-  embedFloor: (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0.2 && v <= 0.95 ? null : '门槛必须是 0.2~0.95 的数'),
+  ...OWNER_RULES,
+  engineEnabled: booleanError,
+  museEnabled: booleanError,
+  speakEnabled: booleanError,
+  sleepEnabled: booleanError,
+  feelEnabled: booleanError,
+  stateInjectEnabled: booleanError,
+  workModeEnabled: booleanError,
+  quietStart: timeError,
+  quietEnd: timeError,
+  speakStart: timeError,
+  speakEnd: timeError,
+  deepTidyHour: integerRange(0, 23),
 }
 
 /** 自定义请求头校验：{ HeaderName: HeaderValue }，最多 20 项，键名符合 HTTP header token，值不含换行。 */
@@ -75,8 +151,8 @@ function chatHeadersError(value) {
   if (entries.length > 20) return '自定义请求头最多 20 项'
   for (const [k, v] of entries) {
     if (typeof k !== 'string' || k.trim().length === 0 || k.length > 100) return '请求头名称必须是 1~100 个字符'
-    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k.trim())) return `非法请求头名称：${k}`
-    if (typeof v !== 'string' || v.length > 1000 || /[\r\n]/.test(v)) return `请求头 ${k} 的值必须是文本（≤1000 字符且不含换行）`
+    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k) || k === '__proto__') return '非法请求头名称'
+    if (typeof v !== 'string' || v.length > 1000 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(v)) return '请求头的值必须是文本（≤1000 字符且不含换行）'
   }
   return null
 }
@@ -87,7 +163,9 @@ function chatChannelsError(value) {
   if (value.length > 20) return '自定义渠道最多保存 20 个'
   for (const item of value) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return '每个渠道项必须是对象'
-    if ('apiKey' in item || 'secret' in item || 'key' in item) return '渠道配置中禁止直接存放明文密钥'
+    if (Object.keys(item).some(k => !['id','name','endpoint','model','hostProvider','headers','models'].includes(k))) {
+      return '渠道配置包含不支持的字段'
+    }
     if (typeof item.id !== 'string' || item.id.trim().length === 0 || item.id.length > 64 || /[\r\n]/.test(item.id)) return '渠道 id 必须是 1~64 个字符'
     if (typeof item.name !== 'string' || item.name.trim().length === 0 || item.name.length > 80 || /[\r\n]/.test(item.name)) return '渠道名称必须是 1~80 个字符'
     if (item.endpoint !== undefined && endpointError(item.endpoint)) return endpointError(item.endpoint)
@@ -113,6 +191,7 @@ function chatDiscoveredModelsError(value) {
     if (typeof m === 'string') {
       if (m.length === 0 || m.length > 120 || /[\r\n]/.test(m)) return '模型 ID 不合法'
     } else if (m && typeof m === 'object' && !Array.isArray(m)) {
+      if (Object.keys(m).some(k => !['id', 'name'].includes(k))) return '模型项只允许 id 和 name'
       if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120 || /[\r\n]/.test(m.id)) return '模型 ID 不合法'
       if (m.name !== undefined && (typeof m.name !== 'string' || m.name.length > 160 || /[\r\n]/.test(m.name))) return '模型显示名称不合法'
     } else {
@@ -127,7 +206,7 @@ const RETENTION_KINDS = ['events', 'evidence', 'review', 'audit', 'contextual']
 function retentionDaysError(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return '保留天数必须是对象，如 { events: 30 }'
   for (const [kind, days] of Object.entries(value)) {
-    if (!RETENTION_KINDS.includes(kind)) return `不认识的清理类别：${kind}（可选：${RETENTION_KINDS.join(' / ')}）`
+    if (!RETENTION_KINDS.includes(kind)) return `清理类别只能是 ${RETENTION_KINDS.join(' / ')}`
     if (!Number.isInteger(days) || days < 0 || days > 3650) return `${kind} 的保留天数必须是 0~3650 的整数（0 = 永不清理）`
   }
   return null
@@ -138,86 +217,66 @@ function endpointError(value) {
   if (value === '') return null
   if (typeof value !== 'string' || value.length > 300) return '端点太长或不是文本'
   if (!/^https?:\/\/[^\s]+$/i.test(value)) return '端点必须是 http(s):// 开头、不含空白的地址（留空表示用默认）'
+  try {
+    const url = new URL(value)
+    if (!url.hostname || url.username || url.password) return '端点必须包含主机名且不能包含登录信息'
+  } catch { return '端点地址无效' }
   return null
 }
 
 /** SSE 心跳周期（毫秒）。只发注释行，不触发浏览器的 message 事件。 */
 const KEEPALIVE_MS = 15000
 
-/**
- * 插件配置。
- *
- * engineRoot 指向鲢汐源码目录（里面有 src/index.js）。
- * dataRoot 指向引擎的数据目录（config.json / sqlite / 密钥都在这儿）。
- */
-/**
- * 插件配置的 schema。
- *
- * **必须是 Schema 而不是普通的默认值对象**：cordis 启动插件时会调
- * `plugin.Config["~standard"].validate(config)` 把用户配置补上默认值并校验；
- * 导出普通对象的话 `Config["~standard"]` 是 undefined，插件启动就抛
- * `Cannot read properties of undefined (reading 'validate')`，整个面板一个字都加载不出来。
- * DSH 用的标准 schema 实现是 schemastery（loader 里按 `vendor === 'schemastery'` 认）。
- *
- * schemastery 由宿主提供（profiles/web/node_modules 里有），不写进本包的依赖：
- * 这个包是「拷进去就能用」的本地 bundle，不该带一份自己的 schema 库。
- */
-async function loadSchema() {
-  // 本包是 link 进 profile 的（自己没有 node_modules），schemastery 由宿主提供。
-  // ESM 的 import 只从本文件往上找，从 link 过去的位置找不到；用 createRequire 从 profile 目录解析。
+// 配置由 Cordis 在启动插件前校验。优先使用宿主的 Schemastery，独立安装时也要
+// 遵守 Standard Schema 的返回约定，Cordis 只把成功结果中的 value 交给 apply。
+async function configSchema() {
   const { createRequire } = await import('node:module')
-  const { dirname: dirOf, join: joinPath } = await import('node:path')
-  const here = dirOf(new URL(import.meta.url).pathname)
-  // 按可能性排序：显式给的 profile 目录 → 本包被 link 进的那个 profile（从本包的路径反推不到，
-  // 所以认 DSH 自己的环境变量 / 默认位置）→ 当前工作目录
-  const dshHome = process.env.DSH_HOME || joinPath(process.env.HOME || '/root', '.dsh')
-  const candidates = [
-    process.env.DSH_PROFILE_ROOT,
-    process.env.DSH_PROFILE,
-    process.env.LIANXI_PROFILE_ROOT,
-    joinPath(dshHome, 'profiles', 'web'),
-    dshHome,
-    joinPath(here, '..'),
-    process.cwd(),
-  ].filter((x) => typeof x === 'string' && x.length > 0).map((dir) => joinPath(dir, 'package.json'))
-  for (const base of candidates) {
-    try {
-      const req = createRequire(base)
-      const m = req('schemastery')
-      return m.default ?? m
-    } catch { /* 换下一个 */ }
+  const { isAbsolute, join } = await import('node:path')
+  const { realpathSync } = await import('node:fs')
+  const anchors = [import.meta.url]
+  // 打包和目录链接部署的模块解析起点不同。启动器通常通过 dsh 符号链接运行。
+  if (process.argv[1] && isAbsolute(process.argv[1])) {
+    try { anchors.push(realpathSync(process.argv[1])) } catch { /* 启动器可能没有入口文件 */ }
   }
-  // 找不到就用内置极简替身。真环境（DSH profile）一定有 schemastery，走上面的 return；
-  // 只有无宿主的测试/CI 环境会落到这里——那些环境里 apply() 从不调用 Config.validate，
-  // 替身只需满足「导出的是 Schema 而非普通对象」这一条，cordis 启动时才用真 schema。
-  // 链式 API（.default / .description）照 schemastery 的形态给最小实现。
-  const metaOf = (type, meta = {}) => ({ type, meta, default: (d) => metaOf(type, { ...meta, default: d }), description: (s) => metaOf(type, { ...meta, description: s }) })
+  const home = process.env.DSH_HOME || (process.env.HOME && join(process.env.HOME, '.dsh'))
+  for (const dir of [process.env.DSH_PROFILE_ROOT, process.env.LIANXI_PROFILE_ROOT,
+    process.env.DSH_PROFILE, home && join(home, 'profiles', 'web'), home]) {
+    if (dir && isAbsolute(dir)) anchors.push(join(dir, 'package.json'))
+  }
+  for (const name of ['@deepseek-ai/schemastery', 'schemastery']) {
+    for (const anchor of new Set(anchors)) {
+      try {
+        const module = createRequire(anchor)(name)
+        const Schema = module.default ?? module
+        const config = Schema.object({
+          engineRoot: Schema.string().default('').description('鲢汐源码目录（含 src/index.js）'),
+          dataRoot: Schema.string().default('').description('引擎数据目录（config.json / 记忆库 / 密钥）'),
+        })
+        if (config['~standard']?.validate({})?.value?.engineRoot === '') return config
+      } catch { /* 未安装，或旧版模块不支持 Standard Schema */ }
+    }
+  }
+
+  // 独立包没有外部依赖。使用同样的默认路径并拒绝错误的路径类型。
   return {
-    string: () => metaOf('string'),
-    object: (shape) => ({
-      type: 'object',
-      meta: { shape },
-      default: (d) => ({ type: 'object', meta: { shape, default: d } }),
-      description: (s) => ({ type: 'object', meta: { shape, description: s } }),
-      '~standard': {
-        version: 1, vendor: 'schemastery',
-        validate: (value) => {
-          const out = { ...(value || {}) }
-          for (const [k, v] of Object.entries(shape || {})) {
-            if (out[k] === undefined && v?.meta?.default !== undefined) out[k] = v.meta.default
-          }
-          return out
-        },
+    '~standard': {
+      version: 1,
+      vendor: 'lianxi',
+      validate(input) {
+        if (input != null && (typeof input !== 'object' || Array.isArray(input))) {
+          return { issues: [{ message: '插件配置必须是对象' }] }
+        }
+        const value = { ...input }
+        for (const key of ['engineRoot', 'dataRoot']) {
+          value[key] ??= ''
+          if (typeof value[key] !== 'string') return { issues: [{ path: [key], message: '目录必须是字符串' }] }
+        }
+        return { value }
       },
-    }),
+    },
   }
 }
-const Schema = await loadSchema()
-
-export const Config = Schema.object({
-  engineRoot: Schema.string().default('').description('鲢汐源码目录（含 src/index.js）'),
-  dataRoot: Schema.string().default('').description('引擎数据目录（config.json / 记忆库 / 密钥）'),
-})
+export const Config = await configSchema()
 
 /** 把任意值变成 JSON 安全的结构（丢掉 undefined、循环引用、函数）。 */
 function jsonSafe(value) {
@@ -244,6 +303,7 @@ function readJsonBody(req, limit = 1024 * 1024) {
     let done = false
     const finish = (err, value) => { if (!done) { done = true; err ? reject(err) : resolve(value) } }
     req.on('data', (c) => {
+      if (done) return
       size += c.length
       if (size > limit) return finish(new Error('too-large'))
       chunks.push(c)
@@ -261,9 +321,72 @@ function readJsonBody(req, limit = 1024 * 1024) {
 function sendJson(res, status, body) {
   const buf = Buffer.from(JSON.stringify(body), 'utf8')
   if (!res.headersSent && typeof res.writeHead === 'function') {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': buf.length })
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': buf.length, 'cache-control': 'no-store' })
   }
   res.end(buf)
+}
+
+// 只接受 DSH 鉴权后交给 handler 的身份。消息正文、请求头和前端开关均不能声明所有者。
+function owner(peer) {
+  return peer?.principal?.kind === 'owner' && !peer.signal?.aborted
+}
+function sameOrigin(req) {
+  const site = req.headers?.['sec-fetch-site']
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false
+  const origin = req.headers?.origin
+  if (origin === undefined) return true // 命令行客户端及部分同源 GET 不发送 Origin。
+  const host = req.headers?.host
+  if (typeof origin !== 'string' || typeof host !== 'string' || !host) return false
+  try {
+    const url = new URL(origin)
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) return false
+    // 保留经 TLS 反代的同源浏览器。绝不从可伪造的转发头读取所有者或目标域名。
+    const protocol = req.socket?.encrypted || (site === 'same-origin' && url.protocol === 'https:') ? 'https:' : 'http:'
+    return url.origin === new URL(protocol + '//' + host).origin
+  } catch { return false }
+}
+function jsonAction(req) {
+  const type = req.headers?.['content-type']
+  return typeof type === 'string' && /^application\/json(?:\s*;[^,\r\n]*)?$/i.test(type.trim())
+}
+// status.config 已由宿主过滤。模型和画图状态中还可能包含渠道细节，按收件人投影，不能改动共用快照。
+function statusForPeer(status, peer) {
+  if (!status || owner(peer)) return status
+  const out = { ...status }
+  if (status.model) {
+    const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
+    out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
+  }
+  if (status.tools) {
+    const { image, search } = status.tools
+    out.tools = {
+      image: image && { enabled: image.enabled, configured: image.configured },
+      search: search && { configured: search.configured, provider: search.provider === 'tavily' ? 'tavily' : 'free' },
+    }
+  }
+  return out
+}
+
+// 使用凭据或可能产生上游调用的路由必须先鉴别身份、来源和格式，读完请求体再核对一次身份。
+function ownerPost(engine, handle) {
+  return async (req, res, peer) => {
+    const fail = (code, reason) => sendJson(res, code, { ok:false, reason })
+    if (req.method !== 'POST') return fail(405, 'method-not-allowed')
+    if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+    if (!jsonAction(req)) return fail(415, 'json-required')
+    if (engine.brain === null) return fail(503, 'engine-unavailable')
+    let body
+    try { body = await readJsonBody(req) }
+    catch (error) { return error?.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'bad-json') }
+    if (!owner(peer)) return fail(403, 'forbidden')
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'bad-request')
+    return handle(req, res, peer, body)
+  }
+}
+
+const EVOLUTION_CODES = {
+  'bad-request':400, 'invalid-value':400, forbidden:403, stale:409, expired:409, pending:409,
+  disabled:409, limit:429, 'verification-failed':500,
 }
 
 /**
@@ -284,42 +407,15 @@ export async function apply(ctx, config) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
 
-  // 「鲢汐此刻」接进系统提示词：模型还是宿主那个模型、循环还是那个循环，
-  // 但每轮喂给它的那段话由她自己的情绪、亲近度、惦记的事和记忆决定。
-  // 引擎没加载 / 老引擎没有 cognition 时跳过（提示词里就没有这一段，其余照常）。
+  // 动态上下文由神经接线在获准进入本轮后刷新。仅注册一个消息入口，避免重复预取和写入。
+  let section = null
   if (engine.brain?.cognition) {
     try {
-      const section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger })
+      section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
-      // 消息进来先预取记忆（section 的组装是同步的，异步召回只能提前算）
-      ctx.on('session/event', (sessionId, event) => {
-        if (event?.type !== 'user/message') return
-        // 只收「用户真说的话」：和 brain.receive 同一张分流表（source.kind = user / user-rpc）。
-        // time-context / runtime-context / agent-instructions / skill-catalog 这类注入消息
-        // 不是人话，不该当成「当下这句话」。
-        if (engine.nerveRoute?.routeIncoming?.(event.data?.source?.kind) !== 'receive') return
-        const text = (event.data?.content ?? [])
-          .filter((p) => p?.type === 'text')
-          .map((p) => p.text)
-          .join('')
-        if (text) {
-          // DSH 传的是 Session 对象；取 id 字符串，跟神经接线一个套路
-          const sid = typeof sessionId === 'string' ? sessionId : (sessionId?.id ?? null)
-          void section.prime(sid, text)
-        }
-      })
-      // 干活的事实进她的记忆：改了哪个文件、装了哪个插件，她自己判据记。
-      const workNote = createWorkNote({ brain: engine.brain, logger: ctx.logger })
-      ctx.on('session/event', (sessionId, event) => {
-        try {
-          workNote.onEvent(event)
-        } catch (cause) {
-          ctx.logger?.warn?.(`[lianxi-panel] 记录干活痕迹失败：${cause?.message ?? cause}`)
-        }
-      })
-    } catch (cause) {
-      ctx.logger?.warn?.(`[lianxi-panel] 鲢汐此刻没接进提示词（其余照常）：${cause?.message ?? cause}`)
+    } catch {
+      ctx.logger?.warn?.('[lianxi-panel] 无法注册鲢汐此刻，面板继续运行')
     }
   }
 
@@ -329,7 +425,8 @@ export async function apply(ctx, config) {
   if (engine.brain !== null && engine.nerveRoute !== null) {
     // 神经接线失败不能连累插件（更不能连累宿主）：接不上就跳过，面板照常看数据。
     try {
-      const nerve = createNerve({ ctx, brain: engine.brain, route: engine.nerveRoute, log: ctx.logger })
+      const workNote = createWorkNote({ brain: engine.brain, logger: ctx.logger })
+      const nerve = createNerve({ ctx, brain: engine.brain, route: engine.nerveRoute, section, workNote, log: ctx.logger })
       nerve.start()
       ctx.effect(() => () => nerve.stop(), 'lianxi-panel: 神经接线')
     } catch (cause) {
@@ -344,6 +441,11 @@ export async function apply(ctx, config) {
     intervalMs: 1000,
   })
   watcher.start(engine.brain?.bus)
+  // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
+  function publishChange(reason) {
+    try { watcher.sampleNow(reason) }
+    catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
+  }
   // 插件卸载时停掉采样器。
   ctx.effect(() => () => watcher.stop(), 'lianxi-panel: 状态观察者')
 
@@ -351,8 +453,9 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/status`,
-    resource: async () => {
-      const status = engine.status()
+    auth: 'required',
+    resource: async (_request, peer) => {
+      const status = statusForPeer(engine.status(), peer)
       if (status === null) {
         return json({
           ok: false,
@@ -372,7 +475,8 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/events`,
-    handler: (req, res) => {
+    auth: 'required',
+    handler: (req, res, peer) => {
       if (req.method !== 'GET') {
         res.writeHead(405, { allow: 'GET' })
         res.end()
@@ -411,7 +515,7 @@ export async function apply(ctx, config) {
       send(': connected\n\n')
 
       // 连上先给一帧完整状态，面板不用再单独拉一次 /status。
-      const current = engine.status()
+      const current = statusForPeer(engine.status(), peer)
       if (current !== null) {
         send(sseFrame({ type: 'status', status: jsonSafe(current) }))
       }
@@ -419,7 +523,7 @@ export async function apply(ctx, config) {
       // 之后只在变化时推。推不动就退订，异常不外抛。
       const unsubscribe = watcher.subscribe((status, reason) => {
         try {
-          if (!send(sseFrame({ type: 'status', reason, status: jsonSafe(status) }))) unsubscribe()
+          if (!send(sseFrame({ type: 'status', reason, status: jsonSafe(statusForPeer(status, peer)) }))) unsubscribe()
         } catch {
           closed = true
           unsubscribe()
@@ -444,19 +548,22 @@ export async function apply(ctx, config) {
     },
   }), 'lianxi-panel: 实时推送路由')
 
-  // 配置读写：GET 读（返回完整配置 + 密钥状态，只给掩码），POST 写（白名单 + 取值校验）。
+  // 成员只能读状态流公开的配置；原始请求头、渠道和密钥掩码仅对所有者可见。
   // 用 handler 而不是 resource：resource 只响应 HTTP GET/HEAD，POST 会被 webServer 直接 405；
   // 执行动作（写配置）必须走 handler。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/config`,
-    handler: async (req, res) => {
+    auth: 'required',
+    handler: async (req, res, peer) => {
       if (req.method === 'GET' || req.method === 'HEAD') {
+        if (!sameOrigin(req) || peer?.signal?.aborted) return sendJson(res, 403, { ok:false, reason:'forbidden' })
         const status = engine.status()
         if (status === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+        if (!owner(peer)) return sendJson(res, 200, { ok:true, config:jsonSafe(status.config) })
         return sendJson(res, 200, {
           ok: true,
-          config: jsonSafe(status.config),
+          config: jsonSafe(engine.ownerConfig()),
           // 兼容字段：以前「主密钥」单独存 secret.key。现在统一走凭据库（和画图/搜索一样），
           // 因为模型密钥（secret:main）就是从那里读的——两条路分叉会让面板存的密钥模型读不到。
           secret: jsonSafe(engine.namedSecretState('main')),
@@ -475,10 +582,42 @@ export async function apply(ctx, config) {
       } catch (cause) {
         return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
       }
-      const { status, body: respBody } = writeConfigFromBody(engine, body)
+      const { status, body: respBody } = writeConfigFromBody(engine, body, req, peer)
+      if (status === 200) publishChange('config')
       return sendJson(res, status, respBody)
     },
   }), 'lianxi-panel: 配置路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/evolution`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      const tuning = engine.brain?.evolution
+      if (!tuning?.overview || !tuning?.act) return fail(503, 'unsupported')
+      if (!['GET','POST'].includes(req.method)) return fail(405, 'method-not-allowed')
+      let body
+      if (req.method === 'POST') {
+        if (!jsonAction(req)) return fail(415, 'json-required')
+        try { body = await readJsonBody(req, 2048) }
+        catch (error) { return error?.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'bad-json') }
+      }
+      try {
+        if (req.method === 'GET') return sendJson(res, 200, { ok: true, state: tuning.overview() })
+        if (!owner(peer)) return fail(403, 'forbidden')
+        const result = tuning.act(body, peer)
+        if (result?.ok !== true) {
+          const reason = typeof result?.reason === 'string' && Object.hasOwn(EVOLUTION_CODES, result.reason)
+            ? result.reason : 'verification-failed'
+          return fail(EVOLUTION_CODES[reason], reason)
+        }
+        publishChange('config')
+        return sendJson(res, 200, { ok:true, state:result.state })
+      } catch { return fail(500, 'verification-failed') }
+    },
+  }), 'lianxi-panel: 回复参数审批')
 
   // 模型列表（只读）：拉取 DSH 里已配置的模型，给面板的模型选择器用。
   // 数据从 ctx.llm 来：listProviders() 拿 provider（id/name），listModels() 拿模型，
@@ -486,8 +625,10 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/models`,
-    handler: async (req, res) => {
+    auth: 'required',
+    handler: async (req, res, peer) => {
       if (req.method !== 'GET') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+      if (!owner(peer) || !sameOrigin(req)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
       if (typeof ctx.llm?.listProviders !== 'function') {
         return sendJson(res, 200, { ok: true, providers: [] })
       }
@@ -505,6 +646,7 @@ export async function apply(ctx, config) {
           if (!pid) continue
           let models = []
           try { models = (await ctx.llm.listModels(pid)) ?? [] } catch { models = [] }
+          if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
           out.push({
             provider: pid,
             displayName: p?.name ?? pid,
@@ -513,8 +655,8 @@ export async function apply(ctx, config) {
           })
         }
         return sendJson(res, 200, { ok: true, providers: out })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'models-failed', message: String(cause) })
+      } catch {
+        return sendJson(res, 500, { ok:false, reason:'models-failed' })
       }
     },
   }), 'lianxi-panel: 模型列表路由')
@@ -523,15 +665,8 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/model-models`,
-    handler: async (req, res) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-      let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
       if (body?.headers !== undefined && body?.headers !== null) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
@@ -545,27 +680,21 @@ export async function apply(ctx, config) {
           headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
           timeoutMs: Number(body?.timeoutMs) || 15000,
         })
-        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'fetch-models-failed', message: r.reason })
+        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'fetch-models-failed' })
         return sendJson(res, 200, { ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'fetch-models-failed', message: String(cause?.message ?? cause) })
+      } catch {
+        return sendJson(res, 500, { ok:false, reason:'fetch-models-failed' })
       }
-    },
+    }),
   }), 'lianxi-panel: 远端获取模型路由')
 
   // 真实测试调用模型（在保存前或保存时验证端点、密钥、自定义请求头与模型确实可以调通）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/model-test`,
-    handler: async (req, res) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-      let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
       if (body?.headers !== undefined && body?.headers !== null) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
@@ -583,8 +712,9 @@ export async function apply(ctx, config) {
           temperature: body?.temperature === null || body?.temperature === undefined || body?.temperature === '' ? null : Number(body.temperature),
           prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
         })
+        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
         if (!r.ok) {
-          return sendJson(res, 200, { ok: false, reason: 'test-call-failed', message: r.reason, latencyMs: r.latencyMs ?? 0 })
+          return sendJson(res, 200, { ok:false, reason:'test-call-failed' })
         }
         return sendJson(res, 200, {
           ok: true,
@@ -593,83 +723,66 @@ export async function apply(ctx, config) {
           model: r.model,
           endpoint: r.endpoint,
         })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'test-call-failed', message: String(cause?.message ?? cause) })
+      } catch {
+        return sendJson(res, 500, { ok:false, reason:'test-call-failed' })
       }
-    },
+    }),
   }), 'lianxi-panel: 模型测试调用路由')
 
   // 保存模型 API 配置（含可选新密钥）并立即让引擎真正接通模型（connectModel）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/model-connect`,
-    handler: async (req, res) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-      let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
-      const rawPatch = body?.patch && typeof body.patch === 'object' && !Array.isArray(body.patch)
-        ? { ...body.patch, chatAutoConnect: body.patch.modelEnabled !== false }
-        : { chatAutoConnect: true }
-      const { status, body: cfgResp } = writeConfigFromBody(engine, { patch: rawPatch })
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
+      const { status, body: cfgResp } = writeConfigFromBody(engine, body, req, peer, true)
       if (status !== 200) {
         return sendJson(res, status, cfgResp)
       }
+      publishChange('config')
       const rawKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : ''
-      let secretState = engine.namedSecretState('main')
       if (rawKey.length > 0) {
         try {
-          secretState = engine.writeNamedSecret('main', rawKey)
-        } catch (cause) {
-          return sendJson(res, 500, { ok: false, reason: 'write-secret-failed', message: String(cause) })
+          engine.writeNamedSecret('main', rawKey)
+        } catch {
+          return sendJson(res, 500, { ok: false, reason: 'write-secret-failed' })
         }
       }
-      if (rawPatch.modelEnabled === false) {
-        engine.disconnectModel()
-        const snap = engine.status()
-        return sendJson(res, 200, {
-          ok: true,
-          connected: false,
-          config: cfgResp.config,
-          secret: jsonSafe(secretState),
-          model: jsonSafe(snap?.model ?? null),
-        })
-      }
       try {
+        if (body.patch.modelEnabled === false) {
+          engine.disconnectModel()
+          return sendJson(res, 200, {
+            ok: true,
+            connected: false,
+            config: cfgResp.config,
+            secret: jsonSafe(engine.namedSecretState('main')),
+            model: jsonSafe(engine.status()?.model ?? null),
+          })
+        }
         const conn = await engine.connectModel()
+        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+        if (conn.ok !== true) return sendJson(res, 200, { ok:false, connected:false, reason:'connect-failed' })
         const snap = engine.status()
         return sendJson(res, 200, {
           ok: conn.ok,
           connected: conn.connected,
-          reason: conn.reason,
           latencyMs: conn.latencyMs,
           config: cfgResp.config,
           secret: jsonSafe(engine.namedSecretState('main')),
-          model: jsonSafe(snap?.model ?? conn.modelStatus),
+          model: jsonSafe(snap?.model ?? null),
         })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'connect-failed', message: String(cause?.message ?? cause) })
+      } catch {
+        return sendJson(res, 500, { ok: false, reason: 'connect-failed' })
       }
-    },
+    }),
   }), 'lianxi-panel: 模型保存并连接路由')
 
   // 密钥写入：明文只往里走，出来的是掩码。用 handler（POST 动作，resource 只应 GET）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/secret`,
-    handler: async (req, res) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-      let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
       const name = body?.name === undefined ? 'main' : body.name
       if (name !== 'main' && !NAMED_SECRETS.includes(name)) {
         return sendJson(res, 400, { ok: false, reason: 'unknown-secret', message: `密钥名只能是 main / ${NAMED_SECRETS.join(' / ')}` })
@@ -682,18 +795,46 @@ export async function apply(ctx, config) {
         // 三把都走凭据库（main / image / search 同一个 setSecret）；模型密钥读的就是 secret:main。
         const secret = engine.writeNamedSecret(name, value)
         return sendJson(res, 200, { ok: true, name, secret: jsonSafe(secret) })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'write-failed', message: String(cause) })
+      } catch {
+        return sendJson(res, 500, { ok:false, reason:'write-failed' })
       }
-    },
+    }),
   }), 'lianxi-panel: 密钥路由')
+
+  // 固定互动，不允许借面板代写聊天内容、指定第三方会话或调整情绪数值。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/interact`,
+    auth: 'required',
+    handler: async (req, res) => {
+      const reject = (code, reason) => sendJson(res, code, { ok: false, reason })
+      if (req.method !== 'POST') return reject(405, 'method-not-allowed')
+      if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'] || '')) return reject(415, 'json-required')
+      if (typeof engine.brain?.interact !== 'function') return reject(503, 'engine-unavailable')
+      let data
+      try { data = await readJsonBody(req, 1024) }
+      catch (e) { return e.message === 'too-large' ? reject(413, 'too-large') : reject(400, 'bad-json') }
+      if (!['pat', 'poke', 'feed'].includes(data?.kind) || Object.keys(data).length !== 2 ||
+          typeof data.eventId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(data.eventId)) {
+        return reject(400, 'bad-interaction')
+      }
+      try {
+        const result = await engine.brain.interact(data.kind, { eventId: data.eventId })
+        if (result.ok) return sendJson(res, 200, { ok: true, revision: result.revision, duplicate: !!result.duplicate })
+        if (result.reason === 'cooldown') return reject(429, 'cooldown')
+        if (['asleep', 'engine-disabled', 'feeling-disabled'].includes(result.reason)) return reject(409, result.reason)
+        return reject(500, 'failed')
+      } catch { return reject(500, 'failed') }
+    },
+  }), 'lianxi-panel: 固定互动')
 
   // 手动入睡 / 叫醒：POST body { asleep: true|false }。用户道晚安自动睡走的是神经接线（bedtime 检测），
   // 这个接口是给面板 / 手动用的兜底。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/sleep`,
-    handler: async (req, res) => {
+    auth: 'required',
+    handler: async (req, res, peer) => {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
       if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
       let body
@@ -702,77 +843,119 @@ export async function apply(ctx, config) {
       } catch (cause) {
         return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
       }
-      const asleep = body?.asleep !== false
+      if (typeof body?.asleep !== 'boolean') return sendJson(res, 400, { ok: false, reason: 'bad-sleep-state' })
+      const asleep = body.asleep
       try {
         const status = await engine.sleep(asleep)
-        return sendJson(res, 200, { ok: true, asleep: status?.sleeping?.asleep ?? null, status: jsonSafe(status) })
+        publishChange(asleep ? 'sleep' : 'wake')
+        return sendJson(res, 200, { ok: true, asleep: status?.clock?.asleep ?? null, status: jsonSafe(statusForPeer(status, peer)) })
       } catch (cause) {
         return sendJson(res, 500, { ok: false, reason: 'sleep-failed', message: String(cause) })
       }
     },
   }), 'lianxi-panel: 入睡/叫醒路由')
 
+  // 浏览器只在打开立绘后请求动画。逐一注册固定文件，路径不取自请求参数。
+  for (const file of ['actor.js', 'rig.js', 'raster.js', 'paint.js', 'scenery.js']) {
+    const asset = new URL('./portrait/' + file, import.meta.url)
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: API_BASE + '/portrait/' + file,
+      auth: 'required',
+      resource: async request => {
+        if (request?.method && request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+        try {
+          return new Response(await readFile(asset), { headers: {
+            'content-type': 'text/javascript; charset=utf-8',
+            'cache-control': 'private, no-cache',
+            'x-content-type-options': 'nosniff',
+            'cross-origin-resource-policy': 'same-origin',
+          } })
+        } catch { return json({ ok: false, reason: 'animation-unavailable' }, 404) }
+      },
+    }), 'lianxi-panel: 动画模块 ' + file)
+  }
+
+  // 立绘原图（只读）：同源鉴权，固定白名单读取包内 art/01.jpg..09.jpg。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/portrait`,
+    auth: 'required',
+    resource: async (request) => {
+      if (request?.method && request.method !== 'GET') {
+        return new Response(JSON.stringify({ ok: false, reason: 'method-not-allowed' }), {
+          status: 405,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            allow: 'GET',
+          },
+        })
+      }
+      let ids
+      try {
+        const url = new URL(request?.url ?? '', 'http://127.0.0.1')
+        ids = url.searchParams.getAll('id')
+      } catch {
+        return json({ ok: false, reason: 'invalid-portrait-id' }, 400)
+      }
+      if (ids.length !== 1) {
+        return json({ ok: false, reason: 'invalid-portrait-id' }, 400)
+      }
+      const fileName = PORTRAIT_FILES.get(ids[0])
+      if (!fileName) {
+        return json({ ok: false, reason: 'invalid-portrait-id' }, 400)
+      }
+      try {
+        const data = await readFile(new URL(fileName, PORTRAIT_DIR))
+        return new Response(data, {
+          status: 200,
+          headers: {
+            'content-type': 'image/jpeg',
+            'cache-control': 'private, max-age=3600',
+          },
+        })
+      } catch {
+        return json({ ok: false, reason: 'portrait-unavailable' }, 404)
+      }
+    },
+  }), 'lianxi-panel: 立绘图片路由')
+
   // 引擎跟着插件一起活：插件卸载时停掉它自己那颗心跳。
   ctx.effect(() => () => engine.stop(), 'lianxi-panel: 引擎生命周期')
 }
 
-/**
- * 写配置：只接受白名单字段，精确合并，绝不整段重写。
- * @param {EngineHost} engine - 引擎宿主。
- * @param {any} body - 已解析的请求体，形如 `{ patch: {...} }`。
- * @returns {{ status: number, body: object }} 状态码 + JSON 响应体。
- */
-function writeConfigFromBody(engine, body) {
-  if (engine.brain === null) {
-    return { status: 503, body: { ok: false, reason: 'engine-unavailable' } }
-  }
+// 配置和保存模型共用唯一写入口。只有字段、取值和宿主身份全部通过后才触碰磁盘。
+function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
+  const fail = (status, reason, extra) => ({ status, body: { ok:false, reason, ...extra } })
+  if (!sameOrigin(req) || peer?.signal?.aborted || (modelOnly && !owner(peer))) return fail(403, 'forbidden')
+  if (!jsonAction(req)) return fail(415, 'json-required')
+  if (engine.brain === null) return fail(503, 'engine-unavailable')
   const patch = body?.patch
-  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
-    return { status: 400, body: { ok: false, reason: 'bad-patch' } }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return fail(400, 'bad-patch')
+  const keys = Object.keys(patch)
+  if (!owner(peer) && keys.some(key => Object.hasOwn(OWNER_RULES, key))) return fail(403, 'forbidden')
+  if (!keys.length || Object.keys(body).some(k => k !== 'patch' && !(modelOnly && k === 'apiKey'))) return fail(400, 'bad-patch')
+  const rules = modelOnly ? MODEL_RULES : FIELD_RULES
+  const rejected = keys.filter(key => !Object.hasOwn(rules, key))
+  if (rejected.length) return fail(400, 'unknown-fields', modelOnly ? undefined : { fields: rejected })
+  if (modelOnly && body.apiKey !== undefined && (typeof body.apiKey !== 'string' || /[\r\n\0]/.test(body.apiKey))) {
+    return fail(400, 'invalid-key')
   }
-
-  // 白名单：只有这些字段能从面板改。挡掉拼错的键和越权写入。
-  const allowed = new Set([
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled',
-    'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
-    'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
-    'dailyLimit', 'bucketShares', 'embedMode', 'embedFloor', 'timezone',
-    'writeGate', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled',
-    'imageEnabled', 'imageProvider', 'imageApiEndpoint', 'imageModel',
-    'searchProvider', 'searchApiEndpoint',
-    'retentionEnabled', 'retentionDays',
-    'modelEnabled', 'chatChannel', 'chatChannelName', 'chatHostProvider',
-    'chatApiEndpoint', 'chatModel', 'chatHeaders', 'chatChannels',
-    'chatDiscoveredModels', 'chatAutoConnect',
-    'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature',
-    'workModeEnabled',
-  ])
   const clean = {}
-  const rejected = []
-  for (const [key, value] of Object.entries(patch)) {
-    if (!allowed.has(key)) {
-      rejected.push(key)
-      continue
-    }
-    clean[key] = value
-  }
-  if (rejected.length > 0) {
-    return { status: 400, body: { ok: false, reason: 'unknown-fields', fields: rejected } }
-  }
-  // 取值校验：白名单字段也不能随便写什么都行
   const invalid = []
-  for (const [key, value] of Object.entries(clean)) {
-    const message = FIELD_RULES[key]?.(value)
+  for (const key of keys) {
+    const value = patch[key]
+    const message = rules[key](value, engine.brain.config)
     if (message) invalid.push({ field: key, message })
+    else clean[key] = key === 'bucketShares' ? mergedShares(value, engine.brain.config.bucketShares) : value
   }
-  if (invalid.length > 0) {
-    return { status: 400, body: { ok: false, reason: 'invalid-values', fields: invalid, message: invalid.map((i) => i.message).join('；') } }
-  }
-
+  if (invalid.length) return fail(400, 'invalid-values', { fields: invalid, message: invalid.map(i => i.message).join('；') })
+  if (modelOnly) clean.chatAutoConnect = clean.modelEnabled !== false
   try {
-    const next = engine.saveConfig(clean)
-    return { status: 200, body: { ok: true, config: jsonSafe(next) } }
-  } catch (cause) {
-    return { status: 500, body: { ok: false, reason: 'save-failed', message: String(cause) } }
+    const next = engine.saveConfig(clean, { actor: owner(peer) ? 'owner' : 'authenticated' })
+    const visible = owner(peer) ? next : engine.status()?.config
+    return { status: 200, body: { ok: true, config: jsonSafe(visible) } }
+  } catch {
+    return fail(500, 'config-save-failed')
   }
 }

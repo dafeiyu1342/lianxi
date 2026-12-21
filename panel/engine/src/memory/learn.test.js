@@ -214,3 +214,96 @@ test('reflect：只处理 user 碎片，助手原文不进用户画像、不被�
   assert.ok(kept)
   assert.ok(!kept.tags.includes('reflected'))
 })
+
+test('learn.recall：sessions 授权在候选限制前生效，排除未分组与沉寂项并保留原始来源时间', async (t) => {
+  const { root, memory, learn } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (let i = 0; i < 200; i++) {
+    memory.add({ id: `other-${i}`, layer: 'contextual', content: `[B] 我喜欢吃鱼 ${i}`, session: 'B', createdAt: 1000 + i,
+      tags: ['origin:user', 'record:speech'] })
+  }
+  const nullSession = memory.add({ id: 'ungrouped', layer: 'contextual', content: '我喜欢吃鱼', session: null, createdAt: 950,
+    tags: ['origin:user', 'record:speech'] })
+  const allowed = memory.add({ id: 'allowed', layer: 'contextual', content: '[A] 我喜欢吃鱼', session: 'A', createdAt: 0,
+    tags: ['origin:user', 'record:speech'] })
+  const silenced = memory.add({ id: 'silenced', layer: 'contextual', content: '[A] 我喜欢吃鱼', session: 'A', createdAt: 2000,
+    tags: ['origin:user', 'record:speech'] })
+  memory.silence(silenced.id)
+
+  const hits = await learn.recall('鱼', { sessions: ['A'], limit: 1 })
+  assert.equal(hits.length, 1, '授权范围在 limit 前过滤，能找到范围内的旧候选')
+  assert.equal(hits[0].id, allowed.id)
+  assert.equal(hits[0].content, '我喜欢吃鱼', '输出中去掉 [session] 前缀')
+  assert.deepEqual([hits[0].origin, hits[0].recordType, hits[0].speaker, hits[0].at, hits[0].recordAt],
+    ['user', 'speech', 'user', 0, 0], '保留来源、记录类型、说话者和原始时间')
+  assert.ok(!(await learn.recall('鱼', { sessions: ['A'] })).some((h) => h.id === nullSession.id), '显式范围不包含未分组内容')
+  assert.deepEqual(await learn.recall('鱼', { sessions: [] }), [], '空范围拒绝所有记忆')
+  assert.deepEqual(await learn.recall('鱼', { sessions: ['A'], excludeId: allowed.id }), [], '可排除当前消息本身')
+  assert.ok((await learn.recall('鱼')).some((h) => h.id.startsWith('other-')), '未传 sessions 保留内部全库行为')
+})
+
+test('learn.recall：语义候选同样先按 sessions 和 excludeId 授权，再做 limit', async (t) => {
+  const { root, memory, audit } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const current = memory.add({ id: 'current', layer: 'contextual', content: '当前消息', session: 'A', createdAt: 1 })
+  const allowed = memory.add({ id: 'semantic-a', layer: 'contextual', content: '[A] 语义相关但字面不匹配', session: 'A', createdAt: 2,
+    tags: ['origin:user', 'record:speech'] })
+  const forbidden = memory.add({ id: 'semantic-b', layer: 'contextual', content: '其他窗口的内容', session: 'B', createdAt: 3 })
+  const silenced = memory.add({ id: 'semantic-silenced', layer: 'contextual', content: '[A] 已沉寂内容', session: 'A', createdAt: 4 })
+  memory.silence(silenced.id)
+  let semanticCalls = 0
+  const learn = createLearn({ memory, audit, now: () => 0, embedder: { near: async () => {
+    semanticCalls++
+    return new Map([[forbidden.id, 1], [current.id, 0.95], [silenced.id, 0.9], [allowed.id, 0.8]])
+  } } })
+  const hits = await learn.recall('没有字面匹配', { sessions: ['A'], excludeId: current.id, limit: 1 })
+  assert.deepEqual(hits.map((h) => h.id), [allowed.id], '语义分支也排除越权、沉寂和当前消息')
+  assert.equal(hits[0].content, '语义相关但字面不匹配')
+  assert.deepEqual(await learn.recall('query', { sessions: [] }), [], '空范围拒绝语义结果')
+  assert.equal(semanticCalls, 1, '空范围短路，不调用语义检索')
+})
+
+test('retain：重复内容按窗口隔离；reflect 不合并不同窗口的碎片', (t) => {
+  const { root, memory, learn } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const text = '我答应下周三陪你去看展'
+  assert.ok(learn.retain(text, { windowId: 'A' }))
+  assert.equal(learn.retain(text, { windowId: 'A' }), null, '同一窗口内重复不再记')
+  assert.ok(learn.retain(text, { windowId: 'B' }), '同样内容在另一个窗口仍可记')
+
+  const secondRoot = mkdtempSync(join(tmpdir(), 'lianxi-learn-reflect-scope-'))
+  t.after(() => rmSync(secondRoot, { recursive: true, force: true }))
+  const db = openStore(secondRoot)
+  const separateMemory = createMemory(db)
+  const separateAudit = createAudit(db, 'scope')
+  const separateLearn = createLearn({ memory: separateMemory, audit: separateAudit, now: () => 0 })
+  separateLearn.retain('我喜欢吃鱼', { windowId: 'A' })
+  separateLearn.retain('我喜欢喝鱼汤', { windowId: 'B' })
+  assert.equal(separateLearn.reflect().reflected, 0, '不同窗口各自只有一条，不合成用户画像')
+  assert.equal(separateMemory.list({ layer: 'contextual' }).length, 2, '未被跨窗消化')
+})
+
+test('reflect：衍生模型继承窗口并标记自有反思来源', (t) => {
+  const { root, memory, audit } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const learn = createLearn({ memory, audit, now: () => 0 })
+  learn.retain('我喜欢吃鱼', { windowId: 'A' })
+  learn.retain('我喜欢喝鱼汤', { windowId: 'A' })
+  const result = learn.reflect()
+  const model = memory.get(result.node)
+  assert.equal(model.session, 'A', '衍生条目留在原窗口范围')
+  assert.ok(model.tags.includes('origin:self'))
+  assert.ok(model.tags.includes('record:reflection'))
+})
+
+test('reflect：写入待人工裁决时不消化原始碎片', (t) => {
+  const { root, memory, audit } = fresh()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const learn = createLearn({ memory, audit, now: () => 0, writeGate: 'enforce' })
+  learn.retain('我喜欢吃鱼', { windowId: 'A' })
+  learn.retain('我喜欢喝鱼汤', { windowId: 'A' })
+  assert.deepEqual(learn.reflect(), { reflected: 0 })
+  const jots = memory.list({ layer: 'contextual' })
+  assert.equal(jots.length, 2)
+  assert.ok(jots.every((j) => !j.tags.includes('reflected')), '原始碎片仍可供后续裁决后整理')
+})

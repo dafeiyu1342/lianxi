@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { openStore } from '../core/store.js'
 import { createMemory } from '../memory/memory.js'
+import { createTunnel } from '../memory/tunnel.js'
 import { createAudit } from '../governance/audit.js'
 import { createSleep } from './sleep.js'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -81,6 +82,27 @@ test('S7：retell 标记已复述（无模型时只标记，不丢内容）', as
   assert.ok((item.tags || []).includes('retold'), '应标记已复述')
 })
 
+test('retell：单条模型调用剥离会话前缀，跳过未归属及 holds 记录', async (t) => {
+  const { root, db, memory, audit } = fresh()
+  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }) })
+  const eligible = memory.add({ layer: 'contextual', session: 'session-A', content: '[session-A] A_SINGLE_RETELL_SENTINEL 很长的合成约定原话内容' })
+  const ownerless = memory.add({ layer: 'contextual', content: 'OWNERLESS_SINGLE_RETELL_SENTINEL 无归属合成原话内容' })
+  const held = memory.add({ layer: 'contextual', session: 'session-H', content: '[session-H] HELD_SINGLE_RETELL_SENTINEL 未完成联系约定' })
+  const sleep = createSleep({ memory, audit, config: { writeGate: 'warn' }, holds: (id) => id === held.id })
+  const sent = []
+  const result = await sleep.retell({ llm: async ({ content }) => {
+    sent.push(content)
+    return { text: '短版' }
+  } })
+  assert.equal(result.retold, 2, '无归属条目仍走本地标记，holds 条目保持不动')
+  assert.equal(sent.length, 1)
+  assert.match(sent[0], /A_SINGLE_RETELL_SENTINEL/)
+  assert.doesNotMatch(sent[0], /^\[session-A\]/)
+  assert.doesNotMatch(sent[0], /OWNERLESS_SINGLE_RETELL_SENTINEL|HELD_SINGLE_RETELL_SENTINEL/)
+  assert.ok(memory.get(eligible.id).content === '短版')
+  assert.ok(!memory.get(held.id).tags.includes('retold'))
+})
+
 test('generalize：混合来源不合并为用户常识，self 碎片保持未泛化', async (t) => {
   const { root, memory, sleep } = fresh()
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -95,4 +117,73 @@ test('generalize：混合来源不合并为用户常识，self 碎片保持未�
   assert.ok(result.generalized > 0)
   assert.ok(!memory.get(self.id).tags.includes('generalized'))
   assert.ok(memory.list({ layer: 'contextual' }).some((m) => m.id === self.id))
+})
+
+test('retellNodes：模型批次按原会话隔离，缺失/沉寂/无归属节点只本地复述', async (t) => {
+  const { root, db, memory, audit } = fresh()
+  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }) })
+  const tunnel = createTunnel({ now: () => 1000 })
+  const heldIds = new Set()
+  const sleep = createSleep({ memory, audit, tunnel, config: { writeGate: 'warn' }, holds: (id) => heldIds.has(id), now: () => 1000 })
+  const add = (session, text, options = {}) => {
+    const saved = memory.add({ layer: 'contextual', content: text, session, ...options })
+    const node = tunnel.plant(text, { id: saved.id, origin: 'user' })
+    node.rewrite = true
+    return { saved, node }
+  }
+  const a = add('session-A', 'A_RETELL_PRIVATE_SENTINEL synthetic passage long enough to retell')
+  const b = add('session-B', 'B_RETELL_PRIVATE_SENTINEL another synthetic passage long enough to retell')
+  const aliasSource = memory.add({ layer: 'contextual', content: 'ALIAS_RETELL_PRIVATE_SENTINEL sourced through memId', session: 'session-A-alias' })
+  const alias = tunnel.plant(aliasSource.content, { id: 'retell-copy-node' })
+  alias.memId = aliasSource.id
+  alias.rewrite = true
+  const ownerless = add(null, 'OWNERLESS_RETELL_SENTINEL synthetic passage long enough to retell')
+  const silenced = add('session-C', 'SILENCED_RETELL_SENTINEL synthetic passage long enough to retell')
+  memory.silence(silenced.saved.id)
+  const missing = tunnel.plant('MISSING_RETELL_SENTINEL synthetic passage long enough to retell', { id: 'missing-memory-id' })
+  missing.rewrite = true
+  const held = add('session-H', 'HELD_RETELL_PRIVATE_SENTINEL pending contact request should stay untouched')
+  heldIds.add(held.saved.id)
+
+  const calls = []
+  const result = await sleep.retellNodes({ llm: async ({ items }) => {
+    calls.push(items.map((item) => item.text))
+    return { items: Object.fromEntries(items.map(({ id, text }) => [id, text.slice(0, 40)])) }
+  } })
+  assert.equal(result.retold, 6, '本地流程仍复述原有候选数量')
+  assert.equal(calls.length, 1, '保留每个睡眠阶段一次模型调用的预算')
+  assert.ok(calls.every((items) => items.length === 1), '一个模型请求只含一个会话')
+  assert.match(calls.flat().join('\n'), /A_RETELL_PRIVATE_SENTINEL/)
+  assert.doesNotMatch(calls.flat().join('\n'), /B_RETELL_PRIVATE_SENTINEL|ALIAS_RETELL_PRIVATE_SENTINEL/)
+  assert.doesNotMatch(calls.flat().join('\n'), /OWNERLESS_RETELL_SENTINEL|SILENCED_RETELL_SENTINEL|MISSING_RETELL_SENTINEL/)
+  assert.ok(held.node.rewrite, 'holds 中的约定节点不应进入本地或模型复述')
+})
+
+test('reappraiseNodes：重评模型批次按原会话隔离并跳过无归属原文', async (t) => {
+  const { root, db, memory, audit } = fresh()
+  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }) })
+  const tunnel = createTunnel({ now: () => 1000 })
+  const sleep = createSleep({ memory, audit, tunnel, config: { writeGate: 'warn' }, now: () => 1000 })
+  const add = (session, text) => {
+    const saved = memory.add({ layer: 'contextual', content: text, session })
+    const node = tunnel.plant(text, { id: saved.id, origin: 'user', emotion: { name: '恐', value: 0.8 } })
+    node.calmer = true
+    return node
+  }
+  add('session-A', 'A_REFRAME_PRIVATE_SENTINEL synthetic passage long enough for reappraisal')
+  add('session-B', 'B_REFRAME_PRIVATE_SENTINEL another synthetic passage for reappraisal')
+  tunnel.plant('OWNERLESS_REFRAME_SENTINEL synthetic passage for reappraisal', { id: 'missing-reframe-memory' })
+    .calmer = true
+
+  const calls = []
+  const result = await sleep.reappraiseNodes({ nature: { 恐: { v: -1 } }, reframe: async (items) => {
+    calls.push(items.map((item) => item.text))
+    return Object.fromEntries(items.map(({ id }) => [id, 'synthetic reframe']))
+  } })
+  assert.equal(result.reframed, 1, '优先级最高的有归属记录得到重评')
+  assert.equal(result.waiting, 1, '另一有归属会话留待后续睡眠窗口')
+  assert.equal(calls.length, 1, '保留每个睡眠阶段一次模型调用的预算')
+  assert.ok(calls.every((items) => items.length === 1), '一个模型请求只含一个会话')
+  assert.match(calls.flat().join('\n'), /A_REFRAME_PRIVATE_SENTINEL/)
+  assert.doesNotMatch(calls.flat().join('\n'), /B_REFRAME_PRIVATE_SENTINEL|OWNERLESS_REFRAME_SENTINEL/)
 })

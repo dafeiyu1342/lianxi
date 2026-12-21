@@ -22,6 +22,8 @@
 
 import { tokenize, similarity, fragmentTokens } from './tokens.js'
 import { memoryMetadata } from './memory.js'
+import { toneMatch } from './tone.js'
+import { specificity, literalEvidence } from './evidence.js'
 
 // 对齐 neuro.js
 export const CONTEXT = { halfLifeMinutes: 30, keep: 6, boost: 0.6, renewal: 0.6, literal: 0.5, semantic: 1 }
@@ -50,7 +52,7 @@ const fading = (strength, since, now, halfLifeDays) => strength * 0.5 ** (Math.m
  *   now()          当前时间
  *   focus()        注意力 0.5~1
  *   neLevel()      去甲肾上腺素「感受到的水平」
- *   feeling()      最强的情绪 { name, value } 或 null
+ *   feeling()      当前感受 { dims }，兼容旧的 { name, value } 或 null
  *   moodFit(tone)  心境和这段记忆的情绪合不合（emotion.moodFit）
  *   clarity(node)  清晰度 0~1（缺省按稳定度和上次想起算）
  */
@@ -60,7 +62,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   let tips = []              // 话到嘴边：{ id, cue, at, ripe }
   let primed = new Map()     // 上一句的余温：id → 激活
 
-  const live = () => tunnel.nodes.filter((n) => !n.copyOf && !n.shell)   // 沉默的旧份、空壳都不浮现（空壳留着复用，但想不起内容）
+  const live = () => tunnel.nodes.filter((n) => !n.copyOf && !n.shell && !n.superseded)
 
   // ---------- 清晰度 ----------
 
@@ -114,7 +116,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
    * 一句话直接点亮哪些记忆（对齐 _seedFromText）。
    * near：差一点没点亮的（话到嘴边）；返回 Map(id → 分)。
    */
-  function seedFromText(probe, { near = null, cue = 1, related = null, meaning = null } = {}) {
+  function seedFromText(probe, { near = null, cue = 1, related = null, meaning = null, direct = null } = {}) {
     const all = live()
     const tokens = new Map(all.map((n) => [n.id, fragmentTokens(n)]))
     const cues = new Map()
@@ -125,29 +127,34 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     // 每个词出现在多少个神经元里：按对数特异度（IDF）加权
     const spread = new Map([...cues.keys()].map((t) => [t, 0]))
     for (const own of tokens.values()) for (const t of cues.keys()) if (own.has(t)) spread.set(t, spread.get(t) + 1)
-    const totalN = Math.max(10, all.length)
-    const logDen = Math.log(1 + totalN)
+    const specificityByTerm = new Map([...spread].map(([term, count]) => [term, specificity(count, all.length)]))
     const feel = feeling()
     const att = focus()
     const scene = contextNow()
     const at = now()
     const active = new Map()
     for (const n of all) {
-      let weight = 0
+      let weight = 0, evidence = 0
       for (const [t, w] of cues) {
         if (!tokens.get(n.id).has(t)) continue
-        const df = spread.get(t)
-        const idf = df / totalN > 0.35 ? 0.05 : Math.log(1 + totalN / df) / logDen
+        const idf = specificityByTerm.get(t)
         weight += w * idf
+        // 只增强原话里有辨识力的词。半权保留一般说法，另一项强调稀有词。
+        if (direct && probe.has(t)) evidence += literalEvidence(idf)
       }
       // 意思相近：和一个它自己联想到的说法一样算
       if (meaning && meaning.has(n.id)) weight += CONTEXT.semantic * meaning.get(n.id)
       if (!weight) continue
-      const tone = n.emotion ? { name: n.emotion.name, strength: Math.min(1, n.emotion.value) } : null
-      const mood = (feel && tone && tone.name === feel.name ? 1 + 0.5 * feel.value : 1) * moodFit(tone)
+      const mood = toneMatch(n.letGo ? null : n.emotion, feel, moodFit)
       const lively = 1 - VIGOR_SEED + VIGOR_SEED * tunnel.vigorOf(n, at)           // 越活跃越容易被点亮
       const sceneBoost = 1 + CONTEXT.boost * contextMatch(n.ctx, scene)            // 情境像，容易想起
-      const score = Math.min(1, (weight / SURFACE.seedHits) * mood * sceneBoost * (0.4 + 0.6 * clarity(n, at)) * att * cue * lively)
+      const clear = clarity(n, at)
+      const score = Math.min(1, (weight / SURFACE.seedHits) * mood * sceneBoost * (0.4 + 0.6 * clear) * att * cue * lively)
+      // 直接提及的事实不必先和当前心情相符。模型扩词和向量相近只影响联想。
+      if (evidence > 0) {
+        const match = (evidence / (1 + evidence)) * (0.7 + 0.3 * clear)
+        if (match >= SURFACE.minSeed) direct.set(n.id, match)
+      }
       if (score >= SURFACE.minSeed) active.set(n.id, score)
       else if (near && score >= TIP.low) near.push({ id: n.id, score })
     }
@@ -276,9 +283,9 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
   }
 
   /** 该冒出来的那个。太久都没冒出来的，就真想不起来了；内容褪成空壳的，也不再冒出来。 */
-  function ripeTip(at = now()) {
+  function ripeTip(at = now(), excluded = null) {
     tips = tips.filter((t) => tunnel.node(t.id) && !tunnel.node(t.id).shell && at - t.at < TIP.keepHours * HOUR)
-    const tip = tips.find((t) => at >= t.ripe)
+    const tip = tips.find((t) => at >= t.ripe && !excluded?.has(t.id))
     if (tip) tips = tips.filter((t) => t !== tip)
     return tip || null
   }
@@ -307,19 +314,38 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
    *   learn   竞争抑制要不要「学」（听到一句话学；走神只读不学）
    *   edgeUse 用隧道的力度；kFor(id) 这一件算多强的提取（走神是弱提取，反刍那件是真的在想）
    */
-  function resolve(active, { limit = SURFACE.limit, learn = true, edgeUse = SURFACE.use, kFor = () => 1 } = {}) {
-    const { hops, via } = tunnel._spread_map(active)
+  function resolve(active, { limit = SURFACE.limit, learn = true, edgeUse = SURFACE.use, direct = null, kFor = () => 1, excluded = null } = {}) {
+    const { hops, via } = tunnel._spread_map(active, { excluded })
     neGain(active)
+    // 限制额外竞争者，长消息不让所有弱线索互相抑制。纠错与遗忘仍有效。
+    if (direct?.size) {
+      const matches = [...direct].sort((a, b) => b[1] - a[1]).slice(0, 2 * limit)
+      // 直接提及越具体，留给近期情绪和间接联想的额外权重越小。随后仍要通过纠错抑制。
+      const weight = matches[0]?.[1] || 0
+      for (const [id, score] of active) {
+        const literal = direct.get(id) || 0
+        active.set(id, score - weight * Math.max(0, score - literal))
+      }
+      for (const [id, score] of matches) if (!excluded?.has(id)) active.set(id, Math.max(active.get(id) || 0, score))
+    }
     const fired = inhibit(active, { learn })
     const items = [...active]
-      .filter(([id]) => tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.node(id).shell && !tunnel.node(id).skill)
+      .filter(([id]) => {
+        const n = tunnel.node(id)
+        return n && !n.copyOf && !n.shell && !n.skill && !n.superseded
+      })
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
-      .map(([id, value]) => ({
-        id, text: tunnel.node(id).text, activation: round(value), hop: hops.get(id) ?? 0,
-        ...memoryMetadata(tunnel.node(id)),
-        vivid: value >= SURFACE.vivid, k: kFor(id),
-      }))
+      .map(([id, value]) => {
+        const node = tunnel.node(id)
+        const meta = memoryMetadata(node)
+        // 召回接口沿用可选字段，未知来源和发言时间留空，时间戳 0 有效。
+        return {
+          id, text: node.text, activation: round(value), hop: hops.get(id) ?? 0,
+          ...meta, at: meta.at ?? undefined, origin: meta.origin ?? undefined,
+          vivid: value >= SURFACE.vivid, k: kFor(id),
+        }
+      })
     const shown = new Set(items.map((i) => i.id))
     const edges = [...via.values()].filter((e) => shown.has(e.to) && shown.has(e.from))
     for (const e of edges) {
@@ -350,7 +376,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
    * 想起的效果：想得起内容的（vivid）算一次回忆——兴奋、进入当下情境、推迟遗忘（k 是提取强度，走神弱）；
    * 仅隐约想到的只升一点活跃度。返回想得起内容的那几件 [{ node, k }]，由调用方去重新唤起它们带的情绪。
    */
-  function touch(items) {
+  function touch(items, { allowRewrite = true } = {}) {
     const at = now()
     const vivid = []
     for (const i of items) {
@@ -358,7 +384,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       if (!n || n.shell) continue      // 空壳没有内容可想起，不算一次回忆
       if (i.vivid) {
         tunnel.excite(n, at)
-        tunnel.recollect(n, i.k ?? 1, at)
+        tunnel.recollect(n, i.k ?? 1, at, { allowRewrite })
         noteExcited(n.id)
         vivid.push({ node: n, k: i.k ?? 1 })
       } else {
@@ -384,13 +410,14 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       if (left >= SURFACE.minPass && n && !n.shell) active.set(id, left)
     }
     const near = []
-    for (const [id, score] of seedFromText(probe, { near, cue, related: near2, meaning })) {
+    const direct = cue === 1 && probe.size >= SURFACE.seedHits ? new Map() : null
+    for (const [id, score] of seedFromText(probe, { near, cue, related: near2, meaning, direct })) {
       if (score > (active.get(id) || 0)) active.set(id, score)
     }
     // 刚才卡在嘴边的，过了一阵自己冒出来，和现在聊什么无关
     const ripe = ripeTip()
     if (ripe) active.set(ripe.id, Math.max(active.get(ripe.id) || 0, SURFACE.vivid))
-    const { items, edges, fired, shown } = resolve(active, { limit, learn })
+    const { items, edges, fired, shown } = resolve(active, { limit, learn, direct })
     if (ripe) {
       const popped = items.find((i) => i.id === ripe.id)
       if (popped) popped.popped = ripe.cue

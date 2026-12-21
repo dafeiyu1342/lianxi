@@ -1,7 +1,7 @@
 // src/core/nerve-route.test.js
 // 神经分流 + 传出路由纯逻辑（规格 v1.3 G3 / G5）。
 //
-// 验收：V7（传出路由）、V8（disposed fallback）、V11（schedule 不进 stage）。
+// 验收：V7（传出路由）、V8（disposed fallback）、V11（schedule 不进 receive）。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +18,7 @@ test('V11：schedule 等自动化来源不进脑（→ drop，接线层丢弃）
   for (const kind of ['schedule', 'companion-self', 'fish-world', 'webhook']) {
     assert.equal(routeIncoming(kind), 'drop', `${kind} 不进 receive`)
   }
-  assert.notEqual(routeIncoming('schedule'), 'receive', 'schedule 明确不进 stage')
+  assert.notEqual(routeIncoming('schedule'), 'receive', 'schedule 明确不进真人体验提交')
 })
 
 test('G5 分流：未知来源 / 空 → 丢弃', () => {

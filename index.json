@@ -5,8 +5,8 @@
     "zh": "鲢汐"
   },
   "description": {
-    "en": "Plugins from the Lianxi (鲢汐) companion engine project.",
-    "zh": "鲢汐（Lianxi）伴侣引擎项目发布的插件。"
+    "en": "Lianxi for DeepSeek Harness. Interactive companion panel with a local memory engine.",
+    "zh": "鲢汐的 DeepSeek Harness 插件仓库，提供九景互动面板和本地记忆引擎。"
   },
   "metadata": {
     "categories": {
@@ -23,6 +23,12 @@
           "en": "Preview",
           "zh": "预发布"
         }
+      },
+      "bundled": {
+        "title": {
+          "en": "Bundled engine",
+          "zh": "内置引擎"
+        }
       }
     },
     "sortKeys": {}
@@ -35,10 +41,10 @@
         "zh": "鲢汐"
       },
       "description": {
-        "en": "Sidebar panel for the Lianxi companion brain in DeepSeek Harness. Two sibling entries — Status (live 13-dimension emotion, body clock, memory regions, neurochemistry, self model) and Settings (feature switches, budgets, drawing/search, keys). The engine is bundled inside, so a market install runs on its own; embedding and real LLM/drawing/search APIs are optional and fail open.",
-        "zh": "鲢汐伴侣大脑的 DeepSeek Harness 侧边栏面板。两个平级入口——状态（实时看 13 维情绪、身体时钟、记忆脑区、神经化学、自我模型）、设置（功能开关、时段预算、画图/搜索、密钥）。引擎内嵌在面板包里，市场装上即用；嵌入模型与真实的大模型/画图/搜索 API 都是可选项，缺失时自动降级。"
+        "en": "Lianxi is a companion for DeepSeek Harness. She remembers corrections, adapts to feedback, and changes mood with conversation and rest. Explore nine interactive scenes, check her energy and sleep, or pause proactive messages in Work mode. The bundled engine keeps local memories scoped to each chat.",
+        "zh": "鲢汐是 DeepSeek Harness 的陪伴插件。她会记住你更正过的事，随对话和作息改变心情。九景互动面板可查看精力与睡眠，工作模式会暂停主动联系。内置本地记忆引擎，支持私聊隔离。"
       },
-      "icon": "panel/icon.svg",
+      "icon": "data:image/webp;base64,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",
       "author": "dafeiyu1342",
       "homepage": "https://github.com/dafeiyu1342/lianxi",
       "repository": {
@@ -48,7 +54,7 @@
       "metadata": {
         "category": "panel",
         "labels": [
-          "preview"
+          "bundled"
         ],
         "keywords": [
           "lianxi",
@@ -56,10 +62,27 @@
           "memory",
           "emotion",
           "panel",
-          "sidebar"
+          "sidebar",
+          "鲢汐",
+          "陪伴",
+          "记忆",
+          "情绪"
         ]
       },
       "versions": [
+        {
+          "version": "1.3.0",
+          "publishTimestamp": 1797866132,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/dafeiyu1342/lianxi",
+            "commit": "18b358202239670d8b2f3b6d90baa818ff398b12",
+            "path": "panel"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
+        },
         {
           "version": "1.2.0",
           "publishTimestamp": 1796927754,

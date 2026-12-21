@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
+import { emotionArousal } from '../emotion/psyche.js'
 
 const HOUR = 3600e3
 const asleep = (brain) => brain.clock.snapshot().asleep
@@ -43,8 +44,7 @@ function intoSleepWindow(brain) {
 
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1)) }
 
-/** 现在最强的唤醒度（喜/怒/恐/惊 里最高的）。 */
-const arousalOf = (brain) => Math.max(...['喜', '怒', '恐', '惊'].map((n) => brain.emotion.snapshot().dims[n] || 0))
+const arousalOf = (brain) => emotionArousal(brain.emotion.snapshot().dims)
 
 /** 把唤醒度真推到目标值：单次 apply 封顶 0.25，所以要多推几次（不是反复 feel，就是连着受惊）。 */
 function arouse(brain, rounds = 3) {
@@ -95,7 +95,7 @@ test('V12：太激动（唤醒度 ≥0.7）先睡不着，但最多挡 1 小时�
   try {
     const p = intoSleepWindow(brain)                // 困到快撑不住，但没熬过头（熬过头会豁免一切）
     assert.ok(p >= 1.5 && p < 1.6, `在挡睡窗口里 pressure=${p}`)
-    const arousal = arouse(brain, 3)                // 唤醒度拉到 0.75（惊恐的 arousal 都高）
+    const arousal = arouse(brain, 3)                // 惊和恐同时升高
     brain.clock.noteSleepPressure({ arousal, ne: brain.neurochem.level('ne') })
     assert.ok(arousal >= 0.7, `唤醒度 ${arousal} 够高`)
     assert.equal(brain.clock.sleepBlocked(), true, '太激动：睡不着')
@@ -167,14 +167,24 @@ test('sleepEnabled 关掉：困死也不睡', async () => {
 })
 
 test('tickAll 会自己喂唤醒度和去甲给 clock 算挡睡（不用外部调用）', async () => {
-  const { brain, done } = freshBrain()
+  // 正午排除傍晚清醒区的独立挡睡作用。让身体时钟和感受一起推进。
+  let at = new Date(2026, 11, 10, 12).getTime()
+  const { brain, done } = freshBrain({}, () => at)
   try {
     intoSleepWindow(brain)
+    assert.equal(brain.clock.inWakeZone(), false)
     arouse(brain, 3)
-    const t0 = Date.now()
-    await brain.tickAll({ at: t0 + 60e3 })
+    at += 60e3
+    await brain.tickAll()
     const snap = brain.clock.snapshot()
-    // 唤醒度够高时应该已经进入挡睡（blockedSince 被记下）
+    assert.ok(arousalOf(brain) >= brain.clock.SLEEP_BLOCK.arousalAt)
     assert.equal(snap.sleepBlocked, true, `tickAll 之后自动挡睡（arousal=${arousalOf(brain)}）`)
+    assert.equal(snap.asleep, false)
+    at += 60e3
+    await brain.tickAll()
+    await settle()
+    assert.ok(arousalOf(brain) < brain.clock.SLEEP_BLOCK.arousalAt)
+    assert.equal(brain.clock.sleepBlocked(), false)
+    assert.equal(asleep(brain), true)
   } finally { done() }
 })

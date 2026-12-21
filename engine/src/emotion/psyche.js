@@ -67,26 +67,34 @@ export function closenessText(c) {
   return c < 0.15 ? '刚认识' : c < 0.4 ? '有点熟了' : c < 0.7 ? '挺熟的' : '很熟'
 }
 
-// 汇合每一维的方向和唤醒度。弱感受按原强度计入，强烈的混合感受按正负占比计算，
-// 避免多一个近义维度就把效价推到极端。激动度对不同维度的共同波动保留余量。
+const unit = (n, fallback = 0) => Number.isFinite(n) ? clamp(n, 0, 1) : fallback
+
+// 睡眠和面板共用这份激动度。困意已由身体时钟独立计算，不能再从挡睡信号里扣一次。
+export function emotionArousal(dims) {
+  let quiet = 1, peak = 0
+  for (const [name, weight] of Object.entries(AROUSAL)) {
+    const activation = weight * unit(dims?.[name])
+    peak = Math.max(peak, activation)
+    quiet *= 1 - activation
+  }
+  const active = .7 * peak + .3 * (1 - quiet)
+  return 1 - (1 - active) ** 1.6
+}
+
+// 弱感受按原强度计入，强烈的混合感受按正负占比计算，避免多一个近义维度就推向极端。
 export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
-  const unit = (n, fallback = 0) => Number.isFinite(n) ? clamp(n, 0, 1) : fallback
   energy = unit(energy, 1)
   mood = Number.isFinite(mood) ? clamp(mood, -1, 1) : 0
-  let balance = 0, magnitude = 0, quiet = 1, peak = 0, positive = 0, negative = 0
+  let balance = 0, magnitude = 0, positive = 0, negative = 0
   for (const [name, spec] of Object.entries(NATURE)) {
     const strength = unit(dims?.[name])
     balance += spec.v * strength
     magnitude += Math.abs(spec.v) * strength
     if (spec.v < 0) negative = Math.max(negative, strength)
     if (spec.v > 0) positive = Math.max(positive, strength)
-    const activation = AROUSAL[name] * strength
-    peak = Math.max(peak, activation)
-    quiet *= 1 - activation
   }
   const valence = round(.35 * mood + .65 * balance / Math.max(1, magnitude))
-  const active = .7 * peak + .3 * (1 - quiet)
-  const arousal = round(clamp(BODY.rest + BODY.feel * (1 - (1 - active) ** 1.6) - BODY.tiredDrag * (1 - energy), 0, 1))
+  const arousal = round(clamp(BODY.rest + BODY.feel * emotionArousal(dims) - BODY.tiredDrag * (1 - energy), 0, 1))
   const mixed = Math.abs(valence) < .1 && Math.min(positive, negative) >= .1
   const text = mixed ? '心绪交织' : valence >= 0.1 ? (arousal >= 0.5 ? '兴奋' : '放松、满足')
     : valence <= -0.1 ? (arousal >= 0.5 ? '紧张、烦躁' : '低落、没劲')

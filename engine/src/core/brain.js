@@ -29,7 +29,7 @@ import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOK
 import { createSelf, FORESEE } from '../self/self.js'
 import { createRecall } from '../memory/recall.js'
 import { reconsolidate, settleIfLight } from '../memory/reconsolidate.js'
-import { createPsyche, coreAffect } from '../emotion/psyche.js'
+import { createPsyche, coreAffect, emotionArousal } from '../emotion/psyche.js'
 import { createVoice } from '../emotion/voice.js'
 import { appraiseText, normalizeJudged } from '../emotion/appraise.js'
 import { tokenize, similarity } from '../memory/tokens.js'
@@ -236,7 +236,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return top && top[1] > 0.05 ? { name: top[0], value: top[1] } : null
     },
     moodFit: (tone) => emotion.moodFit(tone),
-    arousal: () => arousalNow(),
+    arousal: () => memoryArousal(),
   })
   // 提取即再巩固：想起一件事，此刻的感受和记忆里的差多少，决定会不会改写它（窗口 6 小时，睡觉时复述/重评/关窗）
   tunnel.onRecollect((node, k, at) => {
@@ -734,7 +734,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     clock.tick(dtMin)
     maybeWake(nowMs)                                 // 睡着的：睡够了 / 睡满了就醒
     // 挡睡计时：困了却睡不着时记下起点。clock 自己算不出唤醒度和去甲水平，所以每跳从外面喂进去
-    clock.noteSleepPressure({ arousal: arousalNow(), ne: neurochem.level('ne') })
+    clock.noteSleepPressure({ arousal: emotionArousal(emotion.snapshot().dims), ne: neurochem.level('ne') })
     // 睡着时也更新需要的计时起点，只有清醒时的缺口才影响心境。
     self.needsStep({ asleep: clk.asleep })
     if (!clk.asleep) self.resolvePending(false)
@@ -849,8 +849,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return false
   }
 
-  // 此刻的唤醒度：喜怒恐惊里最强的那个（激动时，用一次隧道记得更牢）
-  function arousalNow() {
+  // 记忆网使用原有的喜怒恐惊峰值，独立于睡眠和面板的综合唤醒度。
+  function memoryArousal() {
     const dims = emotion.snapshot().dims
     return Math.max(...['喜', '怒', '恐', '惊'].map((n) => dims[n] || 0))
   }
@@ -877,7 +877,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     self.noteKnowing(query, fok, seeds.length > 0)   // 再看实际想不想得起来；猜错了修正偏差
     if (!seeds.length) return { seeds: [], touched: [] }
     reevokeFrom(seeds)
-    const touched = tunnel.spread(seeds, { arousal: arousalNow() })
+    const touched = tunnel.spread(seeds, { arousal: memoryArousal() })
     const rum = emotion.snapshot().rumination
     if (rum && !seeds.some((n) => n.id === rum)) emotion.interrupt()
     return { seeds, touched }

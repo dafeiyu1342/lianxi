@@ -28,6 +28,23 @@ function repo(version = '1.2.3', over = {}) {
 }
 const cleanup = (r) => rmSync(r, { recursive: true, force: true })
 
+// 搭出只有 engine/src 与 panel/engine/src 的最小仓库，用临时目录跑 check-engine CLI。
+// 默认两份相同；传入 bundled 可只改内嵌那份，模拟缺失/多余/内容不同。
+function engineRepo(source = {}, bundled = source) {
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-engine-'))
+  for (const [base, files] of [['engine/src', source], ['panel/engine/src', bundled]]) {
+    mkdirSync(join(root, base), { recursive: true })
+    for (const [rel, content] of Object.entries(files)) {
+      const path = join(root, base, rel)
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, content)
+    }
+  }
+  return root
+}
+
+const runCheckEngine = (root, options = {}) => spawnSync(process.execPath, [join(SCRIPTS, 'check-engine.mjs'), root], { encoding: 'utf8', ...options })
+
 test('版本一致时通过，并收集到每一处', () => {
   const r = repo()
   const res = checkVersions(r)
@@ -144,4 +161,68 @@ test('敏感信息：行尾 sensitive-ok 可放行；跳过 .git 和 node_module
   assert.equal(cli.status, 1)
   assert.match(cli.stderr, /note\.md:1 \[denylist\]/)
   rmSync(list); cleanup(r)
+})
+
+test('引擎一致性 CLI：所有文件逐字节一致时退出码 0（含嵌套目录，支持相对根目录）', () => {
+  const r = engineRepo({
+    'index.js': 'export const name = "lianxi"\n',
+    'core/brain.js': 'export function receive() {}\n',
+    'memory/deep/leaf.js': 'export const leaf = true\n',
+  })
+  const ok = runCheckEngine(r)
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(ok.stdout, /内嵌引擎一致，共 3 个文件/)
+  const rel = runCheckEngine('.', { cwd: r })
+  assert.equal(rel.status, 0, rel.stderr)
+  cleanup(r)
+})
+
+test('引擎一致性 CLI：内嵌缺失文件返回 1，并指出缺失路径', () => {
+  const source = { 'index.js': 'same\n', 'core/brain.js': 'brain\n' }
+  const bundled = { 'index.js': 'same\n' }
+  const r = engineRepo(source, bundled)
+  const bad = runCheckEngine(r)
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /内嵌缺少 core\/brain\.js/)
+  cleanup(r)
+})
+
+test('引擎一致性 CLI：内嵌多出文件返回 1，并指出多余路径', () => {
+  const source = { 'index.js': 'same\n' }
+  const bundled = { 'index.js': 'same\n', 'core/extra.js': 'extra\n' }
+  const r = engineRepo(source, bundled)
+  const bad = runCheckEngine(r)
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /内嵌多出 core\/extra\.js/)
+  cleanup(r)
+})
+
+test('引擎一致性 CLI：嵌套文件内容不同返回 1，并指出不同路径', () => {
+  const source = { 'index.js': 'same\n', 'core/brain.js': 'v1\n' }
+  const bundled = { 'index.js': 'same\n', 'core/brain.js': 'v2\n' }
+  const r = engineRepo(source, bundled)
+  const bad = runCheckEngine(r)
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /内容不同 core\/brain\.js/)
+  cleanup(r)
+})
+
+test('引擎一致性 CLI：缺失、多余、内容不同同时出现时全部列出', () => {
+  const source = { 'index.js': 'same\n', 'core/only-source.js': 'src\n', 'core/brain.js': 'v1\n' }
+  const bundled = { 'index.js': 'same\n', 'core/only-bundled.js': 'pkg\n', 'core/brain.js': 'v2\n' }
+  const r = engineRepo(source, bundled)
+  const bad = runCheckEngine(r)
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /内嵌缺少 core\/only-source\.js/)
+  assert.match(bad.stderr, /内嵌多出 core\/only-bundled\.js/)
+  assert.match(bad.stderr, /内容不同 core\/brain\.js/)
+  cleanup(r)
+})
+
+test('引擎一致性 CLI：引擎目录不存在时返回 1，不抛出未捕获异常', () => {
+  const r = mkdtempSync(join(tmpdir(), 'lianxi-engine-missing-'))
+  const bad = runCheckEngine(r)
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /引擎检查失败/)
+  cleanup(r)
 })

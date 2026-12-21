@@ -7,12 +7,12 @@
 //    主动找对方说话，要等对方回应才知道成没成：一小时内对方说话了算成，没有算没成。
 // 二、利害（稳态 / 异稳态，Damasio、Seth、Sterling）：几个量一直在变：和人说话的多少、碰到新东西的多少、说的话被接住的多少。
 //    每个量都有一个“习惯了的水平”（设定点），它不是预设的，是这个量自己过去几天的平均：过得多热闹就习惯热闹，过得冷清就习惯冷清。
-//    偏离设定点（太少或太多）就难受，偏得越多越难受，也会去争舞台；它做的事（聊天、找新东西）会把它拉回来。
+//    低于设定点会难受，缺得越多越难受。聊天、被理解或发现新东西能帮它恢复。
 // 三、知不知道（元认知，Koriat 的线索熟悉度）：一句话碰到时，先凭线索熟不熟有一个“我好像知道 / 不知道”的感觉，
 //    然后看实际想不想得起来。猜错了就修正这个感觉的偏差。
 // 四、统一的自我模型：上面这些、它对自己的认识，都放在同一处（me），各处都读它、写它，睡前认识自己时，也从这里拿材料。
 // 五、扣带回（察觉冲突）：想起的事互相对不上、预料落空、做了却没成、以为知道却想不起来、对方的反应出乎意料，
-//    都发出一个“不对劲”，去争舞台。不存内容。
+//    都发出一个“不对劲”，不存内容。
 
 import { tokenize, similarity } from '../memory/tokens.js'
 
@@ -38,11 +38,11 @@ export const NEED = {
   contactGain: 0.15,      // 对方每说一句话，往满了推这么多
   understoodGain: 0.2,    // 每次对方的反应，被接住的程度往这次的结果挪多少
   setpointHalfDays: 3,    // 设定点是过去几天的平均：这么多天前的只算一半
-  mood: 0.05,             // 偏离设定点时，每小时把心境往下拉 偏离量×这么多
+  mood: 0.05,             // 低于设定点时，每小时把心境往下拉 缺口×这么多
   feltAt: 0.15,           // 偏离这么多，它才察觉得到
 }
 
-// 预料自己（预测加工 / 高阶理论，对齐虚穹枢 stage.js FORESEE）：
+// 预料自己（预测加工 / 高阶理论）：
 //   它对自己下一个判断——过几小时会不会困、某种感受还在不在、还会不会想要某件事、会不会去做某件事；
 //   到时候按实际状态核对，对了强化自我认识，错了不但记一笔，还会吃惊（意外量 × 把握）。
 export const FORESEE = {
@@ -78,8 +78,8 @@ export function focusOf(load) {
  * hooks：
  *   onSurprise(amount)       意外：让它一惊（情绪层）
  *   onOutcome({error, surprise}) 每次比对的结果：比预期好多少（多巴胺只跟着「比预期好多少」走）；意外多大（去甲）
- *   onConflict({label,pull}) 扣带回发出“不对劲”（去争舞台）
- *   pullMood(amount)         偏离设定点难受：把心境往下拉（情绪层）
+ *   onConflict({label,pull}) 扣带回发出“不对劲”
+ *   pullMood(amount)         需要得不到满足时把心境往下拉（情绪层）
  *   seedScore(text)          一句话碰到时，凭线索熟不熟的程度 0~1（精神网里最像的那件）
  *   selves()                 它对自己的认识 [{text, confidence}]（self 层）
  */
@@ -95,18 +95,56 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
 
   // ---------- 五、扣带回 ----------
 
-  /** 发出一个“不对劲”：去争舞台，越不对劲越拉人。不存内容。 */
+  /** 发出一个“不对劲”：越不对劲越拉人。不存内容。 */
   function conflict(label, amount) {
     const pull = Math.max(0, Math.min(1, Number(amount) || 0))
     if (!pull) return null
-    const c = { label: `不对劲：${label}`, pull: round(pull), at: now() }
+    const at = now()
+    const conflictLabel = `不对劲：${label}`
+    const previous = conflicts.find((x) => x.label === conflictLabel)
+    if (previous) decayConflict(previous, at)
+    const c = {
+      label: conflictLabel, pull: round(pull), at, advancedAt: at, reflected: false,
+      ...(Number.isFinite(previous?.lastReflectedAt) ? { lastReflectedAt: previous.lastReflectedAt } : {}),
+    }
     conflicts = [...conflicts.filter((x) => x.label !== c.label), c].slice(-8)
     onConflict(c)
     return c
   }
 
+  function decayConflict(c, at) {
+    const previousAt = Number.isFinite(c.advancedAt) ? c.advancedAt : c.at
+    const elapsed = Math.max(0, at - (Number.isFinite(previousAt) ? previousAt : at))
+    if (elapsed > 0) c.pull = (Number(c.pull) || 0) * Math.pow(0.5, elapsed / (10 * MIN))
+    c.advancedAt = Math.max(Number.isFinite(previousAt) ? previousAt : at, at)
+    return c.pull
+  }
+
+  /** 按时间淡化现有冲突；醒着且新鲜的冲突在满一分钟后最多反思一次。 */
+  function advanceConflicts(at = now(), { reflect = true } = {}) {
+    const t = Number.isFinite(Number(at)) ? Number(at) : now()
+    const reports = []
+    for (let i = conflicts.length - 1; i >= 0; i--) {
+      const c = conflicts[i]
+      decayConflict(c, t)
+      if (c.pull < 0.05) {
+        conflicts.splice(i, 1)
+        continue
+      }
+      const cooled = Number.isFinite(c.lastReflectedAt) && t - c.lastReflectedAt < 10 * MIN
+      if (!reflect || c.reflected || cooled || t - c.at < MIN || c.pull < 0.1) continue
+      c.pull *= 0.5
+      c.reflected = true
+      c.lastReflectedAt = t
+      c.settled = (c.settled || 0) + 1
+      reports.unshift({ ...c })
+      if (c.pull < 0.05) conflicts.splice(i, 1)
+    }
+    return reports
+  }
+
   /**
-   * 「不对劲」上了舞台、被注意到了：这股劲消解一部分（想过了，不会再那么挂着）。消到几乎没有就清掉。
+   * 「不对劲」被注意到了：这股劲消解一部分（想过了，不会再那么挂着）。消到几乎没有就清掉。
    * @param {string} label conflict() 发出的那个 label
    * @param {number} [factor] 留下多少（默认一半）
    * @returns {number} 还剩多少拉力；没有这件返回 0
@@ -114,8 +152,10 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   function settleConflict(label, factor = 0.5) {
     const i = conflicts.findIndex((c) => c.label === label)
     if (i < 0) return 0
+    const at = now()
+    decayConflict(conflicts[i], at)
     const k = Math.max(0, Math.min(1, Number.isFinite(Number(factor)) ? Number(factor) : 0.5))
-    const pull = round(conflicts[i].pull * k)
+    const pull = conflicts[i].pull * k
     if (pull < 0.05) { conflicts.splice(i, 1); return 0 }
     conflicts[i] = { ...conflicts[i], pull, settled: (conflicts[i].settled || 0) + 1 }
     return pull
@@ -150,16 +190,20 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     return { exp, ok: got, error }
   }
 
-  /** 主动找对方说话：成没成要看对方回不回。 */
-  function reachOut() {
-    me.pending.push({ name: 'reach', at: now() })
+  /** 主动找对方说话：成没成要看对方回不回；scope 是宿主提供的非明文会话标识。 */
+  function reachOut(scope = null) {
+    const pending = { name: 'reach', at: now() }
+    if (typeof scope === 'string' && scope) pending.scope = scope
+    me.pending.push(pending)
   }
 
-  function resolvePending(replied) {
+  /** 只有同一 scope 的回复算回应；不同 scope 的旧请求仍按原超时规则结算。 */
+  function resolvePending(replied, scope = null) {
     const t = now()
+    const replyScope = typeof scope === 'string' && scope ? scope : null
     const keep = []
     for (const p of me.pending) {
-      if (replied) noteAgency(p.name, 1, { label: '主动找对方说话，对方回应' })
+      if (replied && (p.scope ?? null) === replyScope) noteAgency(p.name, 1, { label: '主动找对方说话，对方回应' })
       else if (t - p.at >= AGENCY.replyHours * HOUR) noteAgency(p.name, 0, { label: '主动找对方说话，对方回应' })
       else keep.push(p)
     }
@@ -205,29 +249,32 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   /**
-   * 时间走一步：设定点慢慢跟上这些量过去几天的样子；偏离了就难受（心境往下拉），偏得够多会去争舞台。
+   * 设定点慢慢跟上过去几天的水平。清醒时，持续的缺口才会拉低心境。
    * 返回每个量的 { level, set, off }。
    */
-  function needsStep() {
+  function needsStep({ asleep = false } = {}) {
     const t = now()
     const hours = Math.min(6, Math.max(0, (t - (me.needsAt ?? t)) / HOUR))
     me.needsAt = t
+    // 睡着也推进基准时间，避免睡醒后把整夜算成未满足需要。
+    if (asleep) return me.lastNeeds
     const out = {}
     for (const [k, level] of Object.entries(needLevels())) {
       if (level == null) continue
       const sp = me.setpoints[k]
       // 头一回：习惯的就是现在这样，谈不上缺
       const set = sp == null ? level : sp + (level - sp) * (1 - 0.5 ** (hours / 24 / NEED.setpointHalfDays))
-      me.setpoints[k] = round(set)
+      me.setpoints[k] = set
       const off = level - set
       out[k] = { level: round(level), set: round(set), off: round(off) }
-      if (Math.abs(off) >= NEED.feltAt && hours > 0) pullMood(NEED.mood * Math.abs(off) * hours)
+      // 聊天增加、被理解和新鲜感高于平时也会被察觉，只有缺失才形成持续的低落。
+      if (off <= -NEED.feltAt && hours > 0) pullMood(NEED.mood * -off * hours)
     }
     me.lastNeeds = out
     return out
   }
 
-  /** 偏离设定点够多、察觉得到的那几个：会去争舞台。 */
+  /** 偏离设定点够多、察觉得到的那几个。 */
   function needCandidates() {
     const out = []
     for (const [k, n] of Object.entries(me.lastNeeds || {})) {
@@ -398,7 +445,7 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   return {
-    conflict, settleConflict, expectAct, noteAgency, reachOut, resolvePending,
+    conflict, settleConflict, advanceConflicts, expectAct, noteAgency, reachOut, resolvePending,
     needLevels, needContact, needUnderstood, needsStep, needCandidates, noteNovel, novelty,
     feelingOfKnowing, noteKnowing, selfPrompt, agencyEvidence,
     foresee, checkForesee, foreseeEvidence, openForesee, calibration,

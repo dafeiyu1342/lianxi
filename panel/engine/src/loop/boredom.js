@@ -2,10 +2,10 @@
 // 无聊 —— 内循环的「没事找事」驱动（对齐虚穹枢 boredom.js 语义）。
 //
 // 机制：
-//   - engagement（被抓住的程度 0~1）：舞台上有事做 / 有新鲜事 → 高，不无聊
+//   - engagement（被抓住的程度 0~1）：正在处理事情 / 有新鲜事 → 高，不无聊
 //   - 无聊：没被抓住就涨（每小时 +perHour），被抓住就退（reliefHalfMin 退一半）
 //   - 到 wantAt → 生出欲望「找点新鲜的」
-//   - 到顶 → 让占着舞台的那件事惯性打折（注意力松动）
+//   - 到顶 → 注意力松动，处理当前事情时惯性打折
 //
 // 这是她「闲着没事会自己找事做」的来源，让 urge 真正活起来。
 
@@ -22,7 +22,7 @@ export function createBoredom({ now = Date.now, emotion = null } = {}) {
   let bored = 0          // 无聊程度 0~1
   let lastStepAt = now() // 上一次步进时间
 
-  // 被抓住的程度：由外部喂（舞台有事/新刺激/多巴胺）
+  // 被抓住的程度：由外部喂（当前事情/新刺激/多巴胺）
   let engagement = 0
 
   function setEngagement(v) {

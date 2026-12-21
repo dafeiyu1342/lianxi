@@ -1,12 +1,13 @@
 // scripts/run-all-tests.mjs
 // 把所有测试连起来跑一遍，最后打印汇总：
-//   scripts/  版本与敏感信息检查脚本自己的测试
+//   tests/    检查脚本和独立插件包的隔离测试
 //   engine/   node --test（单元/集成）+ e2e-verify.mjs（进程内端到端）
 //   panel/    npm test（多个套件，在假浏览器里跑，不是真浏览器）
 // 全部在进程内/假环境里跑——这不是在真实 DSH 里装机运行。
 // 用法：node scripts/run-all-tests.mjs    任何一项失败退出码 1。
 
 import { spawnSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
@@ -19,6 +20,9 @@ const num = (text, re) => {
 }
 const passed = (text) => num(text, /^\s*[ℹ#]\s+pass (\d+)/m)
 const failed = (text) => num(text, /^\s*[ℹ#]\s+fail (\d+)/m)
+const skipped = (text) => num(text, /^\s*[ℹ#]\s+skipped (\d+)/m)
+const totals = (r) => [passed, failed, skipped].map((fn, i) =>
+  String(fn(out(r)) ?? '?') + ' ' + ['通过', '失败', '跳过'][i]).join(' / ')
 
 const results = []
 const add = (name, r, summary) => {
@@ -29,7 +33,8 @@ const add = (name, r, summary) => {
     // 失败时优先打印「失败的测试」本身：TAP 的 not ok 行 + node:test 的 ✖ 块 + 断言详情。
     // 只打最后 40 行会把排在中间的失败测试盖掉（v1.2.0 首推 CI 红时就没抓到失败测试名）。
     const lines = text.split('\n')
-    const notOk = lines.filter((l) => /not ok|^\s*✖|AssertionError|^\s*# Subtest:/.test(l))
+    // TAP 的 # Subtest 包含所有成功项，会把排在第 60 项之后的真实失败挤出摘要。
+    const notOk = lines.filter((l) => /^\s*(?:not ok\b|✖|FAIL\b|test at |location:|error:)|\b\w*Error(?: \[\w+\])?:/.test(l))
     const tail = lines.slice(-40).join('\n')
     if (notOk.length > 0) console.log(notOk.slice(0, 60).join('\n'))
     else console.log(tail)
@@ -38,12 +43,30 @@ const add = (name, r, summary) => {
 
 { const r = run(process.execPath, ['scripts/check-version.mjs'], root); add('版本一致性', r, out(r).trim().split('\n')[0]) }
 { const r = run(process.execPath, ['scripts/check-sensitive.mjs'], root); add('敏感信息扫描', r, out(r).trim().split('\n')[0]) }
-{ const r = run(process.execPath, ['--test', ...['tests/scripts.test.mjs']], root); add('scripts 自测', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
-{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
+{ const r = run(process.execPath, ['scripts/check-engine.mjs'], root); add('内嵌引擎', r, out(r).trim().split('\n')[0]) }
+{
+  const files = readdirSync(join(root, 'tests')).filter((file) => file.endsWith('.test.mjs')).sort()
+  if (!files.length) throw new Error('tests/ 缺少根目录回归测试')
+  const r = run(process.execPath, ['--test', ...files.map((file) => join('tests', file))], root)
+  add('脚本与独立插件包', r, totals(r))
+}
+{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, totals(r)) }
 // 引擎套件连着跑第二遍：专门用来抓「只在特定机器时序/进程状态才出现」的抖动测试。
 // v0.2.1 的 CI 就是这种情况——本地单跑一次全绿，CI 上随机一个 job 红。不做自动重试：
 // 重试会把抖动藏起来，而这里的声明是「只跑了测试」，测试必须诚实反映稳定与否。
-{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 二跑（抓抖动）', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
+{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 二跑（抓抖动）', r, totals(r)) }
+{
+  const r = run(process.execPath, ['scripts/refactor-replay.mjs'], root)
+  add('情绪和记忆回放', r, out(r).split('\n').find((line) => line.startsWith('汇总')) || '未取得汇总')
+}
+{
+  const r = run(process.execPath, ['scripts/context-samples.mjs'], root)
+  add('回复上下文', r, r.status === 0 ? '6 个场景通过，未调用外部模型' : '上下文断言失败')
+}
+{
+  const r = run(process.execPath, ['scripts/experience-trace.mjs'], root)
+  add('连续经历', r, r.status === 0 ? '10 个事件，从私聊到工作和次日重启' : '连续经历断言失败')
+}
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))

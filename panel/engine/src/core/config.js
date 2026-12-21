@@ -38,9 +38,10 @@ export const DEFAULT_CONFIG = {
   modelMaxTokens: 800,
   // temperature：null = 不发（交给模型默认）。claude-sonnet-5.5 等新模型弃用了它，默认发 0.7 会 400。
   modelTemperature: null,
-  // 工作模式（面板总开关）：开着时她「放假」——神经接线不再把 user/message 转进脑，
-  // 这些对话不进她的情绪、记忆、性格，她也不主动说话；DSH 的 agent 照常写代码。
+  // 工作时仍然感受、记忆和消耗脑力，暂停自主发言。
   workModeEnabled: false,
+  // 管理员核实为同一人的私聊会话才可放在一组。缺省只共享心境，不共享对话。
+  privateSessionGroups: [],
   // 意志力每日上限（规格 v1.3 §3.4 铁律①）：否决权一天最多否这么多次，用完放行。0 = 永不否决
   willpowerLimit: 3,
   // 三格滚动全量备份（规格 v1.3 Q4）：整个 dataRoot 每 backupIntervalHours 小时备份一次，三个槽位滚动。

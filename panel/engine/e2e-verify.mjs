@@ -8,6 +8,8 @@ import { join } from 'node:path'
 
 const root = mkdtempSync(join(tmpdir(), 'lianxi-e2e-'))
 const { brain, stop } = boot({ dataRoot: root })
+const committed = []
+brain.bus.on('experience:committed', (event) => committed.push(event))
 
 const results = []
 function check(name, cond, detail) {
@@ -19,14 +21,15 @@ await brain.receive({ windowId: 'A', payload: '晚安，早点睡' })
 await brain.receive({ windowId: 'B', payload: '我爱你呀，抱抱' })
 await brain.receive({ windowId: 'A', payload: '今天好累' })
 
-// 2. 记录初始情绪（有涨）
+// receive resolve 时体验已提交；记录初始情绪（有涨）
 const before = brain.status()
 check('情绪有反应（喜/感激涨了）', before.emotion.dims.喜 > 0 || before.emotion.dims.感激 > 0, JSON.stringify(before.emotion.dims))
 
-// 3. 跑 5 步心跳，验证舞台不重复写
-let processed = 0
-for (let i = 0; i < 5; i++) if (brain.step()) processed++
-check('舞台串行：3条消息恰好处理3次', processed === 3, `processed=${processed}`)
+// 3. 验证 3 条消息按顺序即时提交，后续心跳不重复写入
+const experience = before.experience
+check('体验修订号累计3次', experience.revision === 3, `revision=${experience.revision}`)
+check('最近体验来源为真人', experience.source === 'human', `source=${experience.source}`)
+check('体验提交事件顺序正确', committed.length === 3 && committed.every((e, i) => e.revision === i + 1 && e.source === 'human'), JSON.stringify(committed))
 check('记忆节点数=3', brain.status().memory === 3, `memory=${brain.status().memory}`)
 check('审计记录数=3', brain.status().auditCount === 3, `audit=${brain.status().auditCount}`)
 

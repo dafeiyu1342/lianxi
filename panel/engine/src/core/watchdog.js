@@ -1,7 +1,7 @@
 // src/core/watchdog.js
 // 看门狗 + 快照 —— 崩溃防护（S8）。
 //
-// 快照：把大脑的可恢复状态（情绪/神经化学/身体时钟/内循环/舞台/精神网…）落盘。
+// 快照：把大脑的可恢复状态（情绪/神经化学/身体时钟/内循环/经历/精神网…）落盘。
 // 恢复：restore() 真正把这些状态写回 brain（不只读回来返回）。
 // 记忆在 sqlite 里自带持久化，不需要快照。
 // 真正的进程重启由 systemd/pm2 这类 supervisor 做（代码不自己重启自己）。
@@ -83,7 +83,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
       neurochem: brain.neurochem.snapshot(),
       clock: brain.clock.snapshot(),
       loop: brain.loop.status(),
-      stage: brain.stage.snapshot(),
+      experience: brain.experience?.state() ?? null,
       sleep: brain.sleep && brain.sleep.state ? brain.sleep.state() : null,
       psyche: brain.psyche && brain.psyche.state ? brain.psyche.state() : null,
       self: brain.self && brain.self.state ? brain.self.state() : null,
@@ -229,7 +229,10 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
       if (snap.voice && brain.voice && brain.voice.loadState) brain.voice.loadState(snap.voice)
       // 浮现状态（当下情境/抑制连接/话到嘴边/余温）引用精神网的节点，必须在精神网恢复之后
       if (snap.recaller && brain.recaller && brain.recaller.loadState) brain.recaller.loadState(snap.recaller)
-      return { ok: true, restoredAt: snap.at, file, skipped }
+      if (snap.experience) brain.experience?.loadState(snap.experience)
+      // 旧版只留下焦点和等待条数，不能把上一条焦点当新消息。
+      const recovered = brain.recoverExperiences?.(snap) ?? 0
+      return { ok: true, restoredAt: snap.at, file, skipped, recovered }
     }
     return { ok: false, reason: 'all_snapshots_corrupt', skipped }
   }

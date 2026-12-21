@@ -25,7 +25,7 @@ function fakeBrain({
       emotion: { dims: { 喜: 0.4, 哀: 0.1, 惧: 0.2 }, mood: { 好受: 0.3, 激动: -0.2 }, coreAffect: { good: 0.3, active: -0.2 } },
       clock: { hour: 21, asleep: false, focus: 0.6, sleepiness: 0.4 },
       psyche: { closeness: 0.62, closenessText: '挺熟的', cares: [{ what: '周五的面试', weight: 0.8 }], habits: ['先问一句再动手'] },
-      stage: { items: [{ kind: 'want', text: '想问问今天顺不顺' }] },
+      experience: { revision: 2, reason: '刚才有点担心', expression: '语气放缓' },
       self: { needs: { contact: 0.7 } },
       memory,
       ...status,
@@ -41,6 +41,8 @@ test('cognition：带上她的状态——情绪、亲近、此刻在惦记什�
   assert.match(text, /鲢汐/, '要自报是她的状态，不是别人的')
   assert.match(text, /今天好累|累/, '要能看出这是针对这句话的')
   assert.match(text, /挺熟的/, '亲近度要带出来')
+  assert.match(text, /刚才有点担心/)
+  assert.match(text, /语气放缓/)
   assert.match(text, /周五的面试/, '她惦记的事要带出来')
 })
 
@@ -104,12 +106,13 @@ test('cognition：睡着的时候要说睡着，不能装作醒着聊天', async
   assert.match(text, /睡/, '睡着要说出来')
 })
 
-test('cognition：工作模式关着——放假时不假装有情绪活动', async () => {
+test('cognition：工作模式仍带同一份感受，表达以当前任务为先', async () => {
   const cog = createCognition({
     brain: fakeBrain({ status: { config: { workModeEnabled: true } } }),
   })
   const text = await cog.build({ message: '改个 bug' })
-  assert.match(text, /工作|放假|代码/, '工作模式下要说清这是干活的地方，不是闲聊')
+  assert.match(text, /工作/)
+  assert.match(text, /刚才有点担心/)
 })
 
 test('cognition：同一条消息不重复召回（同一轮里被问两次也只用一次）', async () => {

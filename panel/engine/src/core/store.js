@@ -20,11 +20,6 @@ CREATE TABLE IF NOT EXISTS events (
   window_id TEXT,
   payload TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS stage_state (
-  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-  current TEXT,          -- 当前占舞台的条目 JSON
-  updated_at INTEGER NOT NULL
-);
 `
 
 export function openStore(dataRoot) {
@@ -50,16 +45,4 @@ export function setMeta(db, key, value) {
 export function appendEvent(db, { ts, type, windowId = null, payload }) {
   db.prepare('INSERT INTO events (ts, type, window_id, payload) VALUES (?, ?, ?, ?)')
     .run(ts, type, windowId, JSON.stringify(payload))
-}
-
-export function getStage(db) {
-  const row = db.prepare('SELECT current FROM stage_state WHERE singleton = 1').get()
-  return row ? JSON.parse(row.current) : null
-}
-
-export function setStage(db, current) {
-  db.prepare(
-    `INSERT INTO stage_state (singleton, current, updated_at) VALUES (1, ?, ?)
-     ON CONFLICT(singleton) DO UPDATE SET current = excluded.current, updated_at = excluded.updated_at`
-  ).run(JSON.stringify(current), Date.now())
 }

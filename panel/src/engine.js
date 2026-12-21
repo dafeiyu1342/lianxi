@@ -8,12 +8,12 @@
 //     saveConfig()（精确字段合并，绝不整段重写）。
 //   - 密钥：只暴露「配没配」和掩码，不回显明文；明文走单独一条写入口。
 //
-// 引擎代码不在本包里，本包用动态 import 从 engineRoot 加载，装它的目录
-// （装法见 docs/DETAIL.md）。加载失败时引擎保持 null，面板照常渲染，
+// 面板优先从包内的 engine/ 加载，宿主可显式指定 engineRoot（见 docs/DETAIL.md）。
+// 加载失败时引擎保持 null，面板照常渲染，
 // 只是每块都显示「引擎未加载」，不会把整个面板打成白屏。
 
 import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 /** 引擎入口文件的相对路径。 */
@@ -49,6 +49,164 @@ export const NO_KEY_PLACEHOLDER = 'auth-via-header-or-host'
 
 /** 默认模型网关端点（与引擎 chat.js 保持一致）。 */
 export const DEFAULT_CHAT_ENDPOINT = 'https://api.modelgo.ai/v1'
+
+/** Private-session authorization is configured offline by an administrator. */
+function publicConfig(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return config
+  const { privateSessionGroups: _privateSessionGroups, ...visible } = config
+  return visible
+}
+
+function statusConfig(config) {
+  const visible = publicConfig(config)
+  if (!visible || typeof visible !== 'object' || Array.isArray(visible)) return visible
+  // Status only carries known typed display settings. Profile metadata, free
+  // strings, endpoints, private bindings, and future ad hoc config stay on /config.
+  const safe = {}
+  for (const key of [
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+    'backupEnabled', 'imageEnabled',
+  ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
+  for (const key of [
+    'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
+    'backupIntervalHours', 'backupSlots', 'embedFloor',
+  ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
+  for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
+    if (typeof visible[key] === 'string' && /^\d{1,2}:\d{2}$/.test(visible[key])) safe[key] = visible[key]
+  }
+  for (const [key, values] of Object.entries({
+    embedMode: ['local', 'cloud', 'off'], writeGate: ['warn', 'enforce', 'off'],
+    imageProvider: ['openai', 'custom'], imageProtocol: ['openai', 'dashscope'], searchProvider: ['tavily', 'free'],
+  })) if (values.includes(visible[key])) safe[key] = visible[key]
+  for (const [key, members] of Object.entries({ llmLimits: ['sleep'], bucketShares: ['muse', 'speak', 'sleep', 'feel'], retentionDays: ['events', 'evidence', 'review', 'audit', 'contextual'] })) {
+    const value = visible[key]
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+    const picked = Object.fromEntries(members.filter((name) => Number.isFinite(value[name])).map((name) => [name, value[name]]))
+    if (Object.keys(picked).length) safe[key] = picked
+  }
+  return safe
+}
+
+const EXPERIENCE_REASON_BASES = [
+  '感到开心与愉悦', '感到被在意与温暖', '感到有些欣慰与踏实', '心里有些恼火', '心里有些难受和低落',
+  '心里有些牵挂和担心', '感到有些不安和紧张', '有些不好意思和自省', '心里有些愧疚', '心里有些孤单，想被陪着',
+  '有些提不起劲', '有些意外', '陷入思索，节奏放慢', '情绪略有波动',
+]
+const SAFE_EXPERIENCE_REASONS = new Set([
+  '轻柔互动让低落稍稍缓和', '感到被温柔对待，心里暖了一点', '轻戳带来一点新鲜感',
+  '留意到轻柔互动，心绪稍微松开', '轻轻一戳带来一点意外', '收到一份贴心照顾，低落稍缓',
+  '收到贴心照顾，觉得满足又温暖',
+  ...EXPERIENCE_REASON_BASES,
+  ...EXPERIENCE_REASON_BASES.map((reason) => `${reason}，并主动克制了一部分波动`),
+  ...EXPERIENCE_REASON_BASES.map((reason) => `${reason}，也受到对方情绪牵动`),
+  ...EXPERIENCE_REASON_BASES.filter((reason) => reason !== '心里有些牵挂和担心').map((reason) => `${reason}，心里还带一点隐忧`),
+  '情绪反应已关闭', '工作进展喜忧参半，仍有待收口之处', '工作推进顺利，先前的紧绷有所缓和',
+  '工作进展顺利，保持克制心态', '工作进展顺利', '工作受阻，先压住焦躁情绪', '工作遇到挫折，心里有些发紧',
+  '工作处理中，情绪平稳', '对方表达歉意，心里的余怒未完全散去，但已松了一些',
+  '对方放软态度表达歉意，委屈还在，但心里松了一口气', '收到歉意后心里松了些，先前的低落还未完全散去',
+  '好受与难受同时涌上来，并克制了一部分情绪', '好受与难受同时涌上来，心情有些复杂',
+  '先前的难受还未散去，新来的暖意让心情缓和了一些', '原本心情不错，但眼下添了些顾虑或失落',
+  '正负情绪同时在场，心里有些复杂', '对方表达歉意，心里更踏实了一些', '受到对方复杂情绪的牵动',
+  '感受到对方情绪低落或紧绷，心里跟着牵挂起来', '感受到对方情绪不错，心里也跟着暖了一点',
+  '联想到过往类似情形，心里隐约有些担心', '眼下没有新波动，延续刚才的情绪余韵', '情绪平稳，没有明显波动',
+])
+const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
+  '语气柔和下来，慢慢放松', '语气柔和温暖，带着一点愉快', '语气轻快些，带点小小惊讶',
+  '语气缓下来，仍保留一点安静', '语气略带惊讶，很快放松下来', '语气温和些，安稳地接住这份心意',
+  '语气轻快温和，带着满足感',
+  '语气轻快温暖，自然流露好心情', '语气温柔和缓，真诚接住这份善意', '语气大方从容，带着一点满足感',
+  '语气偏硬但留有分寸，直接说出介意的点', '语气偏轻偏慢，不硬撑着装没事', '语气带着关切与提醒，保持安稳',
+  '语气谨慎偏收，先确认眼下的安全与边界', '态度坦诚收敛，直接认下不敷衍', '语气温和诚恳，表达在意并及时补救',
+  '语气柔软，带一点想靠近的意味', '语气随性松弛，顺着找点有意思的聊', '语气略带惊讶，先确认来龙去脉',
+  '语气沉静从容，不急着下结论', '语气自然平稳', '保持平稳中性，不带额外情绪',
+  '语气平稳务实，先肯定进展再冷静指出未解决项', '略松一口气，保持简洁务实，继续稳步推进',
+  '有些欣慰和踏实，语气简洁务实', '收住急躁，冷静说明问题并推进排查', '略显凝重但保持克制，专注定位原因',
+  '保持专注平和，直接回应要点', '带着一点余怒和释然，态度缓和但不必立刻假装没事',
+  '仍有几分委屈与释然并存，愿意缓和下来好好说话', '语气比刚才柔和，仍留有一点保留与余绪',
+  '语气克制而真诚，允许复杂感受并存', '带着余绪与松缓，语气自然柔和但不过度热情',
+  '兴致回落，语气温和偏收，如实流露顾虑', '语气自然克制，不强行偏向单一情绪',
+  '语气温和体谅，自然接住对方', '放慢节奏，细心倾听并温和回应', '放柔语气，多留一些耐心和关心',
+  '语气轻快温和，顺着对方的好心情回应', '语气略带谨慎和提醒，不过度渲染焦虑',
+  '把情绪往里收了收，语气尽量平稳克制', '心里有波澜但表现克制，语气温和',
+  '语气略带余绪，自然收着一点', '保持温和轻快的余韵', '语气平稳沉静', '自然平和地回应',
+])
+
+function publicStatus(status) {
+  if (!status || typeof status !== 'object' || Array.isArray(status)) return status
+  const out = { ...status, config: statusConfig(status.config) }
+  if (status.experience && typeof status.experience === 'object') {
+    const input = status.experience
+    out.experience = {
+      revision: Number.isSafeInteger(input.revision) && input.revision >= 0 ? input.revision : 0,
+      at: Number.isFinite(input.at) ? input.at : null,
+      source: ['human', 'work', 'self', 'interaction'].includes(input.source) ? input.source : null,
+      processing: input.processing === true,
+      reason: SAFE_EXPERIENCE_REASONS.has(input.reason) ? input.reason : '',
+      expression: SAFE_EXPERIENCE_EXPRESSIONS.has(input.expression) ? input.expression : '',
+      automation: Number.isSafeInteger(input.automation) && input.automation >= 0 ? input.automation : 0,
+      invalidSource: Number.isSafeInteger(input.invalidSource) && input.invalidSource >= 0 ? input.invalidSource : 0,
+      legacyPending: Number.isSafeInteger(input.legacyPending) && input.legacyPending >= 0 ? input.legacyPending : 0,
+    }
+  }
+  if (status.emotion && typeof status.emotion === 'object') {
+    // The original rumination is held in the tunnel. Keep only the fact that
+    // something is being revisited; never include its memory ID in the stream.
+    out.emotion = { ...status.emotion, rumination: status.emotion.rumination ? true : null }
+  }
+  if (status.self && typeof status.self === 'object') {
+    out.self = {
+      ...status.self,
+      prompt: '',
+      agency: Array.isArray(status.self.agency) ? status.self.agency.map((item, index) => ({
+        key: `action-${index}`, exp: item.exp, n: item.n, hit: item.hit, label: `行动 ${index + 1}`,
+      })) : [],
+      needs: Array.isArray(status.self.needs) ? status.self.needs.map(({ text: _text, ...item }) => item) : [],
+      conflicts: [], conflictsCount: Array.isArray(status.self.conflicts) ? status.self.conflicts.length : 0,
+      evidence: [], foresee: [],
+    }
+  }
+  if (status.psyche && typeof status.psyche === 'object') {
+    out.psyche = {
+      ...status.psyche,
+      cares: Array.isArray(status.psyche.cares) ? status.psyche.cares.map(({ text: _text, ...item }) => item) : [],
+      habits: Array.isArray(status.psyche.habits) ? status.psyche.habits.map((item, index) => ({ key: `habit-${index}`, times: item.times })) : [],
+    }
+  }
+  if (status.voice && typeof status.voice === 'object') {
+    const { prompt: _prompt, ...voice } = status.voice
+    out.voice = voice
+  }
+  if (status.loop && typeof status.loop === 'object') {
+    out.loop = {
+      ...status.loop,
+      desires: Array.isArray(status.loop.desires) ? status.loop.desires.map(({ id: _id, text: _text, word: _word, ...item }) => item) : [],
+    }
+  }
+  if (status.tunnel && typeof status.tunnel === 'object') {
+    out.tunnel = {
+      ...status.tunnel,
+      hot: Array.isArray(status.tunnel.hot) ? status.tunnel.hot.map(({ region, vigor }) => ({ region, vigor })) : [],
+    }
+  }
+  if (status.notebook && typeof status.notebook === 'object') {
+    out.notebook = { count: Number(status.notebook.count) || 0, recent: [] }
+  }
+  if (status.paintings && typeof status.paintings === 'object') {
+    out.paintings = { count: Number(status.paintings.count) || 0, recent: [] }
+  }
+  if (status.tools && typeof status.tools === 'object') {
+    out.tools = Object.fromEntries(Object.entries(status.tools).map(([key, value]) => [
+      key, value && typeof value === 'object' ? { ...value, lastError: null } : value,
+    ]))
+  }
+  if (status.embed && typeof status.embed === 'object') out.embed = { ...status.embed, broken: null }
+  if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, endpoint: undefined }
+  // These owner-only evidence records are not required by the public status UI.
+  delete out.consequence
+  delete out.cause
+  return out
+}
 
 /**
  * 把用户配置的自定义请求头规范化成普通键值对象（过滤空键与换行符）。
@@ -136,6 +294,7 @@ export class EngineHost {
     this.timer = null
     /** 密钥掩码缓存：明文只在写入时经过这里，读取时只给出掩码。 */
     this.secretMask = null
+    this.configRevision = 0
   }
 
   /** 引擎目录看起来像一份可用的引擎吗？ */
@@ -155,7 +314,7 @@ export class EngineHost {
     }
     try {
       // 动态 import：引擎路径是配置项，不是打包期依赖。
-      const url = new URL(`file://${join(this.engineRoot, ENGINE_ENTRY)}`).href
+      const url = pathToFileURL(join(this.engineRoot, ENGINE_ENTRY)).href
       this.engineModule = await import(url)
       const boot = this.engineModule.boot
       if (typeof boot !== 'function') {
@@ -175,12 +334,12 @@ export class EngineHost {
       // 引擎的 boot() 只导出 boot/createBrain，saveConfig 住在
       // src/core/config.js 里。直接用引擎自己的那个模块写配置——它才是
       // 「精确字段合并，绝不整段重写」那条规则的实现处。
-      const configUrl = new URL(`file://${join(this.engineRoot, 'src/core/config.js')}`).href
+      const configUrl = pathToFileURL(join(this.engineRoot, 'src/core/config.js')).href
       this.configModule = await import(configUrl)
 
       // 凭据模块：用于在面板点击「获取模型 / 测试调用」而未重填密钥时，从凭据库读取已存的 main 密钥（绝不回传给前端）。
       try {
-        const credUrl = new URL(`file://${join(this.engineRoot, 'src/core/credentials.js')}`).href
+        const credUrl = pathToFileURL(join(this.engineRoot, 'src/core/credentials.js')).href
         this.credentialsModule = await import(credUrl)
       } catch {
         this.credentialsModule = null
@@ -188,7 +347,7 @@ export class EngineHost {
 
       // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
       try {
-        const routeUrl = new URL(`file://${join(this.engineRoot, 'src/core/nerve-route.js')}`).href
+        const routeUrl = pathToFileURL(join(this.engineRoot, 'src/core/nerve-route.js')).href
         this.nerveRoute = await import(routeUrl)
       } catch {
         this.nerveRoute = null
@@ -199,6 +358,7 @@ export class EngineHost {
         void this.brain.model.connect().catch(() => {})
       }
     } catch (cause) {
+      this.stop() // boot 后若加载配置模块失败，仍需释放心跳与写锁。
       this.error = cause instanceof Error ? cause : new Error(String(cause))
       this.brain = null
     }
@@ -228,7 +388,13 @@ export class EngineHost {
     if (this.brain === null) return null
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
-    return typeof this.brain.view === 'function' ? this.brain.view() : this.brain.status()
+    const status = typeof this.brain.view === 'function' ? this.brain.view() : this.brain.status()
+    return { ...publicStatus(status), configRevision: this.configRevision }
+  }
+
+  /** Owner-only configuration view. Never use this in /status or SSE. */
+  ownerConfig() {
+    return this.brain === null ? null : publicConfig(this.brain.config)
   }
 
   /**
@@ -243,7 +409,9 @@ export class EngineHost {
    */
   saveConfig(patch) {
     if (this.brain === null) throw new Error('引擎未加载')
-    const wasWorkMode = this.brain.config?.workModeEnabled === true
+    if (patch && typeof patch === 'object' && Object.prototype.hasOwnProperty.call(patch, 'privateSessionGroups')) {
+      throw new Error('privateSessionGroups 只允许管理员离线配置')
+    }
     const write = this.configModule?.saveConfig
     let next
     if (typeof write === 'function') {
@@ -262,12 +430,7 @@ export class EngineHost {
       for (const key of Object.keys(live)) delete live[key]
       Object.assign(live, next)
     }
-    // 工作模式联动：开 → 强制入睡（听不到，睡够也不自己醒）；关 → 叫醒恢复普通。
-    if (patch && typeof patch === 'object' && Object.prototype.hasOwnProperty.call(patch, 'workModeEnabled')) {
-      const isWork = (live ?? next)?.workModeEnabled === true
-      if (isWork && !wasWorkMode) void this.brain.goToSleep?.()
-      else if (!isWork && wasWorkMode) this.brain.wakeUp?.()
-    }
+    this.configRevision++
     // 模型配置联动：若关闭了模型开关，或者修改了端点/模型/渠道，先把旧闭包 provider 摘掉，
     // 防止已连接的旧 provider 仍拿着老的端点/模型继续跑。
     if (patch && typeof patch === 'object') {
@@ -281,7 +444,7 @@ export class EngineHost {
         }
       }
     }
-    return live ?? next
+    return publicConfig(live ?? next)
   }
 
   /**

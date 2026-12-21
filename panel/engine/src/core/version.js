@@ -8,10 +8,11 @@
 //   4. 迁移前自动备份（U4），迁移后自检，失败回滚
 
 import { getMeta, setMeta } from './store.js'
-import { copyFileSync, mkdirSync, existsSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { migrateContacts } from './experience.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -20,7 +21,10 @@ export function registerMigration(from, to, up, down) {
   migrations.push({ from, to, up, down })
 }
 
-export function migrate(db, dataRoot, target = SCHEMA_VERSION) {
+// v1 → v2 只新增回执与关系表，保留旧数据。回退用迁移前副本，禁止删表强行降版。
+registerMigration(1, 2, migrateContacts)
+
+export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0
   if (current === target) {
     return { migrated: false, from: current, to: current }
@@ -47,7 +51,7 @@ export function migrate(db, dataRoot, target = SCHEMA_VERSION) {
     }
     db.exec('BEGIN')
     try {
-      m.up(db)
+      m.up(db, options)
       setMeta(db, 'SCHEMA_VERSION', String(m.to))
       db.exec('COMMIT')
       v = m.to
@@ -67,6 +71,6 @@ function backupDb(db, dataRoot, fromVersion) {
   try {
     db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
   } catch (e) {
-    console.error(`[version] 备份失败（迁移继续，但回滚依赖此备份）：${e.message}`)
+    throw new Error('数据迁移前备份失败，原版本保持不变', { cause: e })
   }
 }

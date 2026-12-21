@@ -16,6 +16,7 @@
 import { dayKey } from '../core/day.js'
 
 const HOUR = 3600e3
+const MAX_PENDING_SCOPES = 100
 
 /** 它这一句是怎么做的（对齐虚穹枢 ACTS）。规则很粗，会看错——看错也算真的看错。 */
 export const ACTS = [
@@ -55,7 +56,7 @@ export const SURPRISE = { at: 0.3, 惊: 0.3 }
 export function createConsequence({ now = Date.now, onSurprise = () => {}, onShift = () => {}, timezone = null } = {}) {
   /** 每种做法：v = 预期后果（-1~1，0 = 说不准）；n = 试过几回；days = 分在哪些天；lesson = 已长成的心得。 */
   const acts = {}
-  let lastAct = null   // { tags, at, expected }：只有紧接着的那句反应算后果
+  const pendingActs = new Map()   // scope → { tags, at, expected }；null 是旧接口
   let fadedAt = null   // 上次按时间淡化的时刻（进快照，重启后接着算，不白送一段不衰减的时间）
 
   const round = (v) => Math.round(v * 100) / 100
@@ -79,29 +80,36 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
   /**
    * 记下「这一句是怎么做的」，等用户的反应来定后果。
    * @param {string} text 它说的这一句
+   * @param {string|null} scope 不透明会话标识；缺省只写入旧接口的 null scope
    * @returns {{ tags: string[], expected: number } | null} 认不出做法就返回 null
    */
-  function act(text) {
+  function act(text, scope = null) {
     const tags = tagsOf(text)
     if (!tags.length) return null
-    lastAct = { tags, at: now(), expected: expect(tags) }
+    const key = typeof scope === 'string' && scope ? scope : null
+    const pending = { tags, at: now(), expected: expect(tags) }
+    pendingActs.delete(key)
+    pendingActs.set(key, pending)
+    if (pendingActs.size > MAX_PENDING_SCOPES) pendingActs.delete(pendingActs.keys().next().value)
     // 习惯：每种做法用了多少次
     for (const tag of tags) {
       const st = acts[tag] || (acts[tag] = { v: 0, n: 0, days: [], lesson: null })
       st.used = (st.used || 0) + 1
     }
-    return { tags, expected: lastAct.expected }
+    return { tags, expected: pending.expected }
   }
 
   /**
    * 用户的反应就是上一句的后果。按「实际 − 预期」修正每种做法的预期；差得多就是意外。
    * @param {number} felt 用户反应带来的好坏（正 = 好受，负 = 难受；-1~1）
+   * @param {string|null} scope 只结算这个会话的待回应动作
    * @returns {{ result: number, expected: number, surprise: number, tags: string[] } | null}
    *   没有可结算的上一次做法、或时间过了窗口，返回 null（不硬算）
    */
-  function consequence(felt) {
-    const rec = lastAct
-    lastAct = null   // 只有紧接着的那句反应算后果
+  function consequence(felt, scope = null) {
+    const key = typeof scope === 'string' && scope ? scope : null
+    const rec = pendingActs.get(key)
+    pendingActs.delete(key)   // 只有这个会话紧接着的反应算后果
     if (!rec || !rec.tags.length) return null
     const at = now()
     if (at - rec.at > LESSON.windowHours * HOUR) return null   // 太久了，不算这次的反应
@@ -131,14 +139,21 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
    * 否则几小时后一句不相干的情绪会被记到它头上。只放掉，不算一次试过。
    * @returns {boolean} 有没有放掉东西
    */
-  function drop() {
-    const had = lastAct !== null
-    lastAct = null
+  function drop(scope = null) {
+    const key = typeof scope === 'string' && scope ? scope : null
+    const had = pendingActs.has(key)
+    pendingActs.delete(key)
     return had
   }
 
   /** 有没有一次做法在等后果。 */
-  function pending() { return lastAct !== null }
+  function pending() { return pendingActs.size > 0 }
+
+  /** 这个 scope 最近一次待回应动作的时刻。 */
+  function pendingAt(scope = null) {
+    const key = typeof scope === 'string' && scope ? scope : null
+    return pendingActs.get(key)?.at ?? null
+  }
 
   /**
    * 按真实时间淡化：每种做法的预期向 0（说不准）回落，半衰期 LESSON.halfLifeDays。
@@ -205,7 +220,7 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
   }
 
   function state() {
-    return JSON.parse(JSON.stringify({ acts, lastAct, fadedAt }))
+    return JSON.parse(JSON.stringify({ acts, pendingActs: [...pendingActs], fadedAt }))
   }
 
   function loadState(s) {
@@ -214,7 +229,23 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
       for (const k of Object.keys(acts)) delete acts[k]
       Object.assign(acts, s.acts)
     }
-    lastAct = s.lastAct || null
+    pendingActs.clear()
+    if (Array.isArray(s.pendingActs)) {
+      for (const pair of s.pendingActs) {
+        if (!Array.isArray(pair) || pair.length !== 2) continue
+        const [rawScope, rec] = pair
+        if (!rec || !Array.isArray(rec.tags) || !Number.isFinite(rec.at) || !Number.isFinite(rec.expected)) continue
+        const scope = typeof rawScope === 'string' && rawScope ? rawScope : null
+        pendingActs.delete(scope)
+        pendingActs.set(scope, { tags: [...rec.tags], at: rec.at, expected: rec.expected })
+      }
+    }
+    // 旧快照只有 lastAct。没有归属时只能由无会话的旧接口处理。
+    if (!pendingActs.has(null) && s.lastAct && Array.isArray(s.lastAct.tags)
+        && Number.isFinite(s.lastAct.at) && Number.isFinite(s.lastAct.expected)) {
+      pendingActs.set(null, { tags: [...s.lastAct.tags], at: s.lastAct.at, expected: s.lastAct.expected })
+    }
+    while (pendingActs.size > MAX_PENDING_SCOPES) pendingActs.delete(pendingActs.keys().next().value)
     fadedAt = Number.isFinite(Number(s.fadedAt)) && s.fadedAt !== null ? Number(s.fadedAt) : null
   }
 
@@ -222,5 +253,5 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
     return { habits: habits(), lessons: lessons() }
   }
 
-  return { act, consequence, drop, pending, fade, expect, tagsOf, lessons, habits, snapshot, state, loadState }
+  return { act, consequence, drop, pending, pendingAt, fade, expect, tagsOf, lessons, habits, snapshot, state, loadState }
 }

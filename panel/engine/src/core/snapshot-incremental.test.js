@@ -24,7 +24,7 @@ function fakeBrain() {
     neurochem: { snapshot: () => ({ da: 0.5 }) },
     clock: { snapshot: () => ({ last: 1 }) },
     loop: { status: () => ({ desires: [] }) },
-    stage: { snapshot: () => ({ pending: 0 }) },
+    experience: { state: () => ({ head: { revision: 0 } }), loadState() {} },
     tunnel: {
       state: () => JSON.parse(JSON.stringify(tun)),
       loadState: (s) => { tun.nodes = s.nodes; tun.tunnels = s.tunnels; tun.development = s.development },

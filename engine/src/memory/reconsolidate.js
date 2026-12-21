@@ -34,6 +34,7 @@ export function settleIfLight(node, nature) {
  * 返回 { opened, settled }：改写窗口开没开、是不是刚放下。
  */
 export function reconsolidate(node, feeling, nature, at = Date.now()) {
+  if (!node || node.recordType === 'work') return { opened: false, settled: false }
   const then = node.emotion && nature[node.emotion.name] ? nature[node.emotion.name].v * node.emotion.value : 0
   const nowV = feeling && nature[feeling.name] ? nature[feeling.name].v * feeling.value : 0
   const pe = Math.abs(nowV - then) / 2 + (feeling && node.emotion && feeling.name !== node.emotion.name ? 0.1 : 0)
@@ -72,13 +73,15 @@ export function gistOf(text, keywords = []) {
 /** 想起时打开了改写窗口、还没被重新讲过的记忆：想起得越多越先讲。 */
 export function retellBatch(nodes, limit = RETELL.batch) {
   return nodes
-    .filter((n) => !n.copyOf && !n.skill && !n.kind && String(n.text).length >= RETELL.minChars && n.rewrite)
+    .filter((n) => !n.copyOf && n.recordType !== 'work' && !n.skill && !n.kind
+      && String(n.text).length >= RETELL.minChars && n.rewrite)
     .sort((a, b) => ((b.recalls || 0) - (b.retold || 0)) - ((a.recalls || 0) - (a.retold || 0)))
     .slice(0, limit)
 }
 
 /** 换成重新讲过的版本。只能变短，不能多出东西；原文留在 raw。 */
 export function retell(node, text) {
+  if (!node || node.recordType === 'work') return node?.text
   const clean = String(text || '').trim()
   const next = clean && clean.length <= node.text.length ? clean : gistOf(node.text)
   if (next && next !== node.text) {
@@ -96,7 +99,8 @@ export function retell(node, text) {
 export function reappraiseBatch(nodes, nature, at = Date.now(), limit = REAPPRAISE.perSleep) {
   return nodes
     .filter((n) => {
-      if (n.copyOf || !n.calmer || !n.emotion || !nature[n.emotion.name] || nature[n.emotion.name].v >= 0) return false
+      if (n.copyOf || n.recordType === 'work' || !n.calmer || !n.emotion
+          || !nature[n.emotion.name] || nature[n.emotion.name].v >= 0) return false
       if (n.emotion.value < REAPPRAISE.minEmotion) return false
       if (n.reframedAt && at - n.reframedAt < REAPPRAISE.againDays * DAY) return false
       return true
@@ -110,6 +114,7 @@ export function reappraiseBatch(nodes, nature, at = Date.now(), limit = REAPPRAI
  * 没有看法（view 空）就不动：想不通的不硬写，也不自我安慰。返回 { before, after, skill } 或 null。
  */
 export function reappraise(node, view, { skill = 0, at = Date.now(), nature = null } = {}) {
+  if (!node || node.recordType === 'work') return null
   const text = String(view || '').trim().slice(0, 200)
   if (!node || !node.emotion || !text) return null
   const cut = Math.min(0.9, REAPPRAISE.ease * (0.5 + 0.5 * skill))

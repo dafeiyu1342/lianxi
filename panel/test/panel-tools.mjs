@@ -8,12 +8,13 @@
 // 跑法：node test/panel-tools.mjs [引擎目录]
 
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
 import { invokeJson } from './mock-http.mjs'
+import { EngineHost } from '../src/engine.js'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
@@ -24,9 +25,25 @@ function check(name, condition, detail = '') {
   if (condition) { passed++; console.log(`  ok   ${name}`) } else { failed++; console.log(`  FAIL ${name}${detail === '' ? '' : ` — ${detail}`}`) }
 }
 const settle = (ms = 25) => new Promise((resolve) => setTimeout(resolve, ms))
+async function awaitUiAction(node, label, timeoutMs = 5000) {
+  if (typeof node?.props?.onClick !== 'function') throw new Error(`${label}: 找不到可等待的点击处理器`)
+  let timeout
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => node.props.onClick()),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(`${label}: ${timeoutMs}ms 内未完成`)), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
 
 // ---------- 真 Host + 真引擎 ----------
 const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-tools-panel-'))
+const PRIVATE_GROUP_SENTINEL = 'offline-admin-group-sentinel'
+writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({ privateSessionGroups: [PRIVATE_GROUP_SENTINEL] }))
 const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
 const routes = new Map()
 await apply({
@@ -34,6 +51,9 @@ await apply({
   effect: (fn) => fn(),
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }, { engineRoot: ENGINE_ROOT, dataRoot })
+check('所有管理路由都明确要求 owner 鉴权', [
+  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'model-connect', 'secret', 'sleep',
+].every((name) => routes.get(`/api/lianxi/${name}`)?.auth === 'required'))
 
 async function call(path, init) {
   const route = routes.get(path)
@@ -60,6 +80,47 @@ const watchLeak = (label, value) => {
 }
 
 let cfg = await call('/api/lianxi/config')
+check('GET /config 不回传离线私聊授权分组', !Object.hasOwn(cfg.body.config ?? {}, 'privateSessionGroups') && !JSON.stringify(cfg.body).includes(PRIVATE_GROUP_SENTINEL))
+const privateGroupPatch = await post('/api/lianxi/config', { patch: { privateSessionGroups: ['injected-group'] } })
+check('面板配置拒绝注入 privateSessionGroups', privateGroupPatch.status === 400 && privateGroupPatch.body.reason === 'unknown-fields')
+check('拒绝响应不泄露离线分组', !JSON.stringify(privateGroupPatch.body).includes(PRIVATE_GROUP_SENTINEL))
+const directGuard = Object.create(EngineHost.prototype)
+directGuard.brain = { config: { privateSessionGroups: [PRIVATE_GROUP_SENTINEL] } }
+check('EngineHost 也拒绝直接注入 privateSessionGroups', (() => {
+  try { directGuard.saveConfig({ privateSessionGroups: ['injected-group'] }); return false } catch { return true }
+})())
+const statusGuard = Object.create(EngineHost.prototype)
+const STATUS_SENTINEL = 'synthetic-private-status-sentinel'
+const WINDOW_SENTINEL = 'synthetic-private-window-id'
+const FILE_SENTINEL = 'file:///tmp/synthetic-user-file-path'
+const PROFILE_SENTINEL = 'synthetic-profile-header-secret'
+statusGuard.brain = {
+  config: {
+    workModeEnabled: false, privateSessionGroups: [[WINDOW_SENTINEL]], chatHeaders: { authorization: PROFILE_SENTINEL },
+    chatChannels: [{ name: STATUS_SENTINEL, headers: { authorization: PROFILE_SENTINEL } }],
+    chatChannelName: STATUS_SENTINEL, chatApiEndpoint: FILE_SENTINEL, profileNote: STATUS_SENTINEL,
+  },
+  view: () => ({
+    config: statusGuard.brain.config,
+    experience: { revision: 7, at: 123, source: 'human', reason: '心里有些难受和低落', expression: '语气偏轻偏慢，不硬撑着装没事', processing: false, automation: 4, invalidSource: 2, legacyPending: 1, owner: WINDOW_SENTINEL, untrustedReason: STATUS_SENTINEL },
+    emotion: { rumination: STATUS_SENTINEL, dims: { 喜: 0.5 } },
+    self: { prompt: STATUS_SENTINEL, agency: [{ name: WINDOW_SENTINEL, label: STATUS_SENTINEL, exp: 0.5, n: 2, hit: 1 }], needs: [{ key: 'contact', text: STATUS_SENTINEL }], conflicts: [{ label: STATUS_SENTINEL }], evidence: [STATUS_SENTINEL], foresee: [{ say: STATUS_SENTINEL }] },
+    psyche: { cares: [{ text: STATUS_SENTINEL, weight: 0.5, valence: -0.2 }], habits: [{ tag: STATUS_SENTINEL, name: STATUS_SENTINEL, times: 3 }] },
+    voice: { prompt: STATUS_SENTINEL, style: 'fixed category', turns: 2 },
+    loop: { desires: [{ id: WINDOW_SENTINEL, text: STATUS_SENTINEL, word: STATUS_SENTINEL, strength: 0.4, sign: 1 }] },
+    tunnel: { nodes: 1, hot: [{ id: WINDOW_SENTINEL, text: STATUS_SENTINEL, region: 'hippocampus', vigor: 0.8 }] },
+    notebook: { count: 1, recent: [{ id: WINDOW_SENTINEL, title: STATUS_SENTINEL, preview: STATUS_SENTINEL }] },
+    paintings: { count: 1, recent: [{ id: WINDOW_SENTINEL, prompt: STATUS_SENTINEL, url: FILE_SENTINEL }] },
+    tools: { image: { lastError: FILE_SENTINEL } }, embed: { broken: FILE_SENTINEL }, model: { endpoint: FILE_SENTINEL, lastError: STATUS_SENTINEL },
+    cause: { evidence: [STATUS_SENTINEL] }, consequence: { lessons: [STATUS_SENTINEL] },
+  }),
+}
+const safeStatus = statusGuard.status()
+const safeStatusText = JSON.stringify(safeStatus)
+check('状态快照不含私聊正文、窗口 ID、路径或 profile 凭据', ![STATUS_SENTINEL, WINDOW_SENTINEL, FILE_SENTINEL, PROFILE_SENTINEL, PRIVATE_GROUP_SENTINEL].some((value) => safeStatusText.includes(value)))
+check('状态快照仍保留感受 revision、情绪与活跃度指标', safeStatus.experience.revision === 7 && safeStatus.emotion.dims.喜 === 0.5 && safeStatus.tunnel.hot[0].vigor === 0.8)
+check('状态快照保留受控感受模板和来源计数', safeStatus.experience.reason === '心里有些难受和低落' && safeStatus.experience.expression === '语气偏轻偏慢，不硬撑着装没事' && safeStatus.experience.automation === 4 && safeStatus.experience.invalidSource === 2 && safeStatus.experience.legacyPending === 1)
+check('专用 ownerConfig 保留 profile headers 与端点，但不返 privateSessionGroups', statusGuard.ownerConfig().chatHeaders.authorization === PROFILE_SENTINEL && statusGuard.ownerConfig().chatApiEndpoint === FILE_SENTINEL && !('privateSessionGroups' in statusGuard.ownerConfig()))
 check('GET /config 带三把密钥的状态', ['main', 'image', 'search'].every((k) => cfg.body.secrets?.[k] !== undefined), JSON.stringify(cfg.body.secrets))
 check('默认全部未配置', ['main', 'image', 'search'].every((k) => cfg.body.secrets[k].configured === false))
 check('旧的 secret 字段仍在（兼容）', cfg.body.secret?.configured === false)
@@ -138,27 +199,40 @@ check('模型密钥就是主密钥（main），和画图/搜索分开', ['main',
 
 const status = (await call('/api/lianxi/status')).body.status
 watchLeak('GET /status', status)
+check('GET /status 不回传离线私聊授权分组', !Object.hasOwn(status.config ?? {}, 'privateSessionGroups') && !JSON.stringify(status).includes(PRIVATE_GROUP_SENTINEL))
 check('status 带 tools 状态', status.tools?.image !== undefined && status.tools?.search !== undefined)
 check('status 带 model 状态（配置 + 没接模型）', status.model !== undefined && status.model.connected === false && status.model.configured === true, JSON.stringify(status.model).slice(0, 200))
 
 // 手动入睡 / 叫醒（POST /api/lianxi/sleep）
-check('没带 body 的 POST /sleep → 默认入睡', (await post('/api/lianxi/sleep', {})).body.ok === true)
+const initialSleep = (await call('/api/lianxi/status')).body.status.clock.asleep
+for (const invalid of [{}, { asleep: 'false' }, { asleep: null }, { asleep: 0 }]) {
+  const reply = await post('/api/lianxi/sleep', invalid)
+  check('缺失或非布尔的睡眠状态不可更改当前状态 ' + JSON.stringify(invalid),
+    reply.status === 400 && reply.body.reason === 'bad-sleep-state'
+    && (await call('/api/lianxi/status')).body.status.clock.asleep === initialSleep)
+}
+check('明确传入 asleep:true 才手动入睡', (await post('/api/lianxi/sleep', { asleep: true })).body.asleep === true)
 check('入睡后 status.sleeping.asleep = true', (await call('/api/lianxi/status')).body.status.sleeping.asleep === true)
 check('POST /sleep {asleep:false} → 叫醒', (await post('/api/lianxi/sleep', { asleep: false })).body.ok === true)
 check('叫醒后 status.sleeping.asleep = false', (await call('/api/lianxi/status')).body.status.sleeping.asleep === false)
 check('非 POST 方法 → 405', (await call('/api/lianxi/sleep')).status === 405)
 
-// 工作模式联动：开 → 强制入睡；关 → 叫醒
-check('工作模式开 → 强制入睡', (await post('/api/lianxi/config', { patch: { workModeEnabled: true } })).status === 200)
-await settle()
-check('工作模式开启后她睡着了', (await call('/api/lianxi/status')).body.status.sleeping.asleep === true)
-check('工作模式关 → 叫醒', (await post('/api/lianxi/config', { patch: { workModeEnabled: false } })).status === 200)
-check('工作模式关闭后她醒了', (await call('/api/lianxi/status')).body.status.sleeping.asleep === false)
+// 工作模式只调节打扰，不强制入睡或叫醒；手动睡眠状态应保留。
+check('工作模式开启 → 配置成功', (await post('/api/lianxi/config', { patch: { workModeEnabled: true } })).status === 200)
+check('开启工作模式不会强制入睡', (await call('/api/lianxi/status')).body.status.sleeping.asleep === false)
+check('工作模式仍可调用后台配置工具', (await post('/api/lianxi/config', { patch: { dailyLimit: 31 } })).status === 200)
+await post('/api/lianxi/sleep', { asleep: true })
+check('工作模式中手动入睡仍有效', (await call('/api/lianxi/status')).body.status.sleeping.asleep === true)
+check('工作模式关闭 → 配置成功', (await post('/api/lianxi/config', { patch: { workModeEnabled: false } })).status === 200)
+check('关闭工作模式不唤醒原本睡着的她', (await call('/api/lianxi/status')).body.status.sleeping.asleep === true)
+await post('/api/lianxi/sleep', { asleep: false })
+check('可手动恢复清醒', (await call('/api/lianxi/status')).body.status.sleeping.asleep === false)
 
 
 check('画图：关着开关 → 未就绪', status.tools.image.configured === false && status.tools.image.enabled === false)
 check('搜索：切到 free 但密钥在 → configured 仍反映密钥', status.tools.search.configured === true && status.tools.search.provider === 'free')
 const configFile = readFileSync(join(dataRoot, 'config.json'), 'utf8')
+check('远程配置修改保留管理员离线分组', configFile.includes(PRIVATE_GROUP_SENTINEL))
 check('config.json 里没有任何明文密钥', !/PLAINTEXT/.test(configFile))
 check('整条链路上没有泄漏明文', leaks.length === 0, leaks.join('；'))
 
@@ -343,7 +417,8 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
   tModel = MiniReact.renderToTree(SettingsBody, { t })
   findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'draft-editing-not-blurred-yet' } })
   const latestStatus = (await call('/api/lianxi/status')).body.status
-  // 模拟 SSE 推送一帧 JSON.parse 后的新对象引用（config.chatHeaders 是新引用但内容还是旧的 'hdr-secret-val'）
+  check('全局状态不包含 profile 自定义请求头或密钥值', !JSON.stringify(latestStatus).includes('hdr-secret-val') && !('chatHeaders' in latestStatus.config) && !('chatApiEndpoint' in latestStatus.config))
+  // 模拟 SSE 推送一帧 JSON.parse 后的新对象引用（敏感字段来自专用 /config 读取，草稿不丢）
   for (const es of FakeEventSource.instances) {
     es.fire('message', { data: JSON.stringify({ type: 'status', status: JSON.parse(JSON.stringify(latestStatus)) }) })
   }
@@ -466,8 +541,7 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
 
     // 1) 点击「↻ 获取模型列表」按钮 → 走 /api/lianxi/model-models → 透传自定义请求头 + 回落已保存 main 密钥
     tModel = MiniReact.renderToTree(SettingsBody, { t })
-    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-fetch-models'] === true).props.onClick()
-    await settle(80)
+    await awaitUiAction(findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-fetch-models'] === true), '获取模型列表')
     const afterFetchHtml = MiniReact.renderToMarkup(SettingsBody, { t })
     check('端到端获取模型列表：透传自定义请求头与已存密钥，成功拉回 2 个模型并渲染到下拉列表',
       afterFetchHtml.includes('已获取 2 个模型') && afterFetchHtml.includes('custom-model-1') && afterFetchHtml.includes('custom-model-2'))
@@ -476,8 +550,7 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'wrong-token' } })
     tModel = MiniReact.renderToTree(SettingsBody, { t })
-    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true).props.onClick()
-    await settle(80)
+    await awaitUiAction(findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true), '错误请求头测试调用')
     check('端到端测试调用：错误自定义请求头被上游 401 拒绝并反馈错误',
       MiniReact.renderToMarkup(SettingsBody, { t }).includes('data-lianxi-model-test-result="error"'))
 
@@ -485,16 +558,14 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0).props.onChange({ target: { value: 'gw-pass-999' } })
     tModel = MiniReact.renderToTree(SettingsBody, { t })
-    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true).props.onClick()
-    await settle(80)
+    await awaitUiAction(findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-test'] === true), '正确请求头测试调用')
     const afterTestHtml = MiniReact.renderToMarkup(SettingsBody, { t })
     check('端到端测试调用：正确自定义请求头调通上游并显示回复「连接正常」',
       afterTestHtml.includes('data-lianxi-model-test-result="ok"') && afterTestHtml.includes('连接正常'))
 
     // 4) 点击「✓ 保存并立即连接」→ 走 /api/lianxi/model-connect → 写配置 + 引擎 brain.model.connect() 經 chatFetch 带自定义请求头真调通探针
     tModel = MiniReact.renderToTree(SettingsBody, { t })
-    findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-connect'] === true).props.onClick()
-    await settle(100)
+    await awaitUiAction(findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-model-connect'] === true), '保存并连接模型')
     const afterConnHtml = MiniReact.renderToMarkup(SettingsBody, { t })
     const liveStatusAfterConn = (await call('/api/lianxi/status')).body.status
     const liveCfgAfterConn = (await call('/api/lianxi/config')).body

@@ -29,7 +29,6 @@ const NOT_IN_SNAPSHOT = {
 /** 写进了快照、但恢复时有意不读回的（只作留档/面板用）。 */
 const NOT_RESTORED = {
   at: '快照时间戳，不是子系统',
-  stage: '候选队列是临时的：重启后窗口要重新连，旧的待处理消息不再有意义',
 }
 
 /** 往各子系统里放点东西，让「存了再读」有东西可比。 */
@@ -96,22 +95,28 @@ test('V3 往返等价：快照 → 全新实例恢复 → 各子系统 state() �
 
 test('V4 旧快照兼容：缺了后来才加的字段（consequence / recaller / self …）照样能恢复，缺的走默认值', async () => {
   const dir = root()
+  const legacy = root()
   try {
     const a = createBrain({ dataRoot: dir })
     await grow(a)
     const file = a.watchdog.snapshot()
     const full = a.watchdog.read(file.split('/').pop())
     // 模拟老版本：只有最早那几项
-    const old = { at: full.at, emotion: full.emotion, neurochem: full.neurochem, clock: full.clock, loop: full.loop, stage: full.stage }
+    const old = { at: full.at, emotion: full.emotion, neurochem: full.neurochem, clock: full.clock, loop: full.loop, stage: { pending: 2, current: { payload: '旧焦点不重播' } } }
     writeFileSync(file, JSON.stringify(old))
-    const b = createBrain({ dataRoot: dir })
-    const r = b.watchdog.restore()
+    // 旧库不含 grow() 刚写的新版检查点。单独加载老快照，避免混合两个版本的数据。
+    const b = createBrain({ dataRoot: legacy })
+    const r = b.watchdog.restore(dir)
     assert.equal(r.ok, true, '老快照能恢复')
     assert.equal(b.consequence.expect(['sorry']), 0, '缺的字段走默认（后果学习从零开始）')
+    assert.equal(b.status().experience.legacyPending, 2)
+    assert.equal(b.status().stage, undefined)
     assert.equal(b.status().consequence.habits.length, 0)
     assert.equal(b.tunnel.nodes.length, 0)
     assert.equal(typeof b.status().emotion.mood, 'number', '有的字段照常恢复')
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally {
+    for (const path of [dir, legacy]) rmSync(path, { recursive: true, force: true })
+  }
 })
 
 test('V4 前向容忍：快照里有这版不认识的字段 → 忽略，不报错', async () => {

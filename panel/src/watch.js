@@ -20,7 +20,7 @@
 // 于是情绪刚冒头就推一帧。改成「和上一帧比差值」就没有这个问题：
 // 0 → 0.004 差 0.004 < 0.005，不推。
 //
-// 另外把引擎的事件总线接上：舞台有新的东西上台、有人说话，
+// 另外把引擎的事件总线接上：有新的感受提交、有人说话，
 // 立刻采样一帧，不等下一次心跳。
 
 /** 面板显示精度：两位小数。差值要超过半个单位才算可感知。 */
@@ -200,9 +200,9 @@ export class StatusWatcher {
     // 采样定时器不该拖住进程退出。
     if (typeof this.timer.unref === 'function') this.timer.unref()
 
-    // 引擎事件：有人说话、舞台上有新东西——立刻采样，不等心跳。
+    // 引擎事件：新感受提交、有人说话——立刻采样，不等心跳。
     if (bus !== undefined && bus !== null && typeof bus.on === 'function') {
-      for (const type of ['stage:focus', 'window:message', 'conflict']) {
+      for (const type of ['experience:processing', 'experience:committed', 'window:message', 'conflict']) {
         this.offBus.push(bus.on(type, () => this.publish(`bus:${type}`)))
       }
     }

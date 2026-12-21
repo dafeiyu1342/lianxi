@@ -2,7 +2,7 @@
 // 心跳护栏：一次心跳出错不能把整个进程带走。
 //
 // 为什么重要：这个引擎被嵌在 DSH 面板里跑（进程是宿主的）。Node 里定时器回调抛出 =
-// 未捕获异常 = **宿主直接退出**。所以 step() / tickAll() 出错只能记下来、跳过这一拍。
+// 未捕获异常 = **宿主直接退出**。所以 tickAll() 出错只能记下来、跳过这一拍。
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +23,7 @@ async function waitFor(cond, { deadline = 5000, step = 50, what = 'condition' } 
   }
 }
 
-test('step() 抛错：进程不退出，错误被记下，下一拍照常跑', async () => {
+test('心跳不再调用 step，tickAll 抛错后下一拍照常跑', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-heartbeat-'))
   const origError = console.error
   const logged = []
@@ -33,11 +33,12 @@ test('step() 抛错：进程不退出，错误被记下，下一拍照常跑', a
     running = boot({ dataRoot: dir })
     assert.equal(running.heartbeatErrors(), 0)
     let calls = 0
-    running.brain.step = () => { calls++; throw new Error('step 炸了') }
+    assert.equal(running.brain.step, undefined)
+    running.brain.tickAll = () => { calls++; throw new Error('tick 炸了') }
     // 等至少两拍（TICK_MS = 1s）
     await waitFor(() => calls >= 2, { what: '心跳跑满两拍' })
     assert.ok(running.heartbeatErrors() >= 2, `错误被记下：${running.heartbeatErrors()}`)
-    assert.ok(logged.some((x) => x.includes('step 炸了')), '日志里有原因')
+    assert.ok(logged.some((x) => x.includes('tick 炸了')), '日志里有原因')
   } finally {
     console.error = origError
     if (running) running.stop()

@@ -75,33 +75,25 @@ test('goToSleep 不设 sleepEnabled 的卡——手动睡是用户明确指令',
   done()
 })
 
-test('工作模式：睡够了也不自动醒，关工作模式才能叫醒', async () => {
-  const { brain, done } = fresh()
-  await brain.goToSleep()
+test('工作模式不冻结生理时钟，睡够了也会自然醒来', async () => {
+  const { brain, done } = fresh({ now: EVENING })
+  await brain.sleepCycle({ reason: 'tired', stayAsleep: true })
   assert.equal(asleep(brain), true)
   brain.config.workModeEnabled = true
-  // 把身体调到「睡够了」：醒着时间、睡眠债都清零，困意退到谷底
   brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
-  await brain.tickAll()
-  assert.equal(asleep(brain), true, '工作模式下即使睡够也不自动醒（等用户关工作模式）')
-  // 关工作模式 + 手动叫醒
-  brain.config.workModeEnabled = false
-  brain.wakeUp()
-  assert.equal(asleep(brain), false, '关工作模式后能叫醒')
+  await brain.tickAll({ at: EVENING() + 60_000 })
+  assert.equal(asleep(brain), false)
   done()
 })
 
 test('对照：非工作模式，睡够了会自动醒', async () => {
   const { brain, done } = fresh({ now: EVENING })
-  await brain.goToSleep()
+  await brain.sleepCycle({ reason: 'tired', stayAsleep: true })
   assert.equal(asleep(brain), true)
   // 不设 workMode，把身体调到睡够（傍晚 circadian 最低，pressure 必低于 wakeAt）
   brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
-  // 显式传 at，基准用真实时钟（lastTickAt 就是 createBrain 时的真实 Date.now()）：
-  // at = 现在 + 1 分钟，恒大于 lastTickAt，dtMin 必 > 0，确定地走到 maybeWake。
-  // 不能用 EVENING()+1 分钟——那是固定绝对时刻，真实时间一旦过了那一刻 dtMin 就变 0。
-  // clock 的 now 仍是 EVENING（保证 circadian 清醒、restedEnough=true），和 tickAll 的 at 是两个基准。
-  await brain.tickAll({ at: Date.now() + 60_000 })
+  // 和注入的时钟共用同一个基准。
+  await brain.tickAll({ at: EVENING() + 60_000 })
   // 非工作模式：maybeWake 该把睡够的她叫醒
   assert.equal(asleep(brain), false, '非工作模式睡够了自动醒')
   done()
@@ -109,11 +101,11 @@ test('对照：非工作模式，睡够了会自动醒', async () => {
 
 test('forceAsleep：只置睡着，不跑整理（情绪不因此退到三成）', async () => {
   // 固定傍晚：circadian 最低、不会自动入睡。用真实时钟时凌晨压力高，receive+tickAll 会让大脑自己睡过去，
-  // 下面的「起始醒着」断言就假失败（依赖测试跑在几点）。at 用真实时钟基准推进，恒大于 lastTickAt。
+  // 下面的「起始醒着」断言就假失败（依赖测试跑在几点）。用同一虚拟时钟推进。
   const { brain, done } = fresh({ now: EVENING })
   // 造一点情绪：先记一条带情绪的事，让 emotion 有值
   await brain.receive({ payload: '我有点难过' })
-  await brain.tickAll({ at: Date.now() + 60_000 })
+  await brain.tickAll({ at: EVENING() + 60_000 })
   const before = brain.emotion.snapshot().dims
   assert.equal(asleep(brain), false)
   const ok = brain.forceAsleep()

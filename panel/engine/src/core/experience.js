@@ -1,0 +1,249 @@
+// 接收回执与可见范围。回执不保存对话内容，事件不经任何待处理队列。
+import { createHash } from 'node:crypto'
+import { getMeta, setMeta } from './store.js'
+import { dayKey } from './day.js'
+import { closeness, closenessText } from '../emotion/psyche.js'
+
+const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const HEAD = 'experience:head'
+const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
+
+// 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
+export function sessionKey(windowId) {
+  return typeof windowId === 'string' && windowId.trim() ? digest(windowId) : null
+}
+
+export function eventKey(windowId, eventId, kind = 'message') {
+  if (!(typeof eventId === 'string' && eventId.trim()) && !Number.isSafeInteger(eventId)) return null
+  return digest([kind, windowId, eventId])
+}
+
+// 默认只允许本会话。只认管理员在数据目录里明确绑定的会话，消息正文、昵称均不能授权。
+// 同一会话出现在多个分组时拒绝共享，避免错误配置把两组人串在一起。
+export function visibleSessions(config, windowId) {
+  if (typeof windowId !== 'string' || !windowId.trim()) return []
+  const groups = config?.privateSessionGroups
+  if (!Array.isArray(groups)) return [windowId]
+  const matches = groups.filter((g) => Array.isArray(g) && g.includes(windowId))
+  if (matches.length !== 1 || matches[0].length > 32) return [windowId]
+  const group = matches[0]
+  if (group.some((s) => typeof s !== 'string' || !s.trim() || /^onebot-group-/i.test(s)
+      || groups.some((g) => Array.isArray(g) && g !== group && g.includes(s)))) return [windowId]
+  return [...new Set(group)]
+}
+
+function ensureTables(store) {
+  store.exec(`
+    CREATE TABLE IF NOT EXISTS experiences (
+      revision INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_key TEXT UNIQUE,
+      at INTEGER NOT NULL,
+      session_hash TEXT,
+      day TEXT,
+      source TEXT NOT NULL,
+      memory_id TEXT,
+      tone TEXT
+    );
+    CREATE INDEX IF NOT EXISTS experiences_by_session ON experiences(session_hash, day);
+    CREATE TABLE IF NOT EXISTS observed_replies (event_key TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS quiet_sessions (session_hash TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS contact_days (
+      session_hash TEXT NOT NULL, day TEXT NOT NULL, turns INTEGER NOT NULL,
+      PRIMARY KEY (session_hash, day)
+    );
+  `)
+}
+
+const ADD_CONTACT = `INSERT INTO contact_days(session_hash, day, turns) VALUES (?, ?, 1)
+  ON CONFLICT(session_hash, day) DO UPDATE SET turns = turns + 1`
+
+function isContactSpeech(tags) {
+  if (!Array.isArray(tags) || !tags.includes('origin:user') || tags.includes('origin:self') || tags.includes('jot')) return false
+  if (tags.some((tag) => typeof tag === 'string' && tag.startsWith('why:干活'))) return false
+  const records = tags.filter((tag) => typeof tag === 'string' && tag.startsWith('record:'))
+  // v1 raw receive rows only carried origin:user. Current rows carry record:speech;
+  // an explicit non-speech record type is derived or a different kind of event.
+  return records.length === 0 || (records.length === 1 && records[0] === 'record:speech')
+}
+
+// Contact days are derived from receipts plus original user speech rows that have no
+// linked receipt. Rebuilding them makes a v2 database from the earlier migration
+// repairable once, while remaining deterministic and safe to repeat.
+function rebuildContacts(store, timezone = null) {
+  store.exec('DELETE FROM contact_days')
+  store.exec(`INSERT OR REPLACE INTO contact_days(session_hash, day, turns)
+    SELECT session_hash, day, count(*) FROM experiences WHERE session_hash IS NOT NULL AND day IS NOT NULL
+    GROUP BY session_hash, day`)
+  if (!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nodes'").get()) return
+  const add = store.prepare(ADD_CONTACT)
+  const rows = store.prepare(`SELECT id, session, created_at, tags FROM nodes
+    WHERE layer='contextual' AND session IS NOT NULL AND session != ''
+    AND substr(content, 1, length(session) + 3) = '[' || session || '] '
+    AND id NOT IN (SELECT memory_id FROM experiences WHERE memory_id IS NOT NULL)`)
+  for (const row of rows.iterate()) {
+    let tags
+    try { tags = JSON.parse(row.tags) } catch { continue }
+    if (!isContactSpeech(tags) || !Number.isFinite(new Date(row.created_at).getTime())) continue
+    add.run(digest(row.session), dayKey(row.created_at, timezone))
+  }
+}
+
+function repairContactsIfNeeded(store, timezone) {
+  if (getMeta(store, CONTACT_BACKFILL, '') === '1') return
+  store.exec('BEGIN')
+  try {
+    rebuildContacts(store, timezone)
+    setMeta(store, CONTACT_BACKFILL, '1')
+    store.exec('COMMIT')
+  } catch (error) {
+    try { store.exec('ROLLBACK') } catch {}
+    throw error
+  }
+}
+
+// v1 的聊天次数是所有窗口之和。只从可确定归属的原始记录恢复各会话的次数和天数。
+// 不重复评价，不读旧焦点，不推测昵称，也不对旧记忆伪造回执。
+export function migrateContacts(store, { timezone = null } = {}) {
+  ensureTables(store)
+  rebuildContacts(store, timezone)
+  setMeta(store, CONTACT_BACKFILL, '1')
+}
+
+// 设置了宿主消息 ID 才去重。无 ID 时不能以内容去重，重复说的话也可能是两次真实经历。
+export function createExperience({ store, config }) {
+  ensureTables(store)
+  // Earlier v2 builds ran the backfill with a newer tag requirement than v1 wrote.
+  // Repair once from the retained nodes and receipts; no schema-version bump is needed.
+  repairContactsIfNeeded(store, config?.timezone)
+  const addContact = store.prepare(ADD_CONTACT)
+  const find = store.prepare('SELECT revision, memory_id AS memoryId, source, at FROM experiences WHERE event_key = ?')
+  const insert = store.prepare(`INSERT INTO experiences(event_key, at, session_hash, day, source, memory_id, tone)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  let head = { revision: 0, at: null, source: null, reason: '', expression: '' }
+  let owner = null
+  let lastFeeling = null   // 只带最近一次有新感受的固定描述，时间不随中性寒暄重置
+  let workBySession = []  // 每个工作窗口只记最近一次工具的成败，彼此不能覆盖
+  let processing = false
+  let automation = 0
+  let invalidSource = 0
+  let legacyPending = 0
+
+  function seen(key) {
+    return key ? find.get(key) : null
+  }
+
+  function lastInteractionAt() {
+    return store.prepare("SELECT at FROM experiences WHERE source = 'interaction' ORDER BY revision DESC LIMIT 1").get()?.at ?? null
+  }
+
+  function ignore(invalid) {
+    automation++
+    if (invalid) invalidSource++
+  }
+
+  function relationship(windowId) {
+    const sessions = visibleSessions(config, windowId)
+    if (!sessions.length) return { turns: 0, chatDays: 0, closeness: 0, closenessText: closenessText(0) }
+    const { turns, chatDays } = store.prepare(`SELECT coalesce(sum(turns), 0) AS turns, count(DISTINCT day) AS chatDays
+      FROM contact_days WHERE session_hash IN (${sessions.map(() => '?').join(',')}) AND day IS NOT NULL`)
+      .get(...sessions.map(digest))
+    const value = Math.round(closeness(chatDays, turns) * 100) / 100
+    return { turns, chatDays, closeness: value, closenessText: closenessText(value) }
+  }
+
+  // 同一私聊人明确拒绝主动联系时，所有当前绑定窗口都遵守，不能换个窗口绕开。
+  function setQuiet(windowId, quiet) {
+    const update = store.prepare(quiet
+      ? 'INSERT OR IGNORE INTO quiet_sessions(session_hash) VALUES (?)'
+      : 'DELETE FROM quiet_sessions WHERE session_hash = ?')
+    for (const id of visibleSessions(config, windowId)) update.run(digest(id))
+  }
+
+  function quiet(windowId) {
+    const match = store.prepare('SELECT 1 FROM quiet_sessions WHERE session_hash = ?')
+    return visibleSessions(config, windowId).some((id) => match.get(digest(id)))
+  }
+
+  function acceptReply(windowId, eventId) {
+    const key = eventKey(windowId, eventId, 'reply')
+    return !key || !!store.prepare('INSERT OR IGNORE INTO observed_replies(event_key) VALUES (?)').run(key).changes
+  }
+
+  function snapshot() {
+    return { ...head, processing, automation, invalidSource, legacyPending }
+  }
+
+  function view(windowId) {
+    const sessions = visibleSessions(config, windowId).map(digest)
+    const current = sessionKey(windowId)
+    // 即使两个私聊属于同一人，也可能同时在处理不同任务。
+    const authorized = owner && sessions.includes(owner) && (head.source !== 'work' || owner === current)
+    const result = authorized ? { ...head } : { revision: head.revision }
+    const work = current && workBySession.find(row => row.owner === current)
+    if (work) result.lastWork = { ok: work.ok, at: work.at }
+    if (!authorized) return result
+    // 当前窗口和原感受的来源窗口都要重新校验。解绑后立刻收回原因，不在新记忆上重贴旧情绪。
+    if (lastFeeling && lastFeeling.revision < head.revision && sessions.includes(lastFeeling.owner)
+        && (!lastFeeling.localOnly || lastFeeling.owner === current)) {
+      const { at, reason, expression } = lastFeeling
+      result.previous = { at, reason, expression }
+    }
+    return result
+  }
+
+  // 每次同步提交只写最近一份小状态。记忆本体在 nodes 中，精神网由分钟快照 + 新增回执恢复。
+  function commit({ key, at, windowId, source, memoryId, tone, reason, expression, contact = true, workOk }, state) {
+    const session = sessionKey(windowId)
+    const day = contact ? dayKey(at, config.timezone) : null
+    const revision = Number(insert.run(key, at, session, day, source, memoryId, tone ? JSON.stringify(tone) : null).lastInsertRowid)
+    if (session && day) addContact.run(session, day)
+    const next = { revision, at, source, reason, expression }
+    const feeling = config.feelEnabled === false ? null
+      : source === 'interaction' ? lastFeeling
+        : tone ? { revision, owner: session, at, reason, expression, localOnly: source === 'work' } : lastFeeling
+    const work = source === 'interaction' ? workBySession : workBySession.filter(row => at - row.at < 30 * 60e3)
+    if (session && typeof workOk === 'boolean') {
+      const index = work.findIndex(row => row.owner === session)
+      if (index >= 0) work.splice(index, 1)
+      work.unshift({ at, owner: session, ok: workOk })
+      if (work.length > 100) work.pop()
+    }
+    const saved = { head: next, owner: session, lastFeeling: feeling, workBySession: work }
+    setMeta(store, HEAD, JSON.stringify({ ...saved, state }))
+    return saved
+  }
+
+  function state() {
+    return { head: { ...head }, owner, lastFeeling: lastFeeling && { ...lastFeeling }, workBySession: workBySession.map(row => ({ ...row })), automation, invalidSource, legacyPending }
+  }
+
+  function loadState(saved) {
+    if (!Number.isSafeInteger(saved?.head?.revision) || saved.head.revision < 0) return
+    head = { ...saved.head }
+    owner = saved.owner ?? null
+    lastFeeling = saved.lastFeeling ?? null
+    const work = Array.isArray(saved.workBySession) ? saved.workBySession : [saved.lastWork]
+    workBySession = work.filter(row => row?.owner && Number.isFinite(row.at) && typeof row.ok === 'boolean').slice(0, 100)
+    if (Number.isSafeInteger(saved.automation)) automation = saved.automation
+    if (Number.isSafeInteger(saved.invalidSource)) invalidSource = saved.invalidSource
+    if (Number.isSafeInteger(saved.legacyPending)) legacyPending = saved.legacyPending
+  }
+
+  function recover(snap, restore) {
+    // 旧快照只有未处理条数和上一次焦点，缺少事件 ID 及队列正文，不能猜测重播。
+    if (snap?.stage && !snap.experience) {
+      const n = snap.stage.lanes?.human ?? snap.stage.pending
+      legacyPending = Number.isSafeInteger(n) && n > 0 ? n : 0
+    }
+    const saved = JSON.parse(getMeta(store, HEAD, 'null'))
+    if (!saved?.head || saved.head.revision <= head.revision) return 0
+    const rows = store.prepare(`SELECT revision, memory_id AS memoryId, at, tone FROM experiences
+      WHERE revision > ? AND memory_id IS NOT NULL ORDER BY revision`).all(head.revision)
+    restore(saved.state, rows)
+    loadState(saved)
+    return rows.length
+  }
+
+  return { seen, lastInteractionAt, ignore, relationship, setQuiet, quiet, acceptReply, commit, snapshot, state, loadState, view, recover,
+    setProcessing(value) { processing = !!value } }
+}

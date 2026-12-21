@@ -94,7 +94,6 @@ test('腹侧视觉区：图片描述消息种成「看到的」，巩固够了�
   const { root, brain } = freshBrain()
   try {
     await brain.receive({ windowId: 'A', payload: '[图片内容：一只橘猫趴在窗台上]' })
-    brain.step()
     const img = brain.tunnel.nodes.find((n) => n.origin === 'image')
     assert.ok(img, '图片消息应种成 origin=image')
     assert.equal(img.region, 'hippocampus', '新经历先进海马')
@@ -166,7 +165,6 @@ test('内侧前额叶：生产里没有能动感落空时，凭在乎的事也�
   const { root, brain } = freshBrain()
   try {
     await brain.receive({ windowId: 'A', payload: '我很难过，今天好累' })
-    brain.step()
     const r = await brain.sleepCycle({ reason: 'manual' })
     assert.ok(r.selfReflected, '有在乎的事应触发睡前自我反思')
     const medial = brain.status().tunnel.regions.find((x) => x.key === 'medial')

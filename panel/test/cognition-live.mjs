@@ -81,6 +81,7 @@ await new Promise((r) => setTimeout(r, 120))
 const tS2 = sec.text({ agent: { id: 's2' } })
 check('s2 的组装读 s2 的话', tS2.includes('面板配色'), tS2.slice(0, 300))
 check('s2 不串 s1 的', !tS2.includes('胃不好'))
+check('没有会话时不借用最近的话', !/胃不好|面板配色/.test(sec.text({})))
 
 // 注入消息（time-context / runtime-context / skill-catalog）不是人话，不该进提示词
 const beforeInject = sec.text({ agent: { id: 's1' } })
@@ -114,7 +115,7 @@ const h3 = host()
 delete h3.ctx.systemPrompt
 let threw = null
 try {
-  await apply(h3.ctx, { engineRoot: ENGINE_ROOT, dataRoot })
+  await apply(h3.ctx, { engineRoot: ENGINE_ROOT, dataRoot: join(dataRoot, 'legacy-host') })
 } catch (cause) {
   threw = cause
 }

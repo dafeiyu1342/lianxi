@@ -11,6 +11,7 @@
 
 import { gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
+import { memoryMetadata } from '../memory/memory.js'
 // 别名：createSleep 里已经有一个 sqlite 版的 retell()，同名会把这里的遮住
 import { retellBatch, retell as retellNode, reappraiseBatch, reappraise as reappraiseNode, closeWindows } from '../memory/reconsolidate.js'
 
@@ -19,10 +20,34 @@ const SLEEP = { replayMax: 40, replayGapMinutes: 60, replayUse: 0.15, interleave
 const ORDER = { minGapMs: 2000, rate: 0.2 }
 const PRACTICE = { replay: 0.5 }
 
-export function createSleep({ memory, audit, config = {}, tunnel = null, desire = null, emotion = null, now = Date.now } = {}) {
+export function createSleep({ memory, audit, config = {}, tunnel = null, desire = null, emotion = null, holds = () => false, now = Date.now } = {}) {
   const quietStart = config.quietStart || '22:00'
   const quietEnd = config.quietEnd || '07:00'
   let sleptAt = 0   // 上次睡醒整理的时间（对应 psyche.sleptAt）
+  let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
+
+  const isWorkMemory = (item) => !!item && memoryMetadata(item).recordType === 'work'
+  function isEligibleTunnelNode(node) {
+    if (node?.recordType === 'work') return false
+    const memoryId = node?.memId || node?.id
+    const source = memoryId ? memory?.get?.(memoryId) : null
+    return !isWorkMemory(source)
+  }
+
+  // Tunnel nodes do not retain session metadata. Resolve their source memory before
+  // sending any text to a model; derived/copy nodes use memId when present.
+  function ownedModelGroups(nodes) {
+    const groups = new Map()
+    for (const node of nodes) {
+      const memoryId = node.memId || node.id
+      const source = memoryId ? memory?.get?.(memoryId) : null
+      if (!source || source.silenced || isWorkMemory(source) || node.recordType === 'work'
+          || holds(memoryId) || typeof source.session !== 'string' || !source.session.trim()) continue
+      if (!groups.has(source.session)) groups.set(source.session, [])
+      groups.get(source.session).push(node)
+    }
+    return groups
+  }
 
   function isQuiet(hour) {
     const s = hhmmToMin(quietStart)
@@ -36,33 +61,38 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
   function consolidate() {
-    const items = memory.list({ layer: 'contextual', limit: 200 })
-    // 只归并未处理过的（tags 不含 'consolidated'）；jot 碎片归学习管线（learn/reflect 消化），不在这里吞
-    const fresh = items.filter((i) => !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot'))
-    if (fresh.length === 0) return { merged: 0, skipped: items.length }
+    // 预算只计合格记录，jot 属于学习管线，不能挤占情景整理名额。
+    const fresh = memory.list({ layer: 'contextual', limit: 200,
+      filter: (i) => !holds(i.id) && !isWorkMemory(i)
+        && !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot') })
+    if (fresh.length === 0) return { merged: 0, skipped: 0 }
 
-    // 按来源分组
+    // 同一会话、同一来源才可合并。私聊授权日后可能解除，原始会话边界必须保留。
     const groups = new Map()
     for (const item of fresh) {
-      const origin = (item.tags || []).includes('origin:self') ? 'self' : 'user'
-      if (!groups.has(origin)) groups.set(origin, [])
-      groups.get(origin).push(item)
+      const origin = memoryMetadata(item).origin === 'self' ? 'self' : 'user'
+      const session = item.session ?? null
+      const key = JSON.stringify([session, origin])
+      if (!groups.has(key)) groups.set(key, { session, origin, items: [] })
+      groups.get(key).items.push(item)
     }
 
     // 每组单独归并，产出带来源标记
     const produced = []
-    for (const [origin, groupItems] of groups) {
-      const keywords = extractKeywords(groupItems.map((i) => i.content), 5)
+    for (const { session, origin, items: groupItems } of groups.values()) {
+      const prefix = '[' + session + '] '
+      const texts = groupItems.map((i) => i.content.startsWith(prefix) ? i.content.slice(prefix.length) : i.content)
+      const keywords = extractKeywords(texts, 5)
       const originLabel = origin === 'user' ? '用户说的' : '我自己想的'
-      const summary = `# 今日沉淀（${originLabel}）\n关键词：${keywords.join(' / ')}\n${groupItems.map((i) => i.content).join('；')}`
+      const summary = `# 今日沉淀（${originLabel}）\n关键词：${keywords.join(' / ')}\n${texts.join('；')}`
       const r = gateWrite(memory, audit, 'knowledge',
         summary,
-        { reviewers: ['reflect'], mode: config.writeGate || 'warn' }
+        { session, reviewers: ['reflect'], mode: config.writeGate || 'warn' }
       )
       // 产出标记来源（self 整理的产物，标 origin:self；user 的沉淀标 origin:user 保持可追溯）
       const producedNode = memory.get(r.id)
       if (producedNode) {
-        memory.update(r.id, { tags: [...(producedNode.tags || []), `origin:${origin}`] })
+        memory.update(r.id, { tags: [...(producedNode.tags || []), `origin:${origin}`, 'record:summary'] })
       }
       produced.push({ origin, node: r.id, keywords })
 
@@ -80,19 +110,24 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // reflect：反思成自我认知（写入 self 层，tier 3 需 reflect+verify+human）
   function reflect(insight) {
-    return gateWrite(memory, audit, 'self',
+    const r = gateWrite(memory, audit, 'self',
       `# 反思\n${insight}`,
       { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn' }
     )
+    if (r.id) {
+      const node = memory.get(r.id)
+      memory.update(r.id, { tags: [...(node.tags || []), 'origin:self', 'record:reflection'] })
+    }
+    return r
   }
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
   // LLM 注入点：config.llm 提供 complete 时，用它总结真实规律
   async function generalize({ llm = null } = {}) {
-    const jots = memory.list({ layer: 'contextual', limit: 200 })
-      .filter((m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
-        && !(m.tags || []).includes('origin:self'))
+    const jots = memory.list({ layer: 'contextual', limit: 200,
+      filter: (m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
+        && !(m.tags || []).includes('origin:self') && !isWorkMemory(m) })
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组
@@ -107,9 +142,11 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         : `和「${key}」有关的这类事，经历过好几次`  // 无模型：只留印象
       const r = gateWrite(memory, audit, 'knowledge',
         `# 常识\n${text}`,
-        { reviewers: ['reflect'], mode: config.writeGate || 'warn' }
+        { session: group[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn' }
       )
       if (r && r.id) {
+        const node = memory.get(r.id)
+        memory.update(r.id, { tags: [...(node.tags || []), 'origin:user', 'record:generalization'] })
         made++
         nodes.push({ id: r.id, text: `# 常识\n${text}` })
         // 标记碎片已泛化
@@ -126,15 +163,19 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // 规则版：没有 LLM 时，标记已复述；有 LLM 时用它「用自己的话重讲、保留大意、丢掉细节」，
   // 重讲的结果写回——但只能变短（和 retellNodes 同一条铁律：模型不能借复述往记忆里塞新东西）。
   async function retell({ llm = null } = {}) {
-    const toRetell = memory.list({ layer: 'contextual', limit: 100 })
-      .filter((m) => !(m.tags || []).includes('retold'))
+    const toRetell = memory.list({ layer: 'contextual', limit: 100,
+      filter: (m) => !holds(m.id) && !isWorkMemory(m) && !(m.tags || []).includes('retold') })
     if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0
     let byModel = 0
     for (const item of toRetell) {
       if (llm) {
         try {
-          const r = await llm({ purpose: 'retell', content: item.content })
+          const prefix = '[' + item.session + '] '
+          const content = typeof item.session === 'string' && item.content.startsWith(prefix)
+            ? item.content.slice(prefix.length) : item.content
+          const r = typeof item.session === 'string' && item.session.trim()
+            ? await llm({ purpose: 'retell', content }) : null
           const text = r && typeof r === 'object' ? (r.text ?? null) : (typeof r === 'string' ? r : null)
           const orig = String(item.content || '')
           const trimmed = typeof text === 'string' ? text.trim() : ''
@@ -297,14 +338,22 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    */
   async function retellNodes({ llm = null } = {}) {
     if (!tunnel) return { retold: 0 }
-    const batch = retellBatch(tunnel.nodes)
-    let told = new Map()
+    const batch = retellBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
+      && !holds(node.memId || node.id)))
+    const told = new Map()
     if (llm && batch.length) {
-      try {
-        const r = await llm({ purpose: 'retell', items: batch.map((n) => ({ id: n.id, text: n.text })) })
-        const map = r && typeof r === 'object' && !Array.isArray(r) ? (r.items || r) : {}
-        told = new Map(Object.entries(map).filter(([, v]) => typeof v === 'string'))
-      } catch { /* 模型不可用：退回要旨 */ }
+      // Keep the existing one-call sleep budget. Remaining sessions use the
+      // local gist path below and can be considered in a later sleep window.
+      const group = ownedModelGroups(batch).values().next().value
+      if (group) {
+        try {
+          const r = await llm({ purpose: 'retell', items: group.map((n) => ({ id: n.id, text: n.text })) })
+          const map = r && typeof r === 'object' && !Array.isArray(r) ? (r.items || r) : {}
+          for (const [id, value] of Object.entries(map)) {
+            if (group.some((n) => n.id === id) && typeof value === 'string') told.set(id, value)
+          }
+        } catch { /* 模型不可用：退回要旨 */ }
+      }
     }
     for (const n of batch) retellNode(n, told.get(n.id))
     return { retold: batch.length, byModel: told.size }
@@ -317,17 +366,25 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    */
   async function reappraiseNodes({ reframe = null, nature = {}, skill = 0, onSkill = () => {} } = {}) {
     if (!tunnel) return { reframed: 0, waiting: 0 }
-    const batch = reappraiseBatch(tunnel.nodes, nature, now())
+    const batch = reappraiseBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
+      && !holds(node.memId || node.id)), nature, now())
     if (!reframe || !batch.length) return { reframed: 0, waiting: batch.length }
-    let views = {}
-    try {
-      const r = await reframe(batch.map((n) => ({ id: n.id, text: String(n.text).slice(0, 160), emotion: n.emotion.name, value: n.emotion.value })))
-      views = r && typeof r === 'object' ? r : {}
-    } catch { return { reframed: 0, waiting: batch.length } }
+    const views = new Map()
+    // Keep the existing one-call sleep budget while containing each request to
+    // the highest-priority eligible session in this phase.
+    const group = ownedModelGroups(batch).values().next().value
+    if (group) {
+      try {
+        const r = await reframe(group.map((n) => ({ id: n.id, text: String(n.text).slice(0, 160), emotion: n.emotion.name, value: n.emotion.value })))
+        if (r && typeof r === 'object') {
+          for (const node of group) if (typeof r[node.id] === 'string') views.set(node.id, r[node.id])
+        }
+      } catch { /* 该会话本地保持等待，不把其他会话带进同一请求 */ }
+    }
     let reframed = 0
     let cur = skill
     for (const n of batch) {
-      const r = reappraiseNode(n, views[n.id], { skill: cur, at: now(), nature })
+      const r = reappraiseNode(n, views.get(n.id), { skill: cur, at: now(), nature })
       if (!r) continue
       cur = r.skill
       onSkill(cur)
@@ -352,10 +409,17 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return { replayed: replayed.size, rem, moved, closedWindows: closed, sleptAt }
   }
 
-  function state() { return { sleptAt } }
-  function loadState(s) { if (s && Number.isFinite(Number(s.sleptAt))) sleptAt = Number(s.sleptAt) }
+  function state() { return { sleptAt, manualRestUntil } }
+  function loadState(s) {
+    if (s && Number.isFinite(Number(s.sleptAt))) sleptAt = Number(s.sleptAt)
+    if (s && Number.isFinite(Number(s.manualRestUntil))) manualRestUntil = Number(s.manualRestUntil)
+  }
+  function protectManualRest(at = now()) { manualRestUntil = Number(at) + 10 * 60e3 }
+  function clearManualRest() { manualRestUntil = 0 }
+  function manualRestActive(at = now()) { return Number(at) < manualRestUntil }
 
   return { isQuiet, consolidate, reflect, generalize, retell, retellNodes, reappraiseNodes, offline, state, loadState,
+    protectManualRest, clearManualRest, manualRestActive,
     _replay, _settleTunnels, _rem }
 }
 
@@ -369,7 +433,7 @@ function groupBySharedKeyword(jots) {
     used.add(a.id)
     for (const b of jots) {
       if (used.has(b.id)) continue
-      if (shareKeyword(a.content, b.content)) {
+      if ((a.session ?? null) === (b.session ?? null) && shareKeyword(a.content, b.content)) {
         group.push(b)
         used.add(b.id)
       }

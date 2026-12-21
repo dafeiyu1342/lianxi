@@ -15,9 +15,9 @@ import { createBrain } from './brain.js'
 const HOUR = 3600e3
 const asleep = (brain) => brain.clock.snapshot().asleep
 
-function freshBrain(config = {}) {
+function freshBrain(config = {}, now = Date.now) {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-sleep-'))
-  const brain = createBrain({ dataRoot: dir })
+  const brain = createBrain({ dataRoot: dir, now })
   Object.assign(brain.config, config)
   return { dir, brain, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
@@ -138,17 +138,21 @@ test('睡醒后不会立刻又睡（冷却期），也不会重入', async () =>
   } finally { done() }
 })
 
-test('deepTidyHour 的闹钟还在，作为困意之外的兜底', async () => {
-  const { brain, done } = freshBrain({ deepTidyHour: 4 })
+test('deepTidyHour 到点整理，不重入，每个本地日只执行一次', async () => {
+  let at = new Date(2026, 11, 10, 3, 59).getTime()
+  const { brain, done } = freshBrain({ deepTidyHour: 4 }, () => at)
   try {
-    // 把时钟拨到 4 点那一小时（不靠困意）
-    const t = new Date()
-    t.setHours(4, 30, 0, 0)
-    const snap = brain.clock.snapshot()
-    brain.clock.loadState({ ...snap, last: t.getTime() })
-    // 直接看能不能触发（hourOf 用真实时间，这里用 loadState 的 last 影响不到 hourOf，所以只验证不报错）
-    const r = brain.maybeDeepTidy()
-    assert.ok(r === null || typeof r.then === 'function', '闹钟入口仍在，返回 null 或 promise')
+    assert.equal(brain.maybeDeepTidy(), null, '03:59 还没到点')
+    at += 60e3
+    const first = brain.maybeDeepTidy()
+    assert.ok(first, '04:00 即使不困也会开始整理')
+    assert.equal(brain.maybeDeepTidy(), null, '正在整理时不能再启动')
+    assert.ok((await first).reappraised, '无模型时也能完成重评检查')
+    assert.equal(asleep(brain), false, '兜底整理完成后醒着')
+    at += 30 * 60e3
+    assert.equal(brain.maybeDeepTidy(), null, '当天 04:30 不再重复')
+    at = new Date(2026, 11, 11, 4, 30).getTime()
+    assert.ok((await brain.maybeDeepTidy())?.offline, '次日重新允许整理')
   } finally { done() }
 })
 

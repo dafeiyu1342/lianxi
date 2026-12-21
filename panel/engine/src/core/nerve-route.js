@@ -23,8 +23,8 @@ export const INCOMING_ROUTES = {
  *   drop     = 丢弃（不认识的来源，一律不进脑）
  */
 export function routeIncoming(sourceKind) {
-  if (sourceKind === null || sourceKind === undefined) return 'drop'
-  return INCOMING_ROUTES[sourceKind] ?? 'drop'
+  return typeof sourceKind === 'string' && Object.hasOwn(INCOMING_ROUTES, sourceKind)
+    ? INCOMING_ROUTES[sourceKind] : 'drop'
 }
 
 /** 取 agent 的顶层深度（缺省 0 = 顶层）。 */

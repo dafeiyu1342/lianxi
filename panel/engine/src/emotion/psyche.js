@@ -133,7 +133,7 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
 
   /** 它在乎的事，越在乎越靠前。 */
   function caresView(limit = CARE.shown) {
-    return [...cares].sort((x, y) => y.w - x.w).slice(0, limit).map((c) => ({ text: c.text, weight: c.w, valence: c.v, n: c.n }))
+    return [...cares].sort((x, y) => y.w - x.w).slice(0, limit).map((c) => ({ text: c.text, weight: round3(c.w), valence: c.v, n: c.n }))
   }
 
   // ---------- 习惯化与敏感化 ----------
@@ -154,11 +154,13 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   /** 按真实时间：在乎慢慢淡（有下限）、习惯化/敏感化的次数淡忘。 */
   function step(hours) {
     if (!(hours > 0)) return
-    for (const c of cares) c.w = round3(CARE.floor + (c.w - CARE.floor) * 0.5 ** (hours / 24 / CARE.halfDays))
+    // 每秒的变化通常不到千分之一，内部保留精度，避免真实心跳把长期变化抹掉。
+    const fade = 0.5 ** (hours / 24 / CARE.halfDays)
+    for (const c of cares) c.w = CARE.floor + (c.w - CARE.floor) * fade
     for (const [key, h] of Object.entries(habit)) {
       const k = 0.5 ** (hours / 24 / HABIT.halfDays)
-      h.n = round3(h.n * k)
-      h.s = round3((h.s || 0) * k)
+      h.n *= k
+      h.s = (h.s || 0) * k
       if (h.n < 0.05 && h.s < 0.05) delete habit[key]
     }
   }
@@ -205,8 +207,8 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
    * 感染：它觉得用户此刻是什么情绪（{情绪: 0~1}），那份情绪会传过来一点，越熟传得越多。
    * 返回要传过来的 { 情绪: 量 }（调用方交给 emotion 去 stir）。
    */
-  function contagion(userFeels = {}) {
-    const k = CONTAGION.rate * (0.3 + 0.7 * closenessNow())
+  function contagion(userFeels = {}, familiarity = closenessNow()) {
+    const k = CONTAGION.rate * (0.3 + 0.7 * familiarity)
     const out = {}
     for (const [name, x] of Object.entries(userFeels)) {
       if (NATURE[name] && Number(x) > 0) out[name] = Number(x) * k
@@ -232,7 +234,7 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
       closenessText: closenessText(c),
       chatDays: chatDays.size,
       turns,
-      habituated: Object.entries(habit).map(([key, h]) => ({ key, n: h.n, s: h.s })).sort((a, b) => b.n - a.n).slice(0, 6),
+      habituated: Object.entries(habit).map(([key, h]) => ({ key, n: round3(h.n), s: round3(h.s) })).sort((a, b) => b.n - a.n).slice(0, 6),
     }
   }
 

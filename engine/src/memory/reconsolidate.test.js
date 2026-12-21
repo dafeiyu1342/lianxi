@@ -250,9 +250,13 @@ test('精神网：想起时触发再巩固钩子；没挂钩子时照旧', () =>
 test('睡眠：retellNodes 用模型的版本（只能变短）或要旨；reappraiseNodes 没有 reframe 就不重评、只报有多少件在等', async () => {
   let t = AT
   const tunnel = createTunnel({ now: () => t })
-  const sleep = createSleep({ tunnel, now: () => t, config: {} })
+  const sourceRows = new Map()
+  const memory = { get: (id) => sourceRows.get(id) || null }
+  const sleep = createSleep({ memory, tunnel, now: () => t, config: {} })
   tunnel.plant('那天炉子烫到手了，疼得我直哭，后来去了医院', { id: 'a', emotion: { name: '悲', value: 0.8 } })
   tunnel.plant('周末去了动物园玩，看到了很多可爱的动物', { id: 'b' })
+  sourceRows.set('a', { id: 'a', session: 'session-A', silenced: false })
+  sourceRows.set('b', { id: 'b', session: 'session-A', silenced: false })
   const a = tunnel.node('a'); const b = tunnel.node('b')
   a.rewrite = true; a.calmer = true; a.recalls = 6
   b.rewrite = true; b.recalls = 2
@@ -302,6 +306,7 @@ function freshBrain() {
 test('集成：平静时想起难受的往事 → 改写窗口打开、难受轻一点；睡觉时复述、关窗；反复平静想起最终放下', async () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
+  brain.memory.add({ id: 'burn', layer: 'contextual', content: '那天炉子烫到手了，疼得我直哭，后来去了医院', session: 'session-recon-test' })
   brain.tunnel.plant('那天炉子烫到手了，疼得我直哭，后来去了医院', { id: 'burn', emotion: { name: '悲', value: 0.6 } })
   const n = brain.tunnel.node('burn')
   assert.equal(brain.emotion.snapshot().dims.悲, 0, '此刻心里平静')
@@ -325,6 +330,7 @@ test('集成：平静时想起难受的往事 → 改写窗口打开、难受轻
 test('集成：sleepCycle 带 reframe：平静时想起、睡前仍难受的事换个角度想，情绪轻一截，本事涨一点并进快照', async () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
+  brain.memory.add({ id: 'burn', layer: 'contextual', content: '那天炉子烫到手了，疼得我直哭，后来去了医院', session: 'session-recon-test' })
   brain.tunnel.plant('那天炉子烫到手了，疼得我直哭，后来去了医院', { id: 'burn', emotion: { name: '悲', value: 0.9 } })
   brain.hear('炉子烫到手了')
   const n = brain.tunnel.node('burn')
@@ -344,6 +350,7 @@ test('集成：sleepCycle 带 reframe：平静时想起、睡前仍难受的事�
 test('集成：此刻心里很难受时想起同样难受的往事——几乎一样，只加强，不改写', () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
+  brain.memory.add({ id: 'burn', layer: 'contextual', content: '那天炉子烫到手了，疼得我直哭，后来去了医院', session: 'session-recon-test' })
   brain.tunnel.plant('那天炉子烫到手了，疼得我直哭，后来去了医院', { id: 'burn', emotion: { name: '悲', value: 0.8 } })
   for (let i = 0; i < 8; i++) brain.emotion.apply({ 悲: 0.25 })
   const n = brain.tunnel.node('burn')

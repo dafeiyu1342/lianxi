@@ -284,7 +284,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 把新内容装进空壳：重置可变字段，保留节点 id（神经元不消失）。返回装进去的节点和它以前装过什么。 */
   function reuseShell(shell, text, opts) {
-    const { id, at, emotion, practice, origin, kind, skill, semantic, important } = opts
+    const { id, at, emotion, practice, origin, kind, skill, semantic, important, recordType } = opts
     const was = shell.was
     shell.text = text
     shell.at = at
@@ -293,6 +293,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     shell.stage = 0
     shell.lastActive = at
     shell.origin = origin
+    shell.recordType = recordType
     shell.vigor = 1
     shell.vigorAt = at
     shell.lastUsed = at
@@ -333,8 +334,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   }
 
   // joinAt：亲和度到这个程度就贴着长（默认 RULES.joinAt；惊让它更容易长出新球，调用方给）
-  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false, joinAt = RULES.joinAt } = {}) {
-    const opts = { id, at, emotion, practice, origin, kind, skill, semantic, important }
+  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false, joinAt = RULES.joinAt, recordType = kind || semantic ? 'derived' : 'speech' } = {}) {
+    const opts = { id, at, emotion, practice, origin, kind, skill, semantic, important, recordType }
     const region = regionFor({ text, origin, kind, skill, semantic })
     // 和谁连（不连沉默的旧份、也不连空壳）：最像的排前面
     const near = []
@@ -354,7 +355,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     } else {
       const nid = id || `m_${nodes.length}`
       m = {
-        id: nid, text, keep: 1, gistKeep: 1, stage: 0, lastActive: at, origin, at,
+        id: nid, text, keep: 1, gistKeep: 1, stage: 0, lastActive: at, origin, at, recordType,
         vigor: 1, vigorAt: at, lastUsed: at, recalls: 0, replays: 0, practiceDays: 0,
       }
       if (kind) m.kind = kind
@@ -872,6 +873,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     const home = {
       ...s,
       id: `${s.id}>${region}`,
+      memId: s.memId || s.id,
       region,
       keep: s.keep,
       emotion: s.emotion ? { ...s.emotion } : undefined,

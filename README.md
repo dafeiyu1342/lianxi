@@ -2,35 +2,38 @@
 
 版本 <!--v-->1.2.0<!--/v-->
 
-> **状态声明（请先读）**
-> 1.2.0 起，面板**已经装进真实的 DeepSeek Harness（DSH）里运行过**（引擎随面板内嵌，装上即用）。但下面的验证边界仍然成立，请如实看待：
-> - 装的是**开发机上的 DSH 实例**，面板在真实浏览器里点开过、状态与设置页正常渲染；**没有在别人的机器 / 别的宿主版本上装过**；
-> - 没有接过真实的大模型 / 画图 / 搜索 API（相关路径只用假的 HTTP 响应测过）；
-> - 没有长时间连续运行过（没有跑过几天，快照、日志清理、审计链压缩都只在测试里的短时间尺度上验证）。
+> **当前工作树是情绪系统重构候选版，版本标记沿用上次发布号。**
+> 鲢汐把同一个人的感受带进聊天和工作。一次输入就能形成经历，已经移除舞台、抢焦点和每秒出队。接入方式、迁移步骤与回滚见[安装说明](docs/INSTALL.md)。
 >
-> 下面所有“已验证”都指**自动化测试通过**（外加上述一次实装），不等于“在一切生产环境里都好使”。安装说明（[docs/INSTALL.md](docs/INSTALL.md)）仍建议第一次装的人把实际遇到的问题补回来。
-> 许可：**仅供非商业用途**（见 [LICENSE](LICENSE)，它不是标准 MIT）。
+> 已在独立的 DSH 0.3.0-rc.4 Web 实例中从本地安装包试装，验证左栏入口、九景互动、实时更新和重连。测试使用临时账号与数据目录。未改动用户实例，未向真实网页或 QQ 会话发消息。长期运行与外部服务仍需独立验证。
+>
+> 代码许可限非商业用途，参阅 [LICENSE](LICENSE)。九张形象图由使用者提供，公开分发原图或衍生动画前需另行确认授权。
 
-**English summary.** Lianxi (鲢汐) is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (plain Node.js ≥ 22.13, no npm dependencies) and a `panel/` (a DSH sidebar bundle with the engine bundled inside, so a market install runs on its own). Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**English summary.** Lianxi (鲢汐) is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (Node.js ≥ 22.13, optional local embeddings) and a `panel/` (a DSH sidebar bundle with the engine bundled inside, so a market install runs on its own). Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 
 ## 这是什么
 
-一个跑在 DSH 上的**单实例“大脑”引擎**：没人说话时它会自己醒来、有情绪起伏、会记、会忘、会睡觉整理记忆；所有窗口共享同一个“我”。仓库里两个包：
+**引擎保存经历，DSH 插件接入消息和工具，Agent 负责表达。** 感受、疲劳和睡眠在同一实例里连续变化。聊天原文和关系按会话隔离。只有管理员明确绑定的私聊会话可以互相调取记忆，群聊不能加入绑定。
+
+比如，网页里道歉后，鲢汐可能还有些委屈，也松了口气。此时在已绑定的 QQ 私聊说“在吗”，回复可以柔和一些，不必复述前因后果。切到工作模式后仍然有感受，但优先交代工作结果，并暂停主动联系。工作记录按来源会话隔离，不会被其他私聊或群聊召回。
 
 | 目录 | 是什么 | 运行要求 |
 |---|---|---|
-| [`engine/`](engine/) | 引擎本体：纯 Node.js，**没有 npm 依赖**，存储用 `node:sqlite` | Node ≥ 22.13（本机在 v24.22.1 上跑；CI 在 22.23.5 上跑过） |
-| [`panel/`](panel/) | DSH 的侧边栏插件包：状态（实时）+ 设置，两个平级入口；**引擎内嵌在 `panel/engine/`，市场装上即用** | 一个能装 bundle 的 DSH |
+| [`engine/`](engine/) | 核心用 `node:sqlite`，本地向量检索可选装 `@huggingface/transformers` | Node ≥ 22.13，本地验收使用 22.13.0 和 24.24.0 |
+| [`panel/`](panel/) | DSH 侧边栏保留状态、设置两个入口；面板内有「此刻 / 工作 / 设置」导航、实时状态与安全互动；内嵌引擎在 `panel/engine/`，可安装本地 bundle | 一个能装 bundle 的 DSH |
 | [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
 | `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
 
 ## 引擎里有什么（都有自动化测试）
 
-- **内循环与舞台**：无聊/冲动驱动的自主醒来；多窗口共享一个注意力焦点，串行调度。
+- **直接接收经历**。同一会话有稳定消息 ID 时重投只处理一次。情绪评估有时限，本句的时间与感受随记忆保存。定时任务、回声与未知来源不当作真人。
+- **主动联系**。仅向原私聊发起，遵守拒绝、安静时段、冷却、工作和睡眠。明确请求按记忆引用保留，普通“记得”不会生成约定。精确定时请使用宿主的定时任务。
 - **情绪与神经化学**：13 维情绪（涨落、互压、封顶）；4 个递质 + 2 个激素，**受体适应**（长期偏高就耐受）；心境、压抑、反刍、混合感受。
 - **身体**：时钟、困意、脑力疲劳、注意力、睡眠债。
+- **动态形象**　此刻页用九幅原画表现鲢汐的活动和感受。轻抚头顶、点脸颊或投喂，收到回执后她会做出相应动作。摸花冠、碰尾鳍和相册试播只改变本机画面。睡着时可以吹梦泡，唤醒由「叫醒」按钮控制。
+- **相册与点阵**　点右上角相册可查看全幅动画、试播每幅的专属动作、固定形象或恢复自动切换。动效可关，系统减少动态也会生效。相册左侧可切换点阵形象。详见[九个场景](panel/docs/DETAIL.md#九个场景)。
 - **记忆精神网**：8 个脑区（发育顺序、海马→皮层的巩固搬家、沉默旧份）、神经元与隧道、活跃度、久不用沉睡。
 - **突触标记与捕获**；**浮现**（字面 IDF + 联想 + 意思相近 + 情境 + 心境 + 清晰度 + 注意力、话到嘴边、去甲增益）；**竞争抑制与消退**；**提取即再巩固（改写窗口）**；睡眠回放 / 定型 / REM / 复述 / 重评。
 - **性格**由“在乎 / 习惯化 / 关切 / 感染 / 习惯清单”长出来（**故意没有性格轴**）；**自我模型**（能动感、利害、知不知道、“不对劲”信号）。
@@ -43,46 +46,41 @@
 
 | 项目 | 状态 |
 |---|---|
-| 引擎单元 / 集成测试 | ✅ 通过（见下方数字） |
+| 引擎单元 / 集成测试 | 本地双跑通过，缺少可选 BGE 模型时会有条件跳过 |
+| 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md) 、6 组回复上下文检查与 10 个连续事件在临时目录执行 |
+| DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
 | 引擎端到端（`engine/e2e-verify.mjs`） | ✅ 通过，但是**进程内**的，不是真部署 |
-| 面板测试 | ✅ 通过，但在**假浏览器 + 一个 React 替身**里跑（`panel/test/mini-react.mjs`），不是真浏览器、不是真 React |
+| 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、九幅动画、触摸、睡眠与工作模式 |
 | 独立运行入口 | ✅ 子进程测试过（启动、SIGTERM 存快照退出、下次启动恢复） |
-| 在真实 DSH 里安装面板 | ✅ 1.2.0 起在**开发机 DSH** 上装过并点开过（引擎内嵌，装上即用）；**没在别的宿主版本上装过** |
+| 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 真实 LLM / 画图 / 搜索 API | ❌ **没做**（只用假响应测过请求格式与降级） |
-| 长时间连续运行 | ❌ **没做** |
-| Node 22 | ✅ GitHub Actions 上跑过 **Node 22.23.5，测试通过**（0.2.1 那次）。仍**没在真实部署环境**里用过 Node 22 |
+| 时间演化 | 已模拟 7 天。尚未在真实服务上连续运行候选版 |
+| Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | CI（`.github/workflows/ci.yml`） | ✅ 跑过（0.2.1）。4 个 job：Node 22/24 × UTC/纽约。**第一次跑就抓出了两个本地全绿的真实缺陷**（依赖机器时区、依赖墙钟时序）——见 `CHANGELOG.md`。0.2.1 首跑有 1 个 job 红（那条抖动），0.2.2 修掉 |
 
-发布时（1.2.0）的测试数字：**scripts 自测 8 项；engine 单元/集成 717 项（`npm test` 里连跑两遍，专门抓抖动测试）；engine e2e 12/12 项；panel 14 个套件共 651 项检查**。`npm test` 会跑全部并打印当前数字。
-
-engine 与 panel 的测试另外在 **7 个机器时区**（含 +5:45、+8:45、+14 这类非整点偏移）下跑过，CI 也设成 UTC + America/New_York 矩阵。**v0.2.0 和 v0.2.1 连续两版都在 CI 上暴露出「本地全绿、换环境就红」的问题**：一次是测试依赖机器时区，一次是测试依赖真实墙钟的时序（本机复现率 200 次里 183 次）。这就是本仓库反复强调「只跑了测试」的原因——**连测试本身都需要在不同环境里被验证**。
+具体结果见[候选版验收记录](docs/design/REFACTOR-ACCEPTANCE.md)。运行 `npm test` 可查看当前计数。它会核对两份 `src` 的全部文件，引擎单元与集成套件连续执行两次。可选宿主验证脚本单独运行，不要求开发者安装 DSH。
 
 ## 快速开始（只是跑测试）
 
 ```bash
 node --version          # 需要 >= 22.13，推荐和测试时一致：24.x
 npm test                # 版本一致性 + 敏感信息扫描 + scripts/engine/e2e/panel 全部测试
+node scripts/experience-trace.mjs   # 看同一实例从聊天、工作到次日重启的 10 次感受
 ```
 
-装进 DSH 见 [docs/INSTALL.md](docs/INSTALL.md)（1.2.0 起开发机已实装过一次）。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份。同一数据目录只能由一个运行中的引擎持有。
 
-## 已知缺口（如实）
+## 使用边界
 
-**完整清单见 [`docs/ARCHITECTURE-GAPS.md`](docs/ARCHITECTURE-GAPS.md)**——那份文档写给想判断这插件能不能用的人，逐条说明哪些机制还没做、为什么，以及解法。设计稿的逐轮记录在 [`engine/docs/gap-analysis.md`](engine/docs/gap-analysis.md) 第八、九节。
-
-几条要紧的：
-
-- **没有接模型时，联想 / 复述 / 重评只有“入口”**：浮现的联想只有字面起点，复述用要旨，重评不会写新看法（原版这些由模型完成）。**意思相近**现在有本地嵌入兜底（装好 bge 就现算）；复述 / 重评 / 泛化在接通模型后真用模型（2026-12-14 接上，见 gap-analysis 二十五）。
-- 竞争里“对手”的判定**只用内容相似度**（没有原版的“贴合”机制）——贴合（contacts）已做，对手判定仍按相似度。
-- 情绪的来源仍是规则（正则），不是模型判断，所以“在乎”的聚合比原版粗（接通模型后由模型读言外之意，规则兜底）。
-- ~~空壳复用、说话方式顺应、后果学习（learning）、预料自己等尚未实现。~~ **这几项 2026-12-14 已实现并接进生产路径**（空壳复用还修了「空壳会浮现」「复用带旧痕迹」等正确性问题）；逐条见 [gap-analysis 二十五](engine/docs/gap-analysis.md)。仍开着的缺口以那份文档为准。
-- 快照每分钟写整个精神网，记忆很多以后应改成增量（增量快照已做，见 gap-analysis 十一；全量序列化仍随记忆增长）。
-- 画图适配 OpenAI 兼容 + 通义万相两种协议；搜索有 Tavily → 必应 → 360 的免费兜底（不是返回空结果）。
-- **单大脑的舞台（注意力焦点）按来源分流**：宿主上跑自动化任务脚本时，脚本输入不会挤占真人对话——它们进自动化通道（`source:'automation'`），不上舞台、不引起情绪、不叫醒她、不冒充真人。
+- 网页和 QQ 要接入同一引擎实例才能共用情绪。不同机器和不同数据目录不会自动同步。匿名事件没有可靠 ID 时，无法保证跨重启去重。
+- 聊天模型可以独立配置。感受判断在无模型、超时或输出无效时回到本地规则。语义检索还需要可选依赖和本地权重。没有这些条件也可使用字面检索。
+- 只有可信的 DSH 管理员应访问面板。绑定私聊的配置只从数据目录读取。请勿把面板当成按聊天对象隔离的公共服务。
+- 主动表达以宿主接受入队为界，后续模型生成与对方是否收到需由宿主确认。用户拒绝后清除本引擎尚未发出的意图，已经交给宿主的消息无法撤回。
+- [历史缺口清单](docs/ARCHITECTURE-GAPS.md)记录早期设计问题。当前已验证范围与未验证项见[重构清单](docs/design/REFACTOR-v2.md)。
 
 ## 设计与来源
 
-- 设计稿：[`docs/design/DESIGN-v1.1.md`](docs/design/DESIGN-v1.1.md)（最初的设计基线；**实现已经走在它前面**，以 `gap-analysis.md` 的“已实现 / 未做”为准）。
+- [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**
 

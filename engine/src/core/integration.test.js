@@ -13,18 +13,23 @@ function freshRoot() {
   return mkdtempSync(join(tmpdir(), 'lianxi-int-'))
 }
 
-test('集成：窗口消息 → 舞台 → 情绪 → 记忆（过审计）整条链路', async () => {
+test('集成：窗口消息 → 即时体验提交 → 情绪 → 记忆（过审计）整条链路', async () => {
   const root = freshRoot()
   const brain = createBrain({ dataRoot: root })
+  const committed = []
+  brain.bus.on('experience:committed', (event) => committed.push(event))
 
   // 两个窗口发消息
-  await brain.receive({ windowId: 'A', payload: '晚安，早点睡' })
-  await brain.receive({ windowId: 'B', payload: '我爱你呀' })
-
-  // 舞台串行调度两件
-  const first = brain.step()
-  const second = brain.step()
-  assert.ok(first && second, '应调度出两件事')
+  const first = await brain.receive({ windowId: 'A', payload: '晚安，早点睡' })
+  assert.equal(brain.status().memory, 1, '第一次 receive resolve 时情景记忆已写入')
+  const second = await brain.receive({ windowId: 'B', payload: '我爱你呀' })
+  assert.equal(brain.status().memory, 2, '第二次 receive resolve 时情景记忆已写入')
+  assert.deepEqual([first.source, first.routed, second.source, second.routed], ['human', 'human', 'human', 'human'])
+  assert.ok(first.revision < second.revision, '体验按 receive 顺序提交')
+  assert.deepEqual(committed.map((event) => [event.windowId, event.revision, event.memoryId, event.source]), [
+    ['A', first.revision, first.memoryId, 'human'],
+    ['B', second.revision, second.memoryId, 'human'],
+  ], '提交事件顺序及标识和 receive 结果一致')
 
   // 情绪有反应（"我爱你"触发喜/感激）
   const s = brain.status()
@@ -61,18 +66,17 @@ test('集成：status 聚合所有子系统', async () => {
   const root = freshRoot()
   const brain = createBrain({ dataRoot: root })
   const s = brain.status()
-  assert.ok('config' in s && 'stage' in s && 'emotion' in s && 'loop' in s, 'status 应含各子系统')
+  assert.ok('config' in s && 'experience' in s && 'emotion' in s && 'loop' in s, 'status 应含各子系统')
+  assert.equal(s.stage, undefined, 'status 不再暴露舞台状态')
   assert.ok('memory' in s && 'reviewPending' in s && 'auditCount' in s)
   rmSync(root, { recursive: true, force: true })
 })
 
-test('集成：step 接线学习层与记忆网（jot 碎片 + 隧道种点）', async () => {
+test('集成：即时体验提交接线学习层与记忆网（jot 碎片 + 隧道种点）', async () => {
   const root = freshRoot()
   const brain = createBrain({ dataRoot: root })
   await brain.receive({ windowId: 'A', payload: '我喜欢吃鱼' })   // 值得记（含"喜欢"）→ 应产 jot
   await brain.receive({ windowId: 'B', payload: '嗯嗯' })          // 寒暄 → 不产 jot
-  brain.step()
-  brain.step()
   const s = brain.status()
   // 情景记录 2 条 + 值得记的 jot 1 条
   assert.equal(s.memory, 3, `应 3 个记忆节点（2 情景 + 1 jot），实际 ${s.memory}`)
@@ -88,9 +92,9 @@ test('集成：sleepCycle 夜间整理全链（泛化→反思→沉淀→复述
   const root = freshRoot()
   const brain = createBrain({ dataRoot: root })
   await brain.receive({ windowId: 'A', payload: '我喜欢吃鱼' })
-  await brain.receive({ windowId: 'B', payload: '我喜欢喝鱼汤' })
+  // 同一人的偏好才能归纳为一份画像，另一个窗口的经历独立整理。
+  await brain.receive({ windowId: 'A', payload: '我喜欢喝鱼汤' })
   await brain.receive({ windowId: 'C', payload: '今天聊了服务器' })
-  brain.step(); brain.step(); brain.step()
   const r = await brain.sleepCycle()
   assert.ok(r.generalized.generalized > 0, '同类经历应被泛化')
   assert.ok(r.reflected.reflected > 0, 'jot 碎片应升华成心智模型')
@@ -109,7 +113,6 @@ test('集成：因果学习全链（情绪价落证据→夜间提边→见起�
   // 两次「怕炉子烫」：恐 0.2×2 → 负 valence → 因果证据；当场不允许长边
   await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
   await brain.receive({ windowId: 'B', payload: '我怕炉子烫' })
-  brain.step(); brain.step()
   assert.equal(brain.cause.edges().length, 0, '单次经历不允许当场长边')
   assert.equal(brain.cause.snapshot().evidence, 2, '两次经历应落 2 条证据')
 
@@ -137,7 +140,6 @@ test('集成：sleepCycle 接线入睡/醒来 + 回放定型（精神网整理�
   const brain = createBrain({ dataRoot: root })
   await brain.receive({ windowId: 'A', payload: '我喜欢吃鱼' })
   await brain.receive({ windowId: 'B', payload: '我喜欢喝鱼汤' })
-  brain.step(); brain.step()
   assert.equal(brain.clock.snapshot().asleep, false, '睡前醒着')
   const strain0 = brain.clock.snapshot().strain
   assert.ok(strain0 > 0, '处理事情费脑子（exert）')
@@ -350,7 +352,6 @@ test('集成：自我模型——能动感/知不知道/新奇感/需要接进�
   // 新奇感：第一件和什么都不像的新事 → 新奇感升、乙酰胆碱升
   const ach0 = brain.neurochem.level('ach')
   await brain.receive({ windowId: 'A', payload: '量子力学入门' })
-  brain.step()
   assert.ok(brain.self.novelty() > 0, '新事 → 新奇感')
   assert.ok(brain.neurochem.level('ach') > ach0, '新事 → 乙酰胆碱升')
 
@@ -485,7 +486,6 @@ test('集成：sleepCycle 全量建向量（睡眠整理补齐语义召回的全
   await brain.receive({ windowId: 'A', payload: '我喜欢吃鱼' })
   await brain.receive({ windowId: 'B', payload: '我喜欢喝鱼汤' })
   await brain.receive({ windowId: 'C', payload: '今天聊了服务器' })
-  brain.step(); brain.step(); brain.step()
   // 睡一觉：整理里先全量建向量
   const r = await brain.sleepCycle()
   assert.ok(typeof r.indexed === 'number', 'sleepCycle 应返回本次建了多少条向量')
@@ -504,7 +504,6 @@ test('集成：user/self 记忆使用注入时钟，重要助手回复原文进�
   t.after(() => { brain.store.close(); rmSync(root, { recursive: true, force: true }) })
   const text = '我答应下周三陪你去看展'
   await brain.receive({ windowId: 'A', payload: text })
-  brain.step()
   const user = brain.tunnel.nodes.find((n) => n.text === text)
   assert.equal(user.at, 0)
   assert.equal(brain.memory.get(user.id).createdAt, 0)

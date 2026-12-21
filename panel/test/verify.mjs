@@ -3,7 +3,7 @@
 //
 // 做三件事：
 //   1. 用真的引擎（lianxi-engine-src）起一个 brain，拿到真的 brain.status()
-//   2. 用假的 webServer/ctx 跑一遍 Host 插件的 apply()，拿到真的三条路由
+//   2. 用假的 webServer/ctx 跑一遍 Host 插件的 apply()，拿到插件提供的路由
 //   3. 逐个调这些路由，核对返回结构和安全规则
 //
 // 跑法：node test/verify.mjs <引擎目录>
@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { invokeJson } from './mock-http.mjs'
+import { invokeJson, invokeRoute } from './mock-http.mjs'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
@@ -59,8 +59,9 @@ const effects = []
 const ctx = {
   logger: { warn: (message) => console.log('      warn:', message) },
   effect: (fn, label) => {
-    effects.push({ fn, label })
-    return fn()
+    const dispose = fn()
+    if (typeof dispose === 'function') effects.push({ dispose, label })
+    return dispose
   },
   on: (evt, fn) => () => {},     // 神经接线：注册 session/event 监听，返回注销函数
   agents: { list: () => [] },    // 传出路由：没有 agent（本测试只验面板路由注册）
@@ -72,12 +73,20 @@ const ctx = {
   },
 }
 
+// 单独引擎释放独占锁后，面板插件才能接管同一数据目录。
+instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
-check('注册了 9 条路由（状态 / 推送 / 配置 / 模型四条 / 密钥 / 入睡）', routes.size === 9, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js']
+check('注册了 11 条状态与操作路由以及 5 个动画模块', routes.size === 11 + animationFiles.length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
+check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep']) {
+  check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
+}
+check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
 
 /**
  * 调一条路由。
@@ -115,11 +124,34 @@ check('13 维情绪键齐全', (() => {
 })(), JSON.stringify(Object.keys(s?.emotion?.dims ?? {})))
 check('有 clock', s?.clock?.hour !== undefined)
 check('有 loop', s?.loop?.urge !== undefined)
-check('有 stage', s?.stage?.pending !== undefined)
+check('有 experience revision', Number.isInteger(s?.experience?.revision) && s.experience.revision >= 0)
+check('experience 结构完整', s?.experience?.at === null || typeof s?.experience?.at === 'number')
 check('memory 是数字', typeof s?.memory === 'number')
 check('reviewPending 是数字', typeof s?.reviewPending === 'number')
 check('auditCount 是数字', typeof s?.auditCount === 'number')
 check('config 也在里面', s?.config?.engineEnabled !== undefined)
+
+// 只使用认证的固定动作，不能伪造对话或任意写情绪。
+const gesture = { kind: 'pat', eventId: 'pat-1' }
+const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
+check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
+for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {
+  check('互动严格校验可写字段 ' + JSON.stringify(body), (await post('interact', body)).status === 400)
+}
+check('互动拒绝大请求', (await post('interact', { ...gesture, data: 'a'.repeat(1024) })).status === 413)
+const touched = await post('interact', gesture)
+const afterTouch = await panelStatus()
+check('动作进入真实状态，感受和表达可见', touched.status === 200 && touched.body.revision === s.experience.revision + 1
+  && afterTouch.experience.source === 'interaction' && afterTouch.experience.reason && afterTouch.experience.expression)
+check('动作不产生新对话记忆', afterTouch.memory === s.memory)
+check('重投不重复记账', (await post('interact', gesture)).body.duplicate === true)
+check('连续点击限频', (await post('interact', { kind: 'feed', eventId: 'feed-2' })).status === 429)
+check('拒绝缺少睡眠状态的请求', (await post('sleep', {})).status === 400)
+const asleepReply = await post('sleep', { asleep: true })
+check('入睡状态如实回传', asleepReply.body.asleep === true)
+check('互动不能把鲢汐叫醒', (await post('interact', { kind: 'poke', eventId: 'poke-3' })).body.reason === 'asleep')
+check('醒来仍是同一个实例', (await post('sleep', { asleep: false })).body.asleep === false)
 
 // ---------- 4. 配置路由：读 ----------
 console.log('\n[4] GET /config')
@@ -202,8 +234,83 @@ check('空密钥被拒（400）', emptySecret.status === 400, `实际 ${emptySec
 const secretGet = await call('/api/lianxi/secret')
 check('GET /secret 被拒（405）', secretGet.status === 405, `实际 ${secretGet.status}`)
 
-// ---------- 7. 引擎没加载时的行为 ----------
-console.log('\n[7] 引擎不可用')
+// ---------- 7. 立绘图片路由 ----------
+console.log('\n[7] GET /portrait')
+const portraitRoute = routes.get('/api/lianxi/portrait')
+for (const file of animationFiles) {
+  const path = '/api/lianxi/portrait/' + file
+  const route = routes.get(path)
+  check('动画模块仅在固定路径向登录者开放 ' + file, route?.kind === 'exact' && route?.auth === 'required')
+  const res = await invokeRoute(route, new Request('http://127.0.0.1' + path + '?id=unknown'))
+  check('同源 JS 模块与源文件一致 ' + file, res.status === 200 &&
+    res.headers.get('content-type')?.startsWith('text/javascript') &&
+    res.headers.get('cross-origin-resource-policy') === 'same-origin' &&
+    res.headers.get('cache-control')?.includes('private') &&
+    (await res.text()) === readFileSync(join(PANEL_ROOT, 'src', 'portrait', file), 'utf8'))
+  check('只允许 GET ' + file, (await invokeRoute(route, new Request('http://127.0.0.1'+path, {method:'POST'}))).status === 405)
+}
+const portraitIds = ['01', '02', '03', '04', '05', '06', '07', '08', '09']
+let allPortraitsMatch = true
+let portraitMismatchDetail = ''
+for (const id of portraitIds) {
+  const res = await invokeRoute(portraitRoute, new Request(`http://127.0.0.1/api/lianxi/portrait?id=${id}`))
+  const buf = Buffer.from(await res.arrayBuffer())
+  const expected = readFileSync(join(PANEL_ROOT, 'art', `${id}.jpg`))
+  const ct = res.headers.get('content-type') || ''
+  const cc = res.headers.get('cache-control') || ''
+  if (res.status !== 200 || ct !== 'image/jpeg' || !cc.includes('private') || !buf.equals(expected)) {
+    allPortraitsMatch = false
+    portraitMismatchDetail = `id=${id} status=${res.status} ct=${ct} cc=${cc} eq=${buf.equals(expected)}`
+    break
+  }
+}
+check('9 张立绘（01..09）均可访问，mime=image/jpeg，private 缓存，二进制与原图完全一致', allPortraitsMatch, portraitMismatchDetail)
+
+// 非法参数与重复参数
+const badPortraitQueries = [
+  '',
+  '?id=',
+  '?id=00',
+  '?id=10',
+  '?id=1',
+  '?id=01.jpg',
+  '?id=../package.json',
+  '?id=..%2fpackage.json',
+  '?id=%2e%2e%2fpackage.json',
+  '?id=01%2f..%2f..%2fpackage.json',
+  '?id=01%00',
+  '?id=01%2e%2ejpg',
+  '?id=01&id=02',
+  '?id=01&id=01',
+]
+let badParamsOk = true
+let badParamsDetail = ''
+for (const q of badPortraitQueries) {
+  const res = await invokeRoute(portraitRoute, new Request(`http://127.0.0.1/api/lianxi/portrait${q}`))
+  const text = await res.text()
+  if (res.status !== 400 || text.includes(PANEL_ROOT) || text.includes('/art/') || text.includes('.jpg')) {
+    badParamsOk = false
+    badParamsDetail = `query=${q} status=${res.status} body=${text}`
+    break
+  }
+}
+check('缺失/无效/越权/重复参数均返回 400 且不暴露路径', badParamsOk, badParamsDetail)
+
+// 非 GET 方法
+for (const method of ['POST', 'HEAD', 'PUT']) {
+  const res = await invokeRoute(portraitRoute, new Request('http://127.0.0.1/api/lianxi/portrait?id=01', { method }))
+  const text = await res.text()
+  check(`${method} /portrait 被拒（405）且不暴露路径`,
+    res.status === 405 && !text.includes(PANEL_ROOT) && !text.includes('/art/') && !text.includes('.jpg'),
+    `实际 status=${res.status} body=${text}`)
+}
+
+// package.json files 包含 art/*.jpg
+const pkgJson = JSON.parse(readFileSync(join(PANEL_ROOT, 'package.json'), 'utf8'))
+check('package.json files 包含 art/*.jpg', Array.isArray(pkgJson.files) && pkgJson.files.includes('art/*.jpg'))
+
+// ---------- 8. 引擎没加载时的行为 ----------
+console.log('\n[8] 引擎不可用')
 const routes2 = new Map()
 const ctx2 = {
   logger: { warn: (message) => console.log('      warn:', message) },
@@ -217,7 +324,8 @@ check('引擎缺失返回 503', missing.status === 503, `实际 ${missing.status
 check('给出原因', missingBody.reason === 'engine-unavailable')
 
 // ---------- 收尾 ----------
-instance.stop()
+for (const { dispose } of effects.reverse()) await dispose()
+check('卸载后 /portrait 路由已注销', !routes.has('/api/lianxi/portrait') && routes.size === 0, `剩余 ${routes.size}`)
 rmSync(dataRoot, { recursive: true, force: true })
 
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)

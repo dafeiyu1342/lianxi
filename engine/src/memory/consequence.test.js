@@ -180,6 +180,57 @@ test('drop：反应不带好坏 → 放掉这次做法，不算试过、不动�
   assert.equal(c.drop(), false, '没有东西可放返回 false')
 })
 
+test('会话 scope：待回应动作互相隔离，状态恢复保留 scope，公开快照不含 scope', () => {
+  const time = { t: 1000 }
+  const c = createConsequence({ now: () => time.t })
+  const scopeA = 'a'.repeat(64)
+  const scopeB = 'b'.repeat(64)
+  c.act('抱歉，我弄错了', scopeA)
+  time.t += 1000
+  c.act('```js\nconst x = 1\n```', scopeB)
+  assert.equal(c.pending(), true, 'pending() 汇总所有 scope')
+  assert.equal(c.pendingAt(scopeA), 1000)
+  assert.equal(c.pendingAt(scopeB), 2000)
+  assert.equal(c.pendingAt(), null, '旧 null scope 独立')
+  assert.doesNotMatch(JSON.stringify(c.snapshot()), /a{64}|b{64}/, '公开视图不带 scope')
+
+  const restored = createConsequence({ now: () => time.t })
+  restored.loadState(JSON.parse(JSON.stringify(c.state())))
+  assert.equal(restored.pendingAt(scopeA), 1000)
+  assert.equal(restored.pendingAt(scopeB), 2000)
+  assert.equal(restored.consequence(0.5, scopeB).tags.includes('code'), true)
+  assert.equal(restored.expect(['sorry']), 0, 'B 的反应不能更新 A 的道歉做法')
+  assert.equal(restored.pendingAt(scopeA), 1000)
+  assert.equal(restored.drop(scopeA), true)
+  assert.equal(restored.pending(), false)
+})
+
+test('快照兼容：旧 lastAct 只恢复到 null scope', () => {
+  let t = 60e3
+  const c = createConsequence({ now: () => t })
+  c.loadState({
+    acts: {},
+    lastAct: { tags: ['short'], at: 1000, expected: 0 },
+    fadedAt: 0,
+  })
+  assert.equal(c.pendingAt(), 1000)
+  assert.equal(c.pendingAt('a'.repeat(64)), null)
+  assert.equal(c.consequence(0.5, 'a'.repeat(64)), null, '有 scope 的回应不能结算旧 null 记录')
+  assert.equal(c.pending(), true)
+  assert.ok(c.consequence(0.5), '旧调用可结算旧 null 记录')
+  assert.equal(c.pending(), false)
+})
+
+test('会话 scope：最多保留最近 100 份 pending', () => {
+  const c = createConsequence({ now: () => 1 })
+  const scopes = Array.from({ length: 101 }, (_, i) => `scope-${i}`)
+  for (const scope of scopes) c.act('好', scope)
+  assert.equal(c.pending(), true)
+  assert.equal(c.pendingAt(scopes[0]), null, '最早的 scope 被淘汰')
+  assert.equal(c.pendingAt(scopes[100]), 1)
+  assert.equal(c.state().pendingActs.length, 100)
+})
+
 // ---- 防僵化：预期随时间淡化 ----
 
 /** 让「道歉」得到 k 次好反应、分在不同天，长成一条心得。返回 [c, setNow]。 */

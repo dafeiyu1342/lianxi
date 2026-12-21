@@ -2,7 +2,7 @@
 // 记忆模块 —— 结构同灵枢（节点分层/CCG/验证基底），但存储为 sqlite。
 //
 // 提供：add / read / get / update / silence（沉寂≠删除）/ reactivate
-// 能被单实例大脑的舞台直接调用（不依赖灵枢插件运行时）。
+// 能被单实例大脑直接调用（不依赖灵枢插件运行时）。
 
 import { LAYERS, LAYER_TIER, SCHEMA_SQL } from './schema.js'
 import { randomUUID } from 'node:crypto'
@@ -62,13 +62,42 @@ export function createMemory(db) {
     return get(id)
   }
 
-  function list({ layer = null, limit = 100, filter = null } = {}) {
-    const stmt = db.prepare(`SELECT * FROM nodes WHERE silenced = 0${layer ? ' AND layer = ?' : ''} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
+  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [] } = {}) {
+    if (limit <= 0) return []
+    const clauses = ['silenced = 0']
+    const args = []
+    if (layer) { clauses.push('layer = ?'); args.push(layer) }
+    // 在 SQLite 内先限定授权范围。新会话或历史巨大的用户不必把别人的记忆搬进进程。
+    if (sessions !== undefined) {
+      if (!Array.isArray(sessions) || !sessions.length) return []
+      const ids = [...new Set(sessions.filter((id) => typeof id === 'string'))]
+      const alternatives = []
+      if (ids.length) {
+        alternatives.push('session IN (' + ids.map(() => '?').join(',') + ')')
+        args.push(...ids)
+      }
+      if (sessions.includes(null)) alternatives.push('session IS NULL')
+      if (!alternatives.length) return []
+      clauses.push('(' + alternatives.join(' OR ') + ')')
+    }
+    // Optional scoped literal fallback. Terms stay bound parameters; callers use this only
+    // after the recent candidate window is full and cannot satisfy the requested result count.
+    const terms = Array.isArray(containsAny)
+      ? [...new Set(containsAny.filter((term) => typeof term === 'string' && term.length >= 2))].slice(0, 32)
+      : []
+    let order = 'created_at DESC, rowid DESC'
+    if (terms.length) {
+      clauses.push('(' + terms.map(() => 'instr(content, ?) > 0').join(' OR ') + ')')
+      args.push(...terms)
+      order = terms.map(() => '(instr(content, ?) > 0)').join(' + ') + ' DESC, created_at DESC, rowid DESC'
+      args.push(...terms)
+    }
+    const stmt = db.prepare('SELECT * FROM nodes WHERE ' + clauses.join(' AND ')
+      + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?')
     const result = []
-    if (limit <= 0) return result
     const batch = filter ? 200 : limit
     for (let offset = 0; ; offset += batch) {
-      const rows = layer ? stmt.all(layer, batch, offset) : stmt.all(batch, offset)
+      const rows = stmt.all(...args, batch, offset)
       for (const row of rows) {
         const item = hydrate(row)
         if (!filter || filter(item)) result.push(item)

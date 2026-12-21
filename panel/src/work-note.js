@@ -1,120 +1,179 @@
 // src/work-note.js
-// 「她知道自己干过什么」——把 DSH agent（我）的工具活动，挑出有意义的，
-// 用她自己的判据记进她的记忆。
-//
-// 为什么只挑「改」类的工具：read/grep/glob/cat 是噪音，一天几百次，记下来她
-// 记到的全是「看了一眼」。值得记的是**产生了后果**的：改了哪个文件、装了哪个
-// 插件、加了哪个定时任务。这些带「work」信号（引擎 judge 认），而且她记得住。
-//
-// 判据在引擎（learn.retain → judge），不在这里——这里只负责把工具活动压缩成
-// 一句人话。要不要记、多重要，她说了算。
+// Record safe summaries of successful work-mode tool calls. Raw arguments and
+// tool output stay out of memory; the engine still decides whether a summary
+// is worth retaining.
 
-/** 会产生后果的工具 → 怎么把它的参数压成一句人话。 */
-const MUTATORS = {
-  write: (a) => a.file_path ? `改了个文件：${short(a.file_path)}` : null,
-  edit: (a) => a.file_path ? `改了个文件：${short(a.file_path)}` : null,
-  bash: (a) => {
-    const c = firstLine(String(a.command ?? ''))
-    // 只记「改东西」的命令；ls/cat/grep 这类只看不动的，直接不记
-    if (!/^(?:ls|cat|head|tail|sed -n|grep|find|pwd|which|node -v|npm -v)\b/.test(c)) {
-      return c ? `跑了个命令：${short(c)}` : null
+const TOOL_SUMMARIES = {
+  write: (args) => fileSummary('写入文件', args.file_path ?? args.path),
+  edit: (args) => fileSummary('修改文件', args.file_path ?? args.path),
+  bash: (args) => {
+    const verb = commandVerb(args.command)
+    if (!verb || isReadOnlyCommand(args.command, verb)) return null
+    return `执行命令：${verb}`
+  },
+  plugin_manager: (args) => {
+    const actions = {
+      install_bundle: '安装插件',
+      set_bundle: '启用插件',
+      set_plugin: '配置插件',
+      remove_bundle: '移除插件',
     }
-    return null
+    const action = Object.hasOwn(actions, args.action) ? actions[args.action] : null
+    const target = safeIdentifier(args.target)
+    return action && target ? `${action}：${target}` : null
   },
-  plugin_manager: (a) => {
-    const verb = { install_bundle: '装了插件', set_bundle: '开了插件', set_plugin: '设了插件', remove_bundle: '卸了插件' }[a.action]
-    return verb && a.target ? `${verb}：${short(String(a.target))}` : null
-  },
-  schedule_create: (a) => a.title ? `加了定时任务：${short(String(a.title))}` : null,
-  schedule_edit: (a) => a.title ? `改了定时任务：${short(String(a.title))}` : null,
+  schedule_create: () => '新增定时任务',
+  schedule_edit: () => '修改定时任务',
 }
 
-function short(s, n = 48) {
-  const t = String(s).replace(/\s+/g, ' ').trim()
-  return t.length > n ? t.slice(0, n - 1) + '…' : t
+const READ_ONLY_COMMANDS = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'find', 'pwd', 'which', 'rg', 'stat', 'file'])
+const SENSITIVE_NAME = /(?:^|[._-])(?:env|secret|secrets|credential|credentials|token|password|passwd|private|key)(?:$|[._-])/i
+
+function safeIdentifier(value) {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (!text || text.length > 80 || SENSITIVE_NAME.test(text)) return null
+  return /^[A-Za-z0-9@._/-]+$/.test(text) ? text : null
 }
 
-function firstLine(s) {
-  return s.split('\n')[0].trim()
+function safeFilename(value) {
+  if (typeof value !== 'string') return null
+  const pieces = value.replaceAll('\\', '/').split('/').filter(Boolean)
+  const name = pieces.at(-1)
+  if (!name || name === '.' || name === '..' || SENSITIVE_NAME.test(name)) return null
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) return null
+  return name
+}
+
+function fileSummary(action, path) {
+  const filename = safeFilename(path)
+  return filename ? `${action}：${filename}` : `${action}：文件`
+}
+
+function commandVerb(value) {
+  if (typeof value !== 'string') return null
+  const first = value.trim().split(/[\s;&|<>]/, 1)[0]
+  if (!first || first.length > 32 || !/^[A-Za-z0-9._/-]+$/.test(first)) return null
+  const verb = first.split('/').at(-1)
+  return /^[A-Za-z][A-Za-z0-9._-]{0,31}$/.test(verb) ? verb : null
+}
+
+function isReadOnlyCommand(value, verb) {
+  if (READ_ONLY_COMMANDS.has(verb)) return true
+  const args = value.trim().split(/\s+/)
+  if (verb === 'sed') return args[1] === '-n'
+  if (verb === 'node' || verb === 'npm') return args[1] === '-v' || args[1] === '--version'
+  return false
+}
+
+function parseArgs(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  if (typeof raw !== 'string') return {}
+  try {
+    const value = JSON.parse(raw)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch {
+    return {}
+  }
+}
+
+function sessionKey(windowId) {
+  if (typeof windowId === 'string' && windowId.trim()) return windowId.trim()
+  if (windowId && typeof windowId.id === 'string' && windowId.id.trim()) return windowId.id.trim()
+  return null
+}
+
+function callKey(session, callId) {
+  return JSON.stringify([session, callId])
 }
 
 /**
  * @param {object} options
- * @param {object|null} options.brain - 引擎大脑；没有就整块不接
+ * @param {object|null} options.brain - Engine brain; absent disables recording.
  * @param {object} [options.logger]
  */
 export function createWorkNote({ brain = null, logger = null } = {}) {
-  // 把 tool/call 的意图先存下来，等 tool/result 来了再落。
-  // 只存「会产生后果」的工具，读工具根本不进这个表。
   const pending = new Map()
-  // 同一句摘要短时间不重复记（改一个文件改十次 = 一条记忆，不是十条）
   const seen = new Map()
   const TTL = 10 * 60_000
   const CAP = 500
 
-  function remember(summary) {
-    const t = Date.now()
-    if (seen.get(summary) && t - seen.get(summary) < TTL) return null
-    seen.set(summary, t)
-    // 防止 seen 无限涨
+  function enabled() {
+    return brain?.config?.engineEnabled !== false && brain?.config?.workModeEnabled === true
+  }
+
+  function remember(summary, session, callId) {
+    const now = Date.now()
+    // 同一文件的两次独立修改都要消耗精力，相同的宿主事件才是重投。
+    const dedupeKey = callKey(session, callId)
+    const seenAt = seen.get(dedupeKey)
+    if (seenAt !== undefined && now - seenAt < TTL) return false
+    seen.set(dedupeKey, now)
     if (seen.size > CAP) {
-      for (const [k, v] of seen) if (t - v > TTL) seen.delete(k)
+      for (const [key, at] of seen) {
+        if (now - at > TTL || seen.size > CAP) seen.delete(key)
+        if (seen.size <= CAP) break
+      }
     }
     try {
-      return brain?.noteWork?.(summary) ?? null
-    } catch (cause) {
-      logger?.warn?.(`[lianxi-panel] 记录干活痕迹失败：${cause?.message ?? cause}`)
-      return null
+      return brain.noteWork?.(summary, {
+        windowId: session ?? undefined,
+        eventId: callId,
+        ok: true,
+      }) ?? false
+    } catch {
+      seen.delete(dedupeKey)
+      logger?.warn?.('[lianxi-panel] 记录干活痕迹失败')
+      return false
     }
   }
 
-  /** 收一个 session/event，挑出该记的工具活动。返回记了几条。 */
-  function onEvent(event) {
+  /** Process a DSH Session event, optionally scoped to its session/window. */
+  function onEvent(event, windowId) {
     if (!brain) return 0
-    const type = event?.type
-    if (type === 'tool/call') {
-      const name = event.data?.name
-      if (!name || !MUTATORS[name]) return 0
-      const args = parseArgs(event.data?.arguments)
-      const summary = MUTATORS[name](args)
-      if (!summary) return 0
-      const callId = event.data?.callId ?? event.data?.id ?? null
-      if (callId) {
-        pending.set(callId, summary)
-        if (pending.size > CAP) pending.delete(pending.keys().next().value)
-      } else {
-        // 没有 callId（老事件 / 假 ctx），当场记
-        return remember(summary) ? 1 : 0
+    if (!enabled()) {
+      pending.clear()
+      return 0
+    }
+    if (!event || typeof event !== 'object' || !event.data || typeof event.data !== 'object') return 0
+
+    const session = sessionKey(windowId)
+    if (event.type === 'tool/call') {
+      const name = event.data.name
+      const summarize = typeof name === 'string' && Object.hasOwn(TOOL_SUMMARIES, name) ? TOOL_SUMMARIES[name] : null
+      const callId = event.data.callId
+      if (!summarize || typeof callId !== 'string' || !callId.trim()) return 0
+      const summary = summarize(parseArgs(event.data.arguments))
+      if (typeof summary !== 'string' || !summary) return 0
+      const key = callKey(session, callId)
+      pending.set(key, { summary, session, callId, at: Date.now() })
+      if (pending.size > CAP) pending.delete(pending.keys().next().value)
+      return 0
+    }
+
+    if (event.type !== 'tool/result') return 0
+    const message = event.data.message
+    const toolCallId = message?.toolCallId
+    const source = message?.source
+    if (typeof toolCallId !== 'string' || !toolCallId.trim()) return 0
+    if (source?.kind !== 'tool' || source.callId !== toolCallId) return 0
+    const key = callKey(session, toolCallId)
+    const entry = pending.get(key)
+    if (!entry) return 0
+    pending.delete(key)
+    if (Date.now() - entry.at > TTL) return 0
+
+    const failed = message.isError === true || (event.data.error !== undefined && event.data.error !== null)
+    if (failed) {
+      try {
+        brain.noteWork?.(null, { windowId: session ?? undefined, eventId: toolCallId, ok: false })
+      } catch {
+        logger?.warn?.('[lianxi-panel] 记录工具失败状态失败')
       }
       return 0
     }
-    if (type === 'tool/result') {
-      const callId = event.data?.message?.toolCallId ?? event.data?.message?.source?.callId ?? null
-      if (!callId || !pending.has(callId)) return 0
-      const summary = pending.get(callId)
-      pending.delete(callId)
-      // 结果文本看起来是报错就不记（比如 bash 返回非零）——失败的动作不是「干过的事」
-      if (looksFailed(event)) return 0
-      return remember(summary) ? 1 : 0
-    }
-    return 0
-  }
 
-  function parseArgs(raw) {
-    if (raw && typeof raw === 'object') return raw
-    if (typeof raw !== 'string') return {}
-    try {
-      return JSON.parse(raw)
-    } catch {
-      return {}
-    }
-  }
-
-  function looksFailed(event) {
-    const content = event.data?.message?.content ?? []
-    const text = content.filter((p) => p?.type === 'text').map((p) => p.text).join('')
-    if (!text) return false
-    return /\b(?:error|failed|denied|PermissionError|ReferenceError|SyntaxError|command not found|ExitCode)\b/i.test(text)
+    return remember(entry.summary, session, entry.callId) ? 1 : 0
   }
 
   return { onEvent, pending, seen }

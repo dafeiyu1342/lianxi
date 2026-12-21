@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { createSelf, AGENCY, NEED, KNOW, PLASTICITY, focusOf, FATIGUE } from './self.js'
 
 const HOUR = 3600e3
+const MINUTE = 60e3
 const DAY = 24 * HOUR
 
 function rig(extra = {}) {
@@ -63,6 +64,46 @@ test('能动感：主动找对方说话，一小时内对方回了算成，没�
   assert.equal(s.snapshot().agency[0].label, '主动找对方说话，对方回应')
 })
 
+test('主动联系：回复只结算同 scope；scope 随状态恢复，snapshot 只报 pending 数量', () => {
+  const { clk, s } = rig()
+  const scopeA = 'a'.repeat(64)
+  const scopeB = 'b'.repeat(64)
+  s.reachOut(scopeA)
+  s.reachOut(scopeB)
+  s.reachOut() // 兼容旧的无 scope pending
+  assert.equal(s.snapshot().pending, 3)
+  assert.doesNotMatch(JSON.stringify(s.snapshot()), /scope|a{64}|b{64}/, '快照只公开数量')
+
+  const restored = createSelf({ now: () => clk.t })
+  restored.loadState(JSON.parse(JSON.stringify(s.state())))
+  assert.match(JSON.stringify(restored.state()), new RegExp(scopeA), '状态保留不透明 scope')
+  restored.resolvePending(true, scopeB)
+  assert.equal(restored.snapshot().pending, 2, '只结算 B 的回复')
+  let reach = restored.snapshot().agency.find((x) => x.name === 'reach')
+  assert.deepEqual([reach.n, reach.hit], [1, 1])
+
+  restored.resolvePending(true, scopeA)
+  assert.equal(restored.snapshot().pending, 1, '随后结算 A 的回复')
+  reach = restored.snapshot().agency.find((x) => x.name === 'reach')
+  assert.deepEqual([reach.n, reach.hit], [2, 2])
+
+  restored.resolvePending(true, scopeB)
+  assert.equal(restored.snapshot().pending, 1, '旧无 scope 记录不匹配任一窗口')
+  restored.resolvePending(true)
+  assert.equal(restored.snapshot().pending, 0, '旧无 scope 记录仍可由无 scope 回复结算')
+})
+
+test('主动联系：其他 scope 的回复不阻止旧请求按一小时超时结算', () => {
+  const { clk, s } = rig()
+  s.reachOut('a'.repeat(64))
+  s.reachOut('b'.repeat(64))
+  clk.t += AGENCY.replyHours * HOUR
+  s.resolvePending(true, 'a'.repeat(64))
+  assert.equal(s.snapshot().pending, 0)
+  const reach = s.snapshot().agency.find((x) => x.name === 'reach')
+  assert.deepEqual([reach.n, reach.hit], [2, 1], '同 scope 算成功，其他已超时的 scope 算失败')
+})
+
 test('利害：和人说话的量往满推；半衰期 12 小时；新奇感升了又回落（不会变老）', () => {
   const { clk, s } = rig()
   assert.equal(s.needLevels().contact, 0)
@@ -92,7 +133,7 @@ test('利害：被接住的程度往这次的反应挪（-1~1 映射到 0~1）',
   assert.ok(Math.abs(s.needLevels().understood - (1 - NEED.understoodGain)) < 0.005)
 })
 
-test('利害：设定点是这个量过去几天的平均——头一回谈不上缺；之后冷清下来才察觉缺，难受、去争舞台', () => {
+test('利害：设定点是这个量过去几天的平均——头一回谈不上缺；之后冷清下来才察觉缺并影响心境', () => {
   const { clk, s, log } = rig()
   // 头一回：习惯的就是现在这样
   for (let i = 0; i < 6; i++) s.needContact()
@@ -118,7 +159,7 @@ test('利害：设定点是这个量过去几天的平均——头一回谈不�
   assert.equal(lonely.text, NEED.names.contact.low)
   assert.ok(log.mood.length > 0 && log.mood.every((a) => a > 0), '偏离设定点：心境被往下拉')
   const cands = s.needCandidates()
-  assert.ok(cands.some((c) => c.key === 'need:contact' && c.pull >= NEED.feltAt), '偏得够多，去争舞台')
+  assert.ok(cands.some((c) => c.key === 'need:contact' && c.pull >= NEED.feltAt), '偏得够多，形成明确的需要信号')
   assert.match(s.selfPrompt(), /和人说话比你习惯的少/)
 })
 
@@ -159,7 +200,7 @@ test('统一的“我”：能做到什么、缺什么、知不知道自己知�
   assert.equal(s.snapshot().prompt, p, '各处读的是同一段“我”')
 })
 
-test('扣带回：不对劲不存内容，去争舞台；同一件事不重复堆；只留最近 8 条', () => {
+test('扣带回：不对劲不存内容；同一标签合并；只保留最近 8 条', () => {
   const { s, log } = rig()
   assert.equal(s.conflict('x', 0), null, '没有拉力就不发')
   s.conflict('预料落空：他不会来', 0.7)
@@ -170,6 +211,65 @@ test('扣带回：不对劲不存内容，去争舞台；同一件事不重复�
   assert.equal(s.conflicts().length, 8)
   assert.ok(log.conflicts.length >= 14)
   assert.ok(s.conflict('越界', 5).pull <= 1, '拉力封顶 1')
+})
+
+test('扣带回：每 10 分钟半衰；每秒推进也不被两位小数取整卡住', () => {
+  const { clk, s } = rig()
+  s.conflict('慢慢淡化', 0.8)
+  for (let i = 0; i < 10 * 60; i++) {
+    clk.t += 1000
+    assert.deepEqual(s.advanceConflicts(clk.t, { reflect: false }), [])
+  }
+  assert.ok(Math.abs(s.conflicts()[0].pull - 0.4) < 1e-9, `10 分钟后减半：${s.conflicts()[0].pull}`)
+})
+
+test('扣带回：醒着时满一分钟且拉力够才首次反思；睡着只衰减', () => {
+  const { clk, s } = rig()
+  const c = s.conflict('到点反思', 0.8)
+  clk.t += MINUTE - 1
+  assert.deepEqual(s.advanceConflicts(clk.t), [], '一分钟前不报告')
+  clk.t += 1
+  const reports = s.advanceConflicts(clk.t)
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].label, c.label)
+  assert.ok(Math.abs(reports[0].pull - s.conflicts()[0].pull) < 1e-12, '返回消解一半后的拉力')
+  assert.equal(reports[0].reflected, true)
+  assert.deepEqual(s.advanceConflicts(clk.t + 1000), [], '同一条冲突只报告一次')
+
+  const sleeping = rig()
+  const pending = sleeping.s.conflict('睡着时', 0.8)
+  const pendingPull = pending.pull
+  sleeping.clk.t += MINUTE
+  assert.deepEqual(sleeping.s.advanceConflicts(sleeping.clk.t, { reflect: false }), [], '睡着不报告')
+  assert.ok(sleeping.s.conflicts()[0].pull < pendingPull, '睡着时仍按时间衰减')
+  assert.equal(sleeping.s.advanceConflicts(sleeping.clk.t).length, 1, '醒来后可报告已到期的冲突')
+
+  const weak = rig()
+  weak.s.conflict('拉力太小', 0.09)
+  weak.clk.t += MINUTE
+  assert.deepEqual(weak.s.advanceConflicts(weak.clk.t), [], '有效拉力低于 0.1 不报告')
+})
+
+test('扣带回：同标签 10 分钟冷却随状态恢复；冷却后新冲突可报告', () => {
+  const { clk, s } = rig()
+  s.conflict('重复项', 0.8)
+  clk.t += MINUTE
+  assert.equal(s.advanceConflicts(clk.t).length, 1)
+  const lastReflection = clk.t
+
+  clk.t += MINUTE
+  s.conflict('重复项', 0.8)
+  clk.t += MINUTE
+  assert.deepEqual(s.advanceConflicts(clk.t), [], '相同标签在 10 分钟内不重复反思')
+
+  const restored = createSelf({ now: () => clk.t })
+  restored.loadState(JSON.parse(JSON.stringify(s.state())))
+  clk.t = lastReflection + 10 * MINUTE - 1
+  assert.deepEqual(restored.advanceConflicts(clk.t), [], '重启后冷却仍然生效')
+  clk.t += 1
+  const reports = restored.advanceConflicts(clk.t)
+  assert.equal(reports.length, 1, '冷却结束后新的同标签冲突可报告')
+  assert.equal(reports[0].label, '不对劲：重复项')
 })
 
 test('前额叶注意力：醒得久、累了最先不灵——到一半困意开始掉，最差时只剩一半', () => {
@@ -193,7 +293,7 @@ test('自我状态往返（崩溃恢复）', () => {
   assert.equal(t.conflicts().length, s.conflicts().length)
 })
 
-// ---------- 六、预料自己（规格 2.4，对齐虚穹枢 stage.js FORESEE） ----------
+// ---------- 六、预料自己（规格 2.4） ----------
 
 test('预料自己：下判断 → 到点核对 → 猜对记进准头', () => {
   const time = { t: 0 }

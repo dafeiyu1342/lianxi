@@ -23,12 +23,13 @@ function check(name, condition, detail = '') {
 // ---------- 真引擎 + 一些真的经历 ----------
 const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-v2-'))
 const { createBrain } = await import(pathToFileURL(join(ENGINE_ROOT, 'src/core/brain.js')).href)
+const { EngineHost } = await import(pathToFileURL(join(PANEL_ROOT, 'src/engine.js')).href)
 const brain = createBrain({ dataRoot })
 
 await brain.receive({ windowId: 'A', payload: '我爱你呀，抱抱' })
 await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
 await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
-brain.step(); brain.step(); brain.step()
+check('三条经历已经生效', brain.view().revision === 3)
 brain.tunnel.plant('炉子烫到手好难过', { id: 'sad1', emotion: { name: '悲', value: 0.8 } })
 brain.tunnel.plant('鱼汤很好喝', { id: 'k1', semantic: true })           // 加工出来的常识 → 颞叶长出来
 brain.tunnel.plant('我是个爱吃鱼的人', { id: 's1', kind: 'self', origin: 'self' })   // 对自己的认识 → 内侧前额叶
@@ -38,7 +39,12 @@ for (let i = 0; i < 3; i++) brain.noteAgency('paint', 1, { label: '画画' })
 brain.noteAgency('paint', 0, { label: '画画' })
 brain.recall('鱼')                 // 主动想起别的事有一半机会打断反刍，所以反刍放在它后面设
 brain.emotion.fixate('sad1')
-const view = JSON.parse(JSON.stringify(brain.view()))
+await brain.receive({ windowId: 'A', payload: '抱歉，我刚才说话重了' })
+const viewGuard = Object.create(EngineHost.prototype)
+viewGuard.brain = brain
+const view = JSON.parse(JSON.stringify(viewGuard.status()))
+check('面板快照不含合成私聊原句', !JSON.stringify(view).includes('我怕炉子烫'))
+check('真实道歉场景保留受控情绪原因模板', view.experience.reason.includes('歉意') && view.experience.expression.length > 0)
 
 // ---------- 假浏览器 + client.js ----------
 let factory = null
@@ -83,7 +89,13 @@ class FakeEventSource {
 }
 globalThis.EventSource = FakeEventSource
 let fetches = 0
-globalThis.fetch = async () => { fetches++; return { json: async () => ({ ok: true, config: view.config, secret: { configured: false, masked: null } }) } }
+const ownerConfig = Object.fromEntries(Object.entries(brain.config).filter(([key]) => key !== 'privateSessionGroups'))
+globalThis.fetch = async (url) => {
+  fetches++
+  return { json: async () => String(url).endsWith('/config')
+    ? { ok: true, config: ownerConfig, secret: { configured: false, masked: null } }
+    : { ok: true, status: view } }
+}
 
 const frame = (status) => ({ data: JSON.stringify({ type: 'status', status }) })
 
@@ -121,15 +133,15 @@ check('激素 2 种', ['皮质醇', '催产素'].every((n) => html.includes(`>${
 
 // 性格
 check('性格区说明没有预设轴', html.includes('没有预设的性格轴'))
-check('在乎的事列出（炉子）', html.includes('data-lianxi-cares') && html.includes('我怕炉子烫'))
+check('在乎的事保留权重但隐藏原句', html.includes('data-lianxi-cares') && html.includes('一件在乎的事') && !html.includes('我怕炉子烫'))
 check('在乎带好受/难受', html.includes('多半让她难受') || html.includes('好受难受都有过'))
-check('习惯列出（道歉 ×3）', html.includes('data-lianxi-habits') && html.includes('道歉') && html.includes('×3'))
+check('习惯保留次数但使用通用名称', html.includes('data-lianxi-habits') && html.includes('一种常用做法') && html.includes('×3'))
 check('亲近度显示', html.includes('刚认识') || html.includes('有点熟了'))
 
 // 自我
-check('自我区有「她眼里的自己」', html.includes('data-lianxi-self-prompt') && html.includes('我：'))
-check('能动感：画画 3/4', html.includes('data-lianxi-agency') && html.includes('画画') && html.includes('3/4'))
-check('不对劲：预想不一样', html.includes('data-lianxi-conflicts') && html.includes('和预想的不一样'))
+check('自我描述原文不随状态流显示', html.includes('data-lianxi-self-prompt-private') && !html.includes('我：'))
+check('能动感保留成败次数但隐藏标签', html.includes('data-lianxi-agency') && html.includes('3/4') && !html.includes('画画'))
+check('不对劲细节隐藏但保留数量', html.includes('data-lianxi-conflicts') && !html.includes('和预想的不一样') && (view.self.conflictsCount === 0 || html.includes('细节不通过状态流展示')))
 check('知不知道区块在', html.includes('data-lianxi-know'))
 check('新奇感显示', html.includes('新奇感'))
 
@@ -143,7 +155,7 @@ check('心境条', html.includes('data-lianxi-bipolar') && html.includes(view.em
 check('压着没流露的', Object.keys(view.emotion.pent).length > 0 && html.includes('data-lianxi-pent'))
 check('反刍提示带出那件事', html.includes('data-lianxi-rumination'))
 check('混合感受', view.emotion.blends.length > 0 ? html.includes('data-lianxi-blends') : true)
-check('想要的列出', html.includes('data-lianxi-desires') && view.loop.desires.length > 0 && html.includes(view.loop.desires[0].word))
+check('想要的强度保留但名称通用', html.includes('data-lianxi-desires') && view.loop.desires.length > 0 && html.includes('一件想做的事'))
 check('身体的感觉', html.includes('data-lianxi-core-affect') && html.includes(view.psyche.coreAffect.text))
 
 // ============ [2] 时间与困意 ============
@@ -203,7 +215,9 @@ fresh()
 MiniReact.renderToMarkup(StatusBody, { t })
 FakeEventSource.instances[0].fire('message', frame(view))
 MiniReact.renderToMarkup(StatusBody, { t })
-const settingsHtml = (() => { MiniReact.renderToMarkup(SettingsBody, { t }); return MiniReact.renderToMarkup(SettingsBody, { t }) })()
+MiniReact.renderToMarkup(SettingsBody, { t })
+await new Promise((r) => setTimeout(r, 20))
+const settingsHtml = MiniReact.renderToMarkup(SettingsBody, { t })
 check('后挂载的面板不用等下一次变化就有数据', settingsHtml.includes('data-lianxi-settings="ready"'), settingsHtml.slice(0, 120))
 check('后挂载的面板没有另开连接', FakeEventSource.instances.length === 1)
 
@@ -267,18 +281,35 @@ check('真引擎：能动感有了新事 → 推', hasPerceptibleChange(v3, clon
 
 // ============ [5] 推送帧大小 ============
 console.log('\n[5] 推送帧不随记忆增长')
-const { EngineHost } = await import(pathToFileURL(join(PANEL_ROOT, 'src/engine.js')).href)
 const host = new EngineHost({ engineRoot: ENGINE_ROOT, dataRoot: mkdtempSync(join(tmpdir(), 'lianxi-v2-host-')) })
 await host.start()
 check('引擎宿主加载成功', host.brain !== null, String(host.error))
 const sizeEmpty = JSON.stringify(host.status()).length
+const privateText = '合成私聊哨兵_PRIVATE_BODY_6d91'
+const privateWindow = '合成窗口哨兵_PRIVATE_WINDOW_72ac'
+const privateFile = 'file:///tmp/合成用户文件路径_PRIVATE_FILE_3f10'
+const profileSecret = '合成profile凭据_PRIVATE_CREDENTIAL_4a88'
+await host.brain.receive({ windowId: privateWindow, payload: privateText })
+host.brain.tunnel.plant(privateText, { id: 'synthetic-private-memory' })
+host.brain.notebook.write(privateText, { book: privateText, title: privateText })
+host.brain.paintings.add({ prompt: privateText, url: privateFile })
+host.brain.config.privateSessionGroups = [[privateWindow]]
+host.brain.config.chatHeaders = { authorization: profileSecret }
+host.brain.config.chatChannels = [{ name: privateText, headers: { authorization: profileSecret } }]
+host.brain.config.chatChannelName = privateText
+host.brain.config.chatApiEndpoint = privateFile
+host.brain.config.profileDisplayName = privateText
+const privateFrame = JSON.stringify(host.status())
+check('真实临时 brain 的状态快照不含私聊正文、会话 ID、文件路径或凭据', ![privateText, privateWindow, privateFile, profileSecret].some((value) => privateFrame.includes(value)))
+check('安全快照保留经验 revision 和本子/画册数量', host.status().experience.revision > 0 && host.status().notebook.count === 1 && host.status().paintings.count === 1)
+check('ownerConfig 专用读取保留 profile 配置并过滤私聊绑定映射', host.ownerConfig().chatHeaders.authorization === profileSecret && host.ownerConfig().chatApiEndpoint === privateFile && host.ownerConfig().profileDisplayName === privateText && !JSON.stringify(host.ownerConfig()).includes(privateWindow))
 for (let i = 0; i < 400; i++) host.brain.tunnel.plant(`第${i}件事：今天吃了鱼和虾还有很多别的东西 ${'字'.repeat(i % 20)}`, { id: `n${i}` })
 const pushed = host.status()
 const sizeFull = JSON.stringify(pushed).length
 const sizeStatusFull = JSON.stringify(host.brain.status()).length
 check('宿主推的是轻量 view()（精神网只给摘要）', typeof pushed.tunnel.nodes === 'number', typeof pushed.tunnel.nodes)
 const textsInFrame = (JSON.stringify(pushed).match(/件事：今天吃了鱼和虾/g) ?? []).length
-check('推送帧里只有最活跃的几条节点文本，不是全部 400 条', textsInFrame > 0 && textsInFrame <= 8, `出现 ${textsInFrame} 条`)
+check('推送帧不带记忆节点原文', textsInFrame === 0, `出现 ${textsInFrame} 条`)
 check('400 条记忆后推送帧只比空的多一点点', sizeFull - sizeEmpty < 6000, `空 ${sizeEmpty}，400 条 ${sizeFull}`)
 check('完整 status() 随记忆增长（说明 view() 确实省了）', sizeStatusFull > sizeFull * 2, `status ${sizeStatusFull}，view ${sizeFull}`)
 check('最活跃的只给 8 个', pushed.tunnel.hot.length <= 8)

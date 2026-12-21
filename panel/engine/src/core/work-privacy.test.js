@@ -1,0 +1,223 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrain } from './brain.js'
+import { NATURE } from '../emotion/emotion.js'
+
+function fresh(t) {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-work-privacy-'))
+  writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+    modelEnabled: false,
+    embedMode: 'off',
+    sleepEnabled: false,
+    backupEnabled: false,
+    retentionEnabled: false,
+    workModeEnabled: true,
+    privateSessionGroups: [['work-private-A', 'work-private-B']],
+  }))
+  const brains = new Set()
+  t.after(() => {
+    for (const brain of brains) if (brain.store?.isOpen) try { brain.store.close() } catch {}
+    rmSync(dataRoot, { recursive: true, force: true })
+  })
+  return {
+    dataRoot,
+    open() {
+      const brain = createBrain({ dataRoot })
+      brains.add(brain)
+      return brain
+    },
+  }
+}
+
+test('睡眠整理把工作记录排除在泛化、沉淀、复述和重评之外，不占正常记录预算', async (t) => {
+  const env = fresh(t)
+  const brain = env.open()
+  const workSession = 'work-private-A'
+  const work = brain.noteWork('我修复了青云模块 WORK_PRIVATE_SENTINEL_81', {
+    windowId: workSession, eventId: 'tool-success', ok: true,
+  })
+  assert.ok(work?.id)
+  assert.equal(brain.memory.get(work.id).tags.includes('origin:self'), true)
+
+  // Legacy shape: work inferred from origin:self + why:干活; newer shape intentionally lacks origin.
+  const oldWork = brain.memory.add({ id: 'old-work-no-record-tag', layer: 'contextual', session: workSession,
+    content: `[${workSession}] 我喜欢吃鱼 OLD_WORK_PRIVACY_SENTINEL_72`,
+    tags: ['jot', 'origin:self', 'why:干活留下的痕迹（改了哪个文件）'] })
+  const newWork = brain.memory.add({ id: 'new-work-no-origin', layer: 'contextual', session: workSession,
+    content: `[${workSession}] 我喜欢喝鱼汤 NEW_WORK_PRIVACY_SENTINEL_39`,
+    tags: ['jot', 'record:work'] })
+  const oldWorkNonJot = brain.memory.add({ id: 'old-work-no-jot', layer: 'contextual', session: workSession,
+    content: `[${workSession}] OLD_NONJOT_WORK_SENTINEL_17`, createdAt: 2100,
+    tags: ['origin:self', 'why:干活留下的痕迹（改了哪个文件）'] })
+
+  // More than the per-phase budgets of work-only entries precede ordinary source rows.
+  for (let i = 0; i < 14; i++) {
+    const saved = brain.memory.add({ id: `work-history-${i}`, layer: 'contextual', session: workSession,
+      content: `[${workSession}] WORK_BUDGET_SENTINEL_${i} 我喜欢吃鱼`, createdAt: 2000 + i,
+      tags: ['origin:self', 'record:work'] })
+    const node = brain.tunnel.plant(saved.content.slice(`[${workSession}] `.length), {
+      id: saved.id, at: saved.createdAt, origin: 'self', recordType: 'work',
+      emotion: { name: '悲', value: 0.8 },
+    })
+    node.rewrite = true
+    node.calmer = true
+    node.recalls = 3
+  }
+
+  const normal = brain.memory.add({ id: 'ordinary-speech', layer: 'contextual', session: workSession,
+    content: `[${workSession}] ORDINARY_SPEECH_SENTINEL_64 海边小店下午开门`, createdAt: 10,
+    tags: ['origin:user', 'record:speech'] })
+  const normalNode = brain.tunnel.plant(normal.content.slice(`[${workSession}] `.length), {
+    id: normal.id, at: normal.createdAt, origin: 'user', recordType: 'speech',
+    emotion: { name: '悲', value: 0.7 },
+  })
+  normalNode.rewrite = true
+  normalNode.calmer = true
+  normalNode.recalls = 2
+  brain.memory.add({ id: 'ordinary-jot-one', layer: 'contextual', session: workSession,
+    content: `[${workSession}] 周末会去海边小店`, tags: ['jot', 'origin:user', 'record:speech'] })
+  brain.memory.add({ id: 'ordinary-jot-two', layer: 'contextual', session: workSession,
+    content: `[${workSession}] 海边小店晚上打烊`, tags: ['jot', 'origin:user', 'record:speech'] })
+
+  const workNode = brain.tunnel.nodes.find((n) => (n.memId || n.id) === work.id)
+  assert.ok(workNode)
+  workNode.emotion = { name: '悲', value: 0.8 }
+  // Old snapshots may have lost recordType on the tunnel node; the source row still identifies work.
+  const legacyWorkNode = brain.tunnel.plant(oldWork.content.slice(`[${workSession}] `.length), {
+    id: oldWork.id, at: oldWork.createdAt, origin: 'self', recordType: 'speech',
+    emotion: { name: '悲', value: 0.8 },
+  })
+  brain.emotion.stir('喜', 0.6)
+  brain.hear('青云模块 WORK_PRIVATE_SENTINEL_81')
+  brain.tunnel.recollect(workNode, 1, Date.now())
+  assert.equal(workNode.rewrite, undefined, 'hear/recollect 不打开工作的改写窗口')
+  brain.tunnel.recollect(legacyWorkNode, 1, Date.now())
+  assert.equal(legacyWorkNode.rewrite, undefined, '旧 tunnel 类型按来源 memoryMetadata 识别并跳过')
+  legacyWorkNode.rewrite = true
+  legacyWorkNode.calmer = true
+  legacyWorkNode.recalls = 5
+
+  const sent = []
+  const llm = async ({ purpose, content, items }) => {
+    sent.push({ purpose, content, items })
+    if (purpose === 'retell' && items) return { items: Object.fromEntries(items.map((x) => [x.id, '普通回忆短版'])) }
+    if (purpose === 'retell') return { text: '普通回忆短版' }
+    return { text: '普通生活经验的简短归纳' }
+  }
+  const generalized = await brain.sleep.generalize({ llm })
+  assert.equal(generalized.generalized, 1, '两个普通 jot 可以泛化，工作 jot 不占预算')
+  const generalizeCall = sent.find((call) => call.purpose === 'generalize')
+  assert.ok(generalizeCall)
+  assert.ok(generalizeCall.content.every((text) => !text.includes('WORK_')))
+  assert.equal(brain.learn.reflect().reflected, 0, '工作 jot 不进入 reflect，普通生活句没有可提炼的人格谓词')
+
+  const retold = await brain.sleep.retell({ llm })
+  assert.equal(retold.retold, 3, '工作记录不占 100 条复述窗口，普通记录仍处理')
+  assert.ok(sent.every((call) => !JSON.stringify(call).includes('WORK_PRIVATE_SENTINEL')))
+  assert.equal(brain.memory.get(work.id).content.includes('WORK_PRIVATE_SENTINEL_81'), true)
+  assert.equal(brain.memory.get(work.id).tags.includes('retold'), false)
+
+  // Working memories are filtered before retell/reappraisal budgets and before model grouping.
+  const retoldNodes = await brain.sleep.retellNodes({ llm })
+  assert.equal(retoldNodes.retold, 1, '普通节点不被工作节点挤出批次')
+  const modelRetell = sent.filter((call) => call.purpose === 'retell' && call.items)
+  assert.ok(modelRetell.length > 0)
+  assert.ok(modelRetell.every((call) => call.items.every((item) => !item.text.includes('WORK_'))))
+  assert.equal(workNode.text.includes('WORK_PRIVATE_SENTINEL_81'), true)
+  assert.equal(workNode.rewrite, undefined, '工作节点未被 retellNode 修改')
+  assert.equal(legacyWorkNode.text, oldWork.content.slice(`[${workSession}] `.length))
+  assert.equal(legacyWorkNode.rewrite, true, '旧的 tunnel 类型不可信，仍按原记忆 metadata 排除')
+
+  const reappraised = await brain.sleep.reappraiseNodes({
+    reframe: async (items) => {
+      sent.push({ purpose: 'reframe', items })
+      return Object.fromEntries(items.map((item) => [item.id, '我能把普通事情慢慢想清楚']))
+    },
+    nature: NATURE,
+  })
+  assert.equal(reappraised.reframed, 1, '普通节点得到重评，工作节点不进重评预算')
+  const modelReframe = sent.find((call) => call.purpose === 'reframe')
+  assert.ok(modelReframe)
+  assert.ok(modelReframe.items.every((item) => !item.text.includes('WORK_')))
+  assert.equal(workNode.reframe, undefined)
+  assert.equal(legacyWorkNode.reframe, undefined)
+
+  // Consolidation scans past work-only rows and summarizes only ordinary speech.
+  for (let i = 0; i < 205; i++) brain.memory.add({ id: `old-work-${i}`, layer: 'contextual', session: workSession,
+    content: `[${workSession}] WORK_CONSOLIDATE_SENTINEL_${i}`, createdAt: 5000 + i,
+    tags: ['origin:self', 'record:work'] })
+  const ordinaryTwo = brain.memory.add({ id: 'ordinary-two', layer: 'contextual', session: workSession,
+    content: `[${workSession}] 普通生活记录海边小店晚上打烊`, createdAt: 9,
+    tags: ['origin:user', 'record:speech'] })
+  const consolidated = brain.sleep.consolidate()
+  assert.equal(consolidated.merged, 2, '工作记录不占 200 条合并预算')
+  const summary = brain.memory.get(consolidated.groups[0].node)
+  assert.ok(summary)
+  assert.doesNotMatch(summary.content, /WORK_|青云模块/)
+  assert.ok(summary.content.includes('海边小店'))
+  assert.equal(brain.memory.get(ordinaryTwo.id).silenced, true)
+
+  // Binding B shares ordinary speech but cannot see any work note or derivative.
+  const privateRecall = await brain.cognition.recall({ windowId: 'work-private-A', message: '青云模块' })
+  assert.ok(privateRecall.some((item) => item.recordType === 'work' && item.content.includes('WORK_PRIVATE_SENTINEL_81')))
+  const privateBuild = await brain.cognition.build({ windowId: 'work-private-A', message: '青云模块' })
+  assert.match(privateBuild, /WORK_PRIVATE_SENTINEL_81/)
+  const otherRecall = await brain.cognition.recall({ windowId: 'work-private-B', message: '青云模块' })
+  assert.ok(otherRecall.every((item) => !item.content.includes('WORK_PRIVATE_SENTINEL_81')))
+  assert.doesNotMatch(await brain.cognition.build({ windowId: 'work-private-B', message: '青云模块' }),
+    /WORK_PRIVATE_SENTINEL_81/)
+
+  await brain.receive({ windowId: 'work-private-A', eventId: 'ordinary-shared',
+    payload: '周末去南门碰头，普通分享 SHARE_SPEECH_SENTINEL_52' })
+  assert.ok((await brain.cognition.recall({ windowId: 'work-private-B', message: '周末南门碰头' }))
+    .some((item) => item.content.includes('SHARE_SPEECH_SENTINEL_52')))
+
+  assert.equal(brain.memory.get(oldWork.id).silenced, false)
+  assert.equal(brain.memory.get(oldWork.id).tags.includes('retold'), false)
+  assert.equal(brain.memory.get(newWork.id).silenced, false)
+  assert.equal(brain.memory.get(oldWorkNonJot.id).silenced, false)
+  assert.equal(brain.memory.get(oldWorkNonJot.id).tags.includes('retold'), false)
+})
+
+test('recordType work 缺 origin 时归 self；恢复按 memoryMetadata；selves 不混入私有模型', async (t) => {
+  const env = fresh(t)
+  let brain = env.open()
+  const retained = brain.learn.retain('打包天青插件', { windowId: 'work-private-A', recordType: 'work' })
+  assert.ok(retained)
+  assert.ok(brain.memory.get(retained.id).tags.includes('origin:self'))
+  assert.ok(brain.memory.get(retained.id).tags.includes('record:work'))
+
+  brain.memory.add({ id: 'private-self', layer: 'self', session: 'work-private-A',
+    content: '# PRIVATE_SELF_MODEL_SENTINEL', tags: ['origin:self', 'record:reflection'] })
+  brain.memory.add({ id: 'global-self', layer: 'self', session: null,
+    content: '# GLOBAL_SELF_MODEL_SENTINEL', tags: ['origin:self', 'record:reflection'] })
+  assert.match(brain.status().self.prompt, /GLOBAL_SELF_MODEL_SENTINEL/)
+  assert.doesNotMatch(brain.status().self.prompt, /PRIVATE_SELF_MODEL_SENTINEL/)
+
+  brain.watchdog.snapshot()
+  const work = brain.noteWork('我修复青云恢复模块 RECOVERED_WORK_SENTINEL', {
+    windowId: 'work-private-A', eventId: 'work-to-recover', ok: true,
+  })
+  assert.ok(work?.id)
+  const legacyWork = brain.memory.add({ id: 'recovered-work-without-origin', layer: 'contextual',
+    session: 'work-private-A', content: '[work-private-A] 旧版恢复工作记录 LEGACY_RECOVERY_WORK',
+    tags: ['record:work'] })
+  const legacyCommit = brain.experience.commit({ key: 'legacy-work-recovery-key', at: Date.now(),
+    windowId: 'work-private-A', source: 'work', memoryId: legacyWork.id, tone: null,
+    reason: '', expression: '', contact: false }, null)
+  brain.experience.loadState(legacyCommit)
+  brain.store.close()
+  brain = env.open()
+  const restored = brain.watchdog.restore()
+  assert.ok(restored.ok)
+  const node = brain.tunnel.nodes.find((n) => (n.memId || n.id) === work.id)
+  assert.ok(node)
+  assert.equal(node.recordType, 'work', '恢复路径用 memoryMetadata 还原工作类型')
+  assert.equal(node.origin, 'self')
+  const legacyNode = brain.tunnel.nodes.find((n) => (n.memId || n.id) === legacyWork.id)
+  assert.equal(legacyNode?.recordType, 'work')
+  assert.equal(legacyNode?.origin, 'self', '无 origin 的 record:work 恢复为 self')
+})

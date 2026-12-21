@@ -83,7 +83,7 @@ export const HOLD = 0.7
 const round2 = (v) => Math.round(v * 100) / 100
 const round3 = (v) => Math.round(v * 1000) / 1000
 
-export function createEmotion() {
+export function createEmotion({ now: readTime = Date.now } = {}) {
   let dims = Object.fromEntries(EMOTIONS.map((e) => [e, 0]))
   let freshWindowOpenedAt = -Infinity
   let mood = 0                 // 心境 -1~1
@@ -104,7 +104,7 @@ export function createEmotion() {
    * 累了难受的来得更猛；血清素高难受的来得慢。hold 是决定不流露的比例，难受的那部分压进心里。
    * 它会冲淡相克的感受，也推着心境走一点。返回实际起来了多少。
    */
-  function stir(name, amount, { hold = 0, energy = 1, ht = 0.5, max = null } = {}) {
+  function stir(name, amount, { hold = 0, energy = 1, ht = 0.5, max = null, recalled = false } = {}) {
     const nature = NATURE[name]
     if (!nature || !(amount > 0)) return 0
     const bias = Math.max(0.3, 1 + MOOD.congruence * mood * Math.sign(nature.v))
@@ -124,19 +124,20 @@ export function createEmotion() {
     }
     // 心境已经偏到这一边了，同样的事再推它推得少（习惯了）；往回推的照常
     const room = 1 - Math.max(0, mood * Math.sign(nature.v))
-    mood = round2(Math.max(-1, Math.min(1, mood + MOOD.impulse * nature.v * gain * room)))
+    // 想起旧事会再次激起感受。长期心境已经在原经历发生时结算过，不重复累加。
+    if (!recalled) mood = Math.max(-1, Math.min(1, mood + MOOD.impulse * nature.v * gain * room))
     return gain
   }
 
   // 一次情绪事件：delta = { 情绪名: 变化量 }，变化量可正可负
   // ctx：{ hold 不流露的比例, energy 精神 0~1, ht 血清素水平 }；缺省为中性，行为与旧版一致
-  function apply(delta, { now = Date.now(), hold = 0, energy = 1, ht = 0.5 } = {}) {
+  function apply(delta, { now = readTime(), hold = 0, energy = 1, ht = 0.5 } = {}) {
     const gains = {}
     for (const [dim, raw] of Object.entries(delta)) {
       if (!(dim in dims)) continue
       const amount = clamp(raw, -MAX_DELTA, MAX_DELTA)
       if (amount > 0) {
-        const g = stir(dim, amount, { hold, energy, ht })
+        const g = stir(dim, amount, { hold, energy, ht, max: e(dim) + MAX_DELTA })
         if (g > 0) gains[dim] = g
       } else if (amount < 0) {
         dims[dim] = clamp(round2(e(dim) + amount * (NATURE[dim]?.onset ?? 0.8)), 0, 1)
@@ -165,7 +166,7 @@ export function createEmotion() {
     if (!NATURE[name]) return 0
     const v = Number(value) || 0
     const s = Number.isFinite(Number(scale)) ? Math.max(0, Number(scale)) : 1
-    return stir(name, v * REEVOKE * k * s, { ...ctx, max: v * k })
+    return stir(name, v * REEVOKE * k * s, { ...ctx, max: v * k, recalled: true })
   }
 
   // 随时间回落：每维按自己的 half 半衰期退到 0（平静）；为要紧的事起的退得慢
@@ -192,8 +193,7 @@ export function createEmotion() {
     // 底色跟着长期的心境极慢地挪；心境回到底色
     drift = drift + (mood - drift) * (1 - 0.5 ** (hours / 24 / SETPOINT.driftDays))
     const base = moodBase()
-    const m = base + (mood - base) * 0.5 ** (hours / MOOD.halfLifeHours)
-    mood = Math.abs(m - base) < 0.01 ? base : m
+    mood = base + (mood - base) * 0.5 ** (hours / MOOD.halfLifeHours)
     return snapshot()
   }
 
@@ -277,9 +277,9 @@ export function createEmotion() {
     return false
   }
 
-  /** 偏离设定点难受：把心境往下拉一点（利害，self.js）。 */
+  /** 需要未满足时，心境受一点影响（self.js）。 */
   function pullMood(amount) {
-    mood = round2(Math.max(-1, mood - Math.abs(Number(amount) || 0)))
+    mood = Math.max(-1, mood - Math.abs(Number(amount) || 0))
   }
 
   /** 反刍的那件事搬了家（在新脑区长出新的一份）：接着想新的那份。 */
@@ -290,7 +290,7 @@ export function createEmotion() {
   function snapshot() {
     return {
       dims: { ...dims },
-      freshWindowOpen: Date.now() - freshWindowOpenedAt < FRESH_WINDOW_MIN * 60e3,
+      freshWindowOpen: readTime() - freshWindowOpenedAt < FRESH_WINDOW_MIN * 60e3,
       freshWindowOpenedAt,
       mood: round3(mood),
       moodText: moodText(),
@@ -310,7 +310,7 @@ export function createEmotion() {
         if (k in dims) dims[k] = clamp(Number(v) || 0, 0, 1)
       }
     }
-    if (s && s.freshWindowOpenedAt) freshWindowOpenedAt = Number(s.freshWindowOpenedAt)
+    if (s && 'freshWindowOpenedAt' in s) freshWindowOpenedAt = Number.isFinite(s.freshWindowOpenedAt) ? s.freshWindowOpenedAt : -Infinity
     if (s && Number.isFinite(Number(s.mood))) mood = clamp(Number(s.mood), -1, 1)
     if (s && Number.isFinite(Number(s.drift))) drift = clamp(Number(s.drift), -1, 1)
     if (s && s.pent) pent = Object.fromEntries(Object.entries(s.pent).filter(([k]) => k in dims).map(([k, v]) => [k, clamp(Number(v) || 0, 0, 1)]))

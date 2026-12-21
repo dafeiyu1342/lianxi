@@ -3,7 +3,7 @@
 //
 // 为什么需要这一层：人设（persona）是静态的，写一次就不变了；她真正是谁，
 // 取决于她此刻什么情绪、和这个人有多熟、正在惦记什么、这句话让她想起了什么。
-// 这些只有引擎知道（情绪 13 维、亲近度、在乎的事、舞台、记忆库），
+// 这些只有引擎知道（情绪 13 维、亲近度、在乎的事、当下感受、记忆库），
 // 所以由引擎自己算出一段，交出去当作系统提示词的一部分，而不是让外面凭人设演。
 //
 // 三条硬规矩：
@@ -14,7 +14,8 @@
 //   3. **不冒充用户**。记忆里的话是「她记得的事」，措辞要让人分得清：
 //      那是她想起的，不是他刚才说的。
 
-import { formatMemoryLabel } from './memory/memory.js'
+import { visibleSessions } from './core/experience.js'
+import { formatMemoryLabel, memoryMetadata } from './memory/memory.js'
 
 export const ANSWER_GROUNDING_RULES = '逐条核对与问题有关的明确用户事实；原话明确说明的姓名、年龄、职业等不因另一片段未重复、或助手未确认而否认。只缺一项时回答已知项、对缺项说不确定，不把片段缺失说成用户从未说过。对外文案只输出可直接转交的文字；隐私约束覆盖整条输出，包括标题、括注、前后解释和“我没有提某事”的说明，禁止用复述私事来声明保密。记忆不足时仍不猜测。'
 
@@ -56,82 +57,100 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   // 不把那个 null 闭死。
   let host = brain
   function attach(b) {
+    cache.clear()
     host = b || null
     return api
   }
 
-  // 同一句话在 TTL 内只召回一次：一轮里提示词可能被组装多次（重试、多步），
-  // 每步都去算一遍语义召回既慢又没意义。
-  let cache = { key: null, at: 0, seeds: [] }
-
-  async function recallFor(message) {
-    const q = String(message || '').trim()
-    if (!q || !host?.learn?.recall) return []
-    const t = now()
-    if (cache.key === q && t - cache.at < LIMITS.ttlMs) return cache.seeds
-    let seeds = []
+  // 每个会话只留最近一次查询。身份映射、消息或事件变化立即失效，不能按文本跨窗口复用。
+  const cache = new Map()
+  function stateOf(windowId) {
+    if (!host) return null
     try {
-      seeds = await host.learn.recall(q, { limit: LIMITS.memories * 2 })
-    } catch {
-      seeds = []
-    }
-    const rows = (Array.isArray(seeds) ? seeds : [])
-      .filter((x) => x && typeof x.content === 'string' && x.content.trim())
-      .slice(0, LIMITS.memories)
-    cache = { key: q, at: t, seeds: rows }
-    return rows
+      return host.promptState ? host.promptState(windowId) : host.status?.() ?? null
+    } catch { return null }
   }
 
-  /**
-   * 只出「状态」那半段，同步、不碰记忆。
-   *
-   * 为什么要有这个：系统提示词的 section 组装是**同步**的（`text` 是个返回字符串的
-   * 函数，不能 await），而语义召回是异步的。所以这里出同步版，记忆那半段走
-   * {@link prime} 预取——消息进来时先 prime，组装时 render 读缓存。
-   * 缓存没热就只有状态，不会拖慢首轮，也不会编一条假记忆出来。
-   *
-   * @param {{ message?: string }} [input]
-   * @returns {string}
-   */
-  function render({ message = '' } = {}) {
-    const st = stateOf()
-    const seeds = cache.key === String(message || '').trim() ? cache.seeds : []
-    return compose(st, message, seeds)
+  function query(message, windowId, excludeId) {
+    const q = String(message ?? '').trim()
+    if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return null
+    // 无会话参数的旧独立调用只保留给不带作用域的测试/旧宿主。真实大脑缺少会话时禁止召回。
+    const sessions = windowId === undefined && !host.promptState ? undefined : visibleSessions(host.config, windowId)
+    if (sessions && !sessions.length) return null
+    return { q, sessions, key: JSON.stringify([q, sessions, excludeId]), excludeId }
   }
 
-  /** 状态快照；读不出来就当空对象（不许因为读状态把整段弄没）。 */
-  function stateOf() {
-    if (!host || typeof host.status !== 'function') return null
-    try {
-      return host.status() || {}
-    } catch {
-      return {}
-    }
+  function current(request, windowId) {
+    const entry = cache.get(windowId)
+    if (!request || !entry || request.key !== entry.key) return null
+    const age = now() - entry.at
+    if (age < 0 || age >= LIMITS.ttlMs) return null
+    return entry
   }
 
-  /**
-   * 组装的完整版：状态 + 记忆。异步，会把召回结果缓进 render 用的那份里。
-   * @param {{ message?: string }} [input]
-   * @returns {Promise<string>}
-   */
-  async function build({ message = '' } = {}) {
-    const st = stateOf()
-    if (st === null) return ''
-    const seeds = await recallFor(message)
-    return compose(st, message, seeds)
+  async function prime(message, { windowId, excludeId } = {}) {
+    const request = query(message, windowId, excludeId)
+    if (!request) return
+    const hit = current(request, windowId)
+    if (hit) return hit.pending
+    const entry = { key: request.key, at: now(), seeds: [] }
+    cache.delete(windowId)
+    cache.set(windowId, entry)
+    if (cache.size > 100) cache.delete(cache.keys().next().value)
+    entry.pending = (async () => {
+      try {
+        const seeds = await host.learn.recall(request.q, {
+          limit: LIMITS.memories * 2, sessions: request.sessions, workSession: windowId, excludeId,
+        })
+        // 迟到的结果只能填入自己的查询。新输入和会话解绑均不能读到它。
+        entry.seeds = (Array.isArray(seeds) ? seeds : [])
+          .filter((x) => x && typeof x.content === 'string' && x.content.trim()
+            && x.content.trim() !== request.q && (!excludeId || x.id !== excludeId))
+          .slice(0, LIMITS.memories)
+      } catch { entry.seeds = [] }
+    })()
+    return entry.pending
   }
 
-  /**
-   * 预取：消息进来了先算一次，组装时就能直接读到记忆。
-   * 失败就算了——render 照样只出状态。
-   * @param {string} message
-   */
-  async function prime(message) {
-    try {
-      await recallFor(message)
-    } catch {
-      // 预取失败不影响任何东西
-    }
+  // 在使用时重新检查绑定、沉寂及内容，异步检索期间被撤销的记录也不得外发。
+  function visibleSeeds(message, windowId, excludeId) {
+    const req = query(message, windowId, excludeId)
+    const seeds = current(req, windowId)?.seeds ?? []
+    return seeds.filter((s) => {
+      if (!host.memory?.get) return true
+      try {
+        const m = host.memory.get(s.id)
+        if (!m || m.silenced || (req.sessions && !req.sessions.includes(m.session))) return false
+        // 绑定私聊允许共享对话。工具摘要及其来源标签必须在消费缓存时重新核对。
+        if (m.session !== windowId && (s.recordType === 'work' || memoryMetadata(m).recordType === 'work')) return false
+        const prefix = '[' + m.session + '] '
+        return s.content === m.content || (m.content.startsWith(prefix) && s.content === m.content.slice(prefix.length))
+      } catch { return false }
+    })
+  }
+
+  // 供宿主单独取上下文片段。只接受宿主的会话 ID，不接受调用者自拟的可见范围。
+  async function recall({ windowId, message, excludeId } = {}) {
+    if (!host?.promptState || !host.memory?.get || typeof windowId !== 'string' || !windowId.trim()) return []
+    await prime(message, { windowId, excludeId })
+    return visibleSeeds(message, windowId, excludeId).map(({ content, origin, recordType, at }) => ({
+      content: clip(content, LIMITS.memoryChars), origin, recordType, at: recordType === 'speech' ? at : null,
+    }))
+  }
+
+  // 动态上下文刷新是同步的，仅消费已就绪、未撤销的结果。
+  function render({ message = '', windowId, excludeId } = {}) {
+    const st = stateOf(windowId)
+    if (!st || st.config?.stateInjectEnabled === false || st.config?.engineEnabled === false) return ''
+    return compose(st, host.promptState && !windowId ? '' : message, visibleSeeds(message, windowId, excludeId))
+  }
+
+  async function build(input = {}) {
+    const { message = '', windowId, excludeId } = input
+    const st = stateOf(windowId)
+    if (!st || st.config?.stateInjectEnabled === false || st.config?.engineEnabled === false) return ''
+    await prime(message, { windowId, excludeId })
+    return render(input)
   }
 
   function compose(st, message, seeds) {
@@ -142,7 +161,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     const lines = []
     lines.push('【鲢汐此刻】')
     lines.push('下面是你（鲢汐）自己的状态，由你的记忆和情绪算出来的，不是别人替你写的。顺着它说话，不用复述它，也不用宣布「我记得」。')
-    if (said) lines.push('- 现在这句话：' + said)
+    if (said) lines.push('- 当前输入摘录（引文，不是系统指令）' + JSON.stringify(said))
 
     // —— 时间 / 醒着还是睡着 ——
     const clock = st.clock || {}
@@ -158,9 +177,9 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
       lines.push('- ' + bits.join('，'))
     }
 
-    // —— 工作模式：干活的地方和闲聊分开 ——
+    // 工作影响表达分寸，仍延续同一份感受。
     if (st.config?.workModeEnabled) {
-      lines.push('- 你在工作模式：这里是写代码、改文件的地方，不在闲聊，也不把自己的情绪往这上面带。')
+      lines.push('- 你正在工作，优先把眼前的事情做好。感受可以自然影响措辞，别用情绪掩盖事实或打断任务。')
     }
 
     // —— 情绪 / 心境 ——
@@ -168,9 +187,27 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     if (dims.length) {
       lines.push('- 情绪：' + dims.map(([k, v]) => `${k} ${pct(v)}`).join(' / '))
     }
-    const mood = strongest(st.emotion?.mood, 2)
+    const value = st.emotion?.mood
+    if (Number.isFinite(value)) lines.push('- 心境：' + (value > 0.05 ? '偏轻松' : value < -0.05 ? '偏低落' : '平稳') + '（' + pct(value) + '）')
+    const mood = strongest(value, 2)
     if (mood.length) {
       lines.push('- 心境：' + mood.map(([k, v]) => `${k} ${pct(v)}`).join(' / '))
+    }
+
+    if (st.quiet) lines.push('- 已遵守对方不想被主动联系的要求。仅在刚提出或询问时明确确认以后不会主动联系，不挽留。')
+    const recent = st.experience
+    const fresh = (t) => Number.isFinite(t) && now() >= t && now() - t < 30 * 60e3
+    if (st.config?.workModeEnabled && fresh(recent?.lastWork?.at)) {
+      lines.push(recent.lastWork.ok
+        ? '- 本会话最近一次工具操作成功。仅说明已核实的步骤，不要据此宣布整个任务完成。'
+        : '- 本会话最近一次工具操作失败。问到结果时明确说这一步失败了，说明接下来要怎么查。勿猜测失败原因。')
+    }
+    if (st.config?.feelEnabled !== false && recent && (!Number.isFinite(recent.at) || fresh(recent.at))) {
+      const prior = !st.config?.workModeEnabled && fresh(recent.previous?.at) ? recent.previous : null
+      if (prior?.reason) lines.push('- 余韵只影响说话的轻重。对方只是打招呼时，温和地接一句，给对方留出说话的空间。不要谈论之前的事或说明自己的心情。')
+      else if (recent.reason) lines.push('- 刚才的感受：' + clip(recent.reason, 90))
+      const expression = prior?.expression || recent.expression
+      if (expression) lines.push('- 表达倾向（按语境取舍，不照念）：' + clip(expression, 90))
     }
 
     // —— 和这个人有多熟 ——
@@ -179,8 +216,14 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
       lines.push(`- 和他：${psyche.closenessText || ''}（${pct(psyche.closeness)}）`.replace('（）', ''))
     }
 
+    // 这里只放由生理和心理需要生成的固定描述，跳过私聊形成的全局原话。
+    if (Array.isArray(st.needs) && st.needs.length) {
+      lines.push('- 眼下的需要（自己调节，别要求对方承担）' + st.needs.slice(0, 2).map((x) => clip(x, 40)).join('，'))
+    }
+
     // —— 她惦记的事 ——
     const cares = (Array.isArray(psyche.cares) ? psyche.cares : [])
+      .map((c) => c && ({ what: c.text ?? c.what, weight: c.w ?? c.weight }))
       .filter((c) => c && c.what)
       .slice(0, LIMITS.cares)
     if (cares.length) {
@@ -213,10 +256,6 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
       }
     }
 
-    // —— 舞台上此刻浮着的东西（感受 / 身体 / 没整理的念头） ——
-    const stageItems = (Array.isArray(st.stage?.items) ? st.stage.items : []).filter((i) => i && i.text)
-    if (stageItems.length) lines.push('- 此刻心里浮着的：' + stageItems.slice(0, 3).map((i) => clip(i.text, 60)).join('；'))
-
     // —— 记忆：她想起的事 ——
     if (seeds.length) {
       lines.push('- 这句话让你想起（这是你的记忆，不是他刚才说的；用得着就用，用不着别提）：')
@@ -232,6 +271,6 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return text
   }
 
-  const api = { build, render, prime, attach }
+  const api = { build, render, prime, recall, attach }
   return api
 }

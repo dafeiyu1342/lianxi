@@ -1,0 +1,357 @@
+// tests/standalone-panel.test.mjs —— 面板独立包验收测试。
+// 用临时目录复制 panel（排除依赖和运行数据）并隔离根 engine 与宿主环境变量，
+// 验证无兄弟目录时面板入口可加载、定位到内嵌引擎、用临时数据启停一次且无舞台，不触碰真实用户数据。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join, relative, sep } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+
+const PANEL_SRC = join(import.meta.dirname, '..', 'panel')
+
+const EXCLUDED_DIRS = new Set(['node_modules', '.git', '.npm', '.cache', '.venv', '__pycache__', 'snapshots', 'paintings', 'backups'])
+const EXCLUDED_FILE_RE = /(?:\.sqlite(?:-(?:wal|shm))?|\.db(?:-(?:wal|shm))?|\.log|^\.DS_Store)$/i
+
+function shouldCopy(src) {
+  const rel = relative(PANEL_SRC, src)
+  if (!rel) return true
+  const parts = rel.split(sep)
+  if (parts.some((p) => EXCLUDED_DIRS.has(p))) return false
+  const name = basename(src)
+  if (name === 'config.json' || EXCLUDED_FILE_RE.test(name)) return false
+  return true
+}
+
+function makeStandalonePanel() {
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-standalone-'))
+  const bundleParent = join(root, 'bundle #鲢汐')
+  const panelDir = join(bundleParent, 'panel')
+  const cwd = join(root, 'empty-cwd')
+  const home = join(root, 'fake-home')
+  const dataDir = join(root, 'data')
+  mkdirSync(bundleParent, { recursive: true })
+  mkdirSync(cwd, { recursive: true })
+  mkdirSync(home, { recursive: true })
+  mkdirSync(dataDir, { recursive: true })
+  cpSync(PANEL_SRC, panelDir, { recursive: true, filter: shouldCopy })
+  return {
+    root,
+    bundleParent,
+    panelDir,
+    cwd,
+    home,
+    dataDir,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  }
+}
+
+function isolatedEnv({ home, dataRoot = null } = {}) {
+  const env = { ...process.env }
+  for (const key of ['LIANXI_ENGINE_ROOT', 'LIANXI_DATA_ROOT', 'DSH_PROFILE', 'DSH_PROFILE_ROOT', 'LIANXI_PROFILE_ROOT']) {
+    delete env[key]
+  }
+  env.HOME = home
+  env.USERPROFILE = home
+  env.DSH_HOME = join(home, '.dsh')
+  if (dataRoot !== null) env.LIANXI_DATA_ROOT = dataRoot
+  return env
+}
+
+function runIsolated(script, { cwd, env }) {
+  return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout: 20_000,
+  })
+}
+
+function assertExclusiveLockReleased(dir) {
+  const lockFile = join(dir, '.writer.sqlite')
+  assert.equal(existsSync(lockFile), true, `锁文件应存在：${lockFile}`)
+  const db = new DatabaseSync(lockFile)
+  try {
+    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
+    db.exec('ROLLBACK')
+  } finally {
+    db.close()
+  }
+}
+
+test('独立包布局：复制 panel 排除依赖与运行数据，隔离兄弟目录且无舞台目录', () => {
+  const env = makeStandalonePanel()
+  try {
+    // 隔离确认：同级没有 engine/ 或 repo/，工作目录也没有 lianxi-engine-src/
+    assert.equal(existsSync(join(env.bundleParent, 'engine')), false)
+    assert.equal(existsSync(join(env.bundleParent, 'repo')), false)
+    assert.equal(existsSync(join(env.cwd, 'lianxi-engine-src')), false)
+    assert.equal(existsSync(join(env.panelDir, 'node_modules')), false)
+    assert.equal(existsSync(join(env.panelDir, 'engine', 'node_modules')), false)
+
+    // 入口与内嵌引擎清单核实
+    const pkg = JSON.parse(readFileSync(join(env.panelDir, 'package.json'), 'utf8'))
+    assert.equal(pkg.exports['.'], './src/index.js')
+    assert.equal(pkg.exports['./client'], './client.js')
+    assert.equal(pkg.exports['./package.json'], './package.json')
+    assert.ok(pkg.files.includes('src') && pkg.files.includes('engine'))
+    assert.equal(existsSync(join(env.panelDir, 'src', 'index.js')), true)
+    assert.equal(existsSync(join(env.panelDir, 'client.js')), true)
+    assert.equal(existsSync(join(env.panelDir, 'cordis.patch.yml')), true)
+    assert.equal(existsSync(join(env.panelDir, 'engine', 'src', 'index.js')), true)
+
+    // 内嵌引擎零依赖且无舞台源码目录
+    const enginePkg = JSON.parse(readFileSync(join(env.panelDir, 'engine', 'package.json'), 'utf8'))
+    assert.deepEqual(enginePkg.dependencies || {}, {})
+    assert.equal(enginePkg.optionalDependencies, undefined)
+    assert.equal(existsSync(join(env.panelDir, 'engine', 'src', 'stage')), false, '独立包内嵌引擎不应包含 stage 目录')
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('npm 交付清单包含九张原画、动画与运行时，排除测试和开发机文件', () => {
+  const env = makeStandalonePanel()
+  try {
+    // 使用 npm 的实际打包规则，验证嵌套的 .npmignore 不会误排引擎或把开发数据装进包。
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    const result = spawnSync(npm, ['pack', '--dry-run', '--ignore-scripts', '--json', '--offline'], {
+      cwd: env.panelDir,
+      env: { ...isolatedEnv(env), npm_config_cache: join(env.root, 'npm-cache') },
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(result.status, 0, result.stderr || result.error?.message)
+    const [archive] = JSON.parse(result.stdout)
+    const paths = new Set(archive.files.map((item) => item.path))
+    for (const name of ['package.json', 'client.js', 'icon.svg', 'src/index.js', 'cordis.patch.yml',
+      'locale/zh.json', 'locale/en.json', 'engine/src/index.js', 'engine/package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      assert.ok(paths.has(name), name)
+    }
+    for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      assert.deepEqual(readFileSync(join(env.panelDir, file)), readFileSync(join(PANEL_SRC, '..', file)), file)
+    }
+    for (let n = 1; n <= 9; n++) assert.ok(paths.has('art/0' + n + '.jpg'), '缺少第 ' + n + ' 张原画')
+    for (const name of ['actor', 'paint', 'raster', 'rig', 'scenery']) assert.ok(paths.has('src/portrait/' + name + '.js'), name)
+    for (const file of paths) {
+      assert.doesNotMatch(file, /(?:^|\/)(?:node_modules|test|scripts|snapshots|backups|paintings)\/|\.test\.m?js$|(?:^|\/)config\.json$|\.(?:sqlite|db|log)$/)
+      if (file.startsWith('engine/')) assert.match(file, /^engine\/(?:src\/.*\.js|package\.json)$/)
+    }
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时数据启动一次、响应状态并干净关闭且无舞台', () => {
+  const env = makeStandalonePanel()
+  try {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { join } from 'node:path'
+      import { pathToFileURL } from 'node:url'
+
+      const panelDir = ${JSON.stringify(env.panelDir)}
+      const dataDir = ${JSON.stringify(env.dataDir)}
+      const expectedEngine = join(panelDir, 'engine')
+
+      const { defaultEngineRoot } = await import(pathToFileURL(join(panelDir, 'src/engine.js')).href)
+      assert.equal(defaultEngineRoot({ cwd: process.cwd() }), expectedEngine)
+
+      const mod = await import(pathToFileURL(join(panelDir, 'src/index.js')).href)
+      assert.equal(typeof mod.apply, 'function')
+      // 真实 Cordis 只读取 validate 的 value。直接传原配置会掩盖插件启动失败。
+      const validate = (raw) => mod.Config['~standard'].validate(raw)
+      assert.deepEqual(validate({}).value, { engineRoot: '', dataRoot: '' })
+      assert.deepEqual(validate(undefined).value, { engineRoot: '', dataRoot: '' })
+      assert.ok(validate({ dataRoot: 42 }).issues?.length)
+      const config = validate({ dataRoot: dataDir }).value
+      assert.deepEqual(config, { engineRoot: '', dataRoot: dataDir })
+
+      const routes = new Map()
+      const listeners = {}
+      const sections = []
+      const cleanups = []
+      const warnings = []
+      const ctx = {
+        logger: { warn: (m) => warnings.push(String(m)) },
+        effect: (fn) => {
+          const dispose = fn()
+          if (typeof dispose === 'function') cleanups.push(dispose)
+        },
+        on: (evt, fn) => {
+          (listeners[evt] ??= []).push(fn)
+          return () => {
+            const list = listeners[evt] || []
+            const i = list.indexOf(fn)
+            if (i >= 0) list.splice(i, 1)
+          }
+        },
+        agents: { list: () => [] },
+        webServer: {
+          register: (route) => {
+            routes.set(route.path, route)
+            return () => routes.delete(route.path)
+          },
+        },
+        systemPrompt: {
+          section: (s) => {
+            sections.push(s)
+            return () => {
+              const i = sections.indexOf(s)
+              if (i >= 0) sections.splice(i, 1)
+            }
+          },
+        },
+      }
+
+      try {
+        await mod.apply(ctx, config)
+        assert.deepEqual(warnings, [], '独立包加载内嵌引擎不应产生告警: ' + warnings.join('; '))
+        assert.equal(sections.length, 1, '应注册 lianxi:cognition 提示词段')
+        assert.equal(sections[0].name, mod.SECTION_NAME)
+
+        const statusRoute = routes.get(mod.API_BASE + '/status')
+        assert.ok(statusRoute && typeof statusRoute.resource === 'function')
+        const res0 = await statusRoute.resource()
+        assert.equal(res0.status, 200)
+        const body0 = await res0.json()
+        assert.equal(body0.ok, true)
+        assert.equal(Object.prototype.hasOwnProperty.call(body0.status, 'stage'), false, '状态快照不应包含 stage')
+        assert.equal(body0.status.stage, undefined)
+        assert.equal(typeof body0.status.experience, 'object')
+        assert.equal(body0.status.experience.revision, 0)
+
+        // 触发一次真人消息，验证经历推进且依然无舞台
+        for (const fn of listeners['session/event'] || []) {
+          await fn({ id: 'win-standalone' }, {
+            type: 'user/message',
+            data: { source: { kind: 'user' }, content: [{ type: 'text', text: '今天状态挺好' }] },
+          })
+        }
+        let body1 = body0
+        const deadline = Date.now() + 3000
+        while (Date.now() < deadline) {
+          const r = await statusRoute.resource()
+          body1 = await r.json()
+          if (body1.status?.experience?.revision >= 1) break
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+        assert.ok(body1.status.experience.revision >= 1, '真人消息应推进 experience.revision')
+        assert.equal(Object.prototype.hasOwnProperty.call(body1.status, 'stage'), false)
+      } finally {
+        for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]()
+      }
+
+      console.log(JSON.stringify({ ok: true, routesLeft: routes.size, sectionsLeft: sections.length }))
+    `
+    const run = runIsolated(script, { cwd: env.cwd, env: isolatedEnv({ home: env.home }) })
+    assert.equal(run.signal, null, `子进程不应超时或被信号终止（可能残留定时器）：stderr=${run.stderr}`)
+    assert.equal(run.status, 0, `独立包启动/关闭失败：\nstdout=${run.stdout}\nstderr=${run.stderr}`)
+    const out = JSON.parse(run.stdout.trim().split('\n').pop())
+    assert.equal(out.ok, true)
+    assert.equal(out.routesLeft, 0)
+    assert.equal(out.sectionsLeft, 0)
+
+    // 验证数据只落在临时目录、未触碰默认用户目录，且独占锁已释放
+    assert.equal(existsSync(join(env.dataDir, 'config.json')), true)
+    assert.equal(existsSync(join(env.dataDir, 'state.db')), true)
+    assert.equal(existsSync(join(env.home, '.lianxi-engine')), false, '显式传入临时 dataRoot 时不得创建默认用户目录')
+    assertExclusiveLockReleased(env.dataDir)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('独立包 EngineHost：未传 engineRoot 时锁定包内引擎，brain 无 stage/step 且关闭释放锁', () => {
+  const env = makeStandalonePanel()
+  try {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { join } from 'node:path'
+      import { pathToFileURL } from 'node:url'
+
+      const panelDir = ${JSON.stringify(env.panelDir)}
+      const dataDir = ${JSON.stringify(env.dataDir)}
+      const { EngineHost } = await import(pathToFileURL(join(panelDir, 'src/engine.js')).href)
+
+      const host = new EngineHost({ dataRoot: dataDir })
+      assert.equal(host.engineRoot, join(panelDir, 'engine'))
+      assert.equal(host.enginePresent, true)
+      await host.start()
+      try {
+        assert.equal(host.error, null)
+        assert.ok(host.brain !== null)
+        assert.equal(host.brain.stage, undefined, 'brain 不应暴露 stage')
+        assert.equal(host.brain.step, undefined, 'brain 不应暴露 step')
+        const st = host.status()
+        assert.equal(st.stage, undefined)
+        assert.equal(Object.prototype.hasOwnProperty.call(st, 'stage'), false)
+        assert.equal(st.experience.revision, 0)
+      } finally {
+        host.stop()
+      }
+      console.log('HOST_OK')
+    `
+    const run = runIsolated(script, { cwd: env.cwd, env: isolatedEnv({ home: env.home }) })
+    assert.equal(run.signal, null, `子进程不应卡住：stderr=${run.stderr}`)
+    assert.equal(run.status, 0, `EngineHost 启停失败：\nstdout=${run.stdout}\nstderr=${run.stderr}`)
+    assert.match(run.stdout, /HOST_OK/)
+    assert.equal(existsSync(join(env.dataDir, 'state.db')), true)
+    assert.equal(existsSync(join(env.home, '.lianxi-engine')), false)
+    assertExclusiveLockReleased(env.dataDir)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('默认数据目录隔离：未传 dataRoot 时落盘到隔离 HOME 下的临时目录，不触碰真实用户目录', () => {
+  const env = makeStandalonePanel()
+  try {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { join } from 'node:path'
+      import { pathToFileURL } from 'node:url'
+
+      const panelDir = ${JSON.stringify(env.panelDir)}
+      const mod = await import(pathToFileURL(join(panelDir, 'src/index.js')).href)
+      const routes = new Map()
+      const cleanups = []
+      const ctx = {
+        logger: { warn: () => {} },
+        effect: (fn) => {
+          const dispose = fn()
+          if (typeof dispose === 'function') cleanups.push(dispose)
+        },
+        on: () => () => {},
+        agents: { list: () => [] },
+        webServer: {
+          register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) },
+        },
+      }
+      try {
+        await mod.apply(ctx, { engineRoot: '', dataRoot: '' })
+        const res = await routes.get(mod.API_BASE + '/status').resource()
+        assert.equal(res.status, 200)
+        const body = await res.json()
+        assert.equal(body.ok, true)
+        assert.equal(body.status.stage, undefined)
+      } finally {
+        for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]()
+      }
+      console.log('DEFAULT_HOME_OK')
+    `
+    const run = runIsolated(script, { cwd: env.cwd, env: isolatedEnv({ home: env.home }) })
+    assert.equal(run.signal, null, `子进程不应卡住：stderr=${run.stderr}`)
+    assert.equal(run.status, 0, `默认数据目录隔离失败：\nstdout=${run.stdout}\nstderr=${run.stderr}`)
+    assert.match(run.stdout, /DEFAULT_HOME_OK/)
+
+    const isolatedDefaultData = join(env.home, '.lianxi-engine')
+    assert.equal(existsSync(join(isolatedDefaultData, 'config.json')), true)
+    assert.equal(existsSync(join(isolatedDefaultData, 'state.db')), true)
+    assertExclusiveLockReleased(isolatedDefaultData)
+  } finally {
+    env.cleanup()
+  }
+})

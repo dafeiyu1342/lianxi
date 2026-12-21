@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS nodes (
 
 CREATE INDEX IF NOT EXISTS idx_nodes_layer ON nodes(layer);
 CREATE INDEX IF NOT EXISTS idx_nodes_created ON nodes(created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_session_active ON nodes(session, created_at) WHERE silenced = 0;
 
 -- 记忆向量：一条记忆一个向量，int8 量化后 base64 存 q；t 是编码指纹（模型/模板变了旧向量作废）。
 -- 向量覆盖【全库】，持久化（重启不丢）；「召回多少条」是另一回事，不在这里限制。

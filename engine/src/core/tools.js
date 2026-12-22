@@ -145,13 +145,16 @@ async function safeJson(res) {
  * @returns {Promise<{ results: Array<{title,url,snippet}>, provider: 'tavily'|'free', engine: string|null, reached: boolean, skipped?: string[], note?: string }>}
  *   reached：有没有真的连上拿到响应（连不上是环境问题，不是「搜了没搜到」）
  */
-export async function search(cfg, query, { fetchFn = fetch, lookup, timeoutMs, limit } = {}) {
+export async function search(cfg, query, { fetchFn = fetch, lookup, timeoutMs, limit, signal } = {}) {
+  if (signal?.aborted) {
+    return { results: [], provider: cfg?.provider === 'free' ? 'free' : 'tavily', engine: null, reached: false, aborted: true }
+  }
   const q = String(query || '').trim()
   if (!q) return { results: [], provider: cfg?.provider === 'free' ? 'free' : 'tavily', engine: null, reached: false }
   return searchWeb(q, {
     tavilyKey: cfg && cfg.apiKey ? cfg.apiKey : '',
     tavilyEndpoint: cfg && cfg.endpoint ? cfg.endpoint : undefined,
     useTavily: !cfg || cfg.provider !== 'free',
-    fetchFn, lookup, timeoutMs, limit,
+    fetchFn, lookup, timeoutMs, limit, signal,
   })
 }

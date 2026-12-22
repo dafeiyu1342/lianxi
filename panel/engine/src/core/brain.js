@@ -306,12 +306,23 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 只向判定模型提供当前私聊范围内的上下文。原文缓存有界，进程退出后清空。
   const turns = new Map()
   // 每窗仅记一轮编号和是否禁止回写。即便正文被清掉，撤销标记也要留到本轮结束。
+  const MAX_TURN_SEARCHES = 3
   const activeTurns = new Map()
   // 只对当前已准入的人类私聊开放。读取时不访问记忆库、联系记录或上一轮会话。
   function senseState(windowId) {
     if (!config.engineEnabled || !config.selfSenseEnabled || store.isOpen === false ||
         !contactWindow(windowId) || !activeTurns.has(windowId)) return ''
     return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
+  }
+  function claimSearch(windowId) {
+    if (config.engineEnabled === false || store.isOpen === false ||
+        typeof windowId !== 'string' || !windowId.trim()) return { ok: false, reason: 'unavailable' }
+    const turn = activeTurns.get(windowId)
+    if (!turn) return { ok: false, reason: 'unavailable' }
+    const used = turn.searches || 0
+    if (used >= MAX_TURN_SEARCHES) return { ok: false, reason: 'limit' }
+    turn.searches = used + 1
+    return { ok: true }
   }
   function endTurn(windowId) {
     activeTurns.delete(windowId)
@@ -728,7 +739,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     for (const apply of afterCommit) apply()
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
-    activeTurns.set(windowId,{id:memoryId,blocked:lookingBack})
+    activeTurns.set(windowId,{id:memoryId,blocked:lookingBack,searches:0})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
@@ -1582,7 +1593,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const key = getSecret(store, 'search')
     const r = await searchTool({
       provider: config.searchProvider, apiKey: key, endpoint: config.searchApiEndpoint || undefined,
-    }, query, { ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}), ...(opts.lookup ? { lookup: opts.lookup } : {}) })
+    }, query, {
+      ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      ...(opts.lookup ? { lookup: opts.lookup } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    })
+    if (r?.aborted || opts.signal?.aborted) return r
     psyche.noteTool('web_search')
     if (r.reached) self.noteAgency('search', r.results.length > 0 ? 1 : 0, { label: '上网查' })
     lastToolError.search = r.reached ? null : { at: Date.now(), message: r.note || '连不上搜索' }
@@ -1692,7 +1710,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function view() { return status({ compact: true }) }
 
   const brain = {
-    beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, endTurn,
+    beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, status, view,
   }

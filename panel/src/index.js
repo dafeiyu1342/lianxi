@@ -41,7 +41,7 @@ export const inject = ['agents', 'webServer', 'llm', 'systemPrompt']
 export const API_BASE = '/api/lianxi'
 
 /** 具名密钥：画图 / 搜索各一把，和主密钥分开存。 */
-const NAMED_SECRETS = ['image', 'search']
+const NAMED_SECRETS = ['image', 'search', 'embed']
 
 /** 立绘原图白名单：仅允许固定 ID 映射到包内 art/ 下的对应文件。 */
 const PORTRAIT_DIR = new URL('../art/', import.meta.url)
@@ -112,6 +112,23 @@ const MODEL_RULES = {
   modelMaxTokens: integerRange(16, 32000),
   modelTemperature: v => v === null || (Number.isFinite(v) && v >= 0 && v <= 2) ? null : '温度必须是 0~2 的数或 null',
 }
+function localModelError(value) {
+  if (value === '') return null
+  if (typeof value !== 'string' || value.length > 120 || value.includes('..') || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/.test(value)) {
+    return '本地模型名必须是安全的仓库标识（如 Xenova/bge-large-zh-v1.5），或留空使用默认 1024 维模型'
+  }
+  return null
+}
+function llmLimitsError(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) {
+    return '独立预算必须是包含 sleep 的对象'
+  }
+  if (Object.keys(value).some(k => k !== 'sleep')) return '独立预算只允许 sleep'
+  const n = value.sleep
+  if (!Number.isInteger(n) || n < 0 || n > 999) return '睡眠独立预算必须是 0~999 的整数（0 = 不限）'
+  return null
+}
+
 const OWNER_RULES = {
   ...MODEL_RULES,
   selfEvolutionEnabled: booleanError,
@@ -126,16 +143,26 @@ const OWNER_RULES = {
   archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
   dailyLimit: integerRange(1, 999),
+  willpowerLimit: integerRange(0, 100),
+  llmLimits: llmLimitsError,
   bucketShares: sharesError,
+  backupEnabled: booleanError,
+  backupIntervalHours: integerRange(1, 168),
+  backupSlots: integerRange(1, 10),
   timezone: timezoneError,
   imageEnabled: booleanError,
   imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
+  imageProtocol: v => ['openai', 'dashscope'].includes(v) ? null : '画图协议只能是 openai / dashscope',
   searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
   imageApiEndpoint: endpointError,
   searchApiEndpoint: endpointError,
   imageModel: textLimit(100),
   embedMode: v => ['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off',
   embedFloor: v => Number.isFinite(v) && v >= .2 && v <= .95 ? null : '门槛必须是 0.2~0.95 的数',
+  embedLocalModel: localModelError,
+  embedApiEndpoint: endpointError,
+  embedModel: textLimit(100),
+  embedDimensions: v => v === null || (Number.isInteger(v) && v >= 64 && v <= 4096) ? null : '向量维度必须是 64~4096 的整数或 null',
 }
 const FIELD_RULES = {
   ...OWNER_RULES,
@@ -603,11 +630,12 @@ export async function apply(ctx, config) {
           // 兼容字段：以前「主密钥」单独存 secret.key。现在统一走凭据库（和画图/搜索一样），
           // 因为模型密钥（secret:main）就是从那里读的——两条路分叉会让面板存的密钥模型读不到。
           secret: jsonSafe(engine.namedSecretState('main')),
-          // 三把密钥（主对话 / 画图 / 搜索）的状态：只有「配没配」和掩码
+          // 四把密钥（主对话 / 画图 / 搜索 / 云端嵌入）的状态：只有「配没配」和掩码
           secrets: {
             main: jsonSafe(engine.namedSecretState('main')),
             image: jsonSafe(engine.namedSecretState('image')),
             search: jsonSafe(engine.namedSecretState('search')),
+            embed: jsonSafe(engine.namedSecretState('embed')),
           },
         })
       }
@@ -828,8 +856,9 @@ export async function apply(ctx, config) {
         return sendJson(res, 400, { ok: false, reason: 'empty-value' })
       }
       try {
-        // 三把都走凭据库（main / image / search 同一个 setSecret）；模型密钥读的就是 secret:main。
+        // 四把都走凭据库（main / image / search / embed 同一个 setSecret）；模型密钥读的就是 secret:main。
         const secret = engine.writeNamedSecret(name, value)
+        if (name === 'embed') publishChange('config')
         return sendJson(res, 200, { ok: true, name, secret: jsonSafe(secret) })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'write-failed' })

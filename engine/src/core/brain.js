@@ -24,7 +24,7 @@ import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
-import { createEmbedder, hashOf } from '../memory/embed.js'
+import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
 import { archiveDays, archiveRequest } from '../memory/archive.js'
 import { validSource } from '../memory/reply.js'
 import { createCognition } from '../cognition.js'
@@ -66,7 +66,7 @@ function isImagePayload(text) {
   return IMAGE_TEXT.test(String(text || ''))
 }
 
-export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now, embedLoad = undefined } = {}) {
+export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now, embedLoad = undefined, embedFetch = undefined } = {}) {
   const root = dataRoot || defaultDataRoot()
   const store = openStore(root)
   let config, audit
@@ -108,7 +108,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     now, config, audit, holds:id => outreach.holds(id),
     onDetach(ids) {
       tunnel.detachMemories(ids)
-      embedder?.forget(ids)
+      embedSlots.local.embedder?.forget(ids)
+      embedSlots.cloud.embedder?.forget(ids)
       const invalid = cognition.forgetMemories(ids)
       for (const [windowId,turn] of activeTurns) {
         if (ids.has(turn.id) || invalid.has(windowId)) turn.blocked = true
@@ -219,14 +220,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 学习/整理/嵌入/因果：之前只写了模块没接进大脑，这里全接上
   const outreach = createOutreach({ store, config, experience, loop, now })
   const sleep = createSleep({ memory, audit, config, tunnel, desire: loop.desire, emotion, holds: memory.held, now })
-  // fail-open：模型装不上返回 null，recall 退字面。
-  // embedMode=off 时干脆不建（省掉加载模型的几百 MB）；门槛走函数，面板/配置改了下一次召回就用新的。
-  // 向量持久化：从 sqlite vectors 表读回已有向量（重启不丢），saveVector 落盘。
+  // 双槽位并存：local（默认 1024 维）与 cloud（OpenAI 兼容 /embeddings）各持一份状态，按 embedMode 热切换。
   // 向量覆盖【全库】，召回才限制条数——这里只负责存/取，不设条数上限。
-  let embedder = null
-  function embeddings() {
-    if (config.embedMode === 'off') return null
-    if (embedder) return embedder
+  const embedSlots = { local: { key: null, embedder: null }, cloud: { key: null, embedder: null } }
+  function loadSavedVectors() {
     const savedVectors = {}
     try {
       for (const row of store.prepare(`SELECT v.* FROM vectors v JOIN nodes n ON v.node_id=n.id
@@ -234,25 +231,92 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         savedVectors[row.node_id] = { h: row.h, q: row.q, s: row.s, t: row.t }
       }
     } catch { /* 表不存在 / 读失败都当没有旧向量 */ }
-    embedder = createEmbedder({
+    return savedVectors
+  }
+  const embedCanIndex = (id, fingerprint) => {
+    const m = memory.get(id)
+    return m && !memory.isDetached(id) && !superseded(m) && memory.validParents(m) && hashOf(m.content) === fingerprint
+  }
+  const saveVector = (id, row) => {
+    try {
+      store.prepare(
+        'INSERT INTO vectors (node_id, h, q, s, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(node_id) DO UPDATE SET h=excluded.h, q=excluded.q, s=excluded.s, t=excluded.t'
+      ).run(id, row.h, row.q, row.s, row.t)
+    } catch { /* 存失败不阻断建向量 */ }
+    return Promise.resolve()
+  }
+  function slotEmbedder(kind) {
+    const isCloud = kind === 'cloud'
+    const key = isCloud
+      ? JSON.stringify([
+        config.embedApiEndpoint || '',
+        config.embedModel || '',
+        config.embedDimensions ?? null,
+        getSecret(store, 'embed') ? hashOf(getSecret(store, 'embed')) : null,
+      ])
+      : validLocalModel(config.embedLocalModel)
+    const slot = embedSlots[kind]
+    if (slot.embedder && slot.key === key) return slot.embedder
+    slot.key = key
+    slot.embedder = createEmbedder({
       root,
-      load: embedLoad,
+      mode: isCloud ? 'cloud' : 'local',
+      model: isCloud ? String(config.embedModel || '').trim() : validLocalModel(config.embedLocalModel),
+      endpoint: isCloud ? String(config.embedApiEndpoint || '').trim() : '',
+      dimensions: isCloud && Number.isInteger(config.embedDimensions) ? config.embedDimensions : null,
+      getApiKey: isCloud ? () => getSecret(store, 'embed') : null,
+      fetchFn: isCloud ? (embedFetch ?? fetch) : fetch,
+      load: isCloud ? null : embedLoad,
       floor: () => config.embedFloor,
-      vectors: savedVectors,
-      canIndex(id, fingerprint) {
-        const m = memory.get(id)
-        return m && !memory.isDetached(id) && !superseded(m) && memory.validParents(m) && hashOf(m.content) === fingerprint
-      },
-      saveVector: (id, row) => {
-        try {
-          store.prepare(
-            'INSERT INTO vectors (node_id, h, q, s, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(node_id) DO UPDATE SET h=excluded.h, q=excluded.q, s=excluded.s, t=excluded.t'
-          ).run(id, row.h, row.q, row.s, row.t)
-        } catch { /* 存失败不阻断建向量 */ }
-        return Promise.resolve()
-      },
+      vectors: loadSavedVectors(),
+      canIndex: embedCanIndex,
+      saveVector,
     })
-    return embedder
+    return slot.embedder
+  }
+  function embeddings() {
+    if (config.embedMode === 'off') return null
+    return slotEmbedder(config.embedMode === 'cloud' ? 'cloud' : 'local')
+  }
+  function embedStatusSnapshot() {
+    const localModel = validLocalModel(config.embedLocalModel)
+    const cloudModel = String(config.embedModel || '').trim()
+    const cloudConfigured = validCloudEndpoint(config.embedApiEndpoint || '')
+      && cloudModel.length > 0 && !!getSecret(store, 'embed')
+    const local = embedSlots.local.embedder && embedSlots.local.key === localModel
+      ? embedSlots.local.embedder.status()
+      : { mode: 'local', model: localModel, ready: false, configured: true, broken: null, vectors: 0, dim: knownLocalDim(localModel) }
+    const cloudKey = JSON.stringify([
+      config.embedApiEndpoint || '',
+      config.embedModel || '',
+      config.embedDimensions ?? null,
+      getSecret(store, 'embed') ? hashOf(getSecret(store, 'embed')) : null,
+    ])
+    const cloud = embedSlots.cloud.embedder && embedSlots.cloud.key === cloudKey
+      ? embedSlots.cloud.embedder.status()
+      : {
+        mode: 'cloud',
+        model: cloudModel,
+        ready: false,
+        configured: cloudConfigured,
+        broken: null,
+        vectors: 0,
+        dim: Number.isInteger(config.embedDimensions) ? config.embedDimensions : null,
+      }
+    const active = config.embedMode === 'off'
+      ? { ready: false, broken: null, vectors: 0, dim: null, model: null }
+      : (config.embedMode === 'cloud' ? cloud : local)
+    return {
+      ready: !!active.ready,
+      broken: active.broken ?? null,
+      vectors: Number(active.vectors) || 0,
+      dim: active.dim ?? null,
+      model: active.model ?? null,
+      mode: config.embedMode,
+      floor: config.embedFloor,
+      local: { model: local.model, ready: !!local.ready, broken: local.broken ?? null, vectors: Number(local.vectors) || 0, dim: local.dim ?? null },
+      cloud: { configured: cloudConfigured, model: cloud.model, dimensions: Number.isInteger(config.embedDimensions) ? config.embedDimensions : null, ready: !!cloud.ready, broken: cloud.broken ?? null, vectors: Number(cloud.vectors) || 0, dim: cloud.dim ?? null },
+    }
   }
   const learn = createLearn({ memory, audit, writeGate: config.writeGate, now, getEmbedder: embeddings })
   let pendingIndexes = Promise.resolve()
@@ -1658,8 +1722,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         image: { enabled: !!config.imageEnabled, configured: imageReady(), provider: config.imageProvider, protocol: normalizeProtocol(config.imageProtocol), lastError: lastToolError.paint },
         search: { provider: config.searchProvider, configured: !!getSecret(store, 'search'), lastError: lastToolError.search },
       },
-      embed: { ...(embeddings()?.status() ?? { ready:false, broken:null, vectors:0 }),
-        mode:config.embedMode, floor:config.embedFloor },
+      embed: embedStatusSnapshot(),
       cause: cause.snapshot(),
       reviewPending: review.count(),
       auditCount: audit.count(),

@@ -32,8 +32,8 @@ export function getOrCreateAuditSecret(store, { envKey = 'LIANXI_AUDIT_SECRET' }
 // 面板和日志里出现的永远是 maskSecret() 的结果。
 
 // main：主对话 / 反思 / 整理用的那个模型的密钥（规格 2.5 / 2.6）。
-// image / search：画图 / 搜索各自的密钥，互不共用。
-export const SECRET_NAMES = ['main', 'image', 'search']
+// image / search / embed：画图 / 搜索 / 云端语义嵌入各自的密钥，互不共用。
+export const SECRET_NAMES = ['main', 'image', 'search', 'embed']
 
 const secretKey = (name) => `secret:${name}`
 

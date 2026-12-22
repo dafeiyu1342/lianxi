@@ -7,7 +7,7 @@
 //
 // 与治理层（governance/）分工：这里管「学什么」，治理层管「学进去的受不受审」。
 
-import { gateWrite } from '../governance/write-gate.js'
+import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { localWork, memoryMetadata, shareable } from './memory.js'
 import { cutWords } from './tokens.js'
 import { replyRecall, sourceText, validSource } from './reply.js'
@@ -57,8 +57,9 @@ const RECALL_COARSE_STOP = new Set([
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
-export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder: initial = null,
+export function createLearn({ memory, audit, config = null, writeGate = 'warn', now = Date.now, embedder: initial = null,
   getEmbedder = () => initial } = {}) {
+  const gateMode = () => config ? effectiveWriteGate(config, writeGate) : writeGate
   // ---- 判断：这条话值不值得记 ----
   /**
    * @param {string} text
@@ -295,7 +296,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       const write = () => {
         const r = gateWrite(memory, audit, 'self',
           `# 心智模型\n${model}`,
-          { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
+          { reviewers: ['reflect', 'verify'], mode: gateMode(), session: group[0].session ?? null, createdAt: now() }
         )
         if (!r.id) return r // 进入人工裁决的模型不消化原始碎片
         const tags = new Set(memory.get(r.id)?.tags || [])

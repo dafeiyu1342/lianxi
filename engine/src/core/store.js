@@ -22,13 +22,20 @@ CREATE TABLE IF NOT EXISTS events (
 );
 `
 
+const storeRoots = new WeakMap()
+
 export function openStore(dataRoot) {
   const file = join(dataRoot, 'state.db')
   mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;')
   db.exec(SCHEMA)
+  storeRoots.set(db, dataRoot)
   return db
+}
+
+export function getStoreDataRoot(db) {
+  return storeRoots.get(db) ?? null
 }
 
 export function getMeta(db, key, fallback = null) {

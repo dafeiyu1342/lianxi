@@ -13,6 +13,12 @@ export const REQUIRED_REVIEWERS = {
   3: ['reflect', 'verify', 'human'],
 }
 
+export function effectiveWriteGate(config, fallback = 'warn') {
+  if (config && config.reviewEnabled === false) return 'off'
+  const mode = config && typeof config.writeGate === 'string' ? config.writeGate : fallback
+  return mode || fallback
+}
+
 export function checkWrite(layer, reviewers = [], mode = 'warn') {
   const tier = LAYER_TIER[layer] ?? 2  // 未知层保守按 2 处理
   if (mode === 'off' || tier === 0) {

@@ -42,7 +42,9 @@
 | `embedMode` | `local` | `local` 使用本地向量能力；`cloud` 当前也走同一套本地能力；`off` 只用字面和关键词检索。 |
 | `embedFloor` | `0.55` | 语义召回相似度门槛。 |
 | `writeGate` | `warn` | `warn` / `enforce` / `off`，控制知识层及以上写入复核。 |
-| `reviewEnabled` / `auditEnabled` / `encryptionEnabled` | `true` | 审核、审计、加密开关；面板关闭审核或审计前会确认。 |
+| `reviewEnabled` | `true` | 控制回复参数审批及记忆/因果写入的写闸复核。关闭时记忆与因果写入跳过复核，回复参数仅允许拒绝和回退；面板关闭前会确认。 |
+| `auditEnabled` | `true` | 控制记忆、因果、归档和清理等日常变更的审计记录。配置修改与审批裁决作为安全底线仍保留可验签审计，重开后延续原链；面板关闭前会确认。 |
+| `encryptionEnabled` | `true` | 使用数据目录独立密钥文件 `.credentials.key`（或环境变量 `LIANXI_ENCRYPTION_KEY`）以 AES-256-GCM 加密保存凭据库中的 API 密钥（`main`、`image`、`search`），支持兼容读取历史明文及开关切换时自动同步。 |
 | `retentionEnabled` | `true` | 日志清理总开关。 |
 | `retentionDays` | 事件 30、证据 30、审核 90、审计 180、情景 90 天 | 面板可设 0–3650 天；0 表示不按天数清理。审计清理先写检查点。 |
 

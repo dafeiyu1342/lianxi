@@ -11,7 +11,11 @@
 | `speakEnabled` | `true` | 允许主动说话；还受工作模式、免打扰时段、模型连接和冷却限制。 |
 | `sleepEnabled` | `true` | 控制困意驱动的自动睡眠和每日整理。 |
 | `feelEnabled` | `true` | 控制消息感受判断；关闭不等于拒收消息。 |
-| `stateInjectEnabled` | `true` | 控制是否把当前状态和可见记忆注入对话上下文。 |
+| `stateInjectEnabled` | `true` | 沿用旧键名，在新版控制对话中的记忆引用。普通回复不再附加状态。 |
+| `selfSenseEnabled` | `true` | 允许当前私聊的模型按需调用只读感受工具。旧配置已关闭状态注入时默认关闭。 |
+| `archiveEnabled` | `true` | 允许每小时或睡眠整理前自动归档已符合条件的记录。 |
+| `archiveAfterDays` | `30` | 一个复核周期的天数，范围 1–3650。短经历、详细经历、反复引用的经历分别保留一、二、三个周期。久未确认的待办继续保留。 |
+| `archiveRecallEnabled` | `true` | 允许在原私聊按明确主题找回最多两条档案。聊天宿主须支持单次请求参考。 |
 | `workModeEnabled` | `false` | 工作时照常聆听、感受、记录安全工具成果并承担脑力负担；不强制睡眠，不主动发送消息。 |
 | `selfEvolutionEnabled` | `false` | 宿主所有者确认打开后，可提交并审批两项回复参数。只影响回复材料的数量和长度，不改代码。 |
 
@@ -38,7 +42,9 @@
 | `embedMode` | `local` | `local` 使用本地向量能力；`cloud` 当前也走同一套本地能力；`off` 只用字面和关键词检索。 |
 | `embedFloor` | `0.55` | 语义召回相似度门槛。 |
 | `writeGate` | `warn` | `warn` / `enforce` / `off`，控制知识层及以上写入复核。 |
-| `reviewEnabled` / `auditEnabled` / `encryptionEnabled` | `true` | 审核、审计、加密开关；面板关闭审核或审计前会确认。 |
+| `reviewEnabled` | `true` | 控制回复参数审批及记忆/因果写入的写闸复核。关闭时记忆与因果写入跳过复核，回复参数仅允许拒绝和回退；面板关闭前会确认。 |
+| `auditEnabled` | `true` | 控制记忆、因果、归档和清理等日常变更的审计记录。配置修改与审批裁决作为安全底线仍保留可验签审计，重开后延续原链；面板关闭前会确认。 |
+| `encryptionEnabled` | `true` | 使用数据目录独立密钥文件 `.credentials.key`（或环境变量 `LIANXI_ENCRYPTION_KEY`）以 AES-256-GCM 加密保存凭据库中的 API 密钥（`main`、`image`、`search`），支持兼容读取历史明文及开关切换时自动同步。 |
 | `retentionEnabled` | `true` | 日志清理总开关。 |
 | `retentionDays` | 事件 30、证据 30、审核 90、审计 180、情景 90 天 | 面板可设 0–3650 天；0 表示不按天数清理。审计清理先写检查点。 |
 

@@ -28,7 +28,7 @@ const STOP = new Set(['我', '你', '他', '她', '它', '们', '的', '了', '�
 const VALENCE_CUE = /(烫|疼|痛|累|开心|难过|伤心|好吃|难吃|喜欢|讨厌|怕|爱|气|烦|想|困|饿|冷|热)/
 
 import { randomUUID } from 'node:crypto'
-import { checkWrite } from '../governance/write-gate.js'
+import { checkWrite, effectiveWriteGate } from '../governance/write-gate.js'
 
 export function createCause({ db, audit = null, review = null, config = {}, now = Date.now } = {}) {
   db.exec(`
@@ -52,7 +52,6 @@ export function createCause({ db, audit = null, review = null, config = {}, now 
     );
   `)
 
-  const mode = config.writeGate || 'warn'
   const insEvidence = db.prepare('INSERT INTO cause_evidence (id, cause, effect, value, origin, ts, digested) VALUES (?, ?, ?, ?, ?, ?, 0)')
   const edgeByKey = db.prepare('SELECT * FROM cause_edges WHERE cause = ? AND effect = ?')
   const upsertEdge = db.prepare(`
@@ -129,7 +128,7 @@ export function createCause({ db, audit = null, review = null, config = {}, now 
       const dir = pos >= neg ? 1 : -1
 
       // 治理闸：知识层 + reflect/verify 复核（enforce 下缺 human 转人工裁决队列）
-      const verdict = checkWrite('knowledge', ['reflect', 'verify'], mode)
+      const verdict = checkWrite('knowledge', ['reflect', 'verify'], effectiveWriteGate(config))
       if (!verdict.allow && verdict.deferHuman && review) {
         const pid = review.propose({ nodeId: null, kind: 'cause-edge', content: JSON.stringify({ cause: group[0].cause, effect: group[0].effect, dir }) })
         if (audit) audit.record('cause_defer', { payload: { pid, cause: group[0].cause, effect: group[0].effect } })

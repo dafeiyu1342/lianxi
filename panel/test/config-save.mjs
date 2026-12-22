@@ -10,6 +10,7 @@ import { EngineHost } from '../src/engine.js'
 
 const engine = resolve(process.argv[2] ?? join(import.meta.dirname, '../../engine'))
 const config = await import(pathToFileURL(join(engine, 'src/core/config.js')))
+const credentials = await import(pathToFileURL(join(engine, 'src/core/credentials.js')))
 const { createBrain } = await import(pathToFileURL(join(engine, 'src/core/brain.js')))
 const { openStore } = await import(pathToFileURL(join(engine, 'src/core/store.js')))
 const { getOrCreateAuditSecret } = await import(pathToFileURL(join(engine, 'src/core/credentials.js')))
@@ -379,3 +380,94 @@ for (const absent of [false, true]) {
     assert.equal(audit.verify().ok, true)
   })
 }
+
+test('面板原子切换 encryptionEnabled 同步凭据密文/明文，提交失败一同回滚', t => {
+  const { host, brain, store } = fixture(t)
+  host.credentialsModule = credentials
+  const plain = 'fixture-panel-secret-0006'
+  brain.saveSecret('main', plain)
+  const cipherBefore = store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value
+  assert.ok(typeof cipherBefore === 'string' && cipherBefore.startsWith('enc:v1:'))
+  assert.equal(host.readNamedSecret('main'), plain)
+
+  // 切换为 false：配置与 meta 表同步解密为明文
+  host.saveConfig({ encryptionEnabled: false }, { actor: 'owner' })
+  assert.equal(store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value, plain)
+  assert.equal(host.readNamedSecret('main'), plain)
+
+  // 切换为 true 但提交失败：meta 表与 config 一起回滚为明文/false
+  store.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE enc_parent(id INTEGER PRIMARY KEY);
+    CREATE TABLE enc_child(id INTEGER REFERENCES enc_parent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER fail_enc_commit AFTER INSERT ON audit_log WHEN NEW.op='config_change'
+      BEGIN INSERT INTO enc_child VALUES (99); END`)
+  assert.throws(() => host.saveConfig({ encryptionEnabled: true }, { actor: 'owner' }), failure)
+  assert.equal(brain.config.encryptionEnabled, false)
+  assert.equal(store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value, plain)
+  assert.equal(host.readNamedSecret('main'), plain)
+
+  // 清除触发器后再次切换为 true：原子升级为密文
+  store.exec('DROP TRIGGER fail_enc_commit')
+  host.saveConfig({ encryptionEnabled: true }, { actor: 'owner' })
+  const cipherAfter = store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value
+  assert.ok(typeof cipherAfter === 'string' && cipherAfter.startsWith('enc:v1:'))
+  assert.ok(!cipherAfter.includes(plain))
+  assert.equal(host.readNamedSecret('main'), plain)
+})
+
+test('密钥文件损坏或符号链接时开启加密失败，配置与明文完整回滚且无残留临时文件', t => {
+  const { host, brain, store, dir, file, rows, leftovers } = fixture(t)
+  host.credentialsModule = credentials
+  host.saveConfig({ encryptionEnabled: false }, { actor: 'owner' })
+  const plain = 'fixture-bad-key-0010'
+  brain.saveSecret('main', plain)
+  const keyFile = join(dir, '.credentials.key')
+  const configBefore = readFileSync(file, 'utf8')
+  const auditBefore = brain.audit.count()
+  const changeCountBefore = rows().length
+
+  // 损坏密钥文件
+  writeFileSync(keyFile, 'corrupted-key-content')
+  assert.throws(() => host.saveConfig({ encryptionEnabled: true }, { actor: 'owner' }), failure)
+  assert.equal(readFileSync(file, 'utf8'), configBefore)
+  assert.equal(brain.config.encryptionEnabled, false)
+  assert.equal(store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value, plain)
+  assert.equal(brain.audit.count(), auditBefore)
+  assert.equal(rows().length, changeCountBefore)
+  assert.deepEqual(leftovers(), [])
+
+  // 符号链接密钥文件（POSIX）
+  if (process.platform !== 'win32') {
+    unlinkSync(keyFile)
+    const outside = join(dir, 'outside-target')
+    writeFileSync(outside, 'ab'.repeat(32))
+    symlinkSync(outside, keyFile)
+    assert.throws(() => host.saveConfig({ encryptionEnabled: true }, { actor: 'owner' }), failure)
+    assert.equal(readFileSync(file, 'utf8'), configBefore)
+    assert.equal(brain.config.encryptionEnabled, false)
+    assert.equal(store.prepare("SELECT value FROM meta WHERE key='secret:main'").get()?.value, plain)
+    assert.equal(brain.audit.count(), auditBefore)
+    assert.equal(rows().length, changeCountBefore)
+    assert.deepEqual(leftovers(), [])
+  }
+})
+
+test('面板切换 auditEnabled 端到端控制日常审计，重开后原链连续可验签', async t => {
+  const { host, brain, audit } = fixture(t)
+  host.saveConfig({ auditEnabled: false }, { actor: 'owner' })
+  assert.equal(brain.config.auditEnabled, false)
+  assert.equal(audit.verify().ok, true)
+
+  const afterDisable = audit.count()
+  await brain.receive({ windowId: 'w-audit', eventId: 'e-audit-1', source: 'human', payload: '今天测试关闭日常审计' })
+  assert.equal(audit.count(), afterDisable)
+
+  host.saveConfig({ auditEnabled: true }, { actor: 'owner' })
+  assert.equal(brain.config.auditEnabled, true)
+  const afterEnable = audit.count()
+  assert.equal(afterEnable, afterDisable + 1)
+
+  await brain.receive({ windowId: 'w-audit', eventId: 'e-audit-2', source: 'human', payload: '现在重新开启日常审计记录' })
+  assert.ok(audit.count() > afterEnable)
+  assert.equal(audit.verify().ok, true)
+})

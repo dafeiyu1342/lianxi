@@ -533,6 +533,9 @@ export class EngineHost {
         let changed = false
         try {
           const receipt = auditConfig(this.brain, actor, patch, current, next)
+          if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
+            this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
+          }
           publish(receipt)
           changed = true
           replaceConfig(live, next)

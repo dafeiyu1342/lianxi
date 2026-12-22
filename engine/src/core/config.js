@@ -18,6 +18,11 @@ export const DEFAULT_CONFIG = {
   sleepEnabled: true,
   feelEnabled: true,
   stateInjectEnabled: true,
+  selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
+  // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。
+  archiveEnabled: true,
+  archiveAfterDays: 30,
+  archiveRecallEnabled: true,
   selfEvolutionEnabled: false,   // 持续进化：默认关，需用户拍板（高危）
   quietStart: '22:00',
   quietEnd: '07:00',
@@ -234,6 +239,14 @@ export function recoverConfig(root, store, auditOrFactory) {
   }
 }
 
+function withDefaults(saved,defaults=DEFAULT_CONFIG) {
+  const current={...structuredClone(defaults),...saved}
+  // 旧版明确关闭过状态注入的用户，升级时也默认关闭自省。之后分别控制。
+  if (Object.hasOwn(defaults,'selfSenseEnabled') && !Object.hasOwn(saved,'selfSenseEnabled') &&
+      saved.stateInjectEnabled === false) current.selfSenseEnabled=false
+  return current
+}
+
 export function loadConfig(dataRoot = defaultDataRoot()) {
   if (lstatSync(join(dataRoot, PENDING), { throwIfNoEntry: false })) throw new Error('config-recovery-failed')
   const file = join(dataRoot, 'config.json')
@@ -251,7 +264,7 @@ export function loadConfig(dataRoot = defaultDataRoot()) {
     } finally { discard(temp) }
   }
   try {
-    return { ...structuredClone(DEFAULT_CONFIG), ...parse(bytes) }
+    return withDefaults(parse(bytes))
   } catch {
     console.error('[config] 配置损坏，使用默认值，保留原文件')
     return structuredClone(DEFAULT_CONFIG)
@@ -287,7 +300,7 @@ export function commitConfig(patch, dataRoot = defaultDataRoot(), transaction, d
     if (!object(patch) || lstatSync(join(dataRoot, PENDING), { throwIfNoEntry: false })) throw new Error('invalid-config')
     const original = readBytes(file)
     // 保存必须直接读取磁盘；不能把 loadConfig 的损坏兜底值当作有效配置覆盖。
-    const current = { ...structuredClone(defaults), ...(original === null ? {} : parse(original)) }
+    const current = withDefaults(original === null ? {} : parse(original),defaults)
     const update = mergeNested(current, patch)
     for (const key of ['bucketShares', 'llmLimits']) {
       if (object(update[key]) && object(current[key])) update[key] = { ...current[key], ...update[key] }

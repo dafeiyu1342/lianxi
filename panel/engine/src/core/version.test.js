@@ -62,7 +62,7 @@ test('旧库写入新格式前保留完整副本，重复启动不重复备份�
     op TEXT NOT NULL, node_id TEXT, prev_hash TEXT, record_hash TEXT, payload TEXT NOT NULL)`)
   const files = () => readdirSync(join(root,'backups')).filter(name => name.startsWith('state-v2-'))
   const upgraded = migrate(db,root)
-  assert.deepEqual(upgraded,{migrated:true,from:2,to:3})
+  assert.deepEqual(upgraded,{migrated:true,from:2,to:4})
   assert.ok(db.prepare('PRAGMA table_info(audit_log)').all().some(row=>row.name==='version'))
   assert.equal(migrate(db,root).migrated,false)
   assert.throws(()=>migrate(db,root,2),/高于代码支持/)

@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FACES, HEIGHT, POSES, WIDTH, hitRegion, makeMesh, poseFrame } from '../src/portrait/rig.js'
 
-const IDS = Object.keys(POSES)
+const MESH_IDS = ['01', '02', '03', '05', '06', '07', '08', '09']
+const IDS = [...MESH_IDS, '10', '11']
 const TIMES = [0, 0.23, 0.71, 1.37, 2.64, 4.8, 8.15, 13.2]
 
 function inputFor(id, kind, time, extra = {}) {
@@ -34,21 +35,26 @@ function statesFor(id, time) {
   ]
 }
 
-test('all nine portraits have complete, distinct rig and face calibration', () => {
-  assert.equal(IDS.length, 9)
-  assert.deepEqual(IDS, ['01', '02', '03', '04', '05', '06', '07', '08', '09'])
-  for (const id of IDS) {
+test('all ten portraits have matching gesture calibration, only the original eight use the mesh', () => {
+  // 10 and 11 are integer property names in JavaScript, so compare the registered set in ID order.
+  assert.deepEqual(Object.keys(POSES).sort(), IDS)
+  assert.deepEqual(Object.keys(FACES).sort(), IDS)
+  assert.equal(WIDTH, 768)
+  assert.equal(HEIGHT, 1152)
+  const actions = ['fin', 'blossom', 'echo', 'tea', 'butterfly', 'paper', 'sunbeam', 'dream', 'fin', 'sunbeam']
+  for (const [i, id] of IDS.entries()) {
     const pose = POSES[id]
     const face = FACES[id]
     assert.ok(pose && face, `missing pose or face data for ${id}`)
     assert.equal(pose.head.length, 4)
+    assert.equal(face.eyes.length, 2)
+    assert.equal(pose.special, actions[i], id)
+    if (!MESH_IDS.includes(id)) continue
     assert.equal(pose.neck.length, 2)
     assert.equal(pose.torso.length, 4)
     assert.equal(pose.arm.length, 4)
-    assert.equal(face.eyes.length, 2)
     assert.equal(face.mouth.length, 4)
     assert.ok(pose.tempo > 0)
-    assert.ok(['fin', 'blossom', 'echo', 'wind', 'tea', 'butterfly', 'paper', 'sunbeam', 'dream'].includes(pose.special))
     const mesh = makeMesh(id)
     assert.equal(mesh.base.length, mesh.xy.length)
     assert.ok(mesh.indices.length > 0)
@@ -66,12 +72,13 @@ test('hit regions separate hair/ear specials, forehead pats, eyes pokes and ambi
     assert.equal(hitRegion(id, cx, cy + ry * 0.65), 'poke', `${id}: lower face`)
     assert.equal(hitRegion(id, -1, -1), 'ambient', `${id}: outside`)
   }
+  assert.equal(hitRegion('04', 363, 168), 'ambient')
   assert.equal(hitRegion('missing', 100, 100), 'ambient')
   assert.equal(hitRegion('03', Number.NaN, 100), 'ambient')
 })
 
 test('poseFrame keeps identity and facial controls valid across scenes and actions', () => {
-  for (const id of IDS) {
+  for (const id of MESH_IDS) {
     const mesh = makeMesh(id)
     for (const time of TIMES) {
       for (const [name, state] of statesFor(id, time)) {
@@ -95,7 +102,7 @@ test('poseFrame keeps identity and facial controls valid across scenes and actio
 })
 
 test('sleep closes both eyelids, while reduced motion freezes idle animation', () => {
-  for (const id of IDS) {
+  for (const id of MESH_IDS) {
     const idleA = poseFrame(id, 0.2, inputFor(id, '', 0.2, { activity: 'rest' }))
     const idleB = poseFrame(id, 2.5, inputFor(id, '', 2.5, { activity: 'rest' }))
     assert.ok(['breath', 'lean', 'skirt', 'arm', 'air', 'ear', 'gazeX', 'gazeY', 'smile', 'flick']
@@ -115,7 +122,7 @@ test('sleep closes both eyelids, while reduced motion freezes idle animation', (
 })
 
 test('actions have different facial and body responses without changing the portrait', () => {
-  for (const id of IDS) {
+  for (const id of MESH_IDS) {
     const base = inputFor(id, '', 1.1)
     const neutral = poseFrame(id, 1.1, base)
     const pat = poseFrame(id, 1.1, { ...base, kind: 'pat', elapsed: 0.55 })
@@ -133,7 +140,7 @@ test('actions have different facial and body responses without changing the port
 })
 
 test('touch points round-trip through the deformed original-art mesh', () => {
-  for (const id of IDS) {
+  for (const id of MESH_IDS) {
     const mesh = makeMesh(id)
     const face = FACES[id]
     const [cx, cy] = POSES[id].head
@@ -160,7 +167,7 @@ test('touch points round-trip through the deformed original-art mesh', () => {
 test('sampled idle, touch, scene and reduced-motion frames keep mesh triangles oriented and in bounds', () => {
   const triangleCount = 6 * (WIDTH / 12) * (HEIGHT / 12)
   let checkedFrames = 0
-  for (const id of IDS) {
+  for (const id of MESH_IDS) {
     const mesh = makeMesh(id)
     for (const time of TIMES) {
       for (const [name, state] of statesFor(id, time)) {
@@ -182,6 +189,6 @@ test('sampled idle, touch, scene and reduced-motion frames keep mesh triangles o
       }
     }
   }
-  assert.equal(checkedFrames, IDS.length * TIMES.length * 13)
+  assert.equal(checkedFrames, MESH_IDS.length * TIMES.length * 13)
   assert.ok(triangleCount > 10_000)
 })

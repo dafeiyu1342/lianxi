@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { invokeJson, invokeRoute, TEST_OWNER as ownerPeer } from './mock-http.mjs'
 import { EngineHost } from '../src/engine.js'
+import { CLIPS, clipName } from '../src/portrait/clips.js'
 import { EventEmitter } from 'node:events'
 
 const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
@@ -58,7 +59,13 @@ const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).h
 /** 假的 webServer：收下路由，能按 path 调。 */
 const routes = new Map()
 const effects = []
+const exposed = new Set()
 const ctx = {
+  tools: {register(tool) {
+    if (exposed.has(tool.name)) throw Error('duplicate tool')
+    exposed.add(tool.name)
+    return ()=>exposed.delete(tool.name)
+  }},
   logger: { warn: (message) => console.log('      warn:', message) },
   effect: (fn, label) => {
     const dispose = fn()
@@ -78,8 +85,8 @@ const ctx = {
 // 单独引擎释放独占锁后，面板插件才能接管同一数据目录。
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
-const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js']
-check('注册了 12 条状态与操作路由以及 5 个动画模块', routes.size === 12 + animationFiles.length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
+check('只注册 12 条状态与操作路由、固定动画模块和已审核短片', routes.size === 12 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
@@ -136,12 +143,30 @@ check('config 也在里面', s?.config?.engineEnabled !== undefined)
 // 只使用认证的固定动作，不能伪造对话或任意写情绪。
 const gesture = { kind: 'pat', eventId: 'pat-1' }
 const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, ownerPeer)
+check('模型能按需查询自身感受',exposed.has('lianxi_state'))
+check('关闭后注销工具，避免保留无用定义',
+  (await post('config',{patch:{selfSenseEnabled:false}})).status===200 && !exposed.has('lianxi_state'))
+check('重新开启会恢复感受工具',
+  (await post('config',{patch:{selfSenseEnabled:true}})).status===200 && exposed.has('lianxi_state'))
 check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
 check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
 for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {
   check('互动严格校验可写字段 ' + JSON.stringify(body), (await post('interact', body)).status === 400)
 }
 check('互动拒绝大请求', (await post('interact', { ...gesture, data: 'a'.repeat(1024) })).status === 413)
+for (const [path, body] of [['interact', gesture], ['sleep', { asleep: true }]]) {
+  const simulate = (extra, signal) => call('/api/lianxi/' + path, {
+    method: 'POST', headers: { 'content-type':'application/json', ...extra }, body: JSON.stringify(body),
+  }, { ...ownerPeer, signal })
+  check(path + ' 拒绝跨站动作', (await simulate({origin:'https://example.invalid'})).status === 403)
+  check(path + ' 不接受已经取消的动作', (await simulate({}, AbortSignal.abort())).status === 403)
+  check(path + ' 只接收 JSON', (await simulate({'content-type':'text/plain'})).status === 415)
+}
+check('睡眠只接收一个布尔字段', (await post('sleep', { asleep:true, extra:'ignored' })).status === 400)
+check('睡眠拒绝超长请求', (await post('sleep', { asleep:true, extra:'a'.repeat(1024) })).status === 413)
+const rejected = await panelStatus()
+check('拒绝的动作没有写入感受或改变睡眠', rejected.experience.revision === s.experience.revision &&
+  rejected.clock.asleep === s.clock.asleep)
 const touched = await post('interact', gesture)
 const afterTouch = await panelStatus()
 check('动作进入真实状态，感受和表达可见', touched.status === 200 && touched.body.revision === s.experience.revision + 1
@@ -231,12 +256,12 @@ check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvol
 // 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
 const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
   'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
-  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled']
+  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled']
 const invalidFields = {
   ...Object.fromEntries(switches.map(k => [k,'false'])),
   quietStart:'-1:30', quietEnd:'24:00', speakStart:'8:00', speakEnd:'00:60',
   deepTidyHour:24, dailyLimit:0, bucketShares:{muse:.9}, timezone:'No/Such_Zone', writeGate:'disabled',
-  retentionDays:{audit:-1}, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageModel:12,
+  retentionDays:{audit:-1}, archiveAfterDays:0, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageModel:12,
   imageApiEndpoint:'http://:', searchProvider:'unknown', searchApiEndpoint:'https://a b', chatChannel:42,
   chatChannelName:{}, chatHostProvider:'x\n', chatApiEndpoint:'not-a-url', chatModel:[], chatHeaders:{bad:null},
   chatChannels:[{ id:'a',name:'ok',extra:true }], chatDiscoveredModels:[{id:'ok',secret:'PRIVATE'}],
@@ -280,9 +305,12 @@ await post('config',{patch:{bucketShares:oldConfig.bucketShares}})
 const route = '/api/lianxi/evolution'
 const ownerWrite = body => ({ method:'POST', headers:{'content-type':'application/json','x-role':'owner'}, body:JSON.stringify(body) })
 const member = { principal:{kind:'member'}, signal:new AbortController().signal }
+const memberSnapshot = (await call('/api/lianxi/status',{},member)).body.status
+check('普通账号不读取原窗事项和分层统计', memberSnapshot && !('affairs' in memberSnapshot) && !('memoryTiers' in memberSnapshot))
 const modelPath = '/api/lianxi/model-connect'
 const configRoute = '/api/lianxi/config'
 const protectedFields = {
+  archiveEnabled:false, archiveRecallEnabled:false, archiveAfterDays:7,selfSenseEnabled:false,
   selfEvolutionEnabled:true,reviewEnabled:false,auditEnabled:false,encryptionEnabled:false,
   writeGate:'off',retentionEnabled:false,retentionDays:{events:1},dailyLimit:555,bucketShares:{muse:.2},timezone:'UTC',
 }
@@ -537,6 +565,17 @@ check('GET /secret 被拒（405）', secretGet.status === 405, `实际 ${secretG
 // ---------- 7. 立绘图片路由 ----------
 console.log('\n[7] GET /portrait')
 const portraitRoute = routes.get('/api/lianxi/portrait')
+check('已移除和未知编号没有短片地址', ['00','3','04','12','../03','constructor','__proto__'].every(id => clipName(id) === null))
+check('已移除场景未登记短片路由', !Object.hasOwn(CLIPS, '04') && ![...routes.keys()].some(path => path.startsWith('/api/lianxi/portrait/04.')))
+for (const id of Object.keys(CLIPS)) {
+  const file = clipName(id)
+  const path = '/api/lianxi/portrait/' + file
+  const route = routes.get(path)
+  check('短片只在固定路径向登录者开放 ' + id, !!file && route?.kind === 'exact' && route?.auth === 'required')
+  const res = await invokeRoute(route, new Request('http://127.0.0.1' + path, { headers: { range: 'bytes=0-1' } }))
+  check('短片按范围返回已审核文件 ' + id, res.status === 206 &&
+    Buffer.from(await res.arrayBuffer()).equals(readFileSync(join(PANEL_ROOT, 'art', 'clips', id + '.mp4')).subarray(0,2)))
+}
 for (const file of animationFiles) {
   const path = '/api/lianxi/portrait/' + file
   const route = routes.get(path)
@@ -549,7 +588,7 @@ for (const file of animationFiles) {
     (await res.text()) === readFileSync(join(PANEL_ROOT, 'src', 'portrait', file), 'utf8'))
   check('只允许 GET ' + file, (await invokeRoute(route, new Request('http://127.0.0.1'+path, {method:'POST'}))).status === 405)
 }
-const portraitIds = ['01', '02', '03', '04', '05', '06', '07', '08', '09']
+const portraitIds = ['01', '02', '03', '05', '06', '07', '08', '09', '10', '11']
 let allPortraitsMatch = true
 let portraitMismatchDetail = ''
 for (const id of portraitIds) {
@@ -558,20 +597,22 @@ for (const id of portraitIds) {
   const expected = readFileSync(join(PANEL_ROOT, 'art', `${id}.jpg`))
   const ct = res.headers.get('content-type') || ''
   const cc = res.headers.get('cache-control') || ''
-  if (res.status !== 200 || ct !== 'image/jpeg' || !cc.includes('private') || !buf.equals(expected)) {
+  if (res.status !== 200 || ct !== 'image/jpeg' || !cc.includes('private') || !buf.equals(expected) || buf[0] !== 0xff || buf[1] !== 0xd8) {
     allPortraitsMatch = false
     portraitMismatchDetail = `id=${id} status=${res.status} ct=${ct} cc=${cc} eq=${buf.equals(expected)}`
     break
   }
 }
-check('9 张立绘（01..09）均可访问，mime=image/jpeg，private 缓存，二进制与原图完全一致', allPortraitsMatch, portraitMismatchDetail)
+check('10 张立绘（沿用原编号，跳过 04）均可访问，mime=image/jpeg，private 缓存，二进制与原图完全一致', allPortraitsMatch, portraitMismatchDetail)
 
 // 非法参数与重复参数
 const badPortraitQueries = [
   '',
   '?id=',
   '?id=00',
-  '?id=10',
+  '?id=04',
+  '?id=%30%34',
+  '?id=12',
   '?id=1',
   '?id=01.jpg',
   '?id=../package.json',
@@ -626,6 +667,7 @@ check('给出原因', missingBody.reason === 'engine-unavailable')
 // ---------- 收尾 ----------
 for (const { dispose } of effects.reverse()) await dispose()
 check('卸载后 /portrait 路由已注销', !routes.has('/api/lianxi/portrait') && routes.size === 0, `剩余 ${routes.size}`)
+check('卸载时注销感受工具',exposed.size===0)
 rmSync(dataRoot, { recursive: true, force: true })
 
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)

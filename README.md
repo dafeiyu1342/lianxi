@@ -4,11 +4,11 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.3.0<!--/v--></p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.1<!--/v--> · 五层记忆与十景视频预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
-  <a href="docs/design/CONTINUITY.md">记忆与隐私</a> ·
+  <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
 
@@ -16,13 +16,33 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 鲢汐怎么知道自己累了？
+
+心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带「鲢汐此刻」。你问“你现在累吗？”时，模型可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
+
+「设置 → 日常节律」里可以分别切换「按需感知状态」和「对话中引用记忆」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
+
+## 旧事什么时候进档案？
+
+“明天要买去杭州的车票”是待办。过了 30 天没再提，鲢汐把它标成「久未确认」。问“车票买好了吗？”不会结案。在同一私聊里明确说“去杭州的车票已经买好了”，且只对应这一件事，才会记作「已办」。办完后再过 30 天没有提及或用于回复，才会沉淀。
+
+打开「此刻 → 记忆」可以看五层数量和事项状态。在「设置 → 记忆维护」调整基础周期。详细经历保留两个周期，反复引用的经历保留三个周期。日常聊天不查档，隧道继续联想可用的记忆。模型只在需要时收到记忆片段，英文标签后保留原文和日期。
+
+**需要单次注入或按主题翻档时，请使用[独立 DSH 预览副本](integrations/dsh/README.md)。** 在原私聊说“翻档案，找一下那次旅行的车票”，最多取两条。原版 DSH 会保留普通动态参考，因此兼容版跳过档案正文。详见[分层、撤回和回查](docs/design/MEMORY-TIERS.md)。
+
+## 十景视频预览
+
+在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
+
+主分支提供 1.4 预览版，插件市场仍提供已发布的 1.3.0。请在独立配置和数据目录中试用预览版，避免升级正在使用的数据库。
+
 ## 一起过一天
 
 **聊到一半，也可以改口。** 你先说“我的生日是四月六号”，聊了两句天气，又补了一句“不对，是四月九号”。只要近期对话里指向明确，鲢汐下次会优先引用更正后的日期。你也可以说“这次简短一点”，或者“以后先说结论”，分别调整这一轮和以后的表达。
 
 **专心工作时，少一点打扰。** 打开工作模式，鲢汐会暂停主动联系。你仍可以继续对话、追问工具执行结果。任务记录留在原窗口，即使另一个私聊已经绑定，也不能调取这些工作内容。
 
-**到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有九幅会随状态切换的形象。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
+**到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有十个场景，可以随状态自动切换。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
 
 ![手机视图。从左至右是专注工作、设置与偏好、夜间睡眠。](panel/docs/images/mobile.jpg)
 
@@ -36,7 +56,7 @@
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 3。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 4。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -47,9 +67,9 @@
 <details>
 <summary>English introduction</summary>
 
-Lianxi is a companion plugin for DeepSeek Harness. See her mood, energy and sleep in nine interactive scenes. She can use corrected memories and adapt to feedback about how you like replies. Work mode pauses proactive messages. Chat history stays scoped to its original session unless an administrator links private conversations belonging to the same person.
+Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This version migrates older databases to schema 3. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 4. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -76,7 +96,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
-| 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、九幅动画、触摸、睡眠与工作模式 |
+| 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
@@ -95,9 +115,10 @@ node scripts/experience-trace.mjs   # 看同一实例从聊天、工作到次日
 node scripts/emotion-trace.mjs      # 比较密集重复、间隔重复、悲喜交集、道歉、夸奖与工作反馈
 node scripts/regulation-trace.mjs   # 比较身体反馈、关系修复、反刍、意愿、互动和主动回忆
 node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回执、关系汇总和参数回退
+node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 3。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 4。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 
@@ -119,6 +140,6 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 
 ## 许可
 
-代码仅供非商业用途，见 [LICENSE](LICENSE)。上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。九幅形象原画由使用者提供，头像以其中的花冠形象为参考生成。原画、头像、截图与衍生动效的使用和再分发权限需另行核实。
+代码仅供非商业用途，见 [LICENSE](LICENSE)。上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。十幅形象原画及 Gemini 视频由使用者提供。面板使用经剪辑、静音的循环片段，头像以其中的花冠形象为参考生成。原画、头像、截图与衍生动效的使用和再分发权限需另行核实。
 
 *内容由 AI 辅助生成，已脱敏。*

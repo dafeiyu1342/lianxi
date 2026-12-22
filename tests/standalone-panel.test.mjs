@@ -9,8 +9,49 @@ import { tmpdir } from 'node:os'
 import { basename, join, relative, sep } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
+import { createHash } from 'node:crypto'
+import { CLIPS, clipName } from '../panel/src/portrait/clips.js'
+import { requestBrief } from '../integrations/dsh/lianxi-request.mjs'
 
 const PANEL_SRC = join(import.meta.dirname, '..', 'panel')
+
+test('请求级参考只处理可验证的鲢汐动态段，保留用户引文、系统头、工具配对与压缩摘要', () => {
+  const old = { name:'lianxi:cognition', text:'旧动态正文' }
+  const other = { name:'other', text:'原插件指引 {{literal}} </system-reminder>' }
+  const snapshot = sections => ({
+    role:'user', id:'snapshot', source:{ kind:'runtime-context', form:'snapshot', sections },
+    content:[{ type:'text', text:'<system-reminder>\nThe following information describes your current session:\n\n'
+      + sections.map(s => s.text).join('\n\n').replaceAll('</system-reminder>', '<\\/system-reminder>') + '\n</system-reminder>' }],
+  })
+  const single = snapshot([old]), mixed = snapshot([old, other])
+  const user = { ...single, source:{ kind:'user' } }
+  const unchanged = [
+    { role:'system', content:single.content }, user,
+    { role:'user', source:{ kind:'user' }, content:[{ type:'text', text:'Memory\n[User 2026-02-09] "用户引用的内容"' }] },
+    { ...single, source:{ kind:'compact-checkpoint' } },
+    { ...single, source:{ kind:'runtime-context' } },
+    { ...mixed, content:[{ type:'text', text:'内容和来源不匹配' }] },
+    { role:'assistant', content:[{ type:'tool-call', id:'t' }] },
+    { role:'tool', toolCallId:'t', content:single.content },
+  ]
+  const messages = Object.freeze([...unchanged, single, mixed])
+  const before = structuredClone(messages)
+  const request = requestBrief('a')
+  request.slot.accept('b', '不属于这个会话')
+  assert.equal(request.project(messages), messages)
+  request.slot.accept('a', 'Memory\n[User 2026-02-09] "原文</system-reminder>"')
+  request.slot.accept('a', '不能出现第二份')
+  const result = request.project(messages)
+  for (const [i, message] of unchanged.entries()) assert.equal(result[i], message)
+  assert.deepEqual(result.slice(unchanged.length), [
+    snapshot([other]),
+    { role:'user', content:[{ type:'text', text:'<system-reminder>\nMemory\n[User 2026-02-09] "原文<\\/system-reminder>"\n</system-reminder>' }] },
+  ])
+  const empty = requestBrief('a')
+  empty.slot.accept('a', '')
+  assert.deepEqual(empty.project(messages), [...unchanged, snapshot([other])])
+  assert.deepEqual(messages, before)
+})
 
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', '.npm', '.cache', '.venv', '__pycache__', 'snapshots', 'paintings', 'backups'])
 const EXCLUDED_FILE_RE = /(?:\.sqlite(?:-(?:wal|shm))?|\.db(?:-(?:wal|shm))?|\.log|^\.DS_Store)$/i
@@ -112,7 +153,7 @@ test('独立包布局：复制 panel 排除依赖与运行数据，隔离兄弟�
   }
 })
 
-test('npm 交付清单包含九张原画、动画与运行时，排除测试和开发机文件', () => {
+test('npm 交付清单只含十张指定原画、已审核短片、动画与运行时，排除测试和开发机文件', () => {
   const env = makeStandalonePanel()
   try {
     // 使用 npm 的实际打包规则，验证嵌套的 .npmignore 不会误排引擎或把开发数据装进包。
@@ -134,8 +175,35 @@ test('npm 交付清单包含九张原画、动画与运行时，排除测试和�
     for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
       assert.deepEqual(readFileSync(join(env.panelDir, file)), readFileSync(join(PANEL_SRC, '..', file)), file)
     }
-    for (let n = 1; n <= 9; n++) assert.ok(paths.has('art/0' + n + '.jpg'), '缺少第 ' + n + ' 张原画')
-    for (const name of ['actor', 'paint', 'raster', 'rig', 'scenery']) assert.ok(paths.has('src/portrait/' + name + '.js'), name)
+    const ids = ['01', '02', '03', '05', '06', '07', '08', '09', '10', '11']
+    const art = [...paths].filter(path => /^art\/[^/]+\.(?:jpe?g|png|webp)$/i.test(path)).sort()
+    assert.deepEqual(art, ids.map(id => 'art/' + id + '.jpg'))
+    assert.ok(![...paths].some(path => /^art\/(?:clips\/)?04\./i.test(path)), '已移除场景不得进入安装包')
+    for (const name of ['actor', 'paint', 'raster', 'rig', 'scenery', 'clips']) assert.ok(paths.has('src/portrait/' + name + '.js'), name)
+    assert.ok(paths.has('src/portrait-video.js'))
+    assert.deepEqual(Object.keys(CLIPS).sort(), ids)
+    assert.equal(new Set(Object.values(CLIPS).map(c => c.video)).size, ids.length, '每个场景应有独立成片')
+    const approved = Object.keys(CLIPS).map(id => 'art/clips/' + id + '.mp4')
+    assert.deepEqual([...paths].filter(path => /\.mp4$/i.test(path)).sort(), approved.sort())
+    const hash = path => createHash('sha256').update(readFileSync(join(env.panelDir, path))).digest('hex')
+    for (const [id, entry] of Object.entries(CLIPS)) {
+      assert.ok(ids.includes(id), '短片必须对应现有原画')
+      assert.ok(clipName(id))
+      assert.equal(hash('art/' + id + '.jpg'), entry.image, id + ' 原画发生变化，请重新核对人物')
+      assert.equal(hash('art/clips/' + id + '.mp4'), entry.video, id + ' 视频与审核记录不一致')
+      const video = readFileSync(join(env.panelDir, 'art/clips', id + '.mp4'))
+      assert.ok(video.length > 0 && video.length <= 8 * 1024 * 1024)
+      const start = video.indexOf('moov'), end = video.indexOf('mdat')
+      assert.equal(video.toString('ascii',4,8), 'ftyp')
+      assert.ok(start >= 8 && start < end, id + ' 元数据应位于媒体数据之前')
+      const movie = video.subarray(start, end)
+      assert.ok(movie.includes('avc1') && movie.includes('vide') && !movie.includes('soun'), id + ' 必须为静音 H.264')
+      const track = movie.indexOf('tkhd')
+      assert.ok(track >= 4)
+      const trackEnd = track - 4 + movie.readUInt32BE(track - 4)
+      assert.deepEqual([movie.readUInt32BE(trackEnd-8) / 65536, movie.readUInt32BE(trackEnd-4) / 65536],
+        [entry.width, entry.height], id + ' 短片宽高与播放清单一致')
+    }
     for (const file of paths) {
       assert.doesNotMatch(file, /(?:^|\/)(?:node_modules|test|scripts|snapshots|backups|paintings)\/|\.test\.m?js$|(?:^|\/)config\.json$|\.(?:sqlite|db|log)$/)
       if (file.startsWith('engine/')) assert.match(file, /^engine\/(?:src\/.*\.js|package\.json)$/)
@@ -262,8 +330,9 @@ test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时�
       try {
         await mod.apply(ctx, config)
         assert.deepEqual(warnings, [], '独立包加载内嵌引擎不应产生告警: ' + warnings.join('; '))
-        assert.equal(sections.length, 1, '应注册 lianxi:cognition 提示词段')
-        assert.equal(sections[0].name, mod.SECTION_NAME)
+        assert.equal(sections.length, 2, '旧宿主分别接收固定规则和动态短参考')
+        assert.equal(typeof sections.find(s => s.name === mod.SECTION_NAME)?.text, 'function')
+        assert.equal(typeof sections.find(s => s.name === 'lianxi:cognition-rules')?.text, 'string')
 
         const statusRoute = routes.get(mod.API_BASE + '/status')
         assert.ok(statusRoute && typeof statusRoute.resource === 'function')
@@ -294,7 +363,7 @@ test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时�
         assert.ok(body1.status.experience.revision >= 1, '真人消息应推进 experience.revision')
         assert.equal(Object.prototype.hasOwnProperty.call(body1.status, 'stage'), false)
       } finally {
-        for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]()
+        for (let i = cleanups.length - 1; i >= 0; i--) await cleanups[i]()
       }
 
       console.log(JSON.stringify({ ok: true, routesLeft: routes.size, sectionsLeft: sections.length }))

@@ -11,7 +11,11 @@
 | `speakEnabled` | `true` | 允许主动说话；还受工作模式、免打扰时段、模型连接和冷却限制。 |
 | `sleepEnabled` | `true` | 控制困意驱动的自动睡眠和每日整理。 |
 | `feelEnabled` | `true` | 控制消息感受判断；关闭不等于拒收消息。 |
-| `stateInjectEnabled` | `true` | 控制是否把当前状态和可见记忆注入对话上下文。 |
+| `stateInjectEnabled` | `true` | 沿用旧键名，在新版控制对话中的记忆引用。普通回复不再附加状态。 |
+| `selfSenseEnabled` | `true` | 允许当前私聊的模型按需调用只读感受工具。旧配置已关闭状态注入时默认关闭。 |
+| `archiveEnabled` | `true` | 允许每小时或睡眠整理前自动归档已符合条件的记录。 |
+| `archiveAfterDays` | `30` | 一个复核周期的天数，范围 1–3650。短经历、详细经历、反复引用的经历分别保留一、二、三个周期。久未确认的待办继续保留。 |
+| `archiveRecallEnabled` | `true` | 允许在原私聊按明确主题找回最多两条档案。聊天宿主须支持单次请求参考。 |
 | `workModeEnabled` | `false` | 工作时照常聆听、感受、记录安全工具成果并承担脑力负担；不强制睡眠，不主动发送消息。 |
 | `selfEvolutionEnabled` | `false` | 宿主所有者确认打开后，可提交并审批两项回复参数。只影响回复材料的数量和长度，不改代码。 |
 

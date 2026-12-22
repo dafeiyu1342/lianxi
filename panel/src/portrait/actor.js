@@ -1,11 +1,106 @@
 import { WIDTH, HEIGHT, POSES, FACES, hitRegion, makeMesh, poseFrame, clamp } from './rig.js'
 import { makeRenderer } from './raster.js'
-import { paintFace } from './paint.js'
+import { paintFace, paintClipFeedback } from './paint.js'
+import { CLIPS } from './clips.js'
+export { clipName } from './clips.js'
 
-// 只接收最小展示状态。该模块不读写配置、网络、聊天内容和存储。
-export function mountPortrait(holder, image, id, initial) {
-  if (!POSES[id] || image.naturalWidth !== WIDTH || image.naturalHeight !== HEIGHT) return null
-  const mesh = makeMesh(id)
+// 各段视频的取景不同。触点逆向映射到原画，投喂和轻触反馈沿同一映射返回画面。
+// 坐标单位均为 768×1152 的标定坐标；播放器本身保持每条视频的宽高比。
+const clipViews = {
+  '03': [1, 1, 0, 0],
+  '09': [1.49, 1.26, -345, -193],
+  '10': [.565, .96, 13, 27],
+  '11': [1, 1, 0, 0],
+}
+const centerCrop = [WIDTH / 648, 1, -60 * WIDTH / 648, 0]
+
+// 仅加载面板给出的已审核地址。画面就绪前一直露出底图，拒播时不会切回变形动画。
+function clipPlayer(holder, src, { width, height }, onChange) {
+  let current = null, state = 'off', generation = 0, frame = null, timeout = null
+  function pause(video) {
+    window.clearTimeout(timeout)
+    if (frame !== null) video.cancelVideoFrameCallback?.(frame)
+    frame = null
+    video.onplaying = video.onerror = video.onwaiting = null
+    video.pause()
+  }
+  function release() {
+    holder.dataset.renderer = 'still'
+    const video = current
+    if (!video) return
+    current = null
+    pause(video)
+    video.removeAttribute('src')
+    video.load()
+    video.remove()
+  }
+  return (next, retry = false) => {
+    if (next === state && !(retry && !current && next === 'play')) return
+    state = next
+    const index = ++generation
+    // 横片与竖版原画高度不同。滚出视口时保留已显示的帧，防止缩放触发反复加载。
+    if (next === 'pause' && current && holder.dataset.renderer === 'video') return pause(current)
+    if (next !== 'play') return release()
+    const resume = !!current
+    const video = current || document.createElement('video')
+    if (!resume) {
+      current = video
+      video.muted = video.defaultMuted = video.loop = video.playsInline = true
+      video.disablePictureInPicture = true
+      video.tabIndex = -1
+      holder.prepend(video)
+    }
+    const stale = () => current !== video || generation !== index
+    const fail = () => {
+      if (stale()) return
+      release()
+      onChange(false)
+    }
+    const wait = () => {
+      if (stale()) return
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(fail, 12000)
+    }
+    const reveal = () => {
+      if (stale()) return
+      frame = null
+      if (video.videoWidth !== width || video.videoHeight !== height) return fail()
+      window.clearTimeout(timeout)
+      holder.dataset.renderer = 'video'
+      onChange(true)
+    }
+    video.onerror = fail
+    video.onwaiting = wait
+    video.onplaying = () => {
+      if (stale() || frame !== null) return
+      if (video.requestVideoFrameCallback) frame = video.requestVideoFrameCallback(reveal)
+      else reveal()
+    }
+    wait()
+    try {
+      if (!resume) {
+        const url = typeof src === 'function' ? src() : src
+        if (!url) return fail()
+        video.src = url
+      }
+      video.play()?.catch(fail)
+    } catch { fail() }
+  }
+}
+
+// 只接收最小展示状态和可选的同源短片，不读写配置、聊天内容和存储。
+export function mountPortrait(holder, image, id, initial, clipUrl = '') {
+  if (!Object.hasOwn(POSES, id)) return null
+  const [width, height] = POSES[id].original || [WIDTH, HEIGHT]
+  if (image.naturalWidth !== width || image.naturalHeight !== height) return null
+  const clip = clipUrl && CLIPS[id] ? clipPlayer(holder, clipUrl, CLIPS[id], ok => {
+    options.onClipFailure?.(!ok)
+    refresh()
+  }) : null
+  const [sx, sy, dx, dy] = clipViews[id] || centerCrop
+  const toVideo = (x, y) => [x * sx + dx, y * sy + dy]
+  // 新原画与短片只叠加触碰反馈，不变形。每张原画保留自己的尺寸。
+  const mesh = clip || initial.stillArt || POSES[id].original ? null : makeMesh(id)
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   const paper = document.createElement('canvas')
   paper.width = WIDTH
@@ -20,6 +115,7 @@ export function mountPortrait(holder, image, id, initial) {
   const soft = () => !options.motion || reduce?.matches ||
     options.activity === 'paused' || options.activity === 'offline'
   const visible = () => !ended && inView && !document.hidden && options.active
+  const canPlay = () => options.active && !soft() && (!options.asleep || id === '09')
   const stop = () => {
     cancelAnimationFrame(timer)
     timer = 0
@@ -71,6 +167,21 @@ export function mountPortrait(holder, image, id, initial) {
     if (!visible()) { deferRelease(); return }
     cancelRelease()
     const reduced = soft()
+    if (!mesh) {
+      // 待机交给原生播放器。只在触摸期间逐帧绘制反馈，眼睛和嘴不重复绘制。
+      if (motion && (reduced || now - motion.started >= 2600)) motion = null
+      const frame = poseFrame(id, now / 1000, {
+        activity: options.activity, asleep: options.asleep, reduced,
+        ...motion, elapsed: motion ? Math.max(0, (now - motion.started) / 1000) : 0,
+      })
+      frame.playing = holder.dataset.renderer === 'video'
+      frame.point = frame.playing ? toVideo : (x, y) => [x, y]
+      if (frame.playing && motion) [frame.x, frame.y] = toVideo(frame.x, frame.y)
+      paintClipFeedback(ctx, frame)
+      holder.dataset.action = motion?.kind || (options.asleep ? 'sleep' : 'idle')
+      if (motion) timer = requestAnimationFrame(draw)
+      return
+    }
     if (last && now-last < 1000/fps-2 && !reduced) {
       timer = requestAnimationFrame(draw)
       return
@@ -126,6 +237,15 @@ export function mountPortrait(holder, image, id, initial) {
   }
   function refresh() {
     if (ended) return
+    if (!mesh) {
+      // 09 只含熟睡片段。固定其他场景时，一入睡就停止清醒短片。
+      clip?.(!canPlay() ? 'off' : visible() ? 'play' : 'pause')
+      if (!visible() || soft()) {
+        if (inView !== null || soft()) motion = null
+        ctx.clearRect(0, 0, WIDTH, HEIGHT)
+      }
+      if (visible() && !holder.dataset.renderer) holder.dataset.renderer = 'still'
+    }
     if (!visible()) {
       stop()
       if (!options.active) release()
@@ -143,7 +263,9 @@ export function mountPortrait(holder, image, id, initial) {
   const pointer = (event) => {
     const box = holder.getBoundingClientRect()
     if (!event || !box.width || !box.height || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return null
-    return mesh.locate((event.clientX-box.left)/box.width*WIDTH,(event.clientY-box.top)/box.height*HEIGHT)
+    const x = (event.clientX-box.left)/box.width*WIDTH, y = (event.clientY-box.top)/box.height*HEIGHT
+    if (holder.dataset.renderer === 'video') return [(x - dx) / sx, (y - dy) / sy]
+    return mesh ? mesh.locate(x,y) : [x,y]
   }
 
   holder.append(paper)
@@ -155,16 +277,20 @@ export function mountPortrait(holder, image, id, initial) {
     })
     observer.observe(holder)
   }
-  if (typeof ResizeObserver === 'function') {
+  if (mesh && typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(scheduleResize)
     resizeObserver.observe(holder)
-  } else window.addEventListener('resize',scheduleResize)
+  } else if (mesh) window.addEventListener('resize',scheduleResize)
   reduce?.addEventListener?.('change',refresh)
   document.addEventListener('visibilitychange',refresh)
   refresh()
 
   return {
     id,
+    retry() {
+      // 由明确的点击直接触发，手机浏览器禁用自动播放时也能拿到用户手势。
+      if (visible() && canPlay()) clip?.('play', true)
+    },
     update(next) {
       const before = options
       const merged = { ...options, ...next }
@@ -177,6 +303,7 @@ export function mountPortrait(holder, image, id, initial) {
       if (changed) refresh()
     },
     look(event) {
+      if (!mesh) return
       if (!event) { aim=null; gaze=null; refresh(); return }
       if (soft() || options.asleep || !visible()) return
       const xy = pointer(event)
@@ -187,7 +314,9 @@ export function mountPortrait(holder, image, id, initial) {
       if (!pos) return null
       const [x,y] = pos, eyes = FACES[id].eyes
       const side = x < (eyes[0][0]+eyes[1][0])*.5 ? -1 : 1
-      const kind = options.asleep ? 'ambient' : hitRegion(id,x,y)
+      // 横向画幅里尾叶会越过原稿右缘，仍然只触发本地涟漪。
+      const tail = id === '10' && holder.dataset.renderer === 'video' && x > 475 && y > 380 && y < 1080
+      const kind = options.asleep ? 'ambient' : tail ? 'special' : hitRegion(id,x,y)
       return { kind, x,y,side }
     },
     play(input) {
@@ -206,8 +335,9 @@ export function mountPortrait(holder, image, id, initial) {
       observer?.disconnect()
       resizeObserver?.disconnect()
       document.removeEventListener('visibilitychange',refresh)
-      if (!resizeObserver) window.removeEventListener('resize',scheduleResize)
+      if (mesh && !resizeObserver) window.removeEventListener('resize',scheduleResize)
       reduce?.removeEventListener?.('change',refresh)
+      clip?.('off')
       release()
       paper.remove()
       delete holder.dataset.action

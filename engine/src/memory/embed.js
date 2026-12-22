@@ -76,7 +76,7 @@ export function modelEnv(root) {
  * @param {number|(() => number)} [options.floor] - 语义召回门槛（0~1），缺省用 {@link MEANING.floor}；
  *   传函数则每次召回现取（配置改了不用重建嵌入器）。坏值退回缺省门槛，不崩。
  */
-export function createEmbedder({ root, load = null, vectors = {}, saveVector = null, floor = MEANING.floor } = {}) {
+export function createEmbedder({ root, load = null, vectors = {}, saveVector = null, floor = MEANING.floor, canIndex = null } = {}) {
   let extractor = null
   let loading = null
   let broken = null
@@ -122,20 +122,25 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
     if (!(await ready())) return 0
     const todo = items
       .map((x) => ({ id: x.id, text: String(x.content || '').slice(0, MEANING.chars), h: hashOf(String(x.content || '')) }))
-      .filter((x) => !store.vectors[x.id] || store.vectors[x.id].h !== x.h)
+      .filter((x) => (!store.vectors[x.id] || store.vectors[x.id].h !== x.h)
+        && (!canIndex || canIndex(x.id,x.h)))
+    let saved = 0
     for (let i = 0; i < todo.length; i += MEANING.batch) {
       const part = todo.slice(i, i + MEANING.batch)
       const vecs = await embed(part.map((x) => x.text))
       if (!vecs) break
       for (let k = 0; k < part.length; k++) {
         const x = part[k]
+        // 编码是异步的，排队期间可能发生撤回、归档或改写。
+        if (canIndex && !canIndex(x.id,x.h)) continue
         const qv = quantize(vecs[k])
         store.vectors[x.id] = { h: x.h, ...qv }
         if (saveVector) await saveVector(x.id, { ...toRow(x.h, qv), t: template })
+        saved++
       }
       await new Promise((r) => setImmediate(r))
     }
-    return todo.length
+    return saved
   }
 
   // 门槛现取：配置改了立刻生效；拿不到好值就用缺省门槛
@@ -204,7 +209,10 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
     }
   }
 
-  return { ready, index, near, embed, prune, status }
+  function forget(ids) {
+    for (const id of ids) delete store.vectors[id]
+  }
+  return { ready, index, near, embed, prune, forget, status }
 }
 
 export { quantize, fromRow, toRow, hashOf }

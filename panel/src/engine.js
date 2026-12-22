@@ -32,17 +32,21 @@ const AUDIT_FIELDS = [
   'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider',
   'imageApiEndpoint', 'imageModel', 'searchProvider', 'searchApiEndpoint', 'retentionEnabled',
   'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
+  'archiveEnabled', 'archiveAfterDays', 'archiveRecallEnabled', 'selfSenseEnabled',
   'chatAutoConnect', ...MODEL_SETTINGS,
 ]
 
 function governanceValues(config, patch) {
   const result = {}
-  for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled']) {
+  for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+    'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
   if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
+  if (Object.hasOwn(patch, 'archiveAfterDays') && Number.isSafeInteger(config.archiveAfterDays)
+    && config.archiveAfterDays >= 1 && config.archiveAfterDays <= 3650) result.archiveAfterDays = config.archiveAfterDays
   for (const [key, members, valid] of [
     ['llmLimits', ['sleep'], budget],
     ['bucketShares', ['muse', 'speak', 'sleep', 'feel'], n => Number.isFinite(n) && n >= 0 && n <= 1],
@@ -128,11 +132,11 @@ function statusConfig(config) {
   for (const key of [
     'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'imageEnabled',
+    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
-    'backupIntervalHours', 'backupSlots', 'embedFloor',
+    'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
     if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
@@ -206,6 +210,16 @@ function publicStatus(status) {
   for (const key of ['revision', 'sleeping', 'neurochem', 'clock', 'memory', 'retention', 'recall',
     'reviewPending', 'auditCount', 'llm', 'lastDeepTidy']) {
     if (Object.hasOwn(status, key)) out[key] = status[key]
+  }
+  // 只公布各层数量和事项分类，不转发记录、窗口、主题或来源。
+  for (const [key, fields] of [
+    ['memoryTiers',['identity','rules','knowledge','recent','archive']],
+    ['affairs',['open','stale','done','cancelled']],
+  ]) {
+    const data = status[key]
+    if (data && fields.every(k => Number.isSafeInteger(data[k]) && data[k] >= 0)) {
+      out[key] = Object.fromEntries(fields.map(k => [k,data[k]]))
+    }
   }
   const summary = status.relationshipSummary
   if (summary && typeof summary === 'object' && !Array.isArray(summary)) {

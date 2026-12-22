@@ -4,15 +4,65 @@
 // 提供：add / read / get / update / silence（沉寂≠删除）/ reactivate
 // 能被单实例大脑直接调用（不依赖灵枢插件运行时）。
 
-import { LAYERS, LAYER_TIER, SCHEMA_SQL } from './schema.js'
+import { LAYERS, SCHEMA_SQL } from './schema.js'
+import { canIndexArchive, createColdStore, ensureArchiveSchema, sourcesOf } from './archive.js'
+import { createAffairs } from './affairs.js'
 import { randomUUID } from 'node:crypto'
 
-export function createMemory(db) {
+export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, audit } = {}) {
   db.exec(SCHEMA_SQL)
+  ensureArchiveSchema(db)
   // 同一问题在新的经历或撤回之后应重新检索。此计数只使内存缓存失效，不承担持久化语义。
   let revision = 0
   const dataVersion = db.prepare('PRAGMA data_version')
   const version = () => [revision, dataVersion.get().data_version]
+  function transaction(fn) {
+    db.exec('SAVEPOINT memory_change')
+    try {
+      const result = fn()
+      if (result?.then) throw new TypeError('记忆事务回调必须同步完成')
+      db.exec('RELEASE memory_change')
+      return result
+    } catch (cause) {
+      db.exec('ROLLBACK TO memory_change; RELEASE memory_change')
+      throw cause
+    }
+  }
+  const detach = ids => {
+    if (!ids.size) return
+    revision++
+    onDetach(ids)
+  }
+  const index = createAffairs(db, { now, config, hydrate })
+  const affairs = { ...index, observe:observeAffair }
+  const rootOf = m => m.tags?.find(t=>t.startsWith('source-id:'))?.slice(10) || m.id
+  const affairState = m => affairs.status(rootOf(m))?.state
+  const held = id => holds(id) || affairs.holds(id)
+  const cold = createColdStore(db, { now, config, transaction, hydrate, holds:held, audit, detach,
+    affair: affairs.status,
+    searchable: m => !affairs.obsoleteEvidence(m.id) && canIndexArchive(m, memoryMetadata(m)) })
+
+  // 明确改口时只作废同一事项被替代的结论，保留原始待办。清除旧结论衍生的摘记、索引和副本。
+  const priorResults = db.prepare(`SELECT old.evidence_id AS id FROM memory_affairs current
+    JOIN memory_affairs old ON old.item_id=current.item_id AND old.evidence_id!=old.item_id
+    WHERE current.evidence_id=? AND current.state!='mention' AND old.state!='mention'
+      AND old.evidence_id!=current.evidence_id AND (old.at<current.at OR (old.at=current.at AND old.rowid<current.rowid))
+    ORDER BY old.at DESC,old.rowid DESC LIMIT 1`)
+  function observeAffair(m, afterCommit) {
+    let removed
+    const changed = transaction(() => {
+      if (!index.observe(m)) return false
+      const old = priorResults.get(m.id)
+      if (old && index.obsoleteEvidence(old.id)) removed = cold.invalidate(old.id)
+      return true
+    })
+    if (changed) revision++
+    if (removed?.size) {
+      if (afterCommit) afterCommit.push(()=>detach(removed))
+      else detach(removed)
+    }
+    return changed
+  }
 
   const insert = db.prepare(`
     INSERT INTO nodes (id, layer, content, created_at, updated_at, importance,
@@ -31,19 +81,20 @@ export function createMemory(db) {
   function add({ id, layer = 'contextual', content, importance = 0.5,
     verificationBasis = null, verificationState = 'unverified', protectedFlag = false,
     sensitivity = 'internal', session = null, tags = [], conditionSpace = {},
-    nonApplicable = [], createdAt = Date.now(), silent = false }) {
+    nonApplicable = [], createdAt = now(), silent = false }) {
 
     if (!LAYERS.includes(layer)) {
       throw new Error(`未知记忆层：${layer}`)
     }
     const nid = id || `${layer}_${randomUUID().slice(0, 8)}`
-    const now = Date.now()
     insert.run(
-      nid, layer, content, createdAt, now, importance,
+      nid, layer, content, createdAt, now(), importance,
       verificationBasis, verificationState, protectedFlag ? 1 : 0, sensitivity, session,
       JSON.stringify(tags), JSON.stringify(conditionSpace), JSON.stringify(nonApplicable),
       0, 0, silent ? 1 : 0
     )
+    cold.track(nid, tags)
+    if (layer === 'contextual' && !silent && session && !sourcesOf(tags).length) affairs.track({id:nid})
     revision++
     return { id: nid, layer, content }
   }
@@ -66,23 +117,42 @@ export function createMemory(db) {
     return row ? hydrate(row) : null
   }
 
+  // 已整理的近期原件仍能回答“我刚说了什么”。普通沉寂、撤销和冷档无此权限。
+  const settled = new Map()
+  function getForReply(id, sessions) {
+    if (!Array.isArray(sessions) || !sessions.length || sessions.length > 32) return null
+    const hot = getForSessions(id,sessions)
+    if (hot) return hot
+    const n = sessions.length
+    if (!settled.has(n)) settled.set(n, db.prepare(`SELECT n.* FROM memory_settled s JOIN nodes n ON n.id=s.id
+      WHERE s.id=? AND n.layer='contextual' AND n.silenced=1 AND s.reason='consolidated'
+        AND n.session IN (${sessions.map(() => '?').join(',')})`))
+    const row = settled.get(n).get(id, ...sessions)
+    return row ? { ...hydrate(row), settled:true, silenced:false } : null
+  }
+
   function update(id, patch) {
     const cur = get(id)
-    if (!cur) return null
+    if (!cur || cur.archived) return null
     const next = { ...cur, ...patch }
     updateStmt.run(
-      next.content, Date.now(), next.importance, next.verificationBasis,
+      next.content, now(), next.importance, next.verificationBasis,
       next.verificationState, next.protected ? 1 : 0, next.sensitivity,
       JSON.stringify(next.tags), JSON.stringify(next.conditionSpace),
       JSON.stringify(next.nonApplicable), id
     )
+    if (patch.tags) cold.track(id, next.tags)
+    if (next.content !== cur.content || (!cur.tags.includes('superseded') && next.tags.includes('superseded'))) {
+      detach(cold.invalidate(id, false))
+    }
     revision++
     return get(id)
   }
 
-  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}) {
+  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}, reply = false) {
     if (limit <= 0) return []
-    const clauses = ['silenced = 0']
+    const clauses = [reply && sessions ? `(silenced = 0 OR (layer='contextual' AND id IN
+      (SELECT id FROM memory_settled WHERE reason='consolidated')))` : 'silenced = 0']
     const args = []
     if (layer) { clauses.push('layer = ?'); args.push(layer) }
     // 在 SQLite 内先限定授权范围。新会话或历史巨大的用户不必把别人的记忆搬进进程。
@@ -121,6 +191,7 @@ export function createMemory(db) {
       const rows = stmt.all(...args, batch, offset)
       for (const row of rows) {
         const item = hydrate(row)
+        if (reply && item.silenced) { item.settled = true; item.silenced = false }
         if (!filter || filter(item)) result.push(item)
         if (result.length === limit) return result
       }
@@ -129,22 +200,44 @@ export function createMemory(db) {
   }
 
   // 沉寂：可及性降到 0 但深度保留（对应「沉寂≠删除」）
-  function silence(id) {
-    const changed = db.prepare('UPDATE nodes SET silenced = 1 WHERE id = ?').run(id).changes > 0
-    if (changed) revision++
-    return changed
+  function silence(id, reason) {
+    if (reason === 'consolidated' || reason === 'reflected') {
+      return transaction(() => {
+        if (!db.prepare("UPDATE nodes SET silenced=1 WHERE id=? AND layer='contextual' AND silenced=0").run(id).changes) return false
+        db.prepare('INSERT OR REPLACE INTO memory_settled(id,reason) VALUES (?,?)').run(id,reason)
+        revision++
+        return true
+      })
+    }
+    if (!get(id)) return false
+    detach(transaction(() => cold.invalidate(id)))
+    return true
   }
 
   // 复燃：被共现激活，恢复可见
   function reactivate(id) {
-    const changed = db.prepare('UPDATE nodes SET silenced = 0 WHERE id = ?').run(id).changes > 0
+    const m = get(id)
+    if (!m || m.archived || m.tags.includes('superseded') || affairs.obsoleteEvidence(id) || !validParents(m)) return false
+    const changed = db.prepare("UPDATE nodes SET silenced = 0 WHERE id = ? AND layer!='archive'").run(id).changes > 0
+    if (changed) db.prepare('DELETE FROM memory_settled WHERE id=?').run(id)
     if (changed) revision++
     return changed
   }
 
+  // 只从成功回复调用，合并同一轮重复引用。引用摘记也保护同窗原件，检索和扫库不续期。
+  const used = db.prepare(`UPDATE nodes SET access_count=access_count+1, last_access=max(coalesce(last_access,0),?)
+    WHERE id=? AND layer NOT IN ('archive','rejected') AND (silenced=0 OR id IN (SELECT id FROM memory_settled))`)
+  const parents = db.prepare(`SELECT s.parent FROM memory_sources s JOIN nodes c ON c.id=s.child
+    JOIN nodes p ON p.id=s.parent AND p.session IS c.session WHERE s.child=?`)
   function touch(id) {
-    db.prepare('UPDATE nodes SET access_count = access_count + 1, last_access = ? WHERE id = ?')
-      .run(Date.now(), id)
+    const ids = new Set(Array.isArray(id) ? id : [id])
+    const at = now()
+    transaction(() => {
+      for (const key of ids) {
+        if (!used.run(at,key).changes) continue
+        for (const row of parents.all(key)) ids.add(row.parent)
+      }
+    })
   }
 
   // 全库遍历（不含沉寂）：向量建库、整理这类「覆盖整个记忆」的操作用。
@@ -160,13 +253,38 @@ export function createMemory(db) {
     return row.c
   }
 
-  return { add, get, getForSessions, update, list, all, silence, reactivate, touch, count, version }
+  const parentInSession = db.prepare('SELECT * FROM nodes WHERE id=? AND session IS ?')
+  const wasSettled = db.prepare('SELECT 1 FROM memory_settled WHERE id=?')
+  function validParents(m, seen = new Set()) {
+    if (affairs.obsoleteEvidence(m.id)) return false
+    const parents = sourcesOf(m.tags ?? [])
+    if (!parents.length) return true
+    if (seen.has(m.id) || seen.size > 12) return false
+    const branch = new Set(seen).add(m.id)
+    for (const id of parents) {
+      const row = parentInSession.get(id,m.session ?? null)
+      const p = row && hydrate(row)
+      if (!p || p.archived || p.layer === 'rejected' || p.verificationState === 'rejected' || p.tags.includes('superseded')
+        || p.tags.some(t=>t.startsWith('bound-replacement:'))
+        || (p.silenced && !wasSettled.get(id))
+        || !validParents(p,branch)) return false
+    }
+    return true
+  }
+  const detached = db.prepare(`SELECT 1 FROM nodes n WHERE id=? AND
+    (layer='archive' OR (silenced=1 AND NOT EXISTS (SELECT 1 FROM memory_settled WHERE id=n.id)))`)
+  const isDetached = id => !!detached.get(id)
+  return { add, get, getForSessions, getForReply, update, list, listForReply: opts => list(opts,true),
+    all, silence, reactivate, touch, count, version, transaction, validParents, isDetached,
+    affairs, affairState, held, tiers: cold.tiers,
+    archiveDue: cold.sweep, archiveDecision: cold.decision, archiveMatches: cold.find, archivedForReply: cold.archivedForReply }
 }
 
 function hydrate(row) {
   const tags = safeParse(row.tags, [])
   return {
     ...row,
+    ...(row.layer === 'archive' ? { archived:true } : {}),
     protected: !!row.protected,
     silenced: !!row.silenced,
     tags: Array.isArray(tags) ? tags.filter(t => typeof t === 'string') : [],
@@ -191,7 +309,8 @@ export function memoryMetadata(m) {
     // 旧工作碎片未区分类型，不能冒充助手说过的话。
     if (origin === 'self' && tags.some((t) => t.startsWith('why:干活'))) recordType = 'work'
   }
-  if (recordType === 'speech' && (m.raw || m.stage > 0)) recordType = 'retelling'
+  if (recordType === 'speech' && (m.raw || m.stage > 0 ||
+    (tags.includes('retold') && !tags.includes('retell-checked:v4')))) recordType = 'retelling'
   const recordAt = m.recordAt ?? m.at ?? m.createdAt ?? null
   const valid = typeof recordAt === 'number' && Number.isFinite(recordAt) && Number.isFinite(new Date(recordAt).getTime())
   return { origin, recordType, speaker: recordType === 'speech' ? origin : null,

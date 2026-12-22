@@ -24,12 +24,6 @@ function sparkle(ctx, x, y, r, phase, color = '#ffe8b8', alpha = 0.55) {
   ctx.beginPath(); ctx.moveTo(-r * s, 0); ctx.quadraticCurveTo(0, -r * .12, r * s, 0)
   ctx.moveTo(0, -r * s); ctx.quadraticCurveTo(r * .12, 0, 0, r * s); ctx.stroke(); ctx.restore()
 }
-function wind(ctx, x, y, length, phase, color = '#d9f3ee', alpha = 0.38) {
-  const sway = Math.sin(phase) * 18
-  ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.lineCap = 'round'
-  ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x + length * .3, y - 22 + sway, x + length * .7, y + 24 - sway, x + length, y + sway * .25); ctx.stroke()
-  ctx.restore()
-}
 function butterfly(ctx, x, y, phase, scale = 1, alpha = 0.68) {
   const flap = 0.68 + Math.abs(Math.sin(phase * 3.2)) * .32
   ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale); ctx.globalAlpha *= alpha
@@ -108,7 +102,7 @@ function dream(ctx, frame, phase, elapsed, effect) {
 
 export function paintScenery(ctx, frame = {}) {
   const id = String(frame.id || '01').padStart(2, '0')
-  if (!['01','02','03','04','05','06','07','08','09'].includes(id)) return
+  if (!['01','02','03','05','06','07','08','09','10','11'].includes(id)) return
   const reduced = frame.reduced === true
   const t = reduced ? 0 : finite(frame.t, 0)
   const activity = frame.activity || 'awake'
@@ -144,10 +138,12 @@ export function paintScenery(ctx, frame = {}) {
     }
     ctx.globalAlpha = 1; sparkle(ctx, 676, 285, 8, phase, '#e7d6f5', .5)
     if (effect) { ctx.globalAlpha = .68; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(p[0], p[1], 12 + i * 15 + (reduced ? 0 : phase * 5) % 12, Math.PI, TAU); ctx.strokeStyle = '#d2d3f3'; ctx.lineWidth = 2; ctx.stroke() } ctx.globalAlpha = 1 }
-  } else if (id === '04') {
-    const p = point([630, 335], (x, y) => x > 500 || y > 370)
-    for (let i = 0; i < 3; i++) wind(ctx, 500 + i * 12, 285 + i * 44, 185, phase + i * .7, i === 1 ? '#f2d7ee' : '#d4eee8', .36)
-    if (effect) { const angle = Math.atan2(p[1] - 335, p[0] - 630); ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(angle); wind(ctx, -10, 0, 125, phase, '#d3f1e8', .56); ctx.restore() }
+  } else if (id === '10') {
+    const [x,y] = point([596,790], (x,y) => x > 365 && y > 480 && y < 1085)
+    if (effect) burst(ctx,x,y,elapsed,'#c8edff','water')
+  } else if (id === '11') {
+    const [x,y] = point([592,175], (x,y) => x > 464 || y < 110)
+    if (effect) burst(ctx,x,y,elapsed,'#ffd885')
   } else if (id === '05') {
     sparkle(ctx, 634, 175 + Math.sin(phase) * 8, 12, phase, '#fff0ba', .45)
     sparkle(ctx, 682, 225 + Math.cos(phase * .8) * 6, 7, phase + 1, '#f7d2e2', .38)

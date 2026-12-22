@@ -11,7 +11,8 @@ import { randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff } from './nerve-delivery.js'
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
-  const active = new Set()
+  // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
+  const active = new Map()
   const handled = new WeakMap()
   // 新宿主 append 时可能复制对象或补发 ID。以当前回合是否走过准入钩子选择唯一入口。
   const managed = new Set()
@@ -50,22 +51,36 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     return route.routeIncoming(kind) === 'receive' ? { text, eventId: msg.id } : null
   }
 
+  function finishInput(windowId) {
+    active.delete(windowId)
+    section?.said?.delete(windowId)
+    try {
+      if (brain.endTurn) brain.endTurn(windowId)
+      else brain.cognition?.forgetEvidence?.(windowId)
+    }
+    catch { log?.warn?.('[nerve] 清理本轮参考失败') }
+  }
+
   async function receive(windowId, msg, input, signal) {
     if (!windowId || signal?.aborted || !enabled()) return
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
     const key = eventId == null ? null : JSON.stringify([windowId, eventId])
     if (handled.get(msg) === windowId || (key && delivered.has(key))) return
+    const turn = active.get(windowId) ?? { received: false }
+    active.set(windowId, turn)
+    if (active.size > 256) finishInput(active.keys().next().value)
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal })
-    if (result?.disabled || signal?.aborted || !enabled()) return
+    // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
+    if (turn !== active.get(windowId) || result?.disabled || signal?.aborted || !enabled()) return
     handled.set(msg, windowId)
     if (key) {
       delivered.set(key, true)
       if (delivered.size > 1024) delivered.delete(delivered.keys().next().value)
     }
     if (result?.duplicate) return
-    active.add(windowId)
-    if (active.size > 256) active.delete(active.values().next().value)
+    turn.received = true
+    turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
     if (!(route.groupSession?.(windowId) ?? /^onebot-group-/i.test(windowId)) && route.detectBedtime?.(text)) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
@@ -73,7 +88,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (section) {
       let timer
       try {
-        await Promise.race([section.prime(windowId, text, result?.memoryId),
+        await Promise.race([section.prime(windowId, text, result?.memoryId, signal),
           new Promise((resolve) => { timer = setTimeout(resolve, 250) })])
       } finally { clearTimeout(timer) }
     }
@@ -102,22 +117,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return
     try {
       const type = event?.type
-      delivery.observe(windowId, event)
-      if (type === 'turn/start' || type === 'turn/end' || !enabled()) {
-        managed.delete(windowId)
-        active.delete(windowId)
-        section?.said?.delete(windowId)
-        return
+      const reset = type === 'turn/start' || type === 'turn/end' || !enabled()
+      try { delivery.observe(windowId, event) }
+      finally {
+        // 正常输出已经先交给 noteReply。中断、拒绝、错误和无输出的轮次也清空。
+        if (reset) {
+          managed.delete(windowId)
+          finishInput(windowId)
+        }
       }
+      if (reset) return
       if (type === 'user/message') {
         const msg = event.data
         const input = inputFor(windowId, msg)
         if (!input) {
           const kind = msg?.source?.kind
           // 宿主动态上下文和时间提示可以跟在真人消息之后，不属于新的发起方。
-          if (!['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt'].includes(kind)) {
-            active.delete(windowId)
-            section?.said?.delete(windowId)
+          if (!['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt', 'compact-checkpoint'].includes(kind)) {
+            finishInput(windowId)
           }
           return
         }
@@ -126,13 +143,15 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         return
       }
       // 没有人发起的任务、定时通知以及自身回声不能被当作与人的互动。
-      if (!active.has(windowId)) return
+      const turn = active.get(windowId)
+      if (!turn?.received) return
       if (type === 'assistant/message') {
         if (event.data?.interrupted) return
         const msg = event.data?.message
         const text = textOf(msg).trim()
         if (text && (!msg?.source || msg.source.kind === 'model')) {
-          brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq })
+          const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
+          brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
         }
       } else if (type === 'tool/call' || type === 'tool/result') {
         workNote?.onEvent(event, windowId)
@@ -235,7 +254,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (typeof offDiscard === 'function') offDiscard()
     offDiscard = null
     delivery.clear()
-    active.clear()
+    for (const windowId of active.keys()) finishInput(windowId)
     managed.clear()
     delivered.clear()
     if (drainTimer !== null) { clearInterval(drainTimer); drainTimer = null }

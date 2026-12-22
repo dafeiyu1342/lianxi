@@ -11,7 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { createNerve } from '../panel/src/nerve.js'
-import { createSection } from '../panel/src/cognition.js'
+import { createSection, SECTION_NAME } from '../panel/src/cognition.js'
 import { createBrain } from '../engine/src/core/brain.js'
 import { routeIncoming, detectBedtime, pickOutgoing } from '../engine/src/core/nerve-route.js'
 
@@ -171,14 +171,14 @@ async function main() {
     }
 
     let generatedId = 0
-    async function modelTurn(session, text, { reject = false, id = null } = {}) {
+    async function modelTurn(session, text, { reject = false, id = null, mid = '88' } = {}) {
       if (reject) rejectIds.add(session.id)
       const admittedMessage = {
         id: id ?? `${session.id}:message:${++generatedId}`,
         role: 'user',
         source: { kind: session.channel === 'qq' ? 'plugin:dsh-onebot' : 'user-rpc' },
         content: [{ type: 'text', text: session.channel === 'qq'
-          ? '[12:34] <user_message qq="12345" nickname="Fixture" mid="88">\n' + text + '\n</user_message>'
+          ? '[12:34] <user_message qq="12345" nickname="Fixture" mid="' + mid + '">\n' + text + '\n</user_message>'
           : text }],
       }
       const receiveStart = receiveTasks.length
@@ -197,9 +197,11 @@ async function main() {
       // here would conceal an off-by-one-turn bug in the production hook.
       const refreshed = ctx.systemPrompt.refreshContext(assembly, { agent: session })
       const context = runtimeText(refreshed, renderContextSections, joinContextSections)
-      assert.match(context.text, /刚才的感受/)
-      assert.match(context.text, /表达倾向/)
-      assert.ok(context.text.includes(text))
+      const brief = context.sections.find(s => s.name === SECTION_NAME)?.text || ''
+      assert.ok(!brief.includes(text), 'the input itself must not be repeated')
+      if (brief) assert.ok(brief.startsWith('Memory\n['))
+      assert.doesNotMatch(brief, /【鲢汐参考】|【鲢汐此刻】|输入摘录|刚才的感受|表达倾向|mood=|feeling=|energy=|Work mode\./)
+      assert.equal(renderPrompt(assembly).split(brain.cognition.briefRules).length, 2)
       ctx.emit('session/event', session, { type: 'user/message', data: structuredClone(admittedMessage) })
       await Promise.all(receiveTasks.slice(receiveStart).map(({ task }) => task))
       const request = {
@@ -213,26 +215,34 @@ async function main() {
         ],
       }
       calls.push(request)
-      return { decision, request, response: `echo:${session.id}` }
+      return { decision, request, brief, response: `echo:${session.id}` }
     }
 
     // Same turn: two accepted inputs on one Session both reach the local model.
     const webMessageId = 'web:synthetic-1:message:stable'
-    const webOne = await modelTurn(sessions.web, 'WEBONLY_Z7', { id: webMessageId })
-    const webRepeat = await modelTurn(sessions.web, 'WEBONLY_Z7', { id: webMessageId })
+    const webText = '我的生日是四月二日。WEBONLY_Z7'
+    const webOne = await modelTurn(sessions.web, webText, { id: webMessageId })
+    const count = brain.memory.count()
+    const webRepeat = await modelTurn(sessions.web, webText, { id: webMessageId })
     assert.equal(webOne.decision.kind, 'enter')
+    assert.equal(webOne.brief, '', 'no automatic state on a new web session')
     assert.equal(webRepeat.decision.kind, 'enter')
-    assert.match(webOne.request.messages.at(-1).content[0].text, /WEBONLY_Z7/)
-    assert.match(webRepeat.request.messages.at(-1).content[0].text, /WEBONLY_Z7/)
+    assert.equal(textOf(webOne.request.messages[1]), webText)
+    assert.equal(textOf(webRepeat.request.messages[1]), webText)
+    assert.equal(brain.memory.count(), count)
     assert.equal(receiveTasks.length, 1, 'repeated message id should be consumed once by the real nerve')
+    const webQuestion = await modelTurn(sessions.web, '我的生日是哪天？')
+    assert.match(webQuestion.brief, /\[User\b[^\]]*\] "我的生日是四月二日。WEBONLY_Z7"/)
 
     // A sibling QQ Session must render its own current input, not the web text.
-    const qqOne = await modelTurn(sessions.qq, 'QQONLY_P8')
-    const qqContext = qqOne.request.messages.at(-1).content[0].text
-    assert.match(qqContext, /QQONLY_P8/)
-    assert.doesNotMatch(qqContext, /WEBONLY_Z7|WEBREPEAT_Q3|user_message|12345|Fixture/)
+    const qqText = '我的生日是九月六日。QQONLY_P8'
+    const qqOne = await modelTurn(sessions.qq, qqText)
+    assert.equal(qqOne.brief, '', 'no automatic state or web history on a new QQ session')
     assert.equal(receiveTasks.at(-1).input.eventId, 'onebot:88')
-    assert.equal(receiveTasks.at(-1).input.payload, 'QQONLY_P8')
+    assert.equal(receiveTasks.at(-1).input.payload, qqText)
+    const qqQuestion = await modelTurn(sessions.qq, '我的生日是哪天？', { mid:'89' })
+    assert.match(qqQuestion.brief, /\[User\b[^\]]*\] "我的生日是九月六日。QQONLY_P8"/)
+    assert.doesNotMatch(qqQuestion.brief, /WEBONLY_Z7|四月二日|user_message|12345|Fixture/)
 
     // Rejection happens before session/event and model invocation.
     const priorCalls = calls.length
@@ -243,10 +253,10 @@ async function main() {
     assert.equal(receiveTasks.length, priorReceives)
     assert.equal(section.said.has(sessions.rejected.id), false)
 
-    assert.equal(calls.length, 3)
-    assert.equal(preStepAudit.length, 4)
-    assert.equal(brain.memory.count(), 2)
-    assert.equal(brain.view().revision, 2)
+    assert.equal(calls.length, 5)
+    assert.equal(preStepAudit.length, 6)
+    assert.equal(receiveTasks.length, 4)
+    assert.equal(brain.view().revision, 4)
     console.log(JSON.stringify({
       ok: true,
       dshRoot,

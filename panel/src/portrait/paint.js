@@ -31,7 +31,7 @@ function blush(ctx, f, eye, index) {
   const amount = f.happy*.16 + f.pat*.36 + f.eat*.16 + f.chew*.21 + (affected ? f.surprise*.52 : 0)
   if (amount < .01) return
   local(ctx,f,x,y,angle)
-  ctx.translate(!index && (f.id==='04' || f.id==='01') ? 19 : (index ? 3 : 0),height*.74)
+  ctx.translate(!index && f.id==='01' ? 19 : (index ? 3 : 0),height*.74)
   ctx.scale(r*1.72,r*.96)
   const wash = ctx.createRadialGradient(0,0,.03,0,0,1.25)
   wash.addColorStop(0,'#f4557f')
@@ -94,7 +94,7 @@ function eyeLid(ctx, f, eye, index) {
   ctx.fillStyle = flush
   ctx.fillRect(-1.5,-1.5,3,3)
   ctx.restore()
-  if (!index && ['01','04'].includes(f.id)) ctx.rotate(.38)
+  if (!index && ['01','10'].includes(f.id)) ctx.rotate(.38)
   ctx.globalAlpha = min(1,close*2.8)
   ctx.lineCap = 'round'
   ctx.strokeStyle = '#b4617252'
@@ -134,7 +134,7 @@ function mouth(ctx, f) {
   const open = min(1,f.bite + .33*f.surprise + .18*f.chew)
   const smile = f.smile
   const quiet = f.low*(1-f.pat)*(1-f.surprise)*(1-f.eat)*(1-f.chew)
-  const relax = f.asleep && ['01','02','04'].includes(f.id)
+  const relax = f.asleep && ['01','02'].includes(f.id)
   if (!relax && max(open,smile,quiet) < .02) return
   local(ctx,f,x,y,angle,20)
   ctx.scale(width/24,width/24)
@@ -286,6 +286,15 @@ function feedback(ctx,f) {
       ctx.restore()
     }
   }
+}
+
+// 短片已包含表情。只有进入睡眠、底层切回静态原画时才绘制闭眼。
+export function paintClipFeedback(ctx,f) {
+  ctx.clearRect(0,0,WIDTH,HEIGHT)
+  if (f.asleep && !f.playing) f.face.eyes.forEach((eye,i) => eyeLid(ctx,f,eye,i))
+  if (f.reduced || !f.kind) return
+  if (f.kind === 'ambient' || f.kind === 'special') paintScenery(ctx,f)
+  else feedback(ctx,f)
 }
 
 export function paintFace(ctx,f) {

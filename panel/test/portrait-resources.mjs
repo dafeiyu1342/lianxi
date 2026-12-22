@@ -197,7 +197,7 @@ assert.equal(docHandlers.has('visibilitychange'),false)
 assert.equal(winHandlers.has('resize'),false,'ResizeObserver replaces the window resize listener')
 assert.ok(created.every((canvas)=>canvas.removed || canvas.index===1),'all actor-owned texture canvases are removed on dispose')
 globalThis.ResizeObserver=undefined
-const fallbackActor=mountPortrait(holder,image,'04',{motion:true,active:true,asleep:false,activity:'awake',feeling:0})
+const fallbackActor=mountPortrait(holder,image,'05',{motion:true,active:true,asleep:false,activity:'awake',feeling:0})
 assert.equal(winHandlers.has('resize'),true,'window resize remains the ResizeObserver fallback')
 winHandlers.get('resize')()
 assert.ok([...timers.values()].some((timer)=>timer.ms===120),'fallback resize also debounces for 120ms')

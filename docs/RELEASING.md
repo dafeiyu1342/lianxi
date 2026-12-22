@@ -46,9 +46,9 @@ node scripts/check-version.mjs          # 检查，不一致退出码 1（CI 里
 
 ## 面板独立安装包
 
-1. 核对九幅形象图、头像和截图的使用范围。源码和安装包均含图片，公开分发前需确认授权。保留 `private: true`，市场通过 Git 源安装。
+1. 核对十幅原画、十段静音短片、头像和截图的使用范围。源码和安装包均含图片，公开分发前需确认授权。保留 `private: true`，市场通过 Git 源安装。
 2. 执行 `node --test tests/standalone-panel.test.mjs`，核对实际 npm 文件清单与完整性。更新根目录许可内容时同步核对 `panel/LICENSE` 和 `panel/THIRD_PARTY_NOTICES.md`。保留 `panel/engine/.npmignore`，避免带入测试或运行数据。
-3. 从仓库根目录执行 `npm pack ./panel --ignore-scripts --pack-destination <已存在的输出目录>`。在空目录解包，确认 `package/art/` 包含 01–09、`package/src/portrait/` 含五个动画模块、`package/engine/src/index.js` 可加载。用临时数据目录验证带前缀和不带前缀的访问、重连、触摸与睡醒。
+3. 从仓库根目录执行 `npm pack ./panel --ignore-scripts --pack-destination <已存在的输出目录>`。在空目录解包，确认 `package/art/` 下的原图和 `clips/` 下的短片逐一匹配 01、02、03、05 至 11，`package/src/portrait/` 含六个展示模块，`package/engine/src/index.js` 可加载。替换成片时要对照原图核实人物、首尾衔接、触点与闭眼片段，校对 `clips.js` 中的尺寸和两份 SHA-256。用临时数据目录验证带前缀和不带前缀的访问、重连、触摸与睡醒。
 4. 源码包另保留测试与文档。核对新增文件是否已进入本次提交，尤其是立绘、头像、介绍截图、动画脚本和新测试。
 5. 先推送包含完整插件的提交，再在 `index.json` 中新增版本，使用该提交的 40 位 Git SHA 和秒级时间戳。保留历史版本。Git 来源的图标须使用绝对 HTTPS 地址或解码后不超过 32 KiB 的内嵌图片。两张介绍图随 `panel/docs/images/` 安装。
 6. 检查市场索引和插件包的实际安装目标，合并后再给通过验收的主分支提交打版本标签。

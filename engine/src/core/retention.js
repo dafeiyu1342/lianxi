@@ -54,7 +54,9 @@ export function createRetention({ store, audit, config, dataRoot, now = Date.now
     return Math.max(0, Math.min(MAX_DAYS, Math.floor(n)))
   }
 
-  const digestedClause = DIGESTED_TAGS.map(() => 'tags LIKE ?').join(' OR ')
+  // v4 的正常整理仍可核对原件，交给归档策略决定去向。旧沉寂行仍按原来的清理设置执行。
+  const digestedClause = '(' + DIGESTED_TAGS.map(() => 'tags LIKE ?').join(' OR ') + ')' +
+    (hasTable('memory_settled') ? ' AND NOT EXISTS (SELECT 1 FROM memory_settled WHERE id=nodes.id)' : '')
   const digestedParams = DIGESTED_TAGS.map((t) => `%"${t}"%`)
 
   /** 每一类「现在能清多少」。dryRun 和真清共用同一份判据，免得预览和实际对不上。 */

@@ -15,6 +15,7 @@
 //   GET  /api/lianxi/status   → 引擎状态快照（只读）
 //   GET  /api/lianxi/portrait → 包内形象图
 //   GET  /api/lianxi/portrait/*.js → 固定的角色动画模块
+//   GET/HEAD /api/lianxi/portrait/*.mp4 → 已审核的包内短片，支持分段播放
 //   POST /api/lianxi/interact → 摸头、戳脸或投喂，按事件 ID 去重
 //   GET  /api/lianxi/config   → 公开配置；只有所有者可见渠道详情和密钥掩码
 //   POST /api/lianxi/config   → 精确字段合并写配置
@@ -27,6 +28,9 @@ import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
+import { registerSelfState } from './self-state.js'
+import { CLIPS, clipName } from './portrait/clips.js'
+import { portraitVideo } from './portrait-video.js'
 
 export { SECTION_NAME }
 
@@ -45,12 +49,13 @@ const PORTRAIT_FILES = new Map([
   ['01', '01.jpg'],
   ['02', '02.jpg'],
   ['03', '03.jpg'],
-  ['04', '04.jpg'],
   ['05', '05.jpg'],
   ['06', '06.jpg'],
   ['07', '07.jpg'],
   ['08', '08.jpg'],
   ['09', '09.jpg'],
+  ['10', '10.jpg'],
+  ['11', '11.jpg'],
 ])
 
 /**
@@ -115,6 +120,10 @@ const OWNER_RULES = {
   encryptionEnabled: booleanError,
   retentionEnabled: booleanError,
   retentionDays: retentionDaysError,
+  archiveEnabled: booleanError,
+  selfSenseEnabled: booleanError,
+  archiveAfterDays: integerRange(1, 3650),
+  archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
   dailyLimit: integerRange(1, 999),
   bucketShares: sharesError,
@@ -353,6 +362,8 @@ function jsonAction(req) {
 function statusForPeer(status, peer) {
   if (!status || owner(peer)) return status
   const out = { ...status }
+  delete out.memoryTiers
+  delete out.affairs
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
     out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
@@ -407,6 +418,30 @@ export async function apply(ctx, config) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
 
+  // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
+  const stateTools = new Set()
+  function attachState(scope) {
+    if (!engine.brain) return
+    let dispose = null
+    const refresh = () => {
+      try {
+        if (engine.brain?.config?.engineEnabled && engine.brain.config.selfSenseEnabled) {
+          dispose ??= registerSelfState(scope,engine.brain)
+        } else {
+          dispose?.()
+          dispose = null
+        }
+      } catch { ctx.logger?.warn?.('[lianxi-panel] 状态工具不可用，保留本地感受') }
+    }
+    scope.effect(() => {
+      stateTools.add(refresh)
+      refresh()
+      return () => { stateTools.delete(refresh); dispose?.() }
+    },'lianxi-panel: 按需感知')
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
+  else attachState(ctx)
+
   // 动态上下文由神经接线在获准进入本轮后刷新。仅注册一个消息入口，避免重复预取和写入。
   let section = null
   if (engine.brain?.cognition) {
@@ -443,6 +478,7 @@ export async function apply(ctx, config) {
   watcher.start(engine.brain?.bus)
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
   function publishChange(reason) {
+    if (reason === 'config') for (const refresh of stateTools) refresh()
     try { watcher.sampleNow(reason) }
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
   }
@@ -806,10 +842,11 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/interact`,
     auth: 'required',
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       const reject = (code, reason) => sendJson(res, code, { ok: false, reason })
       if (req.method !== 'POST') return reject(405, 'method-not-allowed')
-      if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'] || '')) return reject(415, 'json-required')
+      if (!sameOrigin(req) || peer?.signal?.aborted) return reject(403, 'forbidden')
+      if (!jsonAction(req)) return reject(415, 'json-required')
       if (typeof engine.brain?.interact !== 'function') return reject(503, 'engine-unavailable')
       let data
       try { data = await readJsonBody(req, 1024) }
@@ -818,6 +855,7 @@ export async function apply(ctx, config) {
           typeof data.eventId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(data.eventId)) {
         return reject(400, 'bad-interaction')
       }
+      if (peer?.signal?.aborted) return reject(403, 'forbidden')
       try {
         const result = await engine.brain.interact(data.kind, { eventId: data.eventId })
         if (result.ok) return sendJson(res, 200, { ok: true, revision: result.revision, duplicate: !!result.duplicate })
@@ -835,28 +873,27 @@ export async function apply(ctx, config) {
     path: `${API_BASE}/sleep`,
     auth: 'required',
     handler: async (req, res, peer) => {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
-      if (engine.brain === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
+      const reject = (code, reason) => sendJson(res, code, { ok: false, reason })
+      if (req.method !== 'POST') return reject(405, 'method-not-allowed')
+      if (!sameOrigin(req) || peer?.signal?.aborted) return reject(403, 'forbidden')
+      if (!jsonAction(req)) return reject(415, 'json-required')
+      if (engine.brain === null) return reject(503, 'engine-unavailable')
       let body
-      try {
-        body = await readJsonBody(req)
-      } catch (cause) {
-        return sendJson(res, 400, { ok: false, reason: cause?.message === 'too-large' ? 'too-large' : 'bad-json' })
-      }
-      if (typeof body?.asleep !== 'boolean') return sendJson(res, 400, { ok: false, reason: 'bad-sleep-state' })
+      try { body = await readJsonBody(req, 1024) }
+      catch (cause) { return cause?.message === 'too-large' ? reject(413, 'too-large') : reject(400, 'bad-json') }
+      if (typeof body?.asleep !== 'boolean' || Object.keys(body).length !== 1) return reject(400, 'bad-sleep-state')
+      if (peer?.signal?.aborted) return reject(403, 'forbidden')
       const asleep = body.asleep
       try {
         const status = await engine.sleep(asleep)
         publishChange(asleep ? 'sleep' : 'wake')
         return sendJson(res, 200, { ok: true, asleep: status?.clock?.asleep ?? null, status: jsonSafe(statusForPeer(status, peer)) })
-      } catch (cause) {
-        return sendJson(res, 500, { ok: false, reason: 'sleep-failed', message: String(cause) })
-      }
+      } catch { return reject(500, 'sleep-failed') }
     },
   }), 'lianxi-panel: 入睡/叫醒路由')
 
   // 浏览器只在打开立绘后请求动画。逐一注册固定文件，路径不取自请求参数。
-  for (const file of ['actor.js', 'rig.js', 'raster.js', 'paint.js', 'scenery.js']) {
+  for (const file of ['actor.js', 'rig.js', 'raster.js', 'paint.js', 'scenery.js', 'clips.js']) {
     const asset = new URL('./portrait/' + file, import.meta.url)
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
@@ -876,7 +913,19 @@ export async function apply(ctx, config) {
     }), 'lianxi-panel: 动画模块 ' + file)
   }
 
-  // 立绘原图（只读）：同源鉴权，固定白名单读取包内 art/01.jpg..09.jpg。
+  // 与浏览器共用审核清单。每个地址单独注册，不从请求路径解析文件名。
+  for (const id of Object.keys(CLIPS)) {
+    const file = clipName(id)
+    if (!file || !PORTRAIT_FILES.has(id)) continue
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: API_BASE + '/portrait/' + file,
+      auth: 'required',
+      resource: request => portraitVideo(request, id, CLIPS[id]),
+    }), 'lianxi-panel: 立绘短片 ' + id)
+  }
+
+  // 立绘原图（只读）：同源鉴权，按稳定的白名单编号读取包内原图。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/portrait`,

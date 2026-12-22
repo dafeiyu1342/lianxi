@@ -90,12 +90,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const serial = createSerial()
 
   // 意志力（规格 v1.3 §3.4 铁律①）：否决权的每日配额，落库不清零。
-  const willpower = createWillpower({ limit: config.willpowerLimit, store, timezone: config.timezone, now })
+  const willpower = createWillpower({ limit: () => config.willpowerLimit, store, timezone: () => config.timezone, now })
 
   // 三格滚动全量备份（规格 v1.3 Q4）：整个 dataRoot 每 12h 备份一次，三个槽位滚动。
   const rollingBackup = createRollingBackup({
     dataRoot: root,
-    slots: config.backupSlots,
+    slots: () => config.backupSlots,
     checkpoint: () => { try { store.exec('PRAGMA wal_checkpoint(TRUNCATE)') } catch { /* 不阻断备份 */ } },
   })
   let lastBackupAt = now()   // 上次全量备份的时刻（ms）；初始 = 启动时刻，第一次备份在 12h 后
@@ -124,7 +124,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   // 悲让贴合更容易（隧道又短又宽就并成贴合，悲时阈值放宽）；emotion 在后面才建，调用时早已就绪
-  const tunnel = createTunnel({ now, timezone: config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
+  const tunnel = createTunnel({ now, timezone: () => config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
   const notebook = createNotebook()
   const paintings = createPaintings({ dir: join(root, 'paintings') })   // 每张画单独存一个文件，不走快照
   const tuningKey = Symbol()
@@ -132,7 +132,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
   const emotion = createEmotion({ now })
   const neurochem = createNeurochem()
-  const psyche = createPsyche({ now, timezone: config.timezone })   // 聊天天数按配置时区分界
+  const psyche = createPsyche({ now, timezone: () => config.timezone })   // 聊天天数按配置时区分界
 
   // 画图 / 搜索最近一次出的问题（面板看得到「为什么没画出来 / 搜不到」；成功了就清掉）
   const lastToolError = { paint: null, search: null }
@@ -145,9 +145,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 各条通路用的是规则还是模型（规格 2.5 / 2.6）：没接模型时 model.* 全是 0，面板据此显示「未接模型」
   const modelUse = { rules: 0, judge: 0, related: 0, meaning: 0, retell: 0, reframe: 0 }
   const voice = createVoice()                                  // 量用户说话的样子（亲近度在 psyche 里，不重复算）
-  const clock = createClock({ timezone: config.timezone, now })
+  const clock = createClock({ timezone: () => config.timezone, now })
   const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
-  const loop = createLoop({ now, timezone: config.timezone, regulation })
+  const loop = createLoop({ now, timezone: () => config.timezone, regulation })
   // 自我模型（能动感/利害/知不知道）+ 扣带回的“不对劲”：感受和精神网通过回调接上
   // now 跟随时钟注入（测试可拨钟）：预料自己的下达/到点核对用同一份时间，不另走真实墙钟。
   const self = createSelf({
@@ -186,10 +186,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   // 预算双闸 + 落库（规格 v1.3 Q2）：日常 / 睡眠各自计数，重启后接着用当天额度
   const llm = createLLM({
-    limits: { daily: config.dailyLimit, ...(config.llmLimits || {}) },
+    limits: () => ({ daily: config.dailyLimit, ...(config.llmLimits || {}) }),
     store,
-    timezone: config.timezone,
-    bucketShares: config.bucketShares,
+    timezone: () => config.timezone,
+    bucketShares: () => config.bucketShares,
+    now,
   })
   llm.hydrate()
   // 别名：sleepCycle 的参数也叫 llm（复述/重评的模型函数），会遮住外面这个预算闸实例；
@@ -338,7 +339,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 后果学习（规格 2.3）：记下「这一句是怎么做的」，等对方紧接着的反应来定后果
   const consequence = createConsequence({
-    now, timezone: config.timezone,
+    now, timezone: () => config.timezone,
     onSurprise: (amount) => emotion.stir('惊', amount),
   })
 

@@ -103,6 +103,7 @@ export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
 }
 
 export function createPsyche({ now = Date.now, timezone = null } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   let cares = []          // { text, w, v, n, at }
   let habit = Object.create(null)   // 主题只作内部索引，短时重复与长期习惯分别衰减
   let used = {}           // { actTag: 次数 } 它实际用过的做法
@@ -233,7 +234,7 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   /** 和用户来了一句话：聊过的日子和来回都往上记。 */
   function meet(at = now()) {
     turns++
-    chatDays.add(dayKey(at, timezone))
+    chatDays.add(dayKey(at, resolveTimezone()))
   }
 
   function closenessNow() {

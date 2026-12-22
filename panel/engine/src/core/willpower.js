@@ -10,10 +10,24 @@ import { dayKey } from './day.js'
 const unit = (v, fallback = 0) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback
 
 export function createWillpower({ limit = 3, store = null, now = Date.now, timezone = null } = {}) {
-  const ceiling = Number.isSafeInteger(Number(limit)) ? Math.max(0, Number(limit)) : 0
-  limit = ceiling
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
+  const resolveCeiling = () => {
+    const raw = typeof limit === 'function' ? limit() : limit
+    return Number.isSafeInteger(Number(raw)) ? Math.max(0, Number(raw)) : 0
+  }
+  let lastCeiling = resolveCeiling()
+  let overrideLimit = null
+  const currentLimit = () => {
+    const ceiling = resolveCeiling()
+    if (ceiling !== lastCeiling) {
+      lastCeiling = ceiling
+      overrideLimit = null
+      return ceiling
+    }
+    return overrideLimit !== null ? Math.min(ceiling, overrideLimit) : ceiling
+  }
   let lastAt = now()
-  let day = dayKey(lastAt, timezone)
+  let day = dayKey(lastAt, resolveTimezone())
   let used = readStored(day)
 
   function metaKey(d) {
@@ -34,7 +48,7 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
   function roll() {
     // 校时回拨时不再领取前一天的配额。
     lastAt = Math.max(lastAt, now())
-    const today = dayKey(lastAt, timezone)
+    const today = dayKey(lastAt, resolveTimezone())
     if (today !== day) {
       day = today
       used = readStored(today)   // 新的一天从头算，旧的一天留在库里不删
@@ -43,16 +57,17 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
 
   function remaining() {
     roll()
-    return Math.max(0, limit - used)
+    return Math.max(0, currentLimit() - used)
   }
 
   // 自动克制的有效程度，按当下状态计算，无额外计时器或可透支的第二份额度。
   // 清醒、平静且额度完整时保留原力度。显式否决只走 spend()。
   function reserve({ energy = 1, stress = 0, valence = 0, arousal = 0 } = {}) {
+    const cap = currentLimit()
     const left = remaining()
-    if (!left || !limit) return 0
+    if (!left || !cap) return 0
     const strain = Math.max(unit(stress), unit(-valence) * unit(arousal))
-    return (.75 + .25 * left / limit) * (.5 + .5 * unit(energy, 1)) * (1 - .4 * strain)
+    return (.75 + .25 * left / cap) * (.5 + .5 * unit(energy, 1)) * (1 - .4 * strain)
   }
 
   /**
@@ -62,8 +77,9 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
    */
   function spend() {
     roll()
-    if (limit === 0) return { ok: false, remaining: 0 }   // 0 = 永不否决：没有否决配额，直接放行
-    if (used >= limit) return { ok: false, remaining: 0 }
+    const cap = currentLimit()
+    if (cap === 0) return { ok: false, remaining: 0 }   // 0 = 永不否决：没有否决配额，直接放行
+    if (used >= cap) return { ok: false, remaining: 0 }
     used += 1
     if (store) {
       try {
@@ -71,22 +87,24 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
           .run(metaKey(day), String(used))
       } catch { /* 落不了库不阻断否决，但也不能假装落成功 */ }
     }
-    return { ok: true, remaining: Math.max(0, limit - used) }
+    return { ok: true, remaining: Math.max(0, cap - used) }
   }
 
   function snapshot() {
     roll()
-    return { day, limit, used, remaining: Math.max(0, limit - used) }
+    const cap = currentLimit()
+    return { day, limit: cap, used, remaining: Math.max(0, cap - used) }
   }
 
   function loadState(s) {
     roll()
+    lastCeiling = resolveCeiling()
     // 事务回滚后库内计数已还原。旧快照不能抹去之后已提交的否决，也不跨日结转。
     if (s?.day != null && s.day !== day) return snapshot()
     if (s && Number.isSafeInteger(s.used) && s.used >= 0) {
       used = Math.max(s.used, readStored(day))
     }
-    if (s && Number.isSafeInteger(s.limit) && s.limit >= 0) limit = Math.min(ceiling, s.limit)
+    if (s && Number.isSafeInteger(s.limit) && s.limit >= 0) overrideLimit = Math.min(lastCeiling, s.limit)
     return snapshot()
   }
 

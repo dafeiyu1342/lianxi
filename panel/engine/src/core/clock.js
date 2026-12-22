@@ -48,6 +48,7 @@ const STRAIN = { restHalfMinutes: 20, asleepHalfMinutes: 5, weight: 0.6 }
 const SLEEP_BLOCK = { worst: 1.5, overTired: 1.6, arousalAt: 0.7, neAt: 0.8, maxBlockedHours: 1 }
 
 export function createClock({ now = Date.now, timezone = null, tireless = false } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   const started = now()
   let lived = 0     // 实际在场了多久（ms）
   let awake = 0     // 上次睡醒后，醒着过了多久（ms）
@@ -62,7 +63,8 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
 
   /** 现在几点（0~24，带分钟）：真实的几点。 */
   function hour() {
-    if (timezone) return hourIn(now(), timezone)     // 格式化器缓存在 tz.js：hour() 每次心跳被调用几十次，不能每次新建
+    const tz = resolveTimezone()
+    if (tz) return hourIn(now(), tz)     // 格式化器缓存在 tz.js：hour() 每次心跳被调用几十次，不能每次新建
     const d = new Date(now())
     return d.getHours() + d.getMinutes() / 60
   }

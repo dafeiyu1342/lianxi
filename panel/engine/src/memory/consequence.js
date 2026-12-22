@@ -54,6 +54,7 @@ export const LESSON = {
 export const SURPRISE = { at: 0.3, 惊: 0.3 }
 
 export function createConsequence({ now = Date.now, onSurprise = () => {}, onShift = () => {}, timezone = null } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   /** 每种做法：v = 预期后果（-1~1，0 = 说不准）；n = 试过几回；days = 分在哪些天；lesson = 已长成的心得。 */
   const acts = {}
   const pendingActs = new Map()   // scope → { tags, at, expected }；null 是旧接口
@@ -61,7 +62,7 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
 
   const round = (v) => Math.round(v * 100) / 100
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-  const dayOf = (ts) => dayKey(ts, timezone)   // 「哪一天」走统一日界，不悄悄跟机器时区
+  const dayOf = (ts) => dayKey(ts, resolveTimezone())   // 「哪一天」走统一日界，不悄悄跟机器时区
 
   /** 从这一句认出它是怎么做的（可能好几个 tag 同时成立）。 */
   function tagsOf(text) {

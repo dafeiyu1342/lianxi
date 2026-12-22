@@ -143,6 +143,7 @@ function buildAdjacency(tunnelList, nowMs, regionOf = () => null, contactList = 
 }
 
 export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   let nodes = []
   let tunnels = []
   // 贴合（contacts）：贴在一起的两个神经元，激活传过去不损耗（长度 0、宽度无限），彼此不再长隧道；
@@ -475,7 +476,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     n.stability = growStability(n, { spaced, k, hippo: n.region === 'hippocampus' && !n.copyOf })
     n.lastUsed = at
     n.recalls = Math.round(((n.recalls || 0) + k) * 100) / 100
-    const day = dayKey(at, timezone)          // 日界明确：默认机器本地，给了时区就按时区
+    const day = dayKey(at, resolveTimezone())          // 日界明确：默认机器本地，给了时区就按时区
     if (k >= 1 && n.practiced !== day) {
       n.practiced = day
       n.practiceDays = (n.practiceDays || 0) + 1

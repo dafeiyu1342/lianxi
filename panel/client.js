@@ -1215,6 +1215,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.saved': '时段已保存',
       'settings.windows.failed': '保存失败，已保留修改，请重试。',
       'settings.windows.deepTidy': '深度整理时刻',
+      'settings.windows.timezone': '时区（IANA，留空跟随系统）',
+      'settings.windows.timezonePlaceholder': '例如 Asia/Shanghai',
       'settings.budget.title': '预算',
       'settings.budget.dailyLimit': '每日调用上限',
       'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
@@ -1306,7 +1308,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tools.imageOff': '开关关着',
       'status.tools.imageMissing': '没配好，默认不画',
       'status.tools.searchTavily': 'Tavily',
-      'status.tools.searchFree': '免费（空结果）',
+      'status.tools.searchFree': '免费（必应 / 360）',
 
       'status.retention.title': '日志清理',
       'status.retention.on': '已开启',
@@ -1364,13 +1366,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.embed.cloudModelPlaceholder': '例如 text-embedding-3-large / bge-m3',
       'settings.embed.cloudDimensions': '输出维度（可选，64~4096，留空自动）',
       'settings.embed.key': '云端嵌入密钥',
+      'settings.embed.testCall': '⚡ 测试云端嵌入',
+      'settings.embed.testingCall': '测试中…',
+      'settings.embed.testOk': '测试通过（{ms}ms · {dim} 维）',
+      'settings.embed.testFail': '测试失败：请检查端点、模型名与密钥',
       'settings.backup.title': '自动全量备份',
       'settings.backup.hint': '定时备份整个数据目录（含数据库），多个槽位滚动覆盖；关闭后不再定时备份。',
       'settings.backup.enabled': '开启定时滚动备份',
       'settings.backup.interval': '备份间隔（小时，1~168）',
       'settings.backup.slots': '保留份数（1~10）',
       'settings.search.title': '搜索',
-      'settings.search.hint': '没配密钥就降级免费（空结果），不报错；密钥独立，不跟主对话共用',
+      'settings.search.hint': '没配密钥就降级免费搜索（必应 / 360），不报错；密钥独立，不跟主对话共用',
       'settings.search.provider': '服务',
       'settings.search.endpoint': 'API 地址（留空用默认）',
       'settings.search.key': '搜索密钥',
@@ -1842,6 +1848,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.saved': 'Hours saved',
       'settings.windows.failed': 'Could not save. Your edits are still here. Try again.',
       'settings.windows.deepTidy': 'Deep tidy hour',
+      'settings.windows.timezone': 'Timezone (IANA, blank = system)',
+      'settings.windows.timezonePlaceholder': 'e.g. Asia/Shanghai',
       'settings.budget.title': 'Budget',
       'settings.budget.dailyLimit': 'Daily call limit',
       'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
@@ -1916,7 +1924,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tools.imageOff': 'Switched off',
       'status.tools.imageMissing': 'Not set up, so it will not draw',
       'status.tools.searchTavily': 'Tavily',
-      'status.tools.searchFree': 'Free (empty results)',
+      'status.tools.searchFree': 'Free (Bing / 360)',
 
       'status.retention.title': 'Log cleanup',
       'status.retention.on': 'On',
@@ -1974,13 +1982,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.embed.cloudModelPlaceholder': 'e.g. text-embedding-3-large / bge-m3',
       'settings.embed.cloudDimensions': 'Output dimensions (optional, 64–4096, blank = auto)',
       'settings.embed.key': 'Cloud embedding key',
+      'settings.embed.testCall': '⚡ Test cloud embedding',
+      'settings.embed.testingCall': 'Testing…',
+      'settings.embed.testOk': 'Test passed ({ms}ms · {dim}-dim)',
+      'settings.embed.testFail': 'Test failed: check endpoint, model name and key',
       'settings.backup.title': 'Automatic full backup',
       'settings.backup.hint': 'Periodically backs up the full data directory (including SQLite) across rotating slots.',
       'settings.backup.enabled': 'Enable rolling backups',
       'settings.backup.interval': 'Backup interval (hours, 1–168)',
       'settings.backup.slots': 'Slots to keep (1–10)',
       'settings.search.title': 'Search',
-      'settings.search.hint': 'Without a key it falls back to free (empty results), no errors; the key is separate from the main chat',
+      'settings.search.hint': 'Without a key it falls back to free web search (Bing / 360), no errors; the key is separate from the main chat',
       'settings.search.provider': 'Service',
       'settings.search.endpoint': 'API endpoint (blank = default)',
       'settings.search.key': 'Search key',
@@ -6044,6 +6056,39 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return native ? content : h('div', { className:'lx-dialog-backdrop', role:'presentation' }, content)
     }
 
+    function EmbedTestRow({ config, t, disabled }) {
+      const [testing, setTesting] = useState(false)
+      const [result, setResult] = useState(null)
+      const runTest = useCallback(async () => {
+        setTesting(true)
+        setResult(null)
+        const answer = await postJson('/embed-test', {
+          endpoint: config.embedApiEndpoint ?? '',
+          model: config.embedModel ?? '',
+          dimensions: config.embedDimensions ?? null,
+        })
+        setTesting(false)
+        if (answer.ok === true) {
+          setResult({ kind: 'ok', text: t('settings.embed.testOk', { ms: answer.latencyMs ?? 0, dim: answer.dim ?? '?' }) })
+        } else {
+          setResult({ kind: 'error', text: t('settings.embed.testFail') })
+        }
+      }, [config.embedApiEndpoint, config.embedModel, config.embedDimensions, t])
+      return h('div', { className: 'lx-row' },
+        h('button', {
+          type: 'button',
+          className: 'lx-button',
+          disabled: disabled === true || testing,
+          'data-lianxi-embed-test': 'true',
+          onClick: runTest,
+        }, testing ? t('settings.embed.testingCall') : t('settings.embed.testCall')),
+        result !== null && h('span', {
+          className: 'lx-notice',
+          'data-lianxi-embed-test-result': result.kind,
+        }, result.text),
+      )
+    }
+
     function SecretBlock({ secret, t, name, label, onSaved }) {
       const [value, setValue] = useState('')
       const [busy, setBusy] = useState(false)
@@ -6229,7 +6274,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       ]
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
-        { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜' },
+        { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share 预算 上限 写入 闸门 意志力 睡眠 分桶 份额' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
         { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
@@ -6376,6 +6421,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onCommit: (next) => apply({ deepTidyHour: next }),
             }),
+            h(TextRow, {
+              label: t('settings.windows.timezone'),
+              value: config.timezone ?? '',
+              placeholder: t('settings.windows.timezonePlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ timezone: next ? next : null }),
+            }),
           ),
 
           // 预算
@@ -6515,6 +6567,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               name: 'embed',
               label: t('settings.embed.key'),
               onSaved: secretSaved,
+            }),
+            h(EmbedTestRow, {
+              config,
+              t,
+              disabled: pending,
             }),
           ),
 

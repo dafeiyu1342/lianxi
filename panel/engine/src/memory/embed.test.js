@@ -51,7 +51,7 @@ test('embed：本地模型目录指向 <root>/models，且不联网找模型', a
   assert.equal(env.allowRemoteModels, false, '不许偷偷联网下模型')
 })
 
-test('embed：装了真模型 → 512 维、已归一化的向量（没有模型/库就跳过）', async (t) => {
+test('embed：装了真模型 → 1024 维、已归一化的向量（没有模型/库就跳过）', async (t) => {
   const root = process.env.LIANXI_DATA_ROOT || `${process.env.HOME}/.lianxi-engine`
   const testFile = process.env.LIANXI_EMBED_MODEL || MEANING.model
   const dir = `${root}/models/${testFile}/onnx/model_int8.onnx`

@@ -52,7 +52,7 @@ await apply({
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }, { engineRoot: ENGINE_ROOT, dataRoot })
 check('所有管理路由都明确要求 owner 鉴权', [
-  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'model-connect', 'secret', 'sleep',
+  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'embed-test', 'model-connect', 'secret', 'sleep',
 ].every((name) => routes.get(`/api/lianxi/${name}`)?.auth === 'required'))
 
 async function call(path, init) {
@@ -600,7 +600,7 @@ let page = renderFrame(JSON.parse(JSON.stringify(demo.view())))
 check('空本子：显示「还没写过」', page.includes('data-lianxi-notebook-empty') && page.includes('（还没写过）'))
 check('空画册：显示「还没画过」', page.includes('data-lianxi-paintings-empty') && page.includes('（还没画过）'))
 check('工具状态：没配好默认不画', page.includes('data-lianxi-tool-image="off"') && page.includes('没配好，默认不画'))
-check('工具状态：搜索免费（空结果）', page.includes('data-lianxi-tool-search="free"') && page.includes('免费（空结果）'))
+check('工具状态：搜索免费（必应 / 360）', page.includes('data-lianxi-tool-search="free"') && page.includes('免费（必应 / 360）'))
 
 demo.notebook.write('今天画了一幅海边的画，天很蓝。' + '字'.repeat(300), { title: '海边' })
 demo.notebook.write('想起答应过他的事', { title: '待办' })
@@ -631,7 +631,7 @@ check('工具状态：画图已就绪', page.includes('data-lianxi-tool-image="r
 check('工具状态：搜索走 Tavily', page.includes('data-lianxi-tool-search="ready"') && page.includes('Tavily'))
 page = renderFrame({ ...frame, tools: { image: { enabled: false, configured: true }, search: { provider: 'tavily', configured: false } } })
 check('开关关着：显示「开关关着」', page.includes('开关关着'))
-check('Tavily 没密钥：显示免费', page.includes('免费（空结果）'))
+check('Tavily 没密钥：显示免费（必应 / 360）', page.includes('免费（必应 / 360）'))
 
 // ============ [4] 新增配置项、嵌入双通道、embed 密钥与已睡时长 ============
 console.log('\n[4] 语义嵌入双通道、新增配置项与已睡时长')
@@ -684,6 +684,44 @@ check('状态页语义嵌入卡片同时渲染本地通道与云端通道',
   dualEmbedPage.includes('data-lianxi-embed-local="true"')
   && dualEmbedPage.includes('data-lianxi-embed-cloud="true"')
   && dualEmbedPage.includes('data-lianxi-embed-dim="true"'))
+
+// /api/lianxi/embed-test 端到端测试（本地假 /v1/embeddings 网关）
+{
+  const http = await import('node:http')
+  let failEmbed = false
+  let seenEmbedAuth = ''
+  const embedServer = http.createServer((req, res) => {
+    seenEmbedAuth = String(req.headers.authorization || '')
+    res.setHeader('content-type', 'application/json')
+    if (failEmbed) {
+      res.writeHead(502)
+      res.end(JSON.stringify({ error: { message: 'UPSTREAM-EMBED-SECRET-ERR' } }))
+      return
+    }
+    res.writeHead(200)
+    res.end(JSON.stringify({ data: [{ index: 0, embedding: Array(1024).fill(0.01) }] }))
+  })
+  await new Promise((resolve) => embedServer.listen(0, '127.0.0.1', resolve))
+  const embedPort = embedServer.address().port
+  const embedUrl = `http://127.0.0.1:${embedPort}/v1`
+  try {
+    await post('/api/lianxi/config', { patch: { embedApiEndpoint: embedUrl, embedModel: 'test-embed-1024', embedDimensions: 1024 } })
+    const okRes = await post('/api/lianxi/embed-test', {})
+    check('POST /embed-test 成功返回 1024 维且携带已存 embed 密钥',
+      okRes.status === 200 && okRes.body.ok === true && okRes.body.dim === 1024
+      && seenEmbedAuth === 'Bearer sk-embed-PANEL-1234567890abcdef', JSON.stringify(okRes.body))
+    failEmbed = true
+    const errRes = await post('/api/lianxi/embed-test', {})
+    check('POST /embed-test 上游失败只返回固定短码且不泄露上游详情或密钥',
+      errRes.status === 200 && errRes.body.ok === false && errRes.body.reason === 'embed-test-failed'
+      && !JSON.stringify(errRes.body).includes('UPSTREAM-EMBED-SECRET-ERR')
+      && !JSON.stringify(errRes.body).includes('sk-embed-PANEL'))
+    check('POST /embed-test 拒绝非 http 端点',
+      (await post('/api/lianxi/embed-test', { endpoint: 'ftp://bad.example' })).status === 400)
+  } finally {
+    await new Promise((resolve) => embedServer.close(resolve))
+  }
+}
 
 // ---------- 收尾 ----------
 MiniReact.unmountAll()

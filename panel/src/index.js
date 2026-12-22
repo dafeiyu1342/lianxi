@@ -808,6 +808,55 @@ export async function apply(ctx, config) {
     }),
   }), 'lianxi-panel: 模型测试调用路由')
 
+  // 测试云端嵌入端点（使用草稿或已保存的 embed 配置与密钥，不回显上游报错明文或密钥）。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/embed-test`,
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
+      const cfg = engine.brain?.config || {}
+      const endpoint = body?.endpoint !== undefined && body?.endpoint !== ''
+        ? body.endpoint
+        : (cfg.embedApiEndpoint ?? '')
+      const model = body?.model !== undefined && body?.model !== ''
+        ? body.model
+        : (cfg.embedModel ?? '')
+      const dimensions = body?.dimensions !== undefined
+        ? body.dimensions
+        : (cfg.embedDimensions ?? null)
+      const epErr = endpointError(endpoint)
+      if (epErr) return sendJson(res, 400, { ok: false, reason: 'invalid-endpoint', message: epErr })
+      const modelErr = textLimit(100)(model)
+      if (modelErr) return sendJson(res, 400, { ok: false, reason: 'invalid-model', message: modelErr })
+      if (!(dimensions === null || (Number.isInteger(dimensions) && dimensions >= 64 && dimensions <= 4096))) {
+        return sendJson(res, 400, { ok: false, reason: 'invalid-dimensions', message: '向量维度必须是 64~4096 的整数或 null' })
+      }
+      if (body?.apiKey !== undefined && (typeof body.apiKey !== 'string' || /[\r\n\0]/.test(body.apiKey))) {
+        return sendJson(res, 400, { ok: false, reason: 'invalid-key' })
+      }
+      try {
+        const r = await engine.testEmbedCall({
+          endpoint,
+          model,
+          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+          dimensions,
+          timeoutMs: Number(body?.timeoutMs) || 15000,
+        })
+        if (!owner(peer)) return sendJson(res, 403, { ok: false, reason: 'forbidden' })
+        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'embed-test-failed' })
+        return sendJson(res, 200, {
+          ok: true,
+          dim: r.dim,
+          latencyMs: r.latencyMs,
+          model: r.model,
+          endpoint: r.endpoint,
+        })
+      } catch {
+        return sendJson(res, 500, { ok: false, reason: 'embed-test-failed' })
+      }
+    }),
+  }), 'lianxi-panel: 云端嵌入测试路由')
+
   // 保存模型 API 配置（含可选新密钥）并立即让引擎真正接通模型（connectModel）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

@@ -1016,6 +1016,92 @@ export class EngineHost {
   }
 
   /**
+   * 真实测试一次云端嵌入调用（OpenAI 兼容 /embeddings）。
+   * @param {{ endpoint?: string, model?: string, apiKey?: string, dimensions?: number|null, timeoutMs?: number }} [opts]
+   * @returns {Promise<{ ok: true, dim: number, latencyMs: number, model: string, endpoint: string } | { ok: false, reason: string, latencyMs: number }>}
+   */
+  async testEmbedCall({ endpoint = '', model = '', apiKey = '', dimensions = null, timeoutMs = 15000 } = {}) {
+    const t0 = Date.now()
+    const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
+    if (!rawEp || rawEp.length > 300 || !/^https?:\/\/[^\s]+$/i.test(rawEp)) {
+      return { ok: false, reason: '请填写有效的 http(s):// 云端嵌入端点', latencyMs: 0 }
+    }
+    try {
+      const parsedUrl = new URL(rawEp)
+      if (!parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+        return { ok: false, reason: '端点必须包含主机名且不能包含登录信息', latencyMs: 0 }
+      }
+    } catch {
+      return { ok: false, reason: '端点地址无效', latencyMs: 0 }
+    }
+    const cleanModel = String(model ?? '').trim()
+    if (!cleanModel || cleanModel.length > 100 || /[\r\n]/.test(cleanModel)) {
+      return { ok: false, reason: '请先填写合法的云端嵌入模型名', latencyMs: 0 }
+    }
+    const validDim = dimensions === null || dimensions === undefined || dimensions === ''
+      ? null
+      : (Number.isInteger(Number(dimensions)) && Number(dimensions) >= 64 && Number(dimensions) <= 4096 ? Number(dimensions) : NaN)
+    if (Number.isNaN(validDim)) {
+      return { ok: false, reason: '向量维度必须是 64~4096 的整数或留空', latencyMs: 0 }
+    }
+    const savedKey = this.readNamedSecret('embed')
+    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
+      ? apiKey.trim()
+      : (savedKey || '')
+    if (!effectiveKey) {
+      return { ok: false, reason: '请先配置云端嵌入密钥', latencyMs: 0 }
+    }
+    const base = rawEp.replace(/\/+$/, '')
+    const url = /\/embeddings$/i.test(base) ? base : `${base}/embeddings`
+    const reqBody = JSON.stringify({
+      model: cleanModel,
+      input: ['ping'],
+      ...(validDim !== null ? { dimensions: validDim } : {}),
+    })
+    const doFetch = this.fetchFn || globalThis.fetch
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), Math.min(60000, Math.max(2000, Number(timeoutMs) || 15000)))
+    try {
+      const res = await doFetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${effectiveKey}`,
+        },
+        body: reqBody,
+        signal: ctrl.signal,
+      })
+      clearTimeout(timer)
+      let raw = ''
+      try { raw = await res.text() } catch { raw = '' }
+      let payload = null
+      try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
+      if (!res.ok) {
+        const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
+        const detail = typeof msg === 'string' && msg.trim() ? `${res.status}：${msg.trim().slice(0, 160)}` : `HTTP ${res.status}`
+        return { ok: false, reason: detail, latencyMs: Math.max(1, Date.now() - t0) }
+      }
+      const vec = Array.isArray(payload?.data) ? payload.data[0]?.embedding : null
+      if (!Array.isArray(vec) || vec.length === 0 || !vec.every((v) => Number.isFinite(Number(v)))) {
+        return { ok: false, reason: '云端嵌入响应格式无效', latencyMs: Math.max(1, Date.now() - t0) }
+      }
+      return {
+        ok: true,
+        dim: vec.length,
+        latencyMs: Math.max(1, Date.now() - t0),
+        model: cleanModel,
+        endpoint: url,
+      }
+    } catch (cause) {
+      clearTimeout(timer)
+      const reason = cause?.name === 'AbortError'
+        ? '测试云端嵌入超时'
+        : String(cause?.message ?? cause).slice(0, 180)
+      return { ok: false, reason, latencyMs: Math.max(1, Date.now() - t0) }
+    }
+  }
+
+  /**
    * 立即触发引擎的真实模型接通（执行探针并挂载 provider 到 brain.llm）。
    * @returns {Promise<{ ok: boolean, connected: boolean, reason: string | null, latencyMs: number, modelStatus: any }>}
    */

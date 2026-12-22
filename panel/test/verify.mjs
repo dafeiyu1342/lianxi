@@ -86,13 +86,13 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-check('只注册 13 条状态与操作路由、固定动画模块和已审核短片', routes.size === 13 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+check('只注册 14 条状态与操作路由、固定动画模块和已审核短片', routes.size === 14 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'memory-vault', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'memory-vault', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'embed-test', 'secret']) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
@@ -437,12 +437,13 @@ try {
 
   // 敏感操作使用假服务。拒绝路径不应读取、写入密钥或调用模型。
   let touched=0
-  const modelMethods=['writeNamedSecret','fetchModelsFromEndpoint','testModelCall','connectModel']
+  const modelMethods=['writeNamedSecret','fetchModelsFromEndpoint','testModelCall','testEmbedCall','connectModel']
   const previousMethods=modelMethods.map(k=>host[k])
   const synthetic = 'SYNTHETIC_NOT_FOR_RESPONSES'
   const probes={
     secret:{name:'main',value:synthetic},'model-models':{endpoint:details.chatApiEndpoint},
-    'model-test':{model:privateValue},'model-connect':{patch:{modelEnabled:false},apiKey:synthetic},
+    'model-test':{model:privateValue},'embed-test':{endpoint:details.chatApiEndpoint,model:privateValue},
+    'model-connect':{patch:{modelEnabled:false},apiKey:synthetic},
   }
   const provider = '/api/lianxi/models'
   try {
@@ -476,7 +477,7 @@ try {
     check('被拒绝的操作没有触发敏感服务或写盘',!touched && readFileSync(configPath,'utf8')===beforeProbes)
     const known=await call(provider,{},ownerPeer)
     check('同源所有者按 GET 枚举宿主模型',known.body.providers?.[0].baseURL===details.chatApiEndpoint)
-    for(const name of ['model-test','model-models','secret']) {
+    for(const name of ['model-test','embed-test','model-models','secret']) {
       const r=await post(name,probes[name])
       check(name+' 上游异常只返回固定短码',r.status===500 && !JSON.stringify(r.body).includes(synthetic))
     }

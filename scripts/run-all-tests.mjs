@@ -91,7 +91,7 @@ const add = (name, r, summary) => {
   //   「N 通过 / M 失败」（cognition-live）
   //   node:test 的「ℹ pass N / ℹ fail M」（cognition / work-note / nerve，每个算一个套件）
   const counts = [...out(r).matchAll(/^结果：(\d+) 通过，(\d+) 失败/gm)].map((m) => [Number(m[1]), Number(m[2])])
-  for (const m of out(r).matchAll(/^(\d+) 通过 \/ (\d+) 失败/gm)) counts.push([Number(m[1]), Number(m[2])])
+  for (const m of out(r).matchAll(/^(?:[^:\n]+:\s*)?(\d+) 通过 \/ (\d+) 失败/gm)) counts.push([Number(m[1]), Number(m[2])])
   // node:test 的输出格式：Node 24 是 `ℹ pass N`，Node 22 是 `# pass N`，两种都要认（cognition / work-note / nerve）
   const ntPass = [...out(r).matchAll(/^\s*[ℹ#]\s+pass (\d+)/gm)].map((m) => Number(m[1]))
   const ntFail = [...out(r).matchAll(/^\s*[ℹ#]\s+fail (\d+)/gm)].map((m) => Number(m[1]))

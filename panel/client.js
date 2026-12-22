@@ -991,6 +991,61 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.affairs.done': '已办',
       'status.affairs.cancelled': '已取消',
       'status.affairs.help': '仅统计有明确依据的事项。工具成功只计这一步。久未确认的事项保留，不会自动结案或催办。',
+      'vault.title': '五层记忆与事项管理（所有者）',
+      'vault.mode.tiers': '五层浏览',
+      'vault.mode.affairs': '事项管理',
+      'vault.all': '全部',
+      'vault.searchPlaceholder': '按关键词筛选…',
+      'vault.search': '搜索',
+      'vault.refresh': '刷新',
+      'vault.sweep': '整理到期档案',
+      'vault.loading': '正在读取…',
+      'vault.empty': '当前分类下没有记录。',
+      'vault.expand': '展开全文',
+      'vault.collapse': '收起',
+      'vault.protect': '保护',
+      'vault.unprotect': '取消保护',
+      'vault.protectedBadge': '已保护',
+      'vault.anchorBadge': '锚点',
+      'vault.withdraw': '撤回',
+      'vault.restore': '恢复到热层',
+      'vault.removeArchive': '彻底移除',
+      'vault.markDone': '标为已办',
+      'vault.markCancelled': '取消事项',
+      'vault.reopen': '重新打开',
+      'vault.workImmutable': '单步工作记录不可改状态',
+      'vault.prev': '上一页',
+      'vault.next': '下一页',
+      'vault.pageInfo': '共 {total} 条',
+      'vault.confirm.withdrawTitle': '撤回这条记忆？',
+      'vault.confirm.withdrawBody': '撤回后它将不再参与对话检索和联想（不影响历史消息与已有备份）。确认撤回？',
+      'vault.confirm.removeArchiveTitle': '彻底移除这条归档？',
+      'vault.confirm.removeArchiveBody': '移除后原窗翻档和本面板均无法再找回此条记录。确认移除？',
+      'vault.confirm.ok': '确认',
+      'vault.confirm.cancel': '取消',
+      'vault.done.protect': '已更新保护状态。',
+      'vault.done.withdraw': '已撤回该记录。',
+      'vault.done.restore-archive': '已恢复到热层。',
+      'vault.done.sweep-archive': '已整理 {n} 条到期档案。',
+      'vault.done.affair-state': '已更新事项状态。',
+      'vault.err.denied': '仅宿主所有者可访问五层记忆管理。',
+      'vault.err.unavailable': '当前预览环境或旧引擎不支持五层记忆管理。',
+      'vault.err.failed': '操作未完成，请刷新后重试。',
+      'vault.origin.user': '用户',
+      'vault.origin.self': '鲢汐',
+      'vault.origin.unknown': '来源未知',
+      'vault.reason.recent': '近期保留',
+      'vault.reason.detailed': '详细保留 2 周期',
+      'vault.reason.reused': '反复引用 3 周期',
+      'vault.reason.stable': '稳定资料不归档',
+      'vault.reason.protected': '已保护不归档',
+      'vault.reason.uncertain': '疑似未决保留',
+      'vault.reason.inactive': '到期可归档',
+      'vault.reason.open': '待办保留',
+      'vault.reason.stale': '久未确认保留',
+      'vault.reason.done': '已办可复核',
+      'vault.reason.cancelled': '已取消可复核',
+      'vault.reason.disabled': '归档已关闭',
 
       'status.emotion.mood': '心境',
       'status.emotion.blends': '混在一起的感受',
@@ -1523,6 +1578,61 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.affairs.done': 'Done',
       'status.affairs.cancelled': 'Cancelled',
       'status.affairs.help': 'Counts reflect explicit evidence. Tool results cover individual steps. Inactive tasks stay open without prompting you.',
+      'vault.title': 'Memory & task manager (owner)',
+      'vault.mode.tiers': 'Layers',
+      'vault.mode.affairs': 'Tasks',
+      'vault.all': 'All',
+      'vault.searchPlaceholder': 'Filter by keyword…',
+      'vault.search': 'Search',
+      'vault.refresh': 'Refresh',
+      'vault.sweep': 'Archive due',
+      'vault.loading': 'Loading…',
+      'vault.empty': 'No entries in this view.',
+      'vault.expand': 'Expand',
+      'vault.collapse': 'Collapse',
+      'vault.protect': 'Protect',
+      'vault.unprotect': 'Unprotect',
+      'vault.protectedBadge': 'Protected',
+      'vault.anchorBadge': 'Anchor',
+      'vault.withdraw': 'Withdraw',
+      'vault.restore': 'Restore',
+      'vault.removeArchive': 'Remove',
+      'vault.markDone': 'Mark done',
+      'vault.markCancelled': 'Cancel',
+      'vault.reopen': 'Reopen',
+      'vault.workImmutable': 'Single tool record is immutable',
+      'vault.prev': 'Prev',
+      'vault.next': 'Next',
+      'vault.pageInfo': '{total} total',
+      'vault.confirm.withdrawTitle': 'Withdraw this memory?',
+      'vault.confirm.withdrawBody': 'It will stop appearing in recall and associations. Existing chat history and backups are unchanged.',
+      'vault.confirm.removeArchiveTitle': 'Remove this archived memory?',
+      'vault.confirm.removeArchiveBody': 'It will no longer be searchable in archive lookup or this panel.',
+      'vault.confirm.ok': 'Confirm',
+      'vault.confirm.cancel': 'Cancel',
+      'vault.done.protect': 'Protection updated.',
+      'vault.done.withdraw': 'Entry withdrawn.',
+      'vault.done.restore-archive': 'Restored to active layer.',
+      'vault.done.sweep-archive': 'Archived {n} due item(s).',
+      'vault.done.affair-state': 'Task status updated.',
+      'vault.err.denied': 'Owner access required.',
+      'vault.err.unavailable': 'Memory manager is unavailable in this preview or engine version.',
+      'vault.err.failed': 'Request failed. Refresh and try again.',
+      'vault.origin.user': 'User',
+      'vault.origin.self': 'Lianxi',
+      'vault.origin.unknown': 'Unknown',
+      'vault.reason.recent': 'Recent',
+      'vault.reason.detailed': 'Detailed (2 periods)',
+      'vault.reason.reused': 'Reused (3 periods)',
+      'vault.reason.stable': 'Stable',
+      'vault.reason.protected': 'Protected',
+      'vault.reason.uncertain': 'Possibly open',
+      'vault.reason.inactive': 'Due to archive',
+      'vault.reason.open': 'Open',
+      'vault.reason.stale': 'Unconfirmed',
+      'vault.reason.done': 'Done',
+      'vault.reason.cancelled': 'Cancelled',
+      'vault.reason.disabled': 'Disabled',
 
       'status.emotion.mood': 'Mood',
       'status.emotion.blends': 'Mixed feelings',
@@ -2223,6 +2333,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
 .lx-page .lx-evolution-propose :is(input,select){font-size:16px;width:100%;box-sizing:border-box;min-height:44px}
 .lx-page .lx-evolution-propose [aria-invalid=true]{border-color:var(--lx-danger)}
+.lx-vault-mgr{margin:16px 0 0;padding:12px;border-radius:14px;background:var(--lx-soft);display:grid;gap:10px}
+.lx-vault-mgr h4{margin:0;font-size:14px;font-weight:600}
+.lx-vault-tabs,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lx-vault-toolbar input{flex:1 1 140px;min-width:0;min-height:44px;font-size:14px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
+.lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:12.5px}
+.lx-vault-mgr button[aria-pressed=true]{border-color:var(--lx-accent);color:var(--lx-ink);font-weight:600}
+.lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.lx-vault-entry{padding:10px;border-radius:12px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:6px}
+.lx-vault-content{margin:0;font-size:13px;line-height:1.55;color:var(--lx-ink);white-space:pre-wrap;word-break:break-word}
+.lx-vault-meta{font-size:11.5px;color:var(--lx-muted)}
+.lx-vault-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:var(--lx-soft);color:var(--lx-muted);font-size:11px}
 .lx-relationship{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;padding:14px 0;border-radius:14px;background:var(--lx-soft)}
 .lx-relationship div{text-align:center;padding:0 6px;min-width:0}
 .lx-relationship div+div{border-inline-start:1px solid var(--lx-line)}
@@ -3886,6 +4007,246 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className:'lx-sub' }, tr('help')))
     }
 
+    const VAULT_TIERS = ['identity', 'rules', 'knowledge', 'recent', 'archive']
+    const VAULT_AFFAIR_FILTERS = ['all', 'open', 'stale', 'done', 'cancelled']
+    function MemoryVaultManager({ t, tiers, affairs, active }) {
+      const [mode, setMode] = useState('tiers')
+      const [tier, setTier] = useState('recent')
+      const [stateFilter, setStateFilter] = useState('all')
+      const [draftQ, setDraftQ] = useState('')
+      const [query, setQuery] = useState('')
+      const [offset, setOffset] = useState(0)
+      const [items, setItems] = useState([])
+      const [total, setTotal] = useState(0)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [expanded, setExpanded] = useState({})
+      const [confirm, setConfirm] = useState(null)
+      const reqRef = useRef(null)
+      const limit = 25
+      const canFetch = typeof fetch === 'function' && window.__LIANXI_PREVIEW__ !== true
+
+      const load = useCallback(async (opts = {}) => {
+        if (!active || !tiers || !affairs) return
+        if (!canFetch) { setError('unavailable'); return }
+        const nextMode = opts.mode ?? mode
+        const nextTier = opts.tier ?? tier
+        const nextState = opts.state ?? stateFilter
+        const nextQ = opts.q ?? query
+        const nextOffset = opts.offset ?? offset
+        const controller = new AbortController()
+        reqRef.current?.abort()
+        reqRef.current = controller
+        setBusy(true)
+        setError('')
+        try {
+          const qs = nextMode === 'tiers'
+            ? `?view=tiers&tier=${encodeURIComponent(nextTier)}&q=${encodeURIComponent(nextQ)}&limit=${limit}&offset=${nextOffset}`
+            : `?view=affairs&state=${encodeURIComponent(nextState)}&q=${encodeURIComponent(nextQ)}&limit=50`
+          const res = await fetch(API_BASE + '/memory-vault' + qs, { method: 'GET', signal: controller.signal })
+          const data = await res.json().catch(() => null)
+          if (reqRef.current !== controller) return
+          if (res.ok !== false && data?.ok === true && Array.isArray(data.items)) {
+            setItems(data.items)
+            setTotal(Number(data.total) || data.items.length)
+          } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
+            setItems([]); setTotal(0); setError('denied')
+          } else if (res.status === 404 || res.status === 405 || res.status === 503 || data?.reason === 'unsupported') {
+            setItems([]); setTotal(0); setError('unavailable')
+          } else {
+            setError('failed')
+          }
+        } catch {
+          if (reqRef.current === controller) setError('failed')
+        } finally {
+          if (reqRef.current === controller) { reqRef.current = null; setBusy(false) }
+        }
+      }, [active, tiers, affairs, canFetch, mode, tier, stateFilter, query, offset])
+
+      useEffect(() => {
+        if (!active || !tiers || !affairs) return
+        load()
+        return () => { reqRef.current?.abort(); reqRef.current = null }
+      }, [active, mode, tier, stateFilter, query, offset])
+
+      if (!tiers || !affairs) return null
+
+      async function mutate(payload) {
+        if (!canFetch || busy) return
+        setBusy(true)
+        setConfirm(null)
+        setError('')
+        setNotice('')
+        try {
+          const res = await fetch(API_BASE + '/memory-vault', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          const data = await res.json().catch(() => null)
+          if (res.ok !== false && data?.ok === true) {
+            if (payload.action === 'sweep-archive') setNotice(t('vault.done.sweep-archive', { n: data.result?.moved ?? 0 }))
+            else setNotice(t('vault.done.' + payload.action))
+            await load()
+          } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
+            setError('denied')
+          } else {
+            setError('failed')
+          }
+        } catch {
+          setError('failed')
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const submitSearch = (event) => {
+        event?.preventDefault?.()
+        setOffset(0)
+        setQuery(draftQ.trim().slice(0, 100))
+      }
+      const toggleExpand = (id) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }))
+      const fmtDate = (ts) => Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : ''
+
+      return h('div', { className: 'lx-vault-mgr', 'data-lianxi-vault-mgr': true },
+        h('div', { className: 'lx-evolution-title' },
+          h('h4', null, t('vault.title')),
+          h('div', { className: 'lx-vault-actions' },
+            (mode === 'tiers' && (tier === 'recent' || tier === 'archive')) && h('button', {
+              type: 'button', className: 'lx-light-act', disabled: busy,
+              'data-lianxi-vault-action': 'sweep-archive',
+              onClick: () => mutate({ action: 'sweep-archive' }),
+            }, t('vault.sweep')),
+            h('button', {
+              type: 'button', className: 'lx-light-act', disabled: busy,
+              'data-lianxi-vault-action': 'refresh',
+              onClick: () => load(),
+            }, t('vault.refresh')))),
+        h('div', { className: 'lx-vault-tabs' },
+          h('button', {
+            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'tiers',
+            'data-lianxi-vault-mode': 'tiers',
+            onClick: () => { setMode('tiers'); setOffset(0); setNotice('') },
+          }, t('vault.mode.tiers')),
+          h('button', {
+            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'affairs',
+            'data-lianxi-vault-mode': 'affairs',
+            onClick: () => { setMode('affairs'); setOffset(0); setNotice('') },
+          }, t('vault.mode.affairs'))),
+        mode === 'tiers'
+          ? h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-tiers': true }, VAULT_TIERS.map((name, i) => h('button', {
+            key: name, type: 'button', className: 'lx-light-act', 'aria-pressed': tier === name,
+            'data-lianxi-vault-tier': name,
+            onClick: () => { setTier(name); setOffset(0); setNotice('') },
+          }, '0' + (i + 1) + ' ' + t('status.tiers.' + name) + ' (' + (tiers[name] ?? 0) + ')')))
+          : h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-states': true }, VAULT_AFFAIR_FILTERS.map((st) => h('button', {
+            key: st, type: 'button', className: 'lx-light-act', 'aria-pressed': stateFilter === st,
+            'data-lianxi-vault-state': st,
+            onClick: () => { setStateFilter(st); setOffset(0); setNotice('') },
+          }, st === 'all' ? t('vault.all') : t('status.affairs.' + st) + ' (' + (affairs[st] ?? 0) + ')'))),
+        h('form', { className: 'lx-vault-toolbar', onSubmit: submitSearch },
+          h('input', {
+            type: 'text', value: draftQ, maxLength: 100,
+            placeholder: t('vault.searchPlaceholder'),
+            'aria-label': t('vault.searchPlaceholder'),
+            'data-lianxi-vault-search': true,
+            onChange: (e) => setDraftQ(e.target.value),
+          }),
+          h('button', { type: 'submit', className: 'lx-light-act', disabled: busy }, t('vault.search'))),
+        busy && h('p', { className: 'lx-sub', role: 'status' }, t('vault.loading')),
+        error && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-vault-error': error }, t('vault.err.' + error)),
+        notice && h('p', { className: 'lx-notice', role: 'status' }, notice),
+        !busy && !error && items.length === 0 && h('p', { className: 'lx-sub', 'data-lianxi-vault-empty': true }, t('vault.empty')),
+        items.length > 0 && h('ul', { className: 'lx-vault-list', 'data-lianxi-vault-list': true }, items.map((item) => {
+          const text = String(item.content || '')
+          const long = text.length > 120
+          const isOpen = !!expanded[item.id]
+          if (mode === 'affairs') {
+            return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
+              h('p', { className: 'lx-vault-content' }, text),
+              h('div', { className: 'lx-vault-meta' },
+                h('span', { className: 'lx-vault-pill' }, t('status.affairs.' + item.state)),
+                fmtDate(item.lastMentionAt) && h('span', null, fmtDate(item.lastMentionAt)),
+                !item.mutable && h('span', null, t('vault.workImmutable'))),
+              item.mutable && h('div', { className: 'lx-vault-actions' },
+                (item.state === 'open' || item.state === 'stale') && h('button', {
+                  type: 'button', className: 'lx-light-act', disabled: busy,
+                  'data-lianxi-vault-action': 'mark-done',
+                  onClick: () => mutate({ action: 'affair-state', id: item.id, state: 'done' }),
+                }, t('vault.markDone')),
+                (item.state === 'open' || item.state === 'stale') && h('button', {
+                  type: 'button', className: 'lx-light-act', disabled: busy,
+                  'data-lianxi-vault-action': 'mark-cancelled',
+                  onClick: () => mutate({ action: 'affair-state', id: item.id, state: 'cancelled' }),
+                }, t('vault.markCancelled')),
+                item.state !== 'open' && h('button', {
+                  type: 'button', className: 'lx-light-act', disabled: busy,
+                  'data-lianxi-vault-action': 'reopen',
+                  onClick: () => mutate({ action: 'affair-state', id: item.id, state: 'open' }),
+                }, t('vault.reopen'))))
+          }
+          const isArchive = tier === 'archive'
+          const originKey = item.origin === 'user' || item.origin === 'self' ? item.origin : 'unknown'
+          const reason = item.archiveDecision?.reason
+          return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
+            h('p', { className: 'lx-vault-content' }, isOpen || !long ? text : (item.preview || text.slice(0, 120)) + '…'),
+            h('div', { className: 'lx-vault-meta' },
+              h('span', { className: 'lx-vault-pill' }, item.layer),
+              h('span', { className: 'lx-vault-pill' }, t('vault.origin.' + originKey)),
+              item.layer === 'anchor' && h('span', { className: 'lx-vault-pill' }, t('vault.anchorBadge')),
+              item.protected && h('span', { className: 'lx-vault-pill' }, t('vault.protectedBadge')),
+              reason && t('vault.reason.' + reason) !== 'vault.reason.' + reason && h('span', { className: 'lx-vault-pill' }, t('vault.reason.' + reason)),
+              fmtDate(isArchive ? item.archivedAt : item.createdAt) && h('span', null, fmtDate(isArchive ? item.archivedAt : item.createdAt))),
+            h('div', { className: 'lx-vault-actions' },
+              long && h('button', { type: 'button', className: 'lx-light-act', onClick: () => toggleExpand(item.id) },
+                isOpen ? t('vault.collapse') : t('vault.expand')),
+              !isArchive && h('button', {
+                type: 'button', className: 'lx-light-act', disabled: busy,
+                'data-lianxi-vault-action': item.protected ? 'unprotect' : 'protect',
+                onClick: () => mutate({ action: 'protect', id: item.id, value: !item.protected }),
+              }, item.protected ? t('vault.unprotect') : t('vault.protect')),
+              !isArchive && h('button', {
+                type: 'button', className: 'lx-light-act', disabled: busy || !item.canWithdraw,
+                'data-lianxi-vault-action': 'withdraw',
+                onClick: () => item.canWithdraw && setConfirm({
+                  title: t('vault.confirm.withdrawTitle'),
+                  body: t('vault.confirm.withdrawBody'),
+                  payload: { action: 'withdraw', id: item.id },
+                }),
+              }, t('vault.withdraw')),
+              isArchive && h('button', {
+                type: 'button', className: 'lx-light-act', disabled: busy,
+                'data-lianxi-vault-action': 'restore-archive',
+                onClick: () => mutate({ action: 'restore-archive', id: item.id }),
+              }, t('vault.restore')),
+              isArchive && h('button', {
+                type: 'button', className: 'lx-light-act', disabled: busy,
+                'data-lianxi-vault-action': 'remove-archive',
+                onClick: () => setConfirm({
+                  title: t('vault.confirm.removeArchiveTitle'),
+                  body: t('vault.confirm.removeArchiveBody'),
+                  payload: { action: 'withdraw', id: item.id },
+                }),
+              }, t('vault.removeArchive'))))
+        })),
+        mode === 'tiers' && total > limit && h('div', { className: 'lx-vault-actions' },
+          h('span', { className: 'lx-sub' }, t('vault.pageInfo', { total })),
+          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset === 0,
+            onClick: () => setOffset(Math.max(0, offset - limit)) }, t('vault.prev')),
+          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset + limit >= total,
+            onClick: () => setOffset(offset + limit) }, t('vault.next'))),
+        confirm && h(ConfirmDialog, {
+          title: confirm.title,
+          body: confirm.body,
+          confirmLabel: t('vault.confirm.ok'),
+          cancelLabel: t('vault.confirm.cancel'),
+          onConfirm: () => mutate(confirm.payload),
+          onCancel: () => setConfirm(null),
+        }),
+      )
+    }
+
     function StatusBody({ t }) {
       const [frame, setFrame] = useState(null)
       const snapshot = frame?.snapshot ?? null
@@ -4326,6 +4687,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 ),
                 h(MemoryCounts, { data:snapshot.memoryTiers, kind:'tiers', t }),
                 h(MemoryCounts, { data:snapshot.affairs, kind:'affairs', t }),
+                snapshot.memoryTiers && h(MemoryVaultManager, { t, tiers:snapshot.memoryTiers, affairs:snapshot.affairs, active:subTab === 'vault' }),
               ),
 
               // 本子：她自己写下来的

@@ -99,7 +99,7 @@ function reviewPeriods(m,task) {
   return detail || m.importance>=.75 ? 2 : 1
 }
 
-export function createColdStore(db, { now, config, transaction, hydrate, holds, affair, searchable, detach, audit }) {
+export function createColdStore(db, { now, config, transaction, hydrate, holds, affair, searchable, detach, audit, metadataOf }) {
   const edge = db.prepare('INSERT OR IGNORE INTO memory_sources(child,parent) VALUES (?,?)')
   const insertTerm = db.prepare('INSERT OR IGNORE INTO archive_terms(session,term,node_id) VALUES (?,?,?)')
   const rowById = db.prepare('SELECT * FROM nodes WHERE id = ?')
@@ -267,7 +267,89 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
   function archivedForReply(id,windowId,message) {
     return find(windowId,message).find(m => m.id===id) ?? null
   }
-  return { track, invalidate, tiers, days, sweep, find, archivedForReply, decision }
+  const HOT_LAYERS = new Set(['anchor', 'self', 'structural', 'knowledge', 'contextual'])
+  const archivedRows = db.prepare(`SELECT a.id, a.session, a.archived_at, a.original_layer, a.payload
+    FROM memory_archive a JOIN nodes n ON n.id = a.id
+    WHERE a.withdrawn = 0 AND n.layer = 'archive'
+    ORDER BY a.archived_at DESC, a.rowid DESC`)
+  const archivedById = db.prepare(`SELECT a.id, a.session, a.archived_at, a.original_layer, a.payload
+    FROM memory_archive a JOIN nodes n ON n.id = a.id
+    WHERE a.id = ? AND a.withdrawn = 0 AND n.layer = 'archive'`)
+  const restoreNode = db.prepare(`UPDATE nodes SET layer=?, content=?, tags=?, silenced=0, updated_at=?, last_access=?,
+    verification_basis=?, condition_space=?, non_applicable_conditions=? WHERE id=?`)
+  const removeArchive = db.prepare('DELETE FROM memory_archive WHERE id=?')
+
+  function listArchived({ limit = 25, offset = 0, q = '' } = {}) {
+    const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25
+    const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
+    const needle = String(q ?? '').trim().toLowerCase()
+    const matched = []
+    for (const r of archivedRows.iterate()) {
+      let orig
+      try { orig = JSON.parse(r.payload) } catch { continue }
+      if (!orig || orig.id !== r.id) continue
+      const m = hydrate(orig)
+      const content = originalText(m)
+      if (needle && !content.toLowerCase().includes(needle)) continue
+      const meta = metadataOf ? metadataOf(m) : { origin: null, recordType: 'unknown' }
+      matched.push({
+        id: r.id,
+        tier: 'archive',
+        layer: r.original_layer,
+        content,
+        preview: content.slice(0, 120),
+        createdAt: m.createdAt,
+        archivedAt: r.archived_at,
+        protected: false,
+        origin: meta.origin,
+        recordType: meta.recordType,
+      })
+    }
+    return { total: matched.length, items: matched.slice(skip, skip + cap) }
+  }
+
+  function restore(id) {
+    if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
+    const a = archivedById.get(id)
+    if (!a) return { ok: false, reason: 'not-found' }
+    let orig
+    try { orig = JSON.parse(a.payload) } catch { return { ok: false, reason: 'not-found' } }
+    if (!orig || orig.id !== id || !HOT_LAYERS.has(orig.layer)) return { ok: false, reason: 'not-found' }
+    const at = now()
+    transaction(() => {
+      restoreNode.run(
+        orig.layer,
+        orig.content ?? '',
+        orig.tags ?? '[]',
+        at,
+        at,
+        orig.verification_basis ?? null,
+        orig.condition_space ?? '{}',
+        orig.non_applicable_conditions ?? '[]',
+        id
+      )
+      removeArchive.run(id)
+      dropTerms.run(id)
+      unlink.run(id)
+      track(id, hydrate(orig).tags)
+      audit?.record('archive_restore', { nodeId: id, payload: { layer: orig.layer, actor: 'owner' } })
+    })
+    return { ok: true, id, layer: orig.layer }
+  }
+
+  function withdrawArchived(id) {
+    if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
+    if (!archivedById.get(id)) return { ok: false, reason: 'not-found' }
+    const ids = transaction(() => {
+      const affected = invalidate(id)
+      audit?.record('archive_withdraw', { nodeId: id, payload: { actor: 'owner' } })
+      return affected
+    })
+    detach(ids)
+    return { ok: true, id }
+  }
+
+  return { track, invalidate, tiers, days, sweep, find, archivedForReply, decision, listArchived, restore, withdrawArchived }
 }
 
 export function canIndexArchive(m, metadata) {

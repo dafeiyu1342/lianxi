@@ -86,13 +86,13 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-check('只注册 12 条状态与操作路由、固定动画模块和已审核短片', routes.size === 12 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+check('只注册 13 条状态与操作路由、固定动画模块和已审核短片', routes.size === 13 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'memory-vault', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')

@@ -5,7 +5,7 @@
 // 能被单实例大脑直接调用（不依赖灵枢插件运行时）。
 
 import { LAYERS, SCHEMA_SQL } from './schema.js'
-import { canIndexArchive, createColdStore, ensureArchiveSchema, sourcesOf } from './archive.js'
+import { canIndexArchive, createColdStore, ensureArchiveSchema, MEMORY_TIERS, sourcesOf } from './archive.js'
 import { createAffairs } from './affairs.js'
 import { randomUUID } from 'node:crypto'
 
@@ -40,6 +40,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   const held = id => holds(id) || affairs.holds(id)
   const cold = createColdStore(db, { now, config, transaction, hydrate, holds:held, audit, detach,
     affair: affairs.status,
+    metadataOf: memoryMetadata,
     searchable: m => !affairs.obsoleteEvidence(m.id) && canIndexArchive(m, memoryMetadata(m)) })
 
   // 明确改口时只作废同一事项被替代的结论，保留原始待办。清除旧结论衍生的摘记、索引和副本。
@@ -274,9 +275,115 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   const detached = db.prepare(`SELECT 1 FROM nodes n WHERE id=? AND
     (layer='archive' OR (silenced=1 AND NOT EXISTS (SELECT 1 FROM memory_settled WHERE id=n.id)))`)
   const isDetached = id => !!detached.get(id)
+
+  const TIER_MAP = Object.fromEntries(MEMORY_TIERS)
+  const stripSessionPrefix = (m) => {
+    const prefix = m.session ? `[${m.session}] ` : ''
+    return prefix && m.content.startsWith(prefix) ? m.content.slice(prefix.length) : m.content
+  }
+  const bump = () => { revision++ }
+
+  const vault = {
+    list({ tier = 'recent', q = '', limit = 25, offset = 0 } = {}) {
+      if (!Object.hasOwn(TIER_MAP, tier)) return { ok: false, reason: 'invalid-tier' }
+      const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25
+      const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
+      if (tier === 'archive') {
+        return { ok: true, tier, ...cold.listArchived({ limit: cap, offset: skip, q }) }
+      }
+      const layers = TIER_MAP[tier]
+      const needle = String(q ?? '').trim().toLowerCase()
+      const placeholders = layers.map(() => '?').join(',')
+      const rows = db.prepare(`SELECT * FROM nodes WHERE layer IN (${placeholders})
+        AND (silenced = 0 OR id IN (SELECT id FROM memory_settled))
+        ORDER BY protected DESC, created_at DESC, rowid DESC`).all(...layers)
+      const matched = []
+      for (const row of rows) {
+        const m = hydrate(row)
+        const content = stripSessionPrefix(m)
+        if (needle && !content.toLowerCase().includes(needle)) continue
+        const meta = memoryMetadata(m)
+        matched.push({
+          id: m.id,
+          tier,
+          layer: m.layer,
+          content,
+          preview: content.slice(0, 120),
+          createdAt: m.createdAt,
+          updatedAt: m.updated_at ?? null,
+          protected: m.protected,
+          importance: m.importance,
+          origin: meta.origin,
+          recordType: meta.recordType,
+          canWithdraw: m.layer !== 'anchor' && !m.protected,
+          archiveDecision: tier === 'recent' ? cold.decision(m.id) : null,
+        })
+      }
+      return { ok: true, tier, total: matched.length, items: matched.slice(skip, skip + cap) }
+    },
+    setProtected(id, value) {
+      if (typeof id !== 'string' || !id.trim() || typeof value !== 'boolean') return { ok: false, reason: 'invalid-input' }
+      const m = get(id)
+      if (!m || m.archived || m.layer === 'rejected') return { ok: false, reason: 'not-found' }
+      update(id, { protected: value })
+      audit?.record('memory_protect', { nodeId: id, payload: { protected: value, actor: 'owner' } })
+      return { ok: true, id, protected: value }
+    },
+    withdraw(id) {
+      if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
+      const m = get(id)
+      if (!m) return { ok: false, reason: 'not-found' }
+      if (m.archived) {
+        const r = cold.withdrawArchived(id)
+        if (r.ok) bump()
+        return r
+      }
+      if (m.layer === 'anchor' || m.protected) return { ok: false, reason: 'protected' }
+      if (m.silenced && !wasSettled.get(id)) return { ok: false, reason: 'not-found' }
+      silence(id)
+      audit?.record('memory_withdraw', { nodeId: id, payload: { layer: m.layer, actor: 'owner' } })
+      return { ok: true, id }
+    },
+    restoreArchive(id) {
+      const r = cold.restore(id)
+      if (r.ok) bump()
+      return r
+    },
+    sweepArchive() {
+      const r = cold.sweep()
+      if (r.moved > 0) bump()
+      return { ok: true, moved: r.moved }
+    },
+    listAffairs({ states, q = '', limit = 50 } = {}) {
+      return { ok: true, ...affairs.listAll({ states, q, limit }) }
+    },
+    setAffairState(id, state) {
+      const r = affairs.setState(id, state, { audit })
+      if (r.ok && r.changed) {
+        let removed
+        transaction(() => {
+          const olds = db.prepare(`SELECT n.id FROM memory_affairs a JOIN nodes n ON n.id = a.evidence_id
+            WHERE a.item_id = ? AND a.evidence_id != a.item_id`).all(id)
+          for (const old of olds) {
+            if (index.obsoleteEvidence(old.id)) {
+              const ids = cold.invalidate(old.id)
+              if (ids.size) {
+                removed ??= new Set()
+                for (const k of ids) removed.add(k)
+              }
+            }
+          }
+          bump()
+        })
+        if (removed?.size) onDetach(removed)
+      }
+      return r
+    },
+  }
+
   return { add, get, getForSessions, getForReply, update, list, listForReply: opts => list(opts,true),
     all, silence, reactivate, touch, count, version, transaction, validParents, isDetached,
-    affairs, affairState, held, tiers: cold.tiers,
+    affairs, affairState, held, tiers: cold.tiers, vault,
     archiveDue: cold.sweep, archiveDecision: cold.decision, archiveMatches: cold.find, archivedForReply: cold.archivedForReply }
 }
 

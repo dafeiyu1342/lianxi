@@ -1267,6 +1267,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // stayAsleep：整理完不立刻醒，保持睡着（自动睡眠用；由 tickAll 在睡够 / 睡满时叫醒）。默认整理完就醒（手动调用 / 测试）。
   async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false } = {}) {
     let finished = false
+    const tidyOnly = reason === 'alarm' && !stayAsleep
+    if (tidyOnly) clock.tick()
+    const awakeBeforeTidy = tidyOnly ? clock.state().awakeMs : null
     clock.fallAsleep()                                          // 入睡：熬过头记成急债
     // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
@@ -1328,6 +1331,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         sleepStats.slept++
       }
       else if (clock.snapshot().asleep) clock.wakeUp()
+      // 闹钟兜底只做整理、不是睡觉：不清空已醒时长（困意和债务仍按原逻辑保留）
+      if (tidyOnly && !clock.snapshot().asleep && awakeBeforeTidy !== null) {
+        clock.loadState({ ...clock.state(), awakeMs: awakeBeforeTidy })
+      }
     }
   }
 

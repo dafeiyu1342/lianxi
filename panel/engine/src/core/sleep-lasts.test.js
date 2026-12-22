@@ -229,3 +229,64 @@ test('睡眠开关关掉：不睡（原行为）', () => withVirtualTime('2026-1
   assert.equal(brain.maybeSleep(), null)
   assert.equal(asleep(brain), false)
 }))
+
+test('入睡即清空醒着时长，提前被用户叫醒后从 0 重新计时，困意照常保留', () => withVirtualTime('2026-12-10T01:00:00+08:00', async (ctx) => {
+  const brain = createBrain({ dataRoot: ctx.dir })
+  intoSleepWindow(brain)
+  await brain.maybeSleep()
+  assert.equal(asleep(brain), true)
+  assert.equal(brain.clock.snapshot().awakeHours, 0, '入睡后醒着时长立刻清零')
+
+  await runUntil(brain, ctx, () => false, 90)
+  assert.equal(asleep(brain), true)
+  assert.equal(brain.clock.snapshot().awakeHours, 0, '睡着期间醒着时长保持 0')
+
+  await brain.receive({ windowId: 'A', payload: '在吗' })
+  assert.equal(asleep(brain), false, '被用户叫醒')
+  assert.equal(brain.clock.snapshot().awakeHours, 0, '刚被叫醒时醒着时长为 0')
+  const pAtWake = brain.clock.pressure()
+  assert.ok(pAtWake > 0.8, `提前叫醒后困意照常保留：${pAtWake}`)
+
+  await runUntil(brain, ctx, () => false, 30)
+  assert.equal(asleep(brain), false, '醒后 30 分钟仍清醒')
+  assert.equal(brain.clock.snapshot().awakeHours, 0.5, '睡醒 30 分钟后醒着时长应从 0 计到 0.5 小时')
+  assert.ok(brain.clock.pressure() > pAtWake, `睡醒后困意继续上升：${pAtWake} → ${brain.clock.pressure()}`)
+
+  await runUntil(brain, ctx, () => asleep(brain), 60)
+  assert.equal(asleep(brain), true, '困意继续攒到 1.5 后会再次入睡')
+  assert.equal(brain.clock.snapshot().awakeHours, 0, '再次入睡后醒着时长再次清零')
+}))
+
+test('睡着时重启恢复保留剩余困意且醒着时长为 0', () => withVirtualTime('2026-12-10T01:00:00+08:00', async (ctx) => {
+  const a = createBrain({ dataRoot: ctx.dir })
+  intoSleepWindow(a)
+  await a.maybeSleep()
+  await runUntil(a, ctx, () => false, 60)
+  const pBefore = a.clock.pressure()
+  a.watchdog.snapshot()
+
+  const b = createBrain({ dataRoot: ctx.dir })
+  assert.equal(b.watchdog.restore().ok, true)
+  assert.equal(asleep(b), true)
+  assert.equal(b.clock.snapshot().awakeHours, 0)
+  assert.ok(Math.abs(b.clock.pressure() - pBefore) < 1e-6, `重启后困意应与重启前一致：${pBefore} → ${b.clock.pressure()}`)
+
+  ctx.advance(2 * MIN)
+  await b.tickAll({ at: ctx.now() })
+  assert.equal(asleep(b), true, '不会因为 awakeMs 为 0 误判已睡够立即醒')
+
+  await runUntil(b, ctx, () => !asleep(b))
+  assert.equal(asleep(b), false)
+  assert.equal(b.clock.snapshot().awakeHours, 0, '自然醒瞬间醒着时长为 0')
+}))
+
+test('闹钟兜底 maybeDeepTidy() 只整理不睡，不清空已醒时长', () => withVirtualTime('2026-12-10T04:10:00+08:00', async (ctx) => {
+  const brain = createBrain({ dataRoot: ctx.dir })
+  brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 6 * HOUR })
+  assert.equal(brain.clock.snapshot().awakeHours, 6)
+  const p = brain.maybeDeepTidy()
+  assert.ok(p, '04:10 应触发闹钟兜底整理')
+  await p
+  assert.equal(asleep(brain), false, '整理完保持醒着')
+  assert.equal(brain.clock.snapshot().awakeHours, 6, '闹钟兜底不是睡觉，不应清空已醒时长')
+}))

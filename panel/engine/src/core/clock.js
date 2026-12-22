@@ -15,6 +15,7 @@
 // 与虚穹枢的差异（接口层，非机制层）：
 //   - tick() 用注入的 now() 绝对时间戳驱动（等价原版 tick(now)），dtMin 参数保留但不用于 awake 累积
 //   - 额外暴露 meet()/gapHours()/hourOf()/awakeHours()/snapshot()/loadState()（Lianxi 时间感知 + 崩溃恢复）
+//   - awake（对外展示的醒着时长）与 sleepDrive（困意里的清醒压力）分离：入睡即清零 awake，睡醒从 0 重计，困意算法不变
 
 import { focusOf } from '../self/self.js'
 import { hourIn } from './tz.js'
@@ -51,7 +52,8 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   const started = now()
   let lived = 0     // 实际在场了多久（ms）
-  let awake = 0     // 上次睡醒后，醒着过了多久（ms）
+  let awake = 0     // 本次睡醒后，连续醒着过了多久（ms）；入睡即清空为 0，睡醒从 0 重新计时
+  let sleepDrive = 0 // 困意里的清醒压力累积（ms）；完全沿用原 awake 的困意与睡眠债算法
   let debt = 0      // 欠的觉·急债（ms）
   let slow = 0      // 欠的觉·慢债（ms）
   let strain = 0    // 脑力疲劳 0~1
@@ -90,7 +92,7 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   /** 睡意：醒了多久 + 欠的觉（急债 + 一部分慢债）/ 该困的时长，再加昼夜。1 就是困了。 */
   function pressure() {
     if (tireless) return 0
-    return Math.max(0, (awake + debt + DEBT.slowWeight * slow) / TIRED_AFTER + circadian())
+    return Math.max(0, (sleepDrive + debt + DEBT.slowWeight * slow) / TIRED_AFTER + circadian())
   }
 
   function tired() {
@@ -188,18 +190,19 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
       // 没开精力与困意：不攒困、不累
     } else if (!asleep) {
       awake += running
+      sleepDrive += running
     } else {
-      // 睡着：先消醒着攒的困，消完了再慢慢还欠的觉
+      // 睡着：醒着时长保持 0；先消醒着攒的困（sleepDrive），消完了再慢慢还欠的觉
       let pay = running * SLEEP.recovery
-      const fromAwake = Math.min(awake, pay)
-      awake -= fromAwake
-      pay -= fromAwake
+      const fromDrive = Math.min(sleepDrive, pay)
+      sleepDrive -= fromDrive
+      pay -= fromDrive
       if (pay > 0) debt = Math.max(0, debt - (pay / SLEEP.recovery) * DEBT.payRate)
     }
 
     // 慢债慢慢跟着急债走：急债高时积起来，急债还清后慢慢退
     if (running && !tireless) {
-      const target = debt + Math.max(0, awake - TIRED_AFTER)
+      const target = debt + Math.max(0, sleepDrive - TIRED_AFTER)
       const days = target > slow ? DEBT.slowBuildDays : DEBT.slowRepayDays
       slow = Math.max(0, slow + (target - slow) * (1 - Math.exp(-running / (days * 24 * HOUR))))
     }
@@ -218,18 +221,21 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
     if (amount > 0 && !tireless) strain = Math.min(1, strain + amount)
   }
 
-  /** 睡着了：熬过头的那部分记成急债。 */
+  /** 睡着了：熬过头的那部分记成急债，醒着的时长直接清空。 */
   function fallAsleep() {
     tick()
-    const overtime = Math.max(0, awake - TIRED_AFTER)
+    const overtime = Math.max(0, sleepDrive - TIRED_AFTER)
     debt = Math.min(DEBT.max, debt + overtime)
-    awake -= overtime
+    sleepDrive -= overtime
+    awake = 0
     asleep = true
   }
 
+  /** 睡醒了：从这一刻起，醒着的时长从 0 重新开始计算。 */
   function wakeUp() {
     tick()
     asleep = false
+    awake = 0
   }
 
   function snapshot() {
@@ -266,28 +272,51 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
 
   function state() {
     // 回滚或恢复后无聊和投入程度仍以最近一次成功来往为准。
-    return { ...snapshot(), strain, fatigue: strain, lastSeen }
+    // sleepDriveMs 保存困意里的清醒压力分量，与入睡即清零的 awakeMs 分开落盘。
+    return { ...snapshot(), strain, fatigue: strain, lastSeen, sleepDriveMs: sleepDrive, awakeMs: awake }
   }
 
   function loadState(s) {
     if (!s) return snapshot()
-    if (Number.isFinite(Number(s.awakeMs))) awake = Number(s.awakeMs)
-    else if (Number.isFinite(Number(s.awakeHours))) awake = Number(s.awakeHours) * HOUR
-    if (Number.isFinite(Number(s.debtMs))) debt = Number(s.debtMs)
-    else if (Number.isFinite(Number(s.debtHours))) debt = Number(s.debtHours) * HOUR
-    if (Number.isFinite(Number(s.slowMs))) slow = Number(s.slowMs)
-    else if (Number.isFinite(Number(s.slowHours))) slow = Number(s.slowHours) * HOUR
-    if (Number.isFinite(Number(s.livedMs))) lived = Number(s.livedMs)
-    else if (Number.isFinite(Number(s.livedHours))) lived = Number(s.livedHours) * HOUR
+    asleep = !!s.asleep
+    const loadedAwakeMs = finiteNumber(s.awakeMs)
+    const loadedAwakeHours = finiteNumber(s.awakeHours)
+    const loadedAwake = loadedAwakeMs !== null
+      ? Math.max(0, loadedAwakeMs)
+      : (loadedAwakeHours !== null ? Math.max(0, loadedAwakeHours) * HOUR : null)
+    const loadedDriveMs = finiteNumber(s.sleepDriveMs)
+    if (loadedDriveMs !== null) {
+      sleepDrive = Math.max(0, loadedDriveMs)
+      if (asleep) awake = 0
+      else if (loadedAwake !== null) awake = loadedAwake
+    } else if (loadedAwake !== null) {
+      // 兼容旧版快照与只通过 awakeMs/awakeHours 设定困意的测试
+      sleepDrive = loadedAwake
+      awake = asleep ? 0 : loadedAwake
+    } else if (asleep) {
+      awake = 0
+    }
+    const loadedDebtMs = finiteNumber(s.debtMs)
+    const loadedDebtHours = finiteNumber(s.debtHours)
+    if (loadedDebtMs !== null) debt = Math.max(0, loadedDebtMs)
+    else if (loadedDebtHours !== null) debt = Math.max(0, loadedDebtHours) * HOUR
+    const loadedSlowMs = finiteNumber(s.slowMs)
+    const loadedSlowHours = finiteNumber(s.slowHours)
+    if (loadedSlowMs !== null) slow = Math.max(0, loadedSlowMs)
+    else if (loadedSlowHours !== null) slow = Math.max(0, loadedSlowHours) * HOUR
+    const loadedLivedMs = finiteNumber(s.livedMs)
+    const loadedLivedHours = finiteNumber(s.livedHours)
+    if (loadedLivedMs !== null) lived = Math.max(0, loadedLivedMs)
+    else if (loadedLivedHours !== null) lived = Math.max(0, loadedLivedHours) * HOUR
     strain = clamp(Number(s.strain ?? s.fatigue) || 0, 0, 1)
     absentMin = Math.max(0, Number(s.absentMin) || 0)
-    asleep = !!s.asleep
     // 注意 null 不能走 Number()：Number(null) === 0，会被当成「1970 年就开始挡」，从此永远挡满
-    blockedSince = (s.blockedSince !== null && s.blockedSince !== undefined && Number.isFinite(Number(s.blockedSince)))
-      ? Number(s.blockedSince)
-      : null
-    if (Number.isFinite(Number(s.lastSeen))) lastSeen = Number(s.lastSeen)
-    if (Number.isFinite(Number(s.last))) last = Number(s.last)
+    const loadedBlocked = finiteNumber(s.blockedSince)
+    blockedSince = loadedBlocked !== null ? loadedBlocked : null
+    const loadedLastSeen = finiteNumber(s.lastSeen)
+    if (loadedLastSeen !== null) lastSeen = loadedLastSeen
+    const loadedLast = finiteNumber(s.last)
+    if (loadedLast !== null) last = loadedLast
     return snapshot()
   }
 
@@ -299,6 +328,11 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   }
 }
 
+function finiteNumber(v) {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v))
 }

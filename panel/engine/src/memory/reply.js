@@ -163,17 +163,19 @@ export async function replyRecall({ memory, embedder, now }, q, {
   for (const m of recent) collect(m)
   // 即使眼前已有足够多的弱命中，仍给被直接提及的旧事实一次机会。
   if (recent.length === scope.limit && terms.length) {
-    for (const m of list({ ...scope, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+    for (const m of list({ ...scope, limit: 1000, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+  } else if (recent.length === scope.limit && query.length >= 2) {
+    for (const m of list({ ...scope, limit: 200, containsAny: [query] })) collect(m)
   }
   if (recent.length === scope.limit && fields.length) {
     const containsAny = fields.flatMap(field=>field.terms)
     const match = m => accessible(m) && memoryMetadata(m).origin === 'user' &&
       memoryMetadata(m).recordType === 'speech' && personalEvidence(sourceText(m),fields,correctionInfo(m))
-    for (const m of list({...scope, filter:match, containsAny, tagAny:correctionTags(containsAny), limit:24})) collect(m)
+    for (const m of list({...scope, filter:match, containsAny, tagAny:correctionTags(containsAny), limit:100})) collect(m)
   }
   if (recent.length === scope.limit && (asksMeeting || asksTime)) {
     const meeting = m => accessible(m) && memoryMetadata(m).recordType === 'speech' && isAppointment(sourceText(m))
-    for (const m of list({ ...scope, filter:meeting, limit:8 })) collect(m)
+    for (const m of list({ ...scope, filter:meeting, limit:50 })) collect(m)
   }
   const extra = (id, fingerprint) => {
     if (pool.has(id) && !fingerprint) return pool.get(id)

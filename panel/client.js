@@ -1059,6 +1059,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.clock.strain': '脑力疲劳',
       'status.clock.focus': '注意力',
       'status.clock.awakeFor': '醒了',
+      'status.clock.sleptFor': '已睡',
       'status.clock.debt': '欠觉（急债）',
       'status.clock.slow': '欠觉（慢债）',
       'status.clock.feel': '身体的感觉',
@@ -1118,17 +1119,24 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.voice.mark.polite': '客气',
       'status.voice.mark.swear': '粗口',
       'status.voice.mark.english': '中英混',
-      'status.embed.title': '本地嵌入',
-      'status.embed.ready': '已装 · {n} 条向量',
-      'status.embed.cold': '装好了，还没用上',
+      'status.embed.title': '语义嵌入',
+      'status.embed.ready': '已就绪 · {n} 条向量',
+      'status.embed.cold': '已配置，未建向量',
       'status.embed.off': '关着',
-      'status.embed.readyHint': '她按意思找记忆，不只看字面。向量是这次装上以后自己建的，第一次召回会慢一点。',
-      'status.embed.coldHint': '模型还没加载：她第一次需要按意思找记忆时才会加载（大约 0.4 秒）。',
-      'status.embed.offHint': '只用字面 + 关键词检索。想让她按意思找，在设置里把嵌入方式改回 local。',
-      'status.embed.mode': '模式',
-      'status.embed.mode.local': '本地 bge-small-zh',
-      'status.embed.mode.cloud': '本地 bge-small-zh（cloud 也是这个）',
-      'status.embed.mode.off': '不加载模型',
+      'status.embed.readyHint': '她按意思找记忆，不只看字面。向量按编码指纹隔离，切换模型后会自动按需重建。',
+      'status.embed.coldHint': '当前模式尚未加载或尚未调用：第一次按意思找记忆时会按需启用。',
+      'status.embed.cloudHint': '云端模式通过 OpenAI 兼容 /embeddings 接口算向量，本机不占模型内存；失败时自动退回字面检索。',
+      'status.embed.offHint': '只用字面 + 关键词检索。想让她按意思找，可在设置页切换到本地 1024 维或云端模式。',
+      'status.embed.mode': '当前模式',
+      'status.embed.mode.local': '本地模型（1024 维）',
+      'status.embed.mode.cloud': '云端 API',
+      'status.embed.mode.off': '不启用（仅字面检索）',
+      'status.embed.dim': '向量维度',
+      'status.embed.local': '本地通道',
+      'status.embed.cloud': '云端通道',
+      'status.embed.cloudReady': '已接通 · {n} 条向量',
+      'status.embed.cloudConfigured': '已配置 · 待调用',
+      'status.embed.cloudUnconfigured': '未配置',
       'status.embed.floor': '门槛',
       'status.embed.broken': '加载失败：{why}',
       'status.model.title': '规则还是模型',
@@ -1209,6 +1217,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.deepTidy': '深度整理时刻',
       'settings.budget.title': '预算',
       'settings.budget.dailyLimit': '每日调用上限',
+      'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
+      'settings.budget.sleepLimit': '睡眠独立预算（0 = 不限）',
+      'settings.budget.bucketShares': '分桶份额',
+      'settings.budget.bucketSharesHint': '四个分桶各自占日常额度的比例（0~1），合计不能超过 1。',
+      'settings.budget.bucket.muse': '内循环（muse）',
+      'settings.budget.bucket.speak': '主动说话（speak）',
+      'settings.budget.bucket.sleep': '睡眠（sleep）',
+      'settings.budget.bucket.feel': '感受（feel）',
       'settings.budget.writeGate': '写闸',
       'settings.evolution.title': '回复参数审批',
       'settings.evolution.scope': '只调整回复可引用的记忆条数和每条摘录长度。建议需人工审批，不会改动原始记忆或代码。',
@@ -1325,10 +1341,34 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.image.enabled': '允许画图',
       'settings.image.hint': 'API 没配好就默认不画，不报错',
       'settings.image.provider': '服务',
+      'settings.image.protocol': '协议',
+      'settings.image.protocol.openai': 'OpenAI 兼容（同步）',
+      'settings.image.protocol.dashscope': '阿里百炼通义万相（异步）',
       'settings.image.endpoint': 'API 地址',
       'settings.image.endpointPlaceholder': 'https://…/v1',
       'settings.image.model': '模型',
       'settings.image.key': '画图密钥',
+      'settings.embed.title': '语义嵌入（本地 1024 维 / 云端并存）',
+      'settings.embed.hint': '本地与云端配置各自保存、互不覆盖，可随时热切换；编码指纹不同时旧向量自动按需重建。',
+      'settings.embed.mode': '当前模式',
+      'settings.embed.mode.local': '本地模型（默认 1024 维）',
+      'settings.embed.mode.cloud': '云端 API（/embeddings）',
+      'settings.embed.mode.off': '关闭（仅字面检索）',
+      'settings.embed.floor': '相似度门槛（0.2~0.95）',
+      'settings.embed.localTitle': '本地模型设置',
+      'settings.embed.localModel': '本地模型名（留空默认 Xenova/bge-large-zh-v1.5）',
+      'settings.embed.localHint': '默认 1024 维 Xenova/bge-large-zh-v1.5，也可改填 Xenova/bge-base-zh-v1.5（768 维）或 Xenova/bge-small-zh-v1.5（512 维）。模型放在数据目录 models/ 下。',
+      'settings.embed.cloudTitle': '云端 API 设置',
+      'settings.embed.cloudEndpoint': '云端 API 地址（留空不启用）',
+      'settings.embed.cloudModel': '云端嵌入模型名',
+      'settings.embed.cloudModelPlaceholder': '例如 text-embedding-3-large / bge-m3',
+      'settings.embed.cloudDimensions': '输出维度（可选，64~4096，留空自动）',
+      'settings.embed.key': '云端嵌入密钥',
+      'settings.backup.title': '自动全量备份',
+      'settings.backup.hint': '定时备份整个数据目录（含数据库），多个槽位滚动覆盖；关闭后不再定时备份。',
+      'settings.backup.enabled': '开启定时滚动备份',
+      'settings.backup.interval': '备份间隔（小时，1~168）',
+      'settings.backup.slots': '保留份数（1~10）',
       'settings.search.title': '搜索',
       'settings.search.hint': '没配密钥就降级免费（空结果），不报错；密钥独立，不跟主对话共用',
       'settings.search.provider': '服务',
@@ -1646,6 +1686,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.clock.strain': 'Mental strain',
       'status.clock.focus': 'Focus',
       'status.clock.awakeFor': 'Awake for',
+      'status.clock.sleptFor': 'Asleep for',
       'status.clock.debt': 'Sleep debt (acute)',
       'status.clock.slow': 'Sleep debt (chronic)',
       'status.clock.feel': 'Body feels',
@@ -1705,17 +1746,24 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.voice.mark.polite': 'polite',
       'status.voice.mark.swear': 'swearing',
       'status.voice.mark.english': 'mixed English',
-      'status.embed.title': 'Local embedding',
-      'status.embed.ready': 'Installed · {n} vectors',
-      'status.embed.cold': 'Installed, not used yet',
+      'status.embed.title': 'Semantic embedding',
+      'status.embed.ready': 'Ready · {n} vectors',
+      'status.embed.cold': 'Configured, not built yet',
       'status.embed.off': 'Off',
-      'status.embed.readyHint': 'She finds memories by meaning, not just literal words. Vectors were built on the fly; the first recall is a bit slower.',
-      'status.embed.coldHint': 'The model is not loaded yet: it loads the first time she needs to recall by meaning (about 0.4s).',
-      'status.embed.offHint': 'Literal + keyword search only. Set the embedding mode back to local to recall by meaning.',
-      'status.embed.mode': 'Mode',
-      'status.embed.mode.local': 'local bge-small-zh',
-      'status.embed.mode.cloud': 'local bge-small-zh (cloud means the same)',
-      'status.embed.mode.off': 'model not loaded',
+      'status.embed.readyHint': 'She finds memories by meaning, not just literal words. Vectors are keyed by encoding fingerprint and rebuild on demand when switching models.',
+      'status.embed.coldHint': 'The active mode has not loaded or been called yet: it initializes on demand on the first semantic recall.',
+      'status.embed.cloudHint': 'Cloud mode uses an OpenAI-compatible /embeddings endpoint with no local model RAM; failures fall back to literal search.',
+      'status.embed.offHint': 'Literal + keyword search only. Switch back to local 1024-dim or cloud mode in Settings to recall by meaning.',
+      'status.embed.mode': 'Active mode',
+      'status.embed.mode.local': 'Local model (1024-dim)',
+      'status.embed.mode.cloud': 'Cloud API',
+      'status.embed.mode.off': 'Off (literal only)',
+      'status.embed.dim': 'Vector dimensions',
+      'status.embed.local': 'Local channel',
+      'status.embed.cloud': 'Cloud channel',
+      'status.embed.cloudReady': 'Connected · {n} vectors',
+      'status.embed.cloudConfigured': 'Configured · idle',
+      'status.embed.cloudUnconfigured': 'Not configured',
       'status.embed.floor': 'Floor',
       'status.embed.broken': 'Failed to load: {why}',
       'status.model.title': 'Rules or model',
@@ -1796,6 +1844,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.deepTidy': 'Deep tidy hour',
       'settings.budget.title': 'Budget',
       'settings.budget.dailyLimit': 'Daily call limit',
+      'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
+      'settings.budget.sleepLimit': 'Sleep separate quota (0 = unlimited)',
+      'settings.budget.bucketShares': 'Bucket shares',
+      'settings.budget.bucketSharesHint': 'Each bucket takes a share of the daily quota (0–1); total cannot exceed 1.',
+      'settings.budget.bucket.muse': 'Inner loop (muse)',
+      'settings.budget.bucket.speak': 'Proactive speak (speak)',
+      'settings.budget.bucket.sleep': 'Sleep (sleep)',
+      'settings.budget.bucket.feel': 'Feelings (feel)',
       'settings.budget.writeGate': 'Write gate',
       'settings.evolution.title': 'Reply settings review',
       'settings.evolution.scope': 'Suggestions affect only the number and length of memory excerpts used in replies. They require human approval and cannot modify saved memories or code.',
@@ -1895,10 +1951,34 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.image.enabled': 'Allow drawing',
       'settings.image.hint': 'Without a working API she simply does not draw, no errors',
       'settings.image.provider': 'Service',
+      'settings.image.protocol': 'Protocol',
+      'settings.image.protocol.openai': 'OpenAI-compatible (sync)',
+      'settings.image.protocol.dashscope': 'Alibaba DashScope Wanx (async)',
       'settings.image.endpoint': 'API endpoint',
       'settings.image.endpointPlaceholder': 'https://…/v1',
       'settings.image.model': 'Model',
       'settings.image.key': 'Drawing key',
+      'settings.embed.title': 'Semantic embedding (local 1024-dim / cloud)',
+      'settings.embed.hint': 'Local and cloud configs coexist independently and switch without restart; mismatched fingerprints rebuild vectors on demand.',
+      'settings.embed.mode': 'Active mode',
+      'settings.embed.mode.local': 'Local model (default 1024-dim)',
+      'settings.embed.mode.cloud': 'Cloud API (/embeddings)',
+      'settings.embed.mode.off': 'Off (literal only)',
+      'settings.embed.floor': 'Similarity floor (0.2–0.95)',
+      'settings.embed.localTitle': 'Local model settings',
+      'settings.embed.localModel': 'Local model name (blank = Xenova/bge-large-zh-v1.5)',
+      'settings.embed.localHint': 'Defaults to 1024-dim Xenova/bge-large-zh-v1.5; also supports Xenova/bge-base-zh-v1.5 (768-dim) or Xenova/bge-small-zh-v1.5 (512-dim) under dataRoot/models/.',
+      'settings.embed.cloudTitle': 'Cloud API settings',
+      'settings.embed.cloudEndpoint': 'Cloud API endpoint',
+      'settings.embed.cloudModel': 'Cloud embedding model',
+      'settings.embed.cloudModelPlaceholder': 'e.g. text-embedding-3-large / bge-m3',
+      'settings.embed.cloudDimensions': 'Output dimensions (optional, 64–4096, blank = auto)',
+      'settings.embed.key': 'Cloud embedding key',
+      'settings.backup.title': 'Automatic full backup',
+      'settings.backup.hint': 'Periodically backs up the full data directory (including SQLite) across rotating slots.',
+      'settings.backup.enabled': 'Enable rolling backups',
+      'settings.backup.interval': 'Backup interval (hours, 1–168)',
+      'settings.backup.slots': 'Slots to keep (1–10)',
       'settings.search.title': 'Search',
       'settings.search.hint': 'Without a key it falls back to free (empty results), no errors; the key is separate from the main chat',
       'settings.search.provider': 'Service',
@@ -4272,6 +4352,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const emotion = snapshot.emotion || {}
       const clock = snapshot.clock || {}
+      const sleeping = snapshot.sleeping || null
       const loop = snapshot.loop || {}
       const experience = snapshot.experience || {}
       const neuro = snapshot.neurochem || {}
@@ -4415,6 +4496,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   h('span', { className: 'lx-stat-label' }, t('status.clock.awakeFor')),
                   h('span', { className: 'lx-stat-value' }, formatDuration((clock.awakeHours || 0) * 3600)),
                 ),
+                asleep && Number.isFinite(sleeping?.sinceMs) && sleeping.sinceMs > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-slept-for': true },
+                  h('span', { className: 'lx-stat-label' }, t('status.clock.sleptFor')),
+                  h('span', { className: 'lx-stat-value' }, formatDuration(Math.max(0, (Date.now() - sleeping.sinceMs) / 1000))),
+                ),
                 (clock.debtHours || 0) > 0 && h('div', { className: 'lx-stat-line', 'data-lianxi-debt': true },
                   h('span', { className: 'lx-stat-label' }, t('status.clock.debt')),
                   h('span', { className: 'lx-stat-value lx-warn' }, formatDuration((clock.debtHours || 0) * 3600))),
@@ -4553,7 +4638,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 }))),
               ),
 
-              // 本地嵌入（语义召回）
+              // 语义嵌入（本地 1024 维 + 云端双通道并存）
               embed && h(Fold, {
                 id: 'embed',
                 title: t('status.embed.title'),
@@ -4566,15 +4651,32 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               },
                 h('p', { className: 'lx-sub' }, embed.mode === 'off'
                   ? t('status.embed.offHint')
-                  : embed.ready
-                    ? t('status.embed.readyHint')
-                    : t('status.embed.coldHint')),
+                  : embed.mode === 'cloud'
+                    ? t('status.embed.cloudHint')
+                    : embed.ready
+                      ? t('status.embed.readyHint')
+                      : t('status.embed.coldHint')),
                 h('div', { className: 'lx-stat-line', 'data-lianxi-embed-mode': true },
                   h('span', { className: 'lx-stat-label' }, t('status.embed.mode')),
                   h('span', { className: 'lx-stat-value' }, t('status.embed.mode.' + (embed.mode || 'local')))),
+                embed.dim != null && h('div', { className: 'lx-stat-line', 'data-lianxi-embed-dim': true },
+                  h('span', { className: 'lx-stat-label' }, t('status.embed.dim')),
+                  h('span', { className: 'lx-stat-value' }, String(embed.dim))),
                 h('div', { className: 'lx-stat-line', 'data-lianxi-embed-floor': true },
                   h('span', { className: 'lx-stat-label' }, t('status.embed.floor')),
                   h('span', { className: 'lx-stat-value' }, embed.floor === undefined ? '—' : Number(embed.floor).toFixed(2))),
+                embed.local && h('div', { className: 'lx-stat-line', 'data-lianxi-embed-local': true },
+                  h('span', { className: 'lx-stat-label' }, t('status.embed.local')),
+                  h('span', { className: 'lx-stat-value' }, (embed.local.ready
+                    ? t('status.embed.ready', { n: embed.local.vectors || 0 })
+                    : t('status.embed.cold')) + (embed.local.dim ? ` (${embed.local.dim})` : ''))),
+                embed.cloud && h('div', { className: 'lx-stat-line', 'data-lianxi-embed-cloud': true },
+                  h('span', { className: 'lx-stat-label' }, t('status.embed.cloud')),
+                  h('span', { className: 'lx-stat-value' }, (embed.cloud.ready
+                    ? t('status.embed.cloudReady', { n: embed.cloud.vectors || 0 })
+                    : embed.cloud.configured
+                      ? t('status.embed.cloudConfigured')
+                      : t('status.embed.cloudUnconfigured')) + (embed.cloud.dim ? ` (${embed.cloud.dim})` : ''))),
                 embed.broken && h('p', { className: 'lx-sub', 'data-lianxi-embed-broken': true }, t('status.embed.broken', { why: String(embed.broken).slice(0, 160) })),
               ),
             ),
@@ -4791,8 +4893,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const commit = useCallback(() => {
         const raw = draft.trim()
         if (raw === '') {
-          // nullable：清空 = 显式设 null（如温度 = 不发）；否则回退原值
-          if (nullable) { setDraft(''); onCommit(null); return }
+          // nullable：清空 = 显式设 null（如温度 / 向量维度 = 不发 / 自动）；否则回退原值
+          if (nullable) { setDraft(''); if (value !== null && value !== undefined) onCommit(null); return }
           setDraft(value === undefined || value === null ? '' : String(value))
           return
         }
@@ -5646,7 +5748,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           disabled: disabled === true,
           'aria-label': label,
           onChange: (event) => onCommit(event.target.value),
-        }, options.map((option) => h('option', { key: option, value: option }, option))),
+        }, options.map((option) => {
+          const optValue = typeof option === 'string' ? option : option.value
+          const optLabel = typeof option === 'string' ? option : option.label
+          return h('option', { key: optValue, value: optValue }, optLabel)
+        })),
       )
     }
 
@@ -6124,14 +6230,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜' },
-        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota 预算 上限 写入 闸门' },
+        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share 预算 上限 写入 闸门 意志力 睡眠 分桶 份额' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
-        { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider key 画图 图片 图像 密钥' },
+        { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
+        { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key 画图 图片 图像 协议 百炼 通义 密钥' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'review audit encryption governance approval 审批 审计 加密 治理' },
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
+        { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval 备份 滚动 槽位 间隔' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ]
       const searchNeedle = settingsSearch.trim().toLocaleLowerCase()
@@ -6281,6 +6389,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onCommit: (next) => apply({ dailyLimit: next }),
             }),
+            h(NumberRow, {
+              label: t('settings.budget.willpowerLimit'),
+              value: config.willpowerLimit ?? 3,
+              min: 0,
+              max: 100,
+              disabled: pending,
+              onCommit: (next) => apply({ willpowerLimit: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.budget.sleepLimit'),
+              value: config.llmLimits?.sleep ?? 10,
+              min: 0,
+              max: 999,
+              disabled: pending,
+              onCommit: (next) => apply({ llmLimits: { sleep: next } }),
+            }),
             h(SelectRow, {
               label: t('settings.budget.writeGate'),
               value: config.writeGate,
@@ -6288,6 +6412,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onCommit: (next) => apply({ writeGate: next }),
             }),
+            h('p', { className: 'lx-sub' }, t('settings.budget.bucketShares') + ' · ' + t('settings.budget.bucketSharesHint')),
+            ['muse', 'speak', 'sleep', 'feel'].map((bucket) => h(NumberRow, {
+              key: bucket,
+              label: t('settings.budget.bucket.' + bucket),
+              value: config.bucketShares?.[bucket] ?? { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 }[bucket],
+              min: 0,
+              max: 1,
+              float: true,
+              step: 0.05,
+              disabled: pending,
+              onCommit: (next) => apply({
+                bucketShares: {
+                  muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2,
+                  ...(config.bucketShares || {}),
+                  [bucket]: next,
+                },
+              }),
+            })),
           ),
         ),
 
@@ -6310,6 +6452,72 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             },
           }),
 
+          // 语义嵌入：本地 1024 维模型与云端 OpenAI 兼容 /embeddings 并存切换
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'embed' },
+            h('h3', { className: 'lx-section-title' }, t('settings.embed.title')),
+            h('p', { className: 'lx-sub' }, t('settings.embed.hint')),
+            h(SelectRow, {
+              label: t('settings.embed.mode'),
+              value: config.embedMode || 'local',
+              options: [
+                { value: 'local', label: t('settings.embed.mode.local') },
+                { value: 'cloud', label: t('settings.embed.mode.cloud') },
+                { value: 'off', label: t('settings.embed.mode.off') },
+              ],
+              disabled: pending,
+              onCommit: (next) => apply({ embedMode: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.embed.floor'),
+              value: config.embedFloor ?? 0.55,
+              min: 0.2,
+              max: 0.95,
+              float: true,
+              step: 0.05,
+              disabled: pending,
+              onCommit: (next) => apply({ embedFloor: next }),
+            }),
+            h('p', { className: 'lx-sub' }, t('settings.embed.localTitle') + ' · ' + t('settings.embed.localHint')),
+            h(TextRow, {
+              label: t('settings.embed.localModel'),
+              value: config.embedLocalModel ?? 'Xenova/bge-large-zh-v1.5',
+              placeholder: 'Xenova/bge-large-zh-v1.5',
+              disabled: pending,
+              onCommit: (next) => apply({ embedLocalModel: next }),
+            }),
+            h('p', { className: 'lx-sub' }, t('settings.embed.cloudTitle')),
+            h(TextRow, {
+              label: t('settings.embed.cloudEndpoint'),
+              value: config.embedApiEndpoint ?? '',
+              placeholder: t('settings.image.endpointPlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ embedApiEndpoint: next }),
+            }),
+            h(TextRow, {
+              label: t('settings.embed.cloudModel'),
+              value: config.embedModel ?? '',
+              placeholder: t('settings.embed.cloudModelPlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ embedModel: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.embed.cloudDimensions'),
+              value: config.embedDimensions ?? null,
+              min: 64,
+              max: 4096,
+              nullable: true,
+              disabled: pending,
+              onCommit: (next) => apply({ embedDimensions: next }),
+            }),
+            h(SecretBlock, {
+              secret: secrets.embed,
+              t,
+              name: 'embed',
+              label: t('settings.embed.key'),
+              onSaved: secretSaved,
+            }),
+          ),
+
           // 画图：API 没配好就默认不画（内嵌画图密钥，不再拆去独立标签页重叠）
           h('section', { className: 'lx-section', 'data-lianxi-group': 'image' },
             h('h3', { className: 'lx-section-title' }, t('settings.image.title')),
@@ -6326,6 +6534,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               options: ['openai', 'custom'],
               disabled: pending,
               onCommit: (next) => apply({ imageProvider: next }),
+            }),
+            h(SelectRow, {
+              label: t('settings.image.protocol'),
+              value: config.imageProtocol || 'openai',
+              options: [
+                { value: 'openai', label: t('settings.image.protocol.openai') },
+                { value: 'dashscope', label: t('settings.image.protocol.dashscope') },
+              ],
+              disabled: pending,
+              onCommit: (next) => apply({ imageProtocol: next }),
             }),
             h(TextRow, {
               label: t('settings.image.endpoint'),
@@ -6414,6 +6632,34 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h(SwitchRow, { label:t('settings.archive.recall'), checked:config.archiveRecallEnabled === true,
               disabled:pending, onChange:next => toggle('archiveRecallEnabled',next) }),
             h('p', { className:'lx-sub' }, t('settings.archive.example')),
+          ),
+
+          // 自动全量备份：定时滚动备份整个数据目录（含 sqlite）
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'backup' },
+            h('h3', { className: 'lx-section-title' }, t('settings.backup.title')),
+            h('p', { className: 'lx-sub' }, t('settings.backup.hint')),
+            h(SwitchRow, {
+              label: t('settings.backup.enabled'),
+              checked: config.backupEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('backupEnabled', next),
+            }),
+            h(NumberRow, {
+              label: t('settings.backup.interval'),
+              value: config.backupIntervalHours ?? 12,
+              min: 1,
+              max: 168,
+              disabled: pending || config.backupEnabled !== true,
+              onCommit: (next) => apply({ backupIntervalHours: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.backup.slots'),
+              value: config.backupSlots ?? 3,
+              min: 1,
+              max: 10,
+              disabled: pending || config.backupEnabled !== true,
+              onCommit: (next) => apply({ backupSlots: next }),
+            }),
           ),
 
           // 日志清理：每类单独设保留天数，0 = 这一类永不清理

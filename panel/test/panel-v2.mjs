@@ -374,15 +374,15 @@ check('有「规则还是模型」块', h2.includes('data-lianxi-model-judge'))
 
 check('没接模型：说「只有规则」，感受判断显示走规则多少次', h2.includes('只有规则') && h2.includes('规则（120 次）'))
 check('没接模型：提示重评不会写出新看法', h2.includes('重评不会写出新看法'))
-// 本地嵌入：装没装、什么模式、门槛，状态页要看得到
+// 语义嵌入：装没装、什么模式、门槛，状态页要看得到
 const embedFrame = { ...view, embed: { ready: true, broken: null, vectors: 42, mode: 'local', floor: 0.55 } }
 h2 = renderWith(embedFrame)
-check('有「本地嵌入」块', h2.includes('data-lianxi-embed-mode') && h2.includes('本地嵌入'))
-check('显示模式和向量条数', h2.includes('42 条向量') && h2.includes('bge-small-zh'))
+check('有「语义嵌入」块', h2.includes('data-lianxi-embed-mode') && h2.includes('语义嵌入'))
+check('显示模式和向量条数', h2.includes('42 条向量') && h2.includes('1024 维'))
 check('显示门槛', h2.includes('data-lianxi-embed-floor') && h2.includes('0.55'))
 
 const embedCold = renderWith({ ...view, embed: { ready: false, broken: null, vectors: 0, mode: 'local', floor: 0.55 } })
-check('没加载时说明「装好了还没用上」', embedCold.includes('装好了，还没用上'))
+check('没加载时说明「已配置，未建向量」', embedCold.includes('已配置，未建向量'))
 
 const embedOff = renderWith({ ...view, embed: { ready: false, broken: null, vectors: 0, mode: 'off', floor: 0.55 } })
 check('关掉时说清楚只用字面', embedOff.includes('只用字面'))

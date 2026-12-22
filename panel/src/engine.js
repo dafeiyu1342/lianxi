@@ -28,23 +28,39 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
 const AUDIT_FIELDS = [
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
-  'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'timezone', 'writeGate',
-  'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider',
+  'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
+  'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
+  'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider', 'imageProtocol',
   'imageApiEndpoint', 'imageModel', 'searchProvider', 'searchApiEndpoint', 'retentionEnabled',
   'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
   'archiveEnabled', 'archiveAfterDays', 'archiveRecallEnabled', 'selfSenseEnabled',
+  'willpowerLimit', 'backupEnabled', 'backupIntervalHours', 'backupSlots',
   'chatAutoConnect', ...MODEL_SETTINGS,
 ]
 
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
   if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
+  if (Object.hasOwn(patch, 'embedMode') && ['local', 'cloud', 'off'].includes(config.embedMode)) result.embedMode = config.embedMode
+  if (Object.hasOwn(patch, 'imageProtocol') && ['openai', 'dashscope'].includes(config.imageProtocol)) result.imageProtocol = config.imageProtocol
+  if (Object.hasOwn(patch, 'embedFloor') && Number.isFinite(config.embedFloor)
+    && config.embedFloor >= 0.2 && config.embedFloor <= 0.95) result.embedFloor = config.embedFloor
+  if (Object.hasOwn(patch, 'embedDimensions') && (config.embedDimensions === null
+    || (Number.isSafeInteger(config.embedDimensions) && config.embedDimensions >= 64 && config.embedDimensions <= 4096))) {
+    result.embedDimensions = config.embedDimensions
+  }
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
+  if (Object.hasOwn(patch, 'willpowerLimit') && Number.isSafeInteger(config.willpowerLimit)
+    && config.willpowerLimit >= 0 && config.willpowerLimit <= 100) result.willpowerLimit = config.willpowerLimit
+  if (Object.hasOwn(patch, 'backupIntervalHours') && Number.isSafeInteger(config.backupIntervalHours)
+    && config.backupIntervalHours >= 1 && config.backupIntervalHours <= 168) result.backupIntervalHours = config.backupIntervalHours
+  if (Object.hasOwn(patch, 'backupSlots') && Number.isSafeInteger(config.backupSlots)
+    && config.backupSlots >= 1 && config.backupSlots <= 10) result.backupSlots = config.backupSlots
   if (Object.hasOwn(patch, 'archiveAfterDays') && Number.isSafeInteger(config.archiveAfterDays)
     && config.archiveAfterDays >= 1 && config.archiveAfterDays <= 3650) result.archiveAfterDays = config.archiveAfterDays
   for (const [key, members, valid] of [
@@ -138,6 +154,7 @@ function statusConfig(config) {
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
     'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
+  if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
     if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
   }
@@ -307,7 +324,30 @@ function publicStatus(status) {
       key, value && typeof value === 'object' ? { ...value, lastError: null } : value,
     ]))
   }
-  if (status.embed && typeof status.embed === 'object') out.embed = { ...status.embed, broken: null }
+  if (status.embed && typeof status.embed === 'object') {
+    const { local, cloud } = status.embed
+    out.embed = {
+      ready: !!status.embed.ready,
+      broken: null,
+      vectors: Number(status.embed.vectors) || 0,
+      dim: Number.isFinite(status.embed.dim) ? status.embed.dim : null,
+      mode: ['local', 'cloud', 'off'].includes(status.embed.mode) ? status.embed.mode : 'local',
+      floor: Number.isFinite(status.embed.floor) ? status.embed.floor : undefined,
+      ...(local && typeof local === 'object' ? {
+        local: { ready: !!local.ready, broken: null, vectors: Number(local.vectors) || 0, dim: Number.isFinite(local.dim) ? local.dim : null },
+      } : {}),
+      ...(cloud && typeof cloud === 'object' ? {
+        cloud: {
+          configured: !!cloud.configured,
+          ready: !!cloud.ready,
+          broken: null,
+          vectors: Number(cloud.vectors) || 0,
+          dim: Number.isFinite(cloud.dim) ? cloud.dim : null,
+          dimensions: Number.isFinite(cloud.dimensions) ? cloud.dimensions : null,
+        },
+      } : {}),
+    }
+  }
   if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, endpoint: undefined }
   return out
 }

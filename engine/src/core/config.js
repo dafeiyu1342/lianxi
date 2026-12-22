@@ -56,11 +56,17 @@ export const DEFAULT_CONFIG = {
   backupIntervalHours: 12,
   backupSlots: 3,
   bucketShares: { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 },
-  // 嵌入（语义召回）：local / cloud / off。cloud 目前和 local 一样走本地 bge——
-  // 云端嵌入这条路从来没实现过，写 cloud 会让人以为有另一条路。off = 只用字面+关键词检索。
+  // 嵌入（语义召回）：local / cloud / off，本地与云端配置可并存并随时切换。
+  //   local：本地 transformers 模型（默认 1024 维 Xenova/bge-large-zh-v1.5，无网免费）
+  //   cloud：OpenAI 兼容 /embeddings 接口（独立密钥 secret:embed；未配齐时 fail-open 退回字面检索）
+  //   off：只用字面+关键词检索
   embedMode: 'local',
   // 语义召回门槛：余弦相似度低于这个算意思不沾边（实测 0.55 附近，宁可多亮两件）
   embedFloor: 0.55,
+  embedLocalModel: 'Xenova/bge-large-zh-v1.5',
+  embedApiEndpoint: '',
+  embedModel: '',
+  embedDimensions: null,
   timezone: null,               // null = 系统时区；IANA 名覆盖
   writeGate: 'warn',            // warn | enforce | off
   reviewEnabled: true,

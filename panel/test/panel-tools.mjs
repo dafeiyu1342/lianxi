@@ -633,6 +633,58 @@ page = renderFrame({ ...frame, tools: { image: { enabled: false, configured: tru
 check('开关关着：显示「开关关着」', page.includes('开关关着'))
 check('Tavily 没密钥：显示免费', page.includes('免费（空结果）'))
 
+// ============ [4] 新增配置项、嵌入双通道、embed 密钥与已睡时长 ============
+console.log('\n[4] 语义嵌入双通道、新增配置项与已睡时长')
+const embedSecretRes = await post('/api/lianxi/secret', { name: 'embed', value: 'sk-embed-PANEL-1234567890abcdef' })
+check('POST /secret 支持 embed 密钥 → 200', embedSecretRes.status === 200 && embedSecretRes.body.name === 'embed' && embedSecretRes.body.secret.configured === true)
+check('GET /config 返回四把密钥（含 embed）', (await call('/api/lianxi/config')).body.secrets?.embed?.configured === true)
+check('embedLocalModel 拒绝路径穿越 ../', (await post('/api/lianxi/config', { patch: { embedLocalModel: '../evil/model' } })).status === 400)
+check('embedLocalModel 接受合法 1024 维模型名', (await post('/api/lianxi/config', { patch: { embedLocalModel: 'Xenova/bge-large-zh-v1.5' } })).status === 200)
+check('embedApiEndpoint 拒绝非 http 协议', (await post('/api/lianxi/config', { patch: { embedApiEndpoint: 'ftp://example.com' } })).status === 400)
+check('embedDimensions 接受 1024 与 null，拒绝越界 32',
+  (await post('/api/lianxi/config', { patch: { embedDimensions: 1024 } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { embedDimensions: null } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { embedDimensions: 32 } })).status === 400)
+check('imageProtocol 接受 openai / dashscope，拒绝其他',
+  (await post('/api/lianxi/config', { patch: { imageProtocol: 'dashscope' } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { imageProtocol: 'invalid' } })).status === 400)
+check('willpowerLimit / llmLimits / backup* 校验生效',
+  (await post('/api/lianxi/config', { patch: { willpowerLimit: 5, llmLimits: { sleep: 0 }, backupEnabled: true, backupIntervalHours: 6, backupSlots: 4 } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { willpowerLimit: -1 } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { llmLimits: { sleep: 1000 } } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { llmLimits: { other: 1 } } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { backupIntervalHours: 0 } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { backupSlots: 20 } })).status === 400)
+
+// 公开状态不泄露云端嵌入端点与模型名
+const pubSt = (await call('/api/lianxi/status')).body.status
+await post('/api/lianxi/config', { patch: { embedApiEndpoint: 'https://secret-embed.invalid/v1', embedModel: 'PRIVATE-EMBED-MODEL' } })
+const pubStAfter = (await call('/api/lianxi/status')).body.status
+check('公开状态不含 embedApiEndpoint 与 embedModel',
+  !JSON.stringify(pubStAfter).includes('secret-embed.invalid') && !JSON.stringify(pubStAfter).includes('PRIVATE-EMBED-MODEL'))
+check('status().embed 暴露 local 与 cloud 双槽位状态',
+  pubSt.embed?.local !== undefined && pubSt.embed?.cloud !== undefined)
+
+// 状态页：睡着且有 sinceMs 时显示「已睡」，醒着时不显示
+const sleepingPage = renderFrame({ ...frame, clock: { ...frame.clock, asleep: true, awakeHours: 0 }, sleeping: { ...frame.sleeping, asleep: true, sinceMs: Date.now() - 90 * 60e3 } })
+check('状态页睡着时渲染 data-lianxi-slept-for（已睡）', sleepingPage.includes('data-lianxi-slept-for="true"') && sleepingPage.includes('已睡'))
+const awakePage = renderFrame({ ...frame, clock: { ...frame.clock, asleep: false, awakeHours: 2 }, sleeping: { ...frame.sleeping, asleep: false, sinceMs: null } })
+check('状态页醒着时不渲染已睡时长', !awakePage.includes('data-lianxi-slept-for'))
+
+// 状态页：语义嵌入卡片并列展示本地与云端双通道
+const dualEmbedPage = renderFrame({
+  ...frame,
+  embed: {
+    mode: 'cloud', ready: true, vectors: 12, dim: 1024, floor: 0.55, broken: null,
+    local: { ready: true, broken: null, vectors: 8, dim: 1024 },
+    cloud: { configured: true, ready: true, broken: null, vectors: 12, dim: 1024 },
+  },
+})
+check('状态页语义嵌入卡片同时渲染本地通道与云端通道',
+  dualEmbedPage.includes('data-lianxi-embed-local="true"')
+  && dualEmbedPage.includes('data-lianxi-embed-cloud="true"')
+  && dualEmbedPage.includes('data-lianxi-embed-dim="true"'))
+
 // ---------- 收尾 ----------
 MiniReact.unmountAll()
 rmSync(dataRoot, { recursive: true, force: true })

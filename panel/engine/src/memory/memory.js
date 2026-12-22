@@ -151,7 +151,8 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   }
 
   function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}, reply = false) {
-    if (limit <= 0) return []
+    const unlimited = limit === null || limit === Infinity
+    if (!unlimited && (!Number.isFinite(limit) || limit <= 0)) return []
     const clauses = [reply && sessions ? `(silenced = 0 OR (layer='contextual' AND id IN
       (SELECT id FROM memory_settled WHERE reason='consolidated')))` : 'silenced = 0']
     const args = []
@@ -187,16 +188,16 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
     const stmt = db.prepare('SELECT * FROM nodes WHERE ' + clauses.join(' AND ')
       + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?')
     const result = []
-    const batch = filter ? 200 : limit
+    const batch = (filter || unlimited) ? 200 : limit
     for (let offset = 0; ; offset += batch) {
       const rows = stmt.all(...args, batch, offset)
       for (const row of rows) {
         const item = hydrate(row)
         if (reply && item.silenced) { item.settled = true; item.silenced = false }
         if (!filter || filter(item)) result.push(item)
-        if (result.length === limit) return result
+        if (!unlimited && result.length === limit) return result
       }
-      if (!filter || rows.length < batch) return result
+      if (rows.length < batch) return result
     }
   }
 

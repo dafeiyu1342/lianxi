@@ -368,6 +368,11 @@ check('搜索结果切换到治理分组', activeGovPane !== null && activeGovPa
 check('有功能开关组', settingsHtml.includes('data-lianxi-group="features"'))
 check('有时段组', settingsHtml.includes('data-lianxi-group="windows"'))
 check('有预算组', settingsHtml.includes('data-lianxi-group="budget"'))
+check('有语义嵌入组（含云端密钥块）', settingsHtml.includes('data-lianxi-group="embed"') && settingsHtml.includes('data-lianxi-group="secret-embed"'))
+check('有自动全量备份组', settingsHtml.includes('data-lianxi-group="backup"'))
+check('画图组含协议选择（openai/dashscope）', settingsHtml.includes('value="dashscope"'))
+check('预算组含意志力上限、睡眠独立预算和分桶份额',
+  settingsHtml.includes('每日意志力上限') && settingsHtml.includes('睡眠独立预算') && settingsHtml.includes('内循环（muse）'))
 check('有治理组', settingsHtml.includes('data-lianxi-group="governance"'))
 check('有密钥组', settingsHtml.includes('data-lianxi-group="secret"'))
 check('持续进化标了 danger', settingsHtml.includes('data-lianxi-switch="danger"'))

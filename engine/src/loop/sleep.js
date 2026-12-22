@@ -151,7 +151,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function consolidate() {
     // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
     const topics = new Map()
-    const fresh = memory.list({ layer: 'contextual', limit: 200, filter: item => {
+    const fresh = memory.list({ layer: 'contextual', limit: null, filter: item => {
       if (item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
       const words = extractKeywords(textOf(item))
       if (!words.length) return false
@@ -205,7 +205,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   async function generalize({ llm = null } = {}) {
     // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
     const seen = new Set()
-    const jots = memory.list({ layer: 'contextual', limit: 200, filter: m => {
+    const jots = memory.list({ layer: 'contextual', limit: null, filter: m => {
       if (!m.tags.includes('jot') || m.tags.includes('generalized')
           || memoryMetadata(m).origin !== 'user' || !eligible(m)) return false
       const id = m.tags.find(tag => tag.startsWith('source-id:'))?.slice(10) ?? m.id
@@ -242,7 +242,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
   // 原件与同字摘记只调用一次。模型有更短的复述时另写一条无发言锚的衍生记录。
   async function retell({ llm = null } = {}) {
-    const toRetell = memory.list({ layer: 'contextual', limit: 100,
+    const toRetell = memory.list({ layer: 'contextual', limit: llm ? 100 : null,
       filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
     if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0

@@ -1,17 +1,21 @@
 // src/memory/embed.js
-// 本地语义嵌入 —— 适配虚穹枢 embed.js（bge-small-zh-v1.5，int8，纯本地）。
+// 语义嵌入 —— 支持本地 1024 维模型（默认 Xenova/bge-large-zh-v1.5，int8）与云端 OpenAI 兼容 /embeddings 并存切换。
 //
-// 关键设计（对齐昨天定的「先规则后模型，模型超时回退规则」）：
-//   - transformers 没装 / 模型没下载 / 加载失败 → 静默降级，返回 null
+// 关键设计（对齐「先规则后模型，模型超时回退规则」）：
+//   - transformers 没装 / 本地模型没下载 / 云端未配齐或失败 → 静默降级，返回 null
 //   - 调用方（recall）拿到 null 就退回字面 + 关键词检索，绝不崩
 //
 // 复用虚穹枢的 int8 量化：向量除以最大绝对值×127 取整 + 记比例 s，
 // 体积是 float32 的 1/4，余弦相似度差不到千分之几。
 
 import { createHash } from 'node:crypto'
+import { withTimeout } from '../core/web.js'
 
 export const MEANING = {
-  model: 'Xenova/bge-small-zh-v1.5',
+  model: 'Xenova/bge-large-zh-v1.5',
+  localDim: 1024,
+  localPresets: ['Xenova/bge-large-zh-v1.5', 'Xenova/bge-base-zh-v1.5', 'Xenova/bge-small-zh-v1.5'],
+  cloudTimeoutMs: 15_000,
   // 余弦相似度低于这个算意思不沾边。实测（30 条语料）：相关 top 最低 0.507、无关 top 最高
   // 0.589，两边有重叠——纯余弦分不开「说的是这件事」和「提到过这件事」，所以门槛定在
   // 中位偏松（0.55），宁可多亮两件，也不让真正相关的那件被漏掉。可用 options.floor 调。
@@ -19,17 +23,112 @@ export const MEANING = {
   top: 6,       // 一句话最多从几件意思相近的记忆开始亮
   batch: 16,
   chars: 400,
-  // 查询前缀。**故意留空**：bge-small-zh-v1.5 的公开模型卡没要求加指令前缀，实测加了反而
-  // 把相关/无关的分数拉平（30 条语料上相关 top 均值 0.546、无关 0.429，差距 0.117；
-  // 不加是 0.628 / 0.487，差距 0.141）。留这个字段是为了将来换模型时能一次改掉。
+  // 查询前缀。**故意留空**：bge-*-zh-v1.5 公开模型卡不要求强制加指令前缀。留这个字段是为了将来换模型时能一次改掉。
   query: '',
+}
+
+const LOCAL_MODEL_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/
+
+/** 校验本地模型标识是否安全（防路径穿越）。 */
+export function isValidLocalModel(name) {
+  return typeof name === 'string' && name.length >= 1 && name.length <= 120
+    && !name.includes('..') && LOCAL_MODEL_RE.test(name)
+}
+
+/** 规范化本地模型名：空或非法回退默认 1024 维模型。 */
+export function validLocalModel(name) {
+  const s = typeof name === 'string' ? name.trim() : ''
+  return isValidLocalModel(s) ? s : MEANING.model
+}
+
+/** 已知本地模型的输出维度（仅用于未加载前展示与初始化）。 */
+export function knownLocalDim(model) {
+  const s = String(model || '')
+  if (/bge-large|bge-m3/i.test(s)) return 1024
+  if (/bge-base/i.test(s)) return 768
+  if (/bge-small/i.test(s)) return 512
+  return null
+}
+
+/** 校验云端嵌入端点（必须是无空白、无登录信息的 http(s):// 地址）。 */
+export function validCloudEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint.trim() || endpoint.length > 300) return false
+  if (!/^https?:\/\/[^\s]+$/i.test(endpoint.trim())) return false
+  try {
+    const u = new URL(endpoint.trim())
+    return !!u.hostname && !u.username && !u.password
+  } catch {
+    return false
+  }
+}
+
+/** 拼接 OpenAI 兼容 /embeddings URL。 */
+export function embedUrl(endpoint) {
+  const base = String(endpoint || '').trim().replace(/\/+$/, '')
+  return /\/embeddings$/i.test(base) ? base : `${base}/embeddings`
+}
+
+/** 校验并 L2 归一化单条向量。 */
+export function normalizeVector(vec) {
+  if (!Array.isArray(vec) || vec.length === 0) throw new Error('云端嵌入返回了空向量')
+  let sum = 0
+  for (let i = 0; i < vec.length; i++) {
+    const v = Number(vec[i])
+    if (!Number.isFinite(v)) throw new Error('云端嵌入返回了非数值向量')
+    sum += v * v
+  }
+  const norm = Math.sqrt(sum)
+  if (norm === 0) return vec.map(() => 0)
+  return vec.map((v) => Number(v) / norm)
+}
+
+/**
+ * 调用 OpenAI 兼容 /embeddings 接口。
+ * @returns {Promise<number[][]>} 已按 index 排序并 L2 归一化的向量列表
+ */
+export async function cloudEmbed(texts, { endpoint, model, apiKey, dimensions = null, fetchFn = fetch, timeoutMs = MEANING.cloudTimeoutMs } = {}) {
+  if (!validCloudEndpoint(endpoint)) throw new Error('云端嵌入 API 地址必须是有效的 http(s):// 地址')
+  const modelName = String(model || '').trim()
+  if (!modelName) throw new Error('未填写云端嵌入模型名')
+  const key = String(apiKey || '').trim()
+  if (!key) throw new Error('未配置云端嵌入密钥')
+  const body = {
+    model: modelName,
+    input: texts,
+    ...(Number.isInteger(dimensions) && dimensions >= 64 && dimensions <= 4096 ? { dimensions } : {}),
+  }
+  const res = await withTimeout(fetchFn, embedUrl(endpoint), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify(body),
+  }, timeoutMs)
+  let raw = ''
+  try { raw = await res.text() } catch { raw = '' }
+  let payload = null
+  try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
+  if (!res.ok) {
+    const detail = payload?.error?.message ?? payload?.message ?? payload?.error
+    const msg = typeof detail === 'string' && detail.trim() ? `：${detail.trim().slice(0, 160)}` : ''
+    throw new Error(`云端嵌入接口错误（${res.status}）${msg}`)
+  }
+  if (!Array.isArray(payload?.data) || payload.data.length !== texts.length) {
+    throw new Error('云端嵌入响应格式无效（data 长度不匹配）')
+  }
+  const sorted = payload.data
+    .map((item, idx) => ({ idx: Number.isInteger(item?.index) ? item.index : idx, embedding: item?.embedding }))
+    .sort((a, b) => a.idx - b.idx)
+  return sorted.map((item) => normalizeVector(item.embedding))
 }
 
 const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16)
 
-// 一套向量的「编码指纹」：换了模型或换了查询/文档模板，指纹就变，旧向量按指纹作废重建。
+// 一套向量的「编码指纹」：换了模型、维度或查询/文档模板，指纹就变，旧向量按指纹作废重建。
 // 不这么做的话，新旧两套坐标混在一张表里点积，算出来的分数没有意义，而且不会报错。
-const templateOf = () => `${MEANING.model}|q=${MEANING.query}|d=${MEANING.query}|c=${MEANING.chars}`
+const localTemplateOf = (localModel) => `${localModel}|q=${MEANING.query}|d=${MEANING.query}|c=${MEANING.chars}`
+const cloudTemplateOf = (cloudModel, dimensions) => `cloud|${cloudModel}|dim=${dimensions ?? 'auto'}|c=${MEANING.chars}`
 
 function quantize(arr) {
   let max = 0
@@ -75,19 +174,74 @@ export function modelEnv(root) {
  * @param {(id, row) => Promise<void>} [options.saveVector] - 存向量回调
  * @param {number|(() => number)} [options.floor] - 语义召回门槛（0~1），缺省用 {@link MEANING.floor}；
  *   传函数则每次召回现取（配置改了不用重建嵌入器）。坏值退回缺省门槛，不崩。
+ * @param {string} [options.mode='local'] - 'local' | 'cloud'
+ * @param {string|null} [options.model=null] - 本地或云端模型名
+ * @param {string} [options.endpoint=''] - 云端 /embeddings 地址（仅 cloud）
+ * @param {(() => string|null)|null} [options.getApiKey=null] - 云端密钥读取函数（仅 cloud）
+ * @param {number|null} [options.dimensions=null] - 云端输出维度（可选，64~4096）
+ * @param {Function} [options.fetchFn=fetch] - 自定义 fetch（测试注入）
+ * @param {number} [options.timeoutMs=MEANING.cloudTimeoutMs] - 云端超时（ms）
  */
-export function createEmbedder({ root, load = null, vectors = {}, saveVector = null, floor = MEANING.floor, canIndex = null } = {}) {
+export function createEmbedder({
+  root,
+  mode = 'local',
+  model = null,
+  endpoint = '',
+  getApiKey = null,
+  dimensions = null,
+  fetchFn = fetch,
+  timeoutMs = MEANING.cloudTimeoutMs,
+  load = null,
+  vectors = {},
+  saveVector = null,
+  floor = MEANING.floor,
+  canIndex = null,
+} = {}) {
+  const activeMode = mode === 'cloud' ? 'cloud' : 'local'
+  const localModel = validLocalModel(model)
+  const cloudModel = String(model || '').trim().slice(0, 100)
+  const cloudEndpoint = String(endpoint || '').trim()
+  const validDim = (Number.isInteger(dimensions) && dimensions >= 64 && dimensions <= 4096) ? dimensions : null
+  const activeModel = activeMode === 'cloud' ? cloudModel : localModel
+  const template = activeMode === 'cloud'
+    ? cloudTemplateOf(cloudModel, validDim)
+    : localTemplateOf(localModel)
+
   let extractor = null
   let loading = null
+  let cloudReady = false
   let broken = null
-  const template = templateOf()
+  let dim = activeMode === 'cloud' ? validDim : knownLocalDim(localModel)
   const store = { vectors: {} }
   for (const [id, row] of Object.entries(vectors || {})) {
     const v = fromRow(row)
-    if (v && row.t === template) store.vectors[id] = v
+    if (v && row.t === template) {
+      store.vectors[id] = v
+      if (dim === null && v.q.length > 0) dim = v.q.length
+    }
+  }
+
+  function readKey() {
+    if (typeof getApiKey !== 'function') return null
+    try {
+      const k = getApiKey()
+      return typeof k === 'string' && k.trim() ? k.trim() : null
+    } catch {
+      return null
+    }
+  }
+
+  function isCloudConfigured() {
+    return validCloudEndpoint(cloudEndpoint) && cloudModel.length > 0 && readKey() !== null
   }
 
   async function ready() {
+    if (activeMode === 'cloud') {
+      if (!validCloudEndpoint(cloudEndpoint)) { broken = new Error('未填写有效的云端嵌入 API 地址'); return null }
+      if (!cloudModel) { broken = new Error('未填写云端嵌入模型名'); return null }
+      if (!readKey()) { broken = new Error('未配置云端嵌入密钥'); return null }
+      return true
+    }
     if (extractor) return extractor
     if (broken) return null
     if (!loading) {
@@ -98,7 +252,7 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
           } else {
             const lib = await import('@huggingface/transformers')
             Object.assign(lib.env, modelEnv(root))
-            extractor = await lib.pipeline('feature-extraction', MEANING.model, { dtype: 'int8' })
+            extractor = await lib.pipeline('feature-extraction', localModel, { dtype: 'int8' })
           }
           return extractor
         } catch (err) {
@@ -111,10 +265,32 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
   }
 
   async function embed(texts) {
+    if (activeMode === 'cloud') {
+      if (!(await ready())) return null
+      try {
+        const vecs = await cloudEmbed(texts, {
+          endpoint: cloudEndpoint,
+          model: cloudModel,
+          apiKey: readKey(),
+          dimensions: validDim,
+          fetchFn,
+          timeoutMs,
+        })
+        cloudReady = true
+        broken = null
+        if (vecs[0]?.length) dim = vecs[0].length
+        return vecs
+      } catch (err) {
+        broken = err
+        return null
+      }
+    }
     const fe = await ready()
     if (!fe) return null
     const out = await fe(texts, { pooling: 'cls', normalize: true })
-    return out.tolist()
+    const vecs = out.tolist()
+    if (vecs[0]?.length) dim = vecs[0].length
+    return vecs
   }
 
   // 给一批记忆建向量（内容变了会重算）
@@ -172,6 +348,7 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
     const threshold = cut()
     if (threshold > 1 || limit <= 0) return new Map()
     for (const [id, row] of Object.entries(store.vectors)) {
+      if (row.q.length !== qv.length) continue
       // 还原 int8 → float，再和查询向量点积（量纲一致）
       let dot = 0
       for (let i = 0; i < row.q.length; i++) {
@@ -203,9 +380,13 @@ export function createEmbedder({ root, load = null, vectors = {}, saveVector = n
 
   function status() {
     return {
-      ready: !!extractor,
+      mode: activeMode,
+      model: activeModel,
+      ready: activeMode === 'cloud' ? cloudReady : !!extractor,
+      configured: activeMode === 'cloud' ? isCloudConfigured() : true,
       broken: broken ? String(broken.message || broken).slice(0, 200) : null,
       vectors: Object.keys(store.vectors).length,
+      dim,
     }
   }
 

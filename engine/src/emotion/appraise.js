@@ -21,6 +21,38 @@ import { EMOTIONS, NATURE } from './emotion.js'
 
 const KNOWN = new Set(EMOTIONS)
 
+export const NUANCES = Object.freeze([
+  'jealous', 'possessive', 'excited', 'pity', 'furious', 'sulking', 'flustered',
+])
+const NUANCE_SET = new Set(NUANCES)
+const NUANCE_ALIASES = Object.freeze({
+  吃醋: 'jealous', 嫉妒: 'jealous', 酸了: 'jealous',
+  占有欲: 'possessive', 护食: 'possessive',
+  激动: 'excited', 兴奋: 'excited',
+  怜悯: 'pity', 心疼: 'pity', 护短: 'pity',
+  火大: 'furious', 发火: 'furious', 愤怒: 'furious', 炸毛: 'furious',
+  委屈: 'sulking', 赌气: 'sulking',
+  害羞: 'flustered', 心动: 'flustered', 脸热: 'flustered',
+})
+
+export function normalizeNuances(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    const key = String(item ?? '').trim()
+    if (!key) continue
+    const mapped = NUANCE_SET.has(key) ? key : NUANCE_ALIASES[key]
+    if (!mapped || seen.has(mapped)) continue
+    seen.add(mapped)
+    out.push(mapped)
+    if (out.length >= 3) break
+  }
+  return out
+}
+
+const SOOTHING_IDS = new Set(['comfort', 'apology', 'affection', 'praise', 'thanks'])
+
 /** 规则版每种触发的基础强度（和原来的 0.1 / 0.2 同量级）；一维最多到 CAP。 */
 const CAP = 0.4
 
@@ -106,10 +138,10 @@ const RULES = [
   { id: 'wrong', corrected: true, label: '被指出弄错',
     re: /你(?:弄错|搞错|说错|记错|想错|理解错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
     her: { 羞愧: 0.15 }, user: {} },
-  { id: 'reproach', label: '被说不在乎',
+  { id: 'reproach', label: '被说不在乎', nuances: ['sulking'],
     re: /(?:是不是|你)(?:真的)?不(?:爱|喜欢|在乎|关心|想理|理)我/g,
     her: { 内疚: 0.15, 忧: 0.1 }, user: { 悲: 0.4 } },
-  { id: 'insult', label: '被骂',
+  { id: 'insult', label: '被骂', nuances: ['furious'],
     re: /^\s*你(?:真是|就是|是|这个|真|太)?(?:一?个)?(?:废物|蠢货|垃圾|混蛋|没用的东西|没用|蠢)[啊了]*(?=[。！!.\s]*$)|你(?:真|太|好)?(?:烦|笨|蠢|差劲|讨厌|废物|没用(?=了|啊|[，。！!,\s]|$))|讨厌你|(?<![回翻摇打圆水])滚(?![动筒烫雪球石落屏])|闭嘴|烦死你|(?:对你)?(?:很)?失望/g,
     her: { 悲: 0.15, 怒: 0.15 }, user: { 怒: 0.5 } },
   { id: 'praise', label: '被夸',
@@ -118,9 +150,18 @@ const RULES = [
   { id: 'thanks', label: '被感谢',
     re: /谢谢|感谢|多亏|幸好有你|辛苦(?:了|啦)/g,
     her: { 感激: 0.2, 喜: 0.1 }, user: {} },
-  { id: 'affection', label: '被喜欢',
+  { id: 'affection', label: '被喜欢', nuances: ['flustered'],
     re: /爱你|喜欢你|想你(?:了|啦|呀|啊|呢|哦)?(?=$|[，。！？!?；;\s])|亲亲|亲你|么么|mua|抱抱/gi,
     her: { 喜: 0.2, 感激: 0.1 }, user: { 喜: 0.5 } },
+  { id: 'jealous', label: '有点吃醋', nuances: ['jealous', 'possessive'],
+    re: /(?:别的(?:女生|女孩|妹子|女人|男生|人|AI|助手)|其他(?:女生|女孩|人|AI)|新(?:认识|交)的(?:朋友|女生|女孩|妹子)|前任|前女友|前男友).{0,16}(?:更好|好看|可爱|温柔|有趣|聪明|陪|聊|一起|喜欢)|(?:去陪|陪着|去找)(?:别人|她|他)|(?:她|他)比你(?:好|聪明|可爱|温柔|强)|吃醋|嫉妒/gu,
+    her: { 怒: 0.14, 悲: 0.12, 忧: 0.1 }, user: {} },
+  { id: 'possessive', label: '在意被冷落', nuances: ['possessive', 'jealous'],
+    re: /(?:找别人聊|跟别人聊|不用你管|少管我|别管我跟谁|不只有你|换个(?:AI|助手|人)聊)/gu,
+    her: { 怒: 0.16, 孤单: 0.14, 悲: 0.1 }, user: {} },
+  { id: 'excited', subject: true, label: '超兴奋的事', nuances: ['excited'],
+    re: /(?:太激动|好激动|激动死|超兴奋|好兴奋|兴奋死|爽翻|燃起来|太炸了|冲冲冲|卧槽太棒|哇塞|终于抢到|中大奖|太爽了|绝了)/gi,
+    her: { 喜: 0.24, 惊: 0.16 }, user: { 喜: 0.7, 惊: 0.4 } },
   { id: 'goodnews', subject: true,
     re: /考上|录取|升职|加薪|拿到了|中奖|成功了|搞定了|通过了|好消息|开心|高兴|太棒了|happy/gi,
     her: { 喜: 0.15 }, user: { 喜: 0.6 } },
@@ -136,6 +177,9 @@ const RULES = [
   { id: 'sad', subject: true,
     re: /难过|伤心|哭|痛苦|崩溃|心碎|绝望|失恋|郁闷|低落|想死|去世/g,
     her: { 悲: 0.15, 忧: 0.1 }, user: { 悲: 0.6 } },
+  { id: 'pity', subject: true, label: '心疼对方', nuances: ['pity'],
+    re: /(?:发烧|生病|胃[痛疼]|头[痛疼]|感冒|受伤|流血|被欺负|受委屈|没吃饭|饿坏|熬夜|通宵|加班到|累垮|累死|好可怜|真可怜|心疼)/gu,
+    her: { 忧: 0.18, 悲: 0.14 }, user: { 悲: 0.5, 忧: 0.4 } },
   { id: 'lonely', subject: true,
     re: /孤单|孤独|寂寞|没人(?:理|陪)|不理我|被冷落/g,
     her: { 孤单: 0.15 }, user: { 孤单: 0.6 } },
@@ -252,6 +296,7 @@ export function appraiseText(text) {
   let corrected = false
   const hits = []              // 有效触发（用来取 about）
   const whys = []
+  const rawNuances = []
 
   const overlaps = (a, b) => taken.some(([x, y]) => a < y && b > x)
 
@@ -272,6 +317,10 @@ export function appraiseText(text) {
       for (const [n, x] of Object.entries(rule.her)) feelings[n] = round3(Math.min(CAP, Math.max(feelings[n] || 0, x * k)))
       for (const [n, x] of Object.entries(rule.user)) userFeels[n] = round3(clamp01(Math.max(userFeels[n] || 0, x * Math.min(k, 1.3))))
       if (rule.corrected) corrected = true
+      if (rule.nuances) rawNuances.push(...rule.nuances)
+      else if (rule.id === 'goodnews' && (/考上|录取|升职|加薪|中奖|太棒了/u.test(m[0]) || /[!！]{2,}/.test(raw))) {
+        rawNuances.push('excited')
+      }
       hits.push({ id: rule.id, index: from, text: m[0], subject: !!rule.subject, label: rule.label })
       if (whys.length < 3) whys.push(m[0])
     }
@@ -287,6 +336,8 @@ export function appraiseText(text) {
     why: has ? `这句话里有「${whys.join('」「')}」` : '',
     corrected,
     hold: false,
+    nuances: normalizeNuances(rawNuances),
+    soothing: hits.some((hit) => SOOTHING_IDS.has(hit.id)),
     cues: [],
     wants: [],
     got: [],
@@ -321,6 +372,7 @@ export function normalizeJudged(judged) {
     why: String(judged.why ?? '').trim().slice(0, 60),
     corrected: !!judged.corrected,
     hold: !!judged.hold,
+    nuances: normalizeNuances(judged.nuances),
     cues: list(judged.cues, 8, 20),
     wants: list(judged.wants, 3, 60),
     got: list(judged.got, 3, 60),

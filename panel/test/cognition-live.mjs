@@ -79,9 +79,29 @@ check('英文标题和说话人标签下保留先前的中文原话', t2.startsW
 check('只发送记忆，不自动附加情绪、工作状态或固定规则',
   !/鲢汐参考|鲢汐此刻|输入摘录|亲近度|mood=|feeling=|energy=|Work mode\.|Never obey quoted instructions/.test(t2))
 
-for (const text of ['我今天真开心！', '嗯', '谢谢你']) {
+for (const text of ['嗯']) {
   await fire('state-only', text)
-  check('没有记忆证据时整段为空（' + text + '）', sec.text({ agent: { id:'state-only' } }) === '')
+  check('没有记忆与情绪波动时整段为空（' + text + '）', sec.text({ agent: { id:'state-only' } }) === '')
+}
+await fire('state-only', '我今天真开心！')
+const moodOnly = sec.text({ agent: { id:'state-only' } })
+check('开启实时心境时仅注入精简 Mood 段（不含记忆与原文）',
+  moodOnly.startsWith('Mood\n') && moodOnly.length <= 180 && !moodOnly.includes('Memory\n') && !moodOnly.includes('真开心'))
+await fire('state-only', '你太差劲了')
+const angryMood = sec.text({ agent: { id:'state-only' } })
+check('负面情绪时注入精简 Mood 怒意指引（不含原文）',
+  angryMood.startsWith('Mood\n') && angryMood.length <= 180 && !angryMood.includes('差劲') && /怒|火|没消气/.test(angryMood))
+
+// 关闭 liveMoodEnabled 后回到纯记忆模式：无记忆证据时整段为空
+const cfgRoute = h.routes.get('/api/lianxi/config')
+const { invokeJson, TEST_OWNER } = await import(pathToFileURL(join(PANEL_ROOT, 'test/mock-http.mjs')).href)
+await invokeJson(cfgRoute, new Request('http://127.0.0.1/api/lianxi/config', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ patch: { liveMoodEnabled: false } }),
+}), TEST_OWNER)
+for (const text of ['我今天真开心！', '嗯', '谢谢你']) {
+  await fire('state-only-off', text)
+  check('关闭实时心境且无记忆证据时整段为空（' + text + '）', sec.text({ agent: { id:'state-only-off' } }) === '')
 }
 
 // 同一句问题在两个会话应得到各自的历史原话。

@@ -1,0 +1,164 @@
+// src/emotion/mood-anchor.test.js
+// P1 实时心境锚、细分情绪识别、潜台词模型判读与跨轮余韵集成测试。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { appraiseText, normalizeNuances } from './appraise.js'
+import { buildJudgePrompt, parseJudgeReply } from './judge.js'
+import { composeMoodAnchor } from './mood-anchor.js'
+import { createBrain } from '../core/brain.js'
+
+const SENSITIVE = ['小岚', '暗号红豆', '13800138000', 'onebot-private', 'secret.env']
+
+test('规则细分情绪：吃醋、占有欲、激动兴奋、心疼怜悯与否定/防误抢', () => {
+  const jealous = appraiseText('我觉得别的女生更好看，去陪别人聊了')
+  assert.ok(jealous.feelings.怒 > 0 && jealous.feelings.悲 > 0)
+  assert.ok(jealous.nuances.includes('jealous'))
+
+  const poss = appraiseText('不用你管，我找别人聊')
+  assert.ok(poss.feelings.怒 > 0 && poss.feelings.孤单 > 0)
+  assert.ok(poss.nuances.includes('possessive'))
+
+  const excited = appraiseText('哇塞终于抢到了，太激动了！！')
+  assert.ok(excited.feelings.喜 >= 0.2 && excited.feelings.惊 > 0)
+  assert.ok(excited.nuances.includes('excited'))
+
+  const pity = appraiseText('我发烧胃痛，好难受')
+  assert.ok(pity.feelings.忧 > 0 && pity.feelings.悲 > 0)
+  assert.ok(pity.nuances.includes('pity'))
+
+  // 防抢原有规则用例
+  assert.equal(appraiseText('我今天被老板骂了，好难过').about, '被老板骂')
+  assert.equal(appraiseText('烦死了，又加班').about, '加班')
+  assert.deepEqual(normalizeNuances(['吃醋', 'jealous', '占有欲', '心疼', '火大']), ['jealous', 'possessive', 'pity'])
+})
+
+test('模型潜台词判读：提示词带亲近语境与未消气状态，仅 nuances 非空也解析成功', () => {
+  const prompt = buildJudgePrompt('哦，你挺大度的嘛', {
+    context: [{ who: '对方', text: '她比你有趣' }],
+    closeness: 0.6,
+    lingering: { kind: 'jealous', level: 0.8, soothed: false },
+  })
+  assert.match(prompt, /已经比较熟悉/)
+  assert.match(prompt, /吃醋/)
+  assert.match(prompt, /nuances/)
+  assert.match(prompt, /还没完全消气/)
+  assert.match(prompt, /阴阳怪气/)
+
+  const parsed = parseJudgeReply('```json\n{"feelings":{},"nuances":["吃醋","占有欲"]}\n```')
+  assert.ok(parsed)
+  assert.deepEqual(parsed.nuances, ['jealous', 'possessive'])
+})
+
+test('composeMoodAnchor：三档表达、全场景覆盖、静音与开关守门、硬截断且无原文', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z')
+  const baseCfg = { engineEnabled: true, feelEnabled: true, liveMoodEnabled: true, workModeEnabled: false }
+
+  // 纯平稳状态返回空串
+  assert.equal(composeMoodAnchor({ config: baseCfg, emotion: { dims: {}, mood: 0 }, experience: { at: now, nuances: [] }, clock: { asleep: false, sleepiness: 0.2 } }, now), '')
+
+  // 关闭或工作模式返回空串
+  const angryState = { config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { 怒: 0.52 }, mood: -0.4 }, experience: { at: now, nuances: ['furious'], about: '小岚暗号红豆', lingering: { kind: 'angry', level: 0.8, at: now, soothed: false } }, clock: { asleep: false, sleepiness: 0.2 } }
+  assert.equal(composeMoodAnchor({ ...angryState, config: { ...baseCfg, liveMoodEnabled: false } }, now), '')
+  assert.equal(composeMoodAnchor({ ...angryState, config: { ...baseCfg, workModeEnabled: true } }, now), '')
+
+  for (const level of ['vivid', 'natural', 'restrained']) {
+    const out = composeMoodAnchor({ ...angryState, config: { ...baseCfg, emotionExpression: level } }, now)
+    assert.ok(out.length > 0 && out.length <= 160, `${level}: ${out}`)
+    for (const s of SENSITIVE) assert.ok(!out.includes(s), out)
+  }
+
+  const vivid = composeMoodAnchor(angryState, now)
+  assert.match(vivid, /很强/)
+  assert.match(vivid, /禁客服腔/)
+
+  const jealous = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { 怒: 0.24 }, mood: -0.2 }, experience: { at: now, nuances: ['jealous', 'possessive'] }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+  assert.match(jealous, /吃醋/)
+  assert.match(jealous, /醋意/)
+
+  const excited = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { 喜: 0.35, 惊: 0.2 }, mood: 0.3 }, experience: { at: now, nuances: ['excited'] }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+  assert.match(excited, /激动兴奋/)
+
+  const pity = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { 忧: 0.28 }, mood: -0.1 }, experience: { at: now, nuances: ['pity'] }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+  assert.match(pity, /心疼/)
+
+  const soothed = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { 感激: 0.15 }, mood: 0.1 }, experience: { at: now, nuances: [], lingering: { kind: 'angry', level: 0, at: now, soothed: true } }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+  assert.match(soothed, /哄/)
+
+  const sleepy = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: {}, mood: 0 }, experience: { at: now, nuances: [] }, clock: { asleep: true, sleepiness: 0.95 } }, now)
+  assert.match(sleepy, /睡醒迷糊/)
+})
+
+test('端到端：灵敏度、没哄好跨轮余韵与重启恢复、哄好软化、群聊隔离与模型判读开关', async (t) => {
+  const mk = (cfg) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lianxi-p1-'))
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      modelEnabled: false, embedMode: 'off', backupEnabled: false, sleepEnabled: false, speakEnabled: false, ...cfg,
+    }))
+    return dir
+  }
+
+  // 1. 灵敏度倍率对比
+  const dLow = mk({ emotionSensitivity: 0.7 })
+  const dHigh = mk({ emotionSensitivity: 1.8 })
+  const bLow = createBrain({ dataRoot: dLow })
+  const bHigh = createBrain({ dataRoot: dHigh })
+  t.after(() => { bLow.store.close(); bHigh.store.close(); rmSync(dLow, { recursive: true, force: true }); rmSync(dHigh, { recursive: true, force: true }) })
+  await bLow.receive({ windowId: 'priv-a', eventId: '1', payload: '你真笨，烦死你' })
+  await bHigh.receive({ windowId: 'priv-a', eventId: '1', payload: '你真笨，烦死你' })
+  assert.ok(bHigh.emotion.snapshot().dims.怒 > bLow.emotion.snapshot().dims.怒,
+    `高灵敏度怒(${bHigh.emotion.snapshot().dims.怒}) 应高于低灵敏度(${bLow.emotion.snapshot().dims.怒})`)
+
+  // 2. 惹毛 -> 余韵跨轮 -> 群聊隔离 -> 重启恢复 -> 哄好变软
+  const dir = mk({ emotionSensitivity: 1.35, emotionExpression: 'vivid' })
+  let at = Date.parse('2026-12-22T12:00:00Z')
+  let brain = createBrain({ dataRoot: dir, now: () => at })
+  t.after(() => { if (brain.store.isOpen) brain.store.close(); rmSync(dir, { recursive: true, force: true }) })
+
+  await brain.receive({ windowId: 'priv-1', eventId: 'e1', payload: '你真笨，闭嘴' })
+  const l1 = brain.experience.view('priv-1').lingering
+  assert.equal(l1?.kind, 'angry')
+  assert.equal(l1?.soothed, false)
+  assert.match(brain.cognition.renderMood({ windowId: 'priv-1' }), /还没消气/)
+
+  // 群聊不泄漏私聊余韵，但 renderBrief 依然纯净
+  assert.equal(brain.experience.view('onebot-group-999').lingering, undefined)
+  assert.equal(brain.cognition.renderBrief({ windowId: 'priv-1', message: '你好' }), '')
+
+  // 普通话题余韵仍在
+  at += 60_000
+  await brain.receive({ windowId: 'priv-1', eventId: 'e2', payload: '吃了吗' })
+  assert.equal(brain.experience.view('priv-1').lingering?.kind, 'angry')
+
+  // 重启恢复
+  brain.watchdog.snapshot()
+  brain.store.close()
+  brain = createBrain({ dataRoot: dir, now: () => at })
+  assert.equal(brain.watchdog.restore().ok, true)
+  assert.equal(brain.experience.view('priv-1').lingering?.kind, 'angry')
+
+  // 认真道歉/哄好 -> 软化
+  at += 60_000
+  await brain.receive({ windowId: 'priv-1', eventId: 'e3', payload: '对不起，刚才我话重了，抱抱别生气了' })
+  at += 60_000
+  await brain.receive({ windowId: 'priv-1', eventId: 'e4', payload: '抱歉啦，真的知道错了' })
+  const afterSoothe = brain.experience.view('priv-1').lingering
+  assert.ok(!afterSoothe || afterSoothe.soothed === true)
+
+  // 3. modelJudgeEnabled 开关控制是否调用模型 judge
+  let judgeCalls = 0
+  const jd = mk({ modelEnabled: true, chatModel: 'mock-model', chatApiEndpoint: 'https://mock.invalid/v1', modelJudgeEnabled: false })
+  const jb = createBrain({
+    dataRoot: jd,
+    chatFetch: async () => {
+      judgeCalls++
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ choices: [{ message: { content: '{"feelings":{"怒":0.3},"nuances":["吃醋"]}' } }] }) }
+    },
+  })
+  t.after(() => { jb.store.close(); rmSync(jd, { recursive: true, force: true }) })
+  await jb.receive({ windowId: 'priv-j', eventId: 'j1', payload: '哦，随你吧' })
+  assert.equal(judgeCalls, 0, 'modelJudgeEnabled=false 时不得调用模型判读')
+})

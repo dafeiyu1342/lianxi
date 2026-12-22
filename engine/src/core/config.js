@@ -17,6 +17,10 @@ export const DEFAULT_CONFIG = {
   speakEnabled: true,
   sleepEnabled: true,
   feelEnabled: true,
+  liveMoodEnabled: true,
+  emotionExpression: 'vivid',    // restrained | natural | vivid
+  emotionSensitivity: 1.35,      // 0.5 ~ 2.0：情绪敏感度倍率（非工作模式）
+  modelJudgeEnabled: true,       // 启用已连接对话模型读取潜台词/反话/吃醋
   stateInjectEnabled: true,
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
   // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。

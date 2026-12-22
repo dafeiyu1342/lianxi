@@ -58,8 +58,14 @@ export function createSection({ cognition = null, logger = null } = {}) {
       if (archive && !canUseArchive(windowId, signal)) return ''
       if (brief) {
         if (!windowId || !message) return ''
-        const text = cognition.renderBrief({ windowId, message, excludeId })
-        return typeof text === 'string' && text.trim() ? 'Memory\n' + text : ''
+        const memoryText = cognition.renderBrief({ windowId, message, excludeId })
+        const moodText = typeof cognition.renderMood === 'function' ? cognition.renderMood({ windowId }) : ''
+        const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
+        const mood = typeof moodText === 'string' ? moodText.trim() : ''
+        if (mem && mood) return 'Memory\n' + mem + '\n\nMood\n' + mood
+        if (mem) return 'Memory\n' + mem
+        if (mood) return 'Mood\n' + mood
+        return ''
       }
       // 保持对尚无短摘要接口的旧引擎的兼容。
       return cognition.render({ windowId, message, excludeId })

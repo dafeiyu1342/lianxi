@@ -24,6 +24,7 @@ import { correctionInfo, correctionSubject } from './memory/corrections.js'
 import { ARCHIVE_LIMIT, archiveRequest } from './memory/archive.js'
 import { AFFAIR_LABELS } from './memory/affairs.js'
 import { BRIEF_RULES, composeBrief, expressionHints } from './brief.js'
+import { composeMoodAnchor } from './emotion/mood-anchor.js'
 
 export { BRIEF_RULES }
 
@@ -293,6 +294,15 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return result.text
   }
 
+  // 实时心境锚与记忆引文分离，仅读受控状态词表与本会话授权的余韵。
+  function renderMood({ windowId } = {}) {
+    if (typeof windowId !== 'string' || !windowId.trim()) return ''
+    if (!host?.promptState || host.config?.engineEnabled === false || host.config?.feelEnabled === false
+      || host.config?.liveMoodEnabled !== true) return ''
+    const st = stateOf(windowId)
+    return st ? composeMoodAnchor(st, now()) : ''
+  }
+
   // 动态上下文刷新是同步的，仅消费已就绪、未撤销的结果。
   function render({ message = '', windowId, excludeId } = {}) {
     const st = stateOf(windowId)
@@ -460,7 +470,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   }
 
   const api = {
-    build, render, renderBrief, styleBrief, briefRules:BRIEF_RULES, prime, recall, attach, noteCandidates,
+    build, render, renderBrief, renderMood, styleBrief, briefRules:BRIEF_RULES, prime, recall, attach, noteCandidates,
     isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
     takeReplyEvidence, forgetEvidence, forgetMemories,
   }

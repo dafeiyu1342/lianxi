@@ -26,7 +26,8 @@ const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider',
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
 const AUDIT_FIELDS = [
-  'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled',
+  'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
+  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
@@ -41,8 +42,15 @@ const AUDIT_FIELDS = [
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
+  }
+  if (Object.hasOwn(patch, 'emotionExpression') && ['restrained', 'natural', 'vivid'].includes(config.emotionExpression)) {
+    result.emotionExpression = config.emotionExpression
+  }
+  if (Object.hasOwn(patch, 'emotionSensitivity') && Number.isFinite(config.emotionSensitivity)
+    && config.emotionSensitivity >= 0.5 && config.emotionSensitivity <= 2.0) {
+    result.emotionSensitivity = config.emotionSensitivity
   }
   if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
   if (Object.hasOwn(patch, 'embedMode') && ['local', 'cloud', 'off'].includes(config.embedMode)) result.embedMode = config.embedMode
@@ -146,13 +154,13 @@ function statusConfig(config) {
   // strings, endpoints, private bindings, and future ad hoc config stay on /config.
   const safe = {}
   for (const key of [
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
-    'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays',
+    'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
@@ -160,6 +168,7 @@ function statusConfig(config) {
   }
   for (const [key, values] of Object.entries({
     embedMode: ['local', 'cloud', 'off'], writeGate: ['warn', 'enforce', 'off'],
+    emotionExpression: ['restrained', 'natural', 'vivid'],
     imageProvider: ['openai', 'custom'], imageProtocol: ['openai', 'dashscope'], searchProvider: ['tavily', 'free'],
   })) if (values.includes(visible[key])) safe[key] = visible[key]
   for (const [key, members] of Object.entries({ llmLimits: ['sleep'], bucketShares: ['muse', 'speak', 'sleep', 'feel'], retentionDays: ['events', 'evidence', 'review', 'audit', 'contextual'] })) {
@@ -197,6 +206,8 @@ const SAFE_EXPERIENCE_REASONS = new Set([
   '正负情绪同时在场，心里有些复杂', '对方表达歉意，心里更踏实了一些', '受到对方复杂情绪的牵动',
   '感受到对方情绪低落或紧绷，心里跟着牵挂起来', '感受到对方情绪不错，心里也跟着暖了一点',
   '联想到过往类似情形，心里隐约有些担心', '眼下没有新波动，延续刚才的情绪余韵', '情绪平稳，没有明显波动',
+  '心里泛起一股酸意和占有欲', '兴奋得有点按捺不住', '心里一阵发软，很心疼对方',
+  '被对方哄住了，心里的气散了大半',
 ])
 const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
   '语气柔和下来，慢慢放松', '语气柔和温暖，带着一点愉快', '语气轻快些，带点小小惊讶',
@@ -218,7 +229,11 @@ const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
   '语气轻快温和，顺着对方的好心情回应', '语气略带谨慎和提醒，不过度渲染焦虑',
   '把情绪往里收了收，语气尽量平稳克制', '心里有波澜但表现克制，语气温和',
   '语气略带余绪，自然收着一点', '保持温和轻快的余韵', '语气平稳沉静', '自然平和地回应',
+  '带着点醋意和别扭，酸溜溜试探又不肯直接服软', '语气雀跃上扬，兴致勃勃多说几句',
+  '语气放软又护短，急切关心对方的情况', '火气退下去心也软了，带着点别扭顺坡下驴',
 ])
+const SAFE_NUANCES = new Set(['jealous', 'possessive', 'excited', 'pity', 'furious', 'sulking', 'flustered'])
+const SAFE_LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
 
 function publicStatus(status) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return status
@@ -257,6 +272,15 @@ function publicStatus(status) {
       automation: Number.isSafeInteger(input.automation) && input.automation >= 0 ? input.automation : 0,
       invalidSource: Number.isSafeInteger(input.invalidSource) && input.invalidSource >= 0 ? input.invalidSource : 0,
       legacyPending: Number.isSafeInteger(input.legacyPending) && input.legacyPending >= 0 ? input.legacyPending : 0,
+      nuances: Array.isArray(input.nuances) ? [...new Set(input.nuances.filter((x) => SAFE_NUANCES.has(x)))].slice(0, 3) : [],
+      ...(input.lingering && typeof input.lingering === 'object' && SAFE_LINGERING_KINDS.has(input.lingering.kind)
+        && Number.isFinite(input.lingering.level) ? {
+        lingering: {
+          kind: input.lingering.kind,
+          level: Math.max(0, Math.min(1, Number(input.lingering.level))),
+          soothed: input.lingering.soothed === true,
+        },
+      } : {}),
     }
   }
   if (status.emotion && typeof status.emotion === 'object') {

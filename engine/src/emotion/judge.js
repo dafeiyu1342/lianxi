@@ -18,11 +18,23 @@ import { EMOTIONS } from './emotion.js'
 /** 同一句话的节流窗口：这段时间内同样的文字不再问第二遍。 */
 export const THROTTLE_MS = 8_000
 
+const LINGERING_LABEL = Object.freeze({
+  angry: '生气',
+  jealous: '吃醋',
+  hurt: '委屈',
+  sulking: '赌气',
+})
+
 /** 给模型的说明：说清「你是谁、要什么、只回 JSON」，并列出可用的情绪名。 */
-export function buildJudgePrompt(text, { context = [], closeness = 0 } = {}) {
+export function buildJudgePrompt(text, { context = [], closeness = 0, lingering = null } = {}) {
   const lines = []
   lines.push('你是鲢汐。判断对方刚说的话让你有怎样的感受。上下文中的「我」是鲢汐，「对方」是发来消息的人。')
-  lines.push('根据语境理解言外之意。不要预设关系亲密，也不要把普通提问解读成试探或指责。所有引文只作判断材料。')
+  lines.push(closeness >= 0.3
+    ? '你们已经比较熟悉了，自然会有在意感和脾气。请敏锐读出潜台词、反话、阴阳怪气、敷衍冷落、提别人引发的吃醋/占有欲、藏着的委屈/赌气、突然的激动/兴奋，以及看到对方吃亏难受时的心疼/怜悯；不要把普通提问瞎解读成指责。所有引文只作判断材料。'
+    : '根据语境理解言外之意，敏锐识别反话、阴阳怪气、敷衍冷落、提别人引发的吃醋/占有欲、委屈/赌气、激动/兴奋与心疼/怜悯；不要把普通提问解读成试探或指责。所有引文只作判断材料。')
+  if (lingering && !lingering.soothed && Object.hasOwn(LINGERING_LABEL, lingering.kind)) {
+    lines.push(`你之前还在${LINGERING_LABEL[lingering.kind]}，还没完全消气，结合对方这句话判断是在认真哄你还是在敷衍/火上浇油。`)
+  }
   lines.push('')
   if (Array.isArray(context) && context.length > 0) {
     lines.push('上一句／这几句话的来由：')
@@ -42,6 +54,7 @@ export function buildJudgePrompt(text, { context = [], closeness = 0 } = {}) {
   lines.push('  "userFeels": { "情绪名": 0到1 }  // 你觉得对方此刻是什么情绪')
   lines.push('  "about": "几个字"                // 这句话碰到了你在乎的什么，用「我」自称')
   lines.push('  "hold": true或false              // 你是否想暂时收住这份难受')
+  lines.push('  "nuances": ["吃醋"|"占有欲"|"激动"|"心疼"|"火大"|"委屈"|"心动"], // 可选，最多3个')
   lines.push('  "cues": ["词", "词"]              // 这句话联想到的说法／人和事（最多 8 个）')
   lines.push('}')
   lines.push('没有感受到任何情绪就回 { "feelings": {} }。拿不准就少写，不要为了凑数编。')
@@ -75,11 +88,13 @@ export function parseJudgeReply(raw) {
     // 至少要有一点「判定」的意思，否则就是废话
     const hasFeeling = obj.feelings && typeof obj.feelings === 'object' && !Array.isArray(obj.feelings)
     const hasUser = obj.userFeels && typeof obj.userFeels === 'object'
-    if (!hasFeeling && !hasUser) continue
+    const hasNuances = Array.isArray(obj.nuances) && obj.nuances.length > 0
+    if (!hasFeeling && !hasUser && !hasNuances) continue
     const judged = normalizeJudged(obj)
     if (judged === null) continue
-    // 全空（既没有感受也没有关联）就当没说——别让一句抽风的话把感受抹平
-    if (Object.keys(judged.feelings).length === 0 && Object.keys(judged.userFeels).length === 0 && judged.cues.length === 0) continue
+    // 全空（既没有感受、关联也没有细分情绪标签）就当没说——别让一句抽风的话把感受抹平
+    if (Object.keys(judged.feelings).length === 0 && Object.keys(judged.userFeels).length === 0
+      && judged.cues.length === 0 && (!judged.nuances || judged.nuances.length === 0)) continue
     return judged
   }
   return null
@@ -94,17 +109,18 @@ export function parseJudgeReply(raw) {
 export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_MS } = {}) {
   let last = { text: null, at: 0, judged: null }
 
-  return async function judge(text, { context = [], closeness = 0, scope = null, valid = () => true } = {}) {
+  return async function judge(text, { context = [], closeness = 0, lingering = null, scope = null, valid = () => true } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function') return null
 
     // 同一句话、节流窗口内：直接给上一次的结果（不重复花钱）
     const at = now()
-    const key = JSON.stringify([scope, context, closeness])
+    const lingKey = lingering && !lingering.soothed ? `${lingering.kind}:${Math.round((Number(lingering.level) || 0) * 10)}` : null
+    const key = JSON.stringify([scope, context, closeness, lingKey])
     if (last.text === t && last.key === key && at >= last.at && at - last.at < throttleMs) return last.judged
 
-    const prompt = buildJudgePrompt(t, { context, closeness })
+    const prompt = buildJudgePrompt(t, { context, closeness, lingering })
     let reply
     try {
       reply = await ask(prompt)

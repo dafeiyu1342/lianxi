@@ -192,6 +192,16 @@ for (const mode of ['local', 'cloud', 'off']) {
 }
 check('召回门槛越界 → 400', (await post('/api/lianxi/config', { patch: { embedFloor: 1.5 } })).status === 400 && (await post('/api/lianxi/config', { patch: { embedFloor: -0.1 } })).status === 400 && (await post('/api/lianxi/config', { patch: { embedFloor: 'loose' } })).status === 400)
 check('召回门槛 0.7 → 200 并写进去', (await post('/api/lianxi/config', { patch: { embedFloor: 0.7 } })).body.config.embedFloor === 0.7)
+// 情绪与脾气配置校验
+check('情绪表达档位非法值 → 400', (await post('/api/lianxi/config', { patch: { emotionExpression: 'angry-max' } })).status === 400)
+for (const expr of ['restrained', 'natural', 'vivid']) {
+  check(`情绪表达档位 ${expr} → 200`, (await post('/api/lianxi/config', { patch: { emotionExpression: expr } })).body.config.emotionExpression === expr)
+}
+check('情绪灵敏度越界 → 400', (await post('/api/lianxi/config', { patch: { emotionSensitivity: 0.2 } })).status === 400 && (await post('/api/lianxi/config', { patch: { emotionSensitivity: 2.5 } })).status === 400 && (await post('/api/lianxi/config', { patch: { emotionSensitivity: 'high' } })).status === 400)
+check('情绪灵敏度 1.6 → 200', (await post('/api/lianxi/config', { patch: { emotionSensitivity: 1.6 } })).body.config.emotionSensitivity === 1.6)
+check('实时心境与模型判读开关校验', (await post('/api/lianxi/config', { patch: { liveMoodEnabled: 'yes' } })).status === 400 && (await post('/api/lianxi/config', { patch: { modelJudgeEnabled: 1 } })).status === 400)
+check('合法更新实时心境与模型判读开关 → 200', (await post('/api/lianxi/config', { patch: { liveMoodEnabled: false, modelJudgeEnabled: false } })).status === 200)
+await post('/api/lianxi/config', { patch: { liveMoodEnabled: true, modelJudgeEnabled: true, emotionExpression: 'vivid', emotionSensitivity: 1.35 } })
 check('status 带嵌入状态（调用/log 能看到 ready/mode/floor）', (await call('/api/lianxi/status')).body.status.embed?.mode !== undefined, JSON.stringify((await call('/api/lianxi/status')).body.status.embed).slice(0, 200))
 
 const secretCfg = await call('/api/lianxi/config')

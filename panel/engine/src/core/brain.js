@@ -475,16 +475,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   async function readFeeling(text, windowId, signal) {
-    if (config.feelEnabled === false || !model.configured()) return null
+    if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
     const context = recentTurns(windowId)
     const closeness = experience.relationship(windowId).closeness
-    const limit = Math.min(3000, Math.max(50, Number(config.judgeWaitMs) || 1500))
+    const ling = experience.view(windowId)?.lingering
+    const lingering = ling && !ling.soothed ? { kind: ling.kind, level: ling.level } : null
+    const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
     return bounded(async () => {
       if (!model.connected()) await model.ensureConnected()
       if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
-      return judge(text, { context, closeness, scope: windowId,
-        valid: () => !signal?.aborted && Date.now() < expires && config.feelEnabled !== false })
+      return judge(text, { context, closeness, lingering, scope: windowId,
+        valid: () => !signal?.aborted && Date.now() < expires && config.feelEnabled !== false && config.modelJudgeEnabled !== false })
     }, limit)
   }
 
@@ -514,8 +516,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const relation = contact ? experience.relationship(windowId) : { closeness: 0 }
     const trust = relation.trust ?? .5
     const social = { contact: contact && relationSignal !== 'conflict', familiarity: relation.closeness, trust }
+    const lingering = contact && !work && windowId && !groupSession(windowId) ? experience.view(windowId)?.lingering ?? null : null
+    const soothing = !!((external ? appraiseText(text).soothing : j.soothing))
+    const sensitivity = !work && enabled ? Math.max(0.5, Math.min(2.0, Number(config.emotionSensitivity) || 1)) : 1
     const result = evaluateExperience({
       text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE,
+      lingering, sensitivity, soothing,
       respond: (delta, opts) => feel(delta, { ...opts, ...social }),
       bonding: neurochem.effects().bonding * (1 + .3 * (trust - .5)),
       psyche: { ...psyche, contagion: (uf) => psyche.contagion(uf, relation.closeness) },
@@ -537,8 +543,32 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       neurochem.fromFeelings({}, emotion.NATURE, AROUSAL, social)
     }
     if (result.care) for (const name of Object.keys(gains)) emotion.care(name, result.care.w)
+    if (!work && enabled && sensitivity > 1) {
+      const bonus = Math.min(0.85, 0.35 * (sensitivity - 0.5))
+      const intenseNuance = result.nuances.some(n => n === 'jealous' || n === 'possessive' || n === 'furious' || n === 'sulking')
+      for (const dim of ['怒', '悲', '孤单']) {
+        if ((gains[dim] || 0) >= 0.1 || (intenseNuance && (gains[dim] || 0) >= 0.05)) emotion.care(dim, bonus)
+      }
+    }
+    let lingeringInput = null
+    if (!work && enabled && contact && !groupSession(windowId)) {
+      const n = result.nuances
+      if (n.includes('jealous') || n.includes('possessive')) {
+        lingeringInput = { kind: 'jealous', level: Math.max(0.55, Math.min(1, Math.max(gains.怒 || 0, gains.悲 || 0, gains.孤单 || 0) * 2.5)), turnsLeft: 5 }
+      } else if (n.includes('furious') || (gains.怒 || 0) >= 0.14) {
+        lingeringInput = { kind: 'angry', level: Math.max(0.55, Math.min(1, (gains.怒 || 0) * 2.5)), turnsLeft: 5 }
+      } else if (n.includes('sulking') || (gains.孤单 || 0) >= 0.16) {
+        lingeringInput = { kind: 'sulking', level: Math.max(0.5, Math.min(1, Math.max(gains.悲 || 0, gains.孤单 || 0) * 2.5)), turnsLeft: 4 }
+      } else if ((gains.悲 || 0) >= 0.16) {
+        lingeringInput = { kind: 'hurt', level: Math.max(0.5, Math.min(1, (gains.悲 || 0) * 2.5)), turnsLeft: 4 }
+      } else if (result.apology || soothing) {
+        lingeringInput = { soothe: true }
+      } else if (n.includes('excited') || (gains.喜 || 0) >= 0.2) {
+        lingeringInput = { kind: 'excited', level: Math.max(0.45, Math.min(1, (gains.喜 || 0) * 2)), turnsLeft: 3 }
+      }
+    }
     // 一条经历带走它自己的感受。上一句留下的强烈情绪不能顶替本句的新反应。
-    return { ...result, judged: j, tone: toneOf(gains) }
+    return { ...result, judged: j, tone: toneOf(gains), lingeringInput }
   }
 
   function coreState() {
@@ -790,8 +820,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       }
       if (/^(?:请|以后|先|你)*(?:不用|别|不要|停止)(?:再)?(?:提醒我|通知我)(?:了)?$/u.test(directive)) declined = true
       outreach.observe(windowId, memoryId, payload, declined)
-      const { tone, reason, expression } = result
-      next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, relationSignal }, coreState())
+      const { tone, reason, expression, nuances, lingeringInput } = result
+      next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
       store.exec('RELEASE receive_human')
     } catch (error) {
@@ -981,6 +1011,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     sleep.clearManualRest()
     if (!clock.snapshot().asleep) { sleepSince = null; return false }
     clock.wakeUp()
+    experience.clearLingering?.()
     sleepSince = null
     if (sleepStats.woke[reason] !== undefined) sleepStats.woke[reason]++
     return true
@@ -1692,13 +1723,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // compact：给面板推送的轻量版——精神网只给摘要（计数/脑区/发育/最活跃几个），不带全部节点文本
   // 共享身体和感受，不把全局画像、原文或其他人的关系传给当前对话。
   function promptState(windowId) {
-    const { stateInjectEnabled, engineEnabled, feelEnabled, workModeEnabled, timezone } = config
+    const { stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone } = config
     const localVoice = createVoice()
     if (windowId) for (const turn of recentTurns(windowId)) {
       if (turn.who === '对方') localVoice.listen(turn.text)
     }
     return {
-      config: { stateInjectEnabled, engineEnabled, feelEnabled, workModeEnabled, timezone },
+      config: { stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone },
       experience: experience.view(windowId),
       quiet: experience.quiet(windowId),
       psyche: experience.relationship(windowId),

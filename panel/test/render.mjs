@@ -366,6 +366,8 @@ settingsTree = MiniReact.renderToTree(SettingsBody, { t: tEn })
 const activeGovPane = findNode(settingsTree, (node) => node.props?.['data-lianxi-pane'] === 'gov')
 check('搜索结果切换到治理分组', activeGovPane !== null && activeGovPane.props.hidden === false)
 check('有功能开关组', settingsHtml.includes('data-lianxi-group="features"'))
+check('有情绪与脾气表现组', settingsHtml.includes('data-lianxi-group="emotion"') && settingsHtml.includes('情绪灵敏度'))
+check('英文情绪与脾气文案完整', /Emotion &(?:amp; )?temperament/.test(englishSettingsHtml) && englishSettingsHtml.includes('Live mood anchor'))
 check('有时段组', settingsHtml.includes('data-lianxi-group="windows"'))
 check('有预算组', settingsHtml.includes('data-lianxi-group="budget"'))
 check('有语义嵌入组（含云端密钥块与测试按钮）',

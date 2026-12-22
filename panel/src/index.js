@@ -133,6 +133,7 @@ function llmLimitsError(value) {
 
 const OWNER_RULES = {
   ...MODEL_RULES,
+  modelJudgeEnabled: booleanError,
   selfEvolutionEnabled: booleanError,
   reviewEnabled: booleanError,
   auditEnabled: booleanError,
@@ -173,6 +174,9 @@ const FIELD_RULES = {
   speakEnabled: booleanError,
   sleepEnabled: booleanError,
   feelEnabled: booleanError,
+  liveMoodEnabled: booleanError,
+  emotionExpression: v => ['restrained', 'natural', 'vivid'].includes(v) ? null : '情绪表达档位只能是 restrained / natural / vivid',
+  emotionSensitivity: v => Number.isFinite(v) && v >= 0.5 && v <= 2.0 ? null : '情绪灵敏度必须是 0.5~2.0 的数',
   stateInjectEnabled: booleanError,
   workModeEnabled: booleanError,
   quietStart: timeError,

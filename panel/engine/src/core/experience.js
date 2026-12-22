@@ -8,6 +8,9 @@ const digest = (value) => createHash('sha256').update(JSON.stringify(value)).dig
 const HEAD = 'experience:head'
 const RECALL = 'experience:recall'
 const RECENT_RECALL_LIMIT = 256
+const LINGERING_TTL_MS = 4 * 3600e3
+const LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
+const NEGATIVE_LINGERING = new Set(['angry', 'hurt', 'jealous', 'sulking'])
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
 export const groupSession = id => typeof id === 'string' && /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(id.trim())
 
@@ -123,10 +126,11 @@ export function createExperience({ store, config }) {
   const find = store.prepare('SELECT revision, memory_id AS memoryId, source, at FROM experiences WHERE event_key = ?')
   const insert = store.prepare(`INSERT INTO experiences(event_key, at, session_hash, day, source, memory_id, tone)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
-  let head = { revision: 0, at: null, source: null, reason: '', expression: '' }
+  let head = { revision: 0, at: null, source: null, reason: '', expression: '', nuances: [] }
   let owner = null
   // 一个无关会话的新输入不能挤掉私聊余韵。按来源保留最近的固定描述，取用时再查绑定。
   let feelings = []
+  let lingering = []      // 按会话隔离的「没哄好 / 余韵」状态，绝不存原文
   let workBySession = []  // 每个工作窗口只记最近一次工具的成败，彼此不能覆盖
   const recentRecall = new Map()
   let processing = false
@@ -195,6 +199,10 @@ export function createExperience({ store, config }) {
     const result = authorized ? { ...head } : { revision: head.revision }
     const work = current && workBySession.find(row => row.owner === current)
     if (work) result.lastWork = { ok: work.ok, at: work.at }
+    if (current && !groupSession(windowId)) {
+      const ling = lingering.find(row => sessions.includes(row.owner) && (!row.localOnly || row.owner === current))
+      if (ling) result.lingering = { kind: ling.kind, level: ling.level, turnsLeft: ling.turnsLeft, soothed: ling.soothed === true, at: ling.at }
+    }
     if (!authorized) return result
     // 当前窗口和原感受的来源窗口都要重新校验。解绑后立刻收回原因，不在新记忆上重贴旧情绪。
     const lastFeeling = feelings.find(row => sessions.includes(row.owner)
@@ -207,7 +215,7 @@ export function createExperience({ store, config }) {
   }
 
   // 每次同步提交只写最近一份小状态。记忆本体在 nodes 中，精神网由分钟快照 + 新增回执恢复。
-  function commit({ key, at, windowId, source, memoryId, tone, reason, expression, contact = true, workOk, relationSignal }, state) {
+  function commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances = [], lingeringInput = null, contact = true, workOk, relationSignal }, state) {
     const session = sessionKey(windowId)
     const day = contact ? dayKey(at, config.timezone) : null
     const revision = Number(insert.run(key, at, session, day, source, memoryId, tone ? JSON.stringify(tone) : null).lastInsertRowid)
@@ -215,7 +223,8 @@ export function createExperience({ store, config }) {
       const { turns } = addContact.get(session, day)
       relations.record(session, day, at, turns, source === 'human' ? relationSignal : null, !groupSession(windowId))
     }
-    const next = { revision, at, source, reason, expression }
+    const safeNuances = Array.isArray(nuances) ? nuances.filter(x => typeof x === 'string' && x.length <= 20).slice(0, 3) : []
+    const next = { revision, at, source, reason, expression, nuances: safeNuances }
     const recent = config.feelEnabled === false ? [] : feelings.filter(row =>
       at >= row.at && at - row.at < 30 * 60e3)
     if (session && tone && source !== 'interaction' && config.feelEnabled !== false) {
@@ -225,6 +234,52 @@ export function createExperience({ store, config }) {
       recent.unshift({ revision, owner: session, at, reason, expression, localOnly })
       if (recent.length > 64) recent.pop()
     }
+    const nextLingering = config.feelEnabled === false ? [] : lingering.filter(row =>
+      at >= row.at && at - row.at < LINGERING_TTL_MS).map(row => ({ ...row }))
+    if (session && source === 'human' && !groupSession(windowId) && config.feelEnabled !== false) {
+      const idx = nextLingering.findIndex(row => row.owner === session && !row.localOnly)
+      const prev = idx >= 0 ? nextLingering[idx] : null
+      if (lingeringInput && LINGERING_KINDS.has(lingeringInput.kind)) {
+        const level = Math.max(0, Math.min(1, Number(lingeringInput.level) || 0.5))
+        const stacked = prev && !prev.soothed && prev.kind === lingeringInput.kind
+          ? Math.min(1, Math.max(level, prev.level * 0.7 + level * 0.5))
+          : level
+        const entry = {
+          owner: session,
+          kind: lingeringInput.kind,
+          level: Math.round(stacked * 1000) / 1000,
+          turnsLeft: Math.max(1, Math.min(6, Number(lingeringInput.turnsLeft) || 4)),
+          at,
+          soothed: false,
+          localOnly: false,
+        }
+        if (idx >= 0) nextLingering.splice(idx, 1)
+        nextLingering.unshift(entry)
+      } else if (lingeringInput?.soothe && prev) {
+        if (NEGATIVE_LINGERING.has(prev.kind)) {
+          const reduced = prev.level - 0.48
+          if (reduced <= 0.25) {
+            nextLingering.splice(idx, 1)
+            nextLingering.unshift({ ...prev, level: 0, turnsLeft: 1, at, soothed: true })
+          } else {
+            nextLingering.splice(idx, 1)
+            nextLingering.unshift({ ...prev, level: Math.round(reduced * 1000) / 1000, turnsLeft: Math.min(prev.turnsLeft, 2), at, soothed: false })
+          }
+        } else if (prev.soothed) {
+          nextLingering.splice(idx, 1)
+        }
+      } else if (prev) {
+        if (prev.soothed) {
+          nextLingering.splice(idx, 1)
+        } else {
+          const turnsLeft = prev.turnsLeft - 1
+          const level = Math.round(prev.level * 0.85 * 1000) / 1000
+          nextLingering.splice(idx, 1)
+          if (turnsLeft > 0 && level >= 0.2) nextLingering.unshift({ ...prev, turnsLeft, level, at })
+        }
+      }
+      if (nextLingering.length > 64) nextLingering.pop()
+    }
     const work = source === 'interaction' ? workBySession : workBySession.filter(row => at - row.at < 30 * 60e3)
     if (session && typeof workOk === 'boolean') {
       const index = work.findIndex(row => row.owner === session)
@@ -232,23 +287,40 @@ export function createExperience({ store, config }) {
       work.unshift({ at, owner: session, ok: workOk })
       if (work.length > 100) work.pop()
     }
-    const saved = { head: next, owner: session, feelings: recent, workBySession: work }
+    const saved = { head: next, owner: session, feelings: recent, lingering: nextLingering, workBySession: work }
     setMeta(store, HEAD, JSON.stringify({ ...saved, state }))
     return saved
   }
 
+  function clearLingering() {
+    lingering = []
+  }
+
   function state() {
     return { head: { ...head }, owner, feelings: feelings.map(row => ({ ...row })),
+      lingering: lingering.map(row => ({ ...row })),
       workBySession: workBySession.map(row => ({ ...row })), automation, invalidSource, legacyPending }
   }
 
   function loadState(saved) {
     if (!Number.isSafeInteger(saved?.head?.revision) || saved.head.revision < 0) return
-    head = { ...saved.head }
+    head = { ...saved.head, nuances: Array.isArray(saved.head.nuances) ? saved.head.nuances.slice(0, 3) : [] }
     owner = saved.owner ?? null
     const recent = Array.isArray(saved.feelings) ? saved.feelings : [saved.lastFeeling]
     feelings = recent.filter(row => row?.owner && Number.isFinite(row.at) && Number.isSafeInteger(row.revision))
       .slice(0, 64).map(row => ({ ...row }))
+    const savedLing = Array.isArray(saved.lingering) ? saved.lingering : []
+    lingering = savedLing.filter(row => row?.owner && LINGERING_KINDS.has(row.kind)
+      && Number.isFinite(row.level) && Number.isFinite(row.at) && Number.isSafeInteger(row.turnsLeft))
+      .slice(0, 64).map(row => ({
+        owner: row.owner,
+        kind: row.kind,
+        level: Math.max(0, Math.min(1, Number(row.level))),
+        turnsLeft: Math.max(0, Math.min(6, row.turnsLeft)),
+        at: row.at,
+        soothed: row.soothed === true,
+        localOnly: row.localOnly === true,
+      }))
     const work = Array.isArray(saved.workBySession) ? saved.workBySession : [saved.lastWork]
     workBySession = work.filter(row => row?.owner && Number.isFinite(row.at) && typeof row.ok === 'boolean').slice(0, 100)
     if (Number.isSafeInteger(saved.automation)) automation = saved.automation
@@ -299,6 +371,6 @@ export function createExperience({ store, config }) {
     return rows.length
   }
 
-  return { seen, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, saveRecall, snapshot, state, loadState, view, recover,
+  return { seen, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, clearLingering, saveRecall, snapshot, state, loadState, view, recover,
     setProcessing(value) { processing = !!value } }
 }

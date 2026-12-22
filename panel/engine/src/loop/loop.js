@@ -19,6 +19,7 @@ const URGE_THRESHOLD = 0.3   // urge 超过这个值，才"有可能"醒来
 const MAX_STEPS = 12         // 一段空闲时间最多做的事（对齐虚穹枢）
 
 export function createLoop({ now = Date.now, random = Math.random, timezone = null, regulation = () => ({}) } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   let restless = 0
   let promised = 0
   let resting = false
@@ -68,7 +69,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   // asleep：睡着只推进时间（无聊不长、欲望的求不得/放下照常），不掷骰子、不选动作、不累加 museCalls。
   function tick({ asleep = false } = {}) {
     // 每日 musing 计数（对齐虚穹枢 noteMuse）
-    const today = dayKey(now(), timezone)
+    const today = dayKey(now(), resolveTimezone())
     if (today !== lastMuseDay) { lastMuseDay = today; museCalls = 0 }
 
     // 无聊随真实时间走一步（没被抓住就涨；睡着不长）

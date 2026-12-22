@@ -14,6 +14,11 @@ import { join } from 'node:path'
 export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, now = Date.now } = {}) {
   const backupRoot = `${dataRoot}.backup`
   let cursor = 0   // 下一个要写的槽位序号（0..slots-1 循环）
+  const resolveSlots = () => {
+    const raw = typeof slots === 'function' ? slots() : slots
+    const n = Number(raw)
+    return Number.isSafeInteger(n) && n >= 1 ? n : 3
+  }
 
   function slotDir(i) {
     return join(backupRoot, `slot-${i}`)
@@ -37,19 +42,20 @@ export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, no
       try { checkpoint() } catch { /* checkpoint 失败不阻断备份（WAL 三个文件一起复制，仍可恢复） */ }
     }
 
-    const i = cursor % slots
+    const slotCount = resolveSlots()
+    const i = cursor % slotCount
     const target = slotDir(i)
     const tmp = `${target}.tmp`
     rmSync(tmp, { recursive: true, force: true })
     cpSync(dataRoot, tmp, { recursive: true })
 
     const at = now()
-    writeFileSync(join(tmp, '.backup-meta.json'), JSON.stringify({ at, slot: i, slots }))
+    writeFileSync(join(tmp, '.backup-meta.json'), JSON.stringify({ at, slot: i, slots: slotCount }))
 
     // 原子切换：旧的槽位删掉，tmp 改名上位
     rmSync(target, { recursive: true, force: true })
     renameSync(tmp, target)
-    writeFileSync(metaFile(i), JSON.stringify({ at, slot: i, slots }))
+    writeFileSync(metaFile(i), JSON.stringify({ at, slot: i, slots: slotCount }))
 
     cursor += 1
     return { slot: i, at, file: target }
@@ -58,8 +64,9 @@ export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, no
   /** 三个槽位的状态（没有的槽位标 missing）。 */
   function list() {
     mkdirSync(backupRoot, { recursive: true })
+    const slotCount = resolveSlots()
     const out = []
-    for (let i = 0; i < slots; i++) {
+    for (let i = 0; i < slotCount; i++) {
       const meta = readMeta(i)
       out.push({ slot: i, at: meta ? meta.at : null, ok: existsSync(slotDir(i)), dir: slotDir(i) })
     }
@@ -78,7 +85,7 @@ export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, no
    */
   function restore(slot) {
     const i = Number(slot)
-    if (!Number.isInteger(i) || i < 0 || i >= slots) return { ok: false, reason: 'bad_slot' }
+    if (!Number.isInteger(i) || i < 0 || i >= resolveSlots()) return { ok: false, reason: 'bad_slot' }
     if (!existsSync(slotDir(i))) return { ok: false, reason: 'missing_slot' }
     rmSync(dataRoot, { recursive: true, force: true })
     cpSync(slotDir(i), dataRoot, { recursive: true })

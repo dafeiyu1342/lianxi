@@ -379,3 +379,33 @@ for (const absent of [false, true]) {
     assert.equal(audit.verify().ok, true)
   })
 }
+
+test('面板原子保存 dailyLimit、bucketShares 与 timezone 后无需重启即时生效', t => {
+  const dir = root(t)
+  const fixedNow = Date.parse('2026-12-10T16:30:00Z') // 上海 2026-12-11 00:30 / 纽约 2026-12-10 11:30
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({
+    ...initial,
+    dailyLimit: 2,
+    timezone: 'Asia/Shanghai',
+  }) + '\n')
+  const brain = createBrain({ dataRoot: dir, now: () => fixedNow })
+  t.after(() => { if (brain.store.isOpen) brain.store.close() })
+  const host = new EngineHost({ dataRoot: dir, engineRoot: engine })
+  host.brain = brain
+  host.configModule = config
+
+  assert.equal(brain.llm.usage().limit, 2)
+  assert.equal(brain.llm.usage().day, '2026-12-11')
+  assert.equal(brain.clock.hourOf(), 0)
+
+  host.saveConfig({
+    dailyLimit: 5,
+    bucketShares: { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 },
+    timezone: 'America/New_York',
+  }, { actor: 'owner' })
+
+  assert.equal(brain.llm.usage().limit, 5)
+  assert.equal(brain.llm.usage().buckets.speak.limit, 1)
+  assert.equal(brain.llm.usage().day, '2026-12-10')
+  assert.equal(brain.clock.hourOf(), 11)
+})

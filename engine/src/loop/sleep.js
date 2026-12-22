@@ -9,7 +9,7 @@
 // 这是「记忆整理交给谁」的答案：交给「晚上那个我」——内循环的睡眠阶段。
 // 走预算闸限流，受写闸 + 审计约束（整理产物是写入，不是绕过治理）。
 
-import { gateWrite } from '../governance/write-gate.js'
+import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
 import { correctionInfo, isAppointment, linkedCorrection, superseded } from '../memory/corrections.js'
@@ -81,7 +81,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
       const tags = ['record:' + type, 'origin:' + origin, ...Array.from(refs, id => 'derived-from:' + id)]
       const r = gateWrite(memory, audit, 'knowledge', content, {
-        session: items[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now(),
+        session: items[0].session, reviewers: ['reflect'], mode: effectiveWriteGate(config), createdAt: now(),
       })
       if (!r.id) return null
       const written = memory.update(r.id, { tags })
@@ -191,7 +191,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function reflect(insight) {
     const r = gateWrite(memory, audit, 'self',
       `# 反思\n${insight}`,
-      { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn', createdAt: now() }
+      { reviewers: ['reflect', 'verify'], mode: effectiveWriteGate(config), createdAt: now() }
     )
     if (r.id) {
       const node = memory.get(r.id)

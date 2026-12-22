@@ -7,7 +7,7 @@
 import { join } from 'node:path'
 import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
 import { openStore } from './store.js'
-import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState } from './credentials.js'
+import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState, syncSecretEncryption } from './credentials.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
 import { createExperience, visibleSessions, eventKey, sessionKey, groupSession } from './experience.js'
@@ -33,7 +33,7 @@ import { createConsequence } from '../memory/consequence.js'
 import { createAudit } from '../governance/audit.js'
 import { createReview } from '../governance/review.js'
 import { createEvolution } from './evolution.js'
-import { checkWrite } from '../governance/write-gate.js'
+import { checkWrite, effectiveWriteGate } from '../governance/write-gate.js'
 import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOKE_BRAKE } from '../emotion/emotion.js'
 import { createSelf, FORESEE } from '../self/self.js'
 import { createRecall } from '../memory/recall.js'
@@ -71,12 +71,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const store = openStore(root)
   let config, audit
   // 先核对上次未完成的配置发布，再让任何模块读取开关。无标志的旧库先按版本备份。
-  const getAudit = () => audit ??= createAudit(store, getOrCreateAuditSecret(store))
+  const getAudit = () => audit ??= createAudit(store, getOrCreateAuditSecret(store), {
+    isEnabled: () => !config || config.auditEnabled !== false,
+  })
   try {
     recoverConfig(root, store, getAudit)
     config = loadConfig(root)
     migrate(store, root, undefined, { timezone: config.timezone })
     getAudit()
+    syncSecretEncryption(store, { enabled: config.encryptionEnabled === true, dataRoot: root })
   } catch (cause) {
     store.close()
     throw cause
@@ -254,7 +257,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     })
     return embedder
   }
-  const learn = createLearn({ memory, audit, writeGate: config.writeGate, now, getEmbedder: embeddings })
+  const learn = createLearn({ memory, audit, config, writeGate: config.writeGate, now, getEmbedder: embeddings })
   let pendingIndexes = Promise.resolve()
   function indexMemories(items) {
     pendingIndexes = pendingIndexes.then(() => learn.buildIndex(items)).catch(() => 0)
@@ -641,7 +644,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const source = work ? 'work' : 'human'
     const before = coreState()
     const will = willpower.snapshot()
-    const verdict = checkWrite('contextual', [], config.writeGate)
+    const verdict = checkWrite('contextual', [], effectiveWriteGate(config))
     const lookingBack = !!archiveRequest(payload,windowId)
     const afterCommit = []
     let memoryId = null
@@ -1547,8 +1550,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // ---- 工具：画图 / 搜索（API 空就降级，不报错）----
 
   /** 密钥状态：只回「配没配」和掩码，绝不回显明文。 */
-  function secretState(name) { return readSecretState(store, name) }
-  function saveSecret(name, value) { return setSecret(store, name, value) }
+  function secretState(name) { return readSecretState(store, name, { dataRoot: root }) }
+  function saveSecret(name, value) { return setSecret(store, name, value, { encrypt: config.encryptionEnabled === true, dataRoot: root }) }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */
   function imageReady() {
@@ -1694,7 +1697,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const brain = {
     beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
-    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, status, view,
+    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。
   cognition.attach(brain)

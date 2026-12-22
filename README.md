@@ -34,7 +34,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
 
-这是基于 1.3.0 的预览分支。市场仍指向已发布的版本。体验本分支请用下方的分支源码或对应预览包。
+主分支提供 1.4 预览版，插件市场仍提供已发布的 1.3.0。请在独立配置和数据目录中试用预览版，避免升级正在使用的数据库。
 
 ## 一起过一天
 
@@ -52,7 +52,7 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[五层记忆预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-memory-tiers.zip)，或克隆仓库。
+1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
@@ -67,9 +67,9 @@
 <details>
 <summary>English introduction</summary>
 
-Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. See her mood, energy and sleep in the panel. She can use corrected memories and adapt to feedback about how you like replies. Work mode pauses proactive messages. Chat history stays scoped to its original session unless an administrator links private conversations belonging to the same person.
+Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This version migrates older databases to schema 3. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 4. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 

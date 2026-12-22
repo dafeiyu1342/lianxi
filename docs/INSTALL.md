@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 4，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 请从[功能分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-memory-tiers)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
+> 请从[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch feat/lianxi-memory-tiers --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch main --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。

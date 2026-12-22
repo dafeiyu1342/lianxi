@@ -76,6 +76,10 @@ const add = (name, r, summary) => {
   add('身体与关系联动', r, r.status === 0 ? '6 组离线回放' : '联动断言失败')
 }
 {
+  const r = run(process.execPath, ['scripts/memory-trace.mjs'], root)
+  add('五层记忆与事项状态', r, r.status === 0 ? '6 个合成场景，含原窗按需翻档' : '沉淀回放失败')
+}
+{
   const r = run(process.execPath, ['scripts/continuity-trace.mjs'], root)
   add('回复、成长与主动联系', r, r.status === 0 ? '6 组离线回放，传输使用模拟回执' : '连续性断言失败')
 }

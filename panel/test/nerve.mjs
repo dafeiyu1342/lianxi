@@ -304,6 +304,75 @@ test('「还没睡」是否定 → 不触发入睡', async () => {
 
 const assistantMsg = (text) => ({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
 
+test('回复按原输入关联证据，工具中间文本与最终正文区分，结束后分窗口清除', async t => {
+  const brain = mockBrain(), ctx = mockCtx(), records = []
+  const section = { said: new Map(), prime(id, text, excludeId) { this.said.set(id, { text, excludeId }) } }
+  brain.receive = async ({ eventId }) => ({ memoryId: 'original-' + eventId })
+  brain.cognition = { forgetEvidence(id) { records.push(['clear',id]) } }
+  brain.noteReply = (text, { windowId, eventId, excludeId, intermediate }) => {
+    records.push([text,windowId,eventId,excludeId,intermediate])
+  }
+  const nerve = createNerve({ ctx, brain, route, section })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const event = ctx.listeners['session/event']
+  const receive = (id, key) => event(id, { type:'user/message', data:{ ...userMsg('原文').data, id:key } })
+  await receive('a','1')
+  await receive('b','2')
+  await receive('a','3')
+  const mixed = assistantMsg('先核对')
+  mixed.data.message.id = 'reply-1'
+  mixed.data.message.content.push({ type:'tool-call', name:'fixture' })
+  await event('a', mixed)
+  await event('a', { type:'user/message', data:{source:{kind:'compact-checkpoint'},content:'合成压缩摘要'} })
+  // 查询缓存可能已经过期，不能靠查询文本重新推断回复归属。
+  section.said.delete('a')
+  await event('a', { ...assistantMsg('已核对'), seq:17 })
+  await event('a', { type:'turn/end', data:{reason:{kind:'completed'}} })
+  await event('a', assistantMsg('过期输出'))
+  await event('b', { ...assistantMsg('另一会话'), seq:19 })
+  assert.deepEqual(records, [
+    ['先核对','a','reply-1','original-3',true],
+    ['已核对','a',17,'original-3',false],
+    ['clear','a'],
+    ['另一会话','b',19,'original-2',false],
+  ])
+  nerve.stop()
+  assert.deepEqual(records.at(-1), ['clear','b'])
+  assert.equal(section.said.size,0)
+})
+
+test('中止、拒绝、空回复和自动任务均结束证据归属，迟到的收件不能复活旧轮次', async t => {
+  const brain = mockBrain(), ctx = mockCtx(), cleared = []
+  brain.cognition = { forgetEvidence: id => cleared.push(id) }
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const event = ctx.listeners['session/event']
+  for (const kind of ['blocked','aborted','error','completed']) {
+    await event(kind, userMsg('这轮没有完整回复'))
+    if (kind === 'aborted') {
+      const msg = assistantMsg('残句')
+      msg.data.interrupted = true
+      await event(kind,msg)
+    }
+    await event(kind, { type:'turn/end', data:{reason:{kind}} })
+    await event(kind, assistantMsg('迟到的输出'))
+  }
+  await event('scheduled',userMsg('在吗'))
+  await event('scheduled',schedMsg('背景任务'))
+  await event('scheduled',assistantMsg('自动输出'))
+  let resolve
+  brain.receive = () => new Promise(done => { resolve = done })
+  const pending = event('old',userMsg('旧消息'))
+  await event('old',{ type:'turn/end' })
+  resolve({ memoryId:'late' })
+  await pending
+  await event('old',assistantMsg('上一轮已结束'))
+  assert.deepEqual(cleared,['blocked','aborted','error','completed','scheduled','old'])
+  assert.deepEqual(brain.replied,[])
+})
+
 test('接线：agent 回复 → brain.noteReply（记下她是怎么做的）', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()

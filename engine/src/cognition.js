@@ -21,6 +21,11 @@ import { formatMemoryLabel, memoryMetadata, shareable } from './memory/memory.js
 import { responseTerms, sourceText, validSource } from './memory/reply.js'
 import { REPLY_DEFAULTS, excerpt } from './memory/excerpt.js'
 import { correctionInfo, correctionSubject } from './memory/corrections.js'
+import { ARCHIVE_LIMIT, archiveRequest } from './memory/archive.js'
+import { AFFAIR_LABELS } from './memory/affairs.js'
+import { BRIEF_RULES, composeBrief, expressionHints } from './brief.js'
+
+export { BRIEF_RULES }
 
 export const ANSWER_GROUNDING_RULES = '逐条核对与问题有关的明确用户事实；原话明确说明的姓名、年龄、职业等不因另一片段未重复、或助手未确认而否认。只缺一项时回答已知项、对缺项说不确定，不把片段缺失说成用户从未说过。对外文案只输出可直接转交的文字；隐私约束覆盖整条输出，包括标题、括注、前后解释和“我没有提某事”的说明，禁止用复述私事来声明保密。记忆不足时仍不猜测。'
 
@@ -64,6 +69,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   function attach(b) {
     cache.clear()
     clues.clear()
+    evidence.clear()
     host = b || null
     return api
   }
@@ -71,6 +77,45 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   // 每个会话只留最近一次查询。身份映射、消息或事件变化立即失效，不能按文本跨窗口复用。
   const cache = new Map()
   const clues = new Map()
+  // 诊断预取可能替换缓存，不能覆盖已经送入本轮请求的编号。这里不保留消息或引文。
+  const evidence = new Map()
+  let invalidation = 0
+
+  function takeReplyEvidence(windowId, excludeId) {
+    const turn = evidence.get(windowId)
+    if (!turn || (excludeId !== undefined && turn.excludeId !== excludeId)) return []
+    evidence.delete(windowId)
+    const entry = cache.get(windowId)
+    if (entry && entry.excludeId === turn.excludeId) entry.consumed = true
+    return turn.rows
+  }
+
+  function forgetEvidence(windowId) {
+    evidence.delete(windowId)
+    cache.delete(windowId)
+  }
+
+  function forgetMemories(ids) {
+    const invalid = new Set()
+    if (!ids?.size) return invalid
+    // 任何在撤销前发出的慢查询都不能把已清掉的正文再写回来。
+    invalidation++
+    for (const [windowId, entry] of cache) {
+      if (ids.has(entry.excludeId)) cache.delete(windowId)
+      else entry.seeds = entry.seeds.filter(s => !ids.has(s.id))
+    }
+    for (const [windowId, clue] of clues) {
+      if (ids.has(clue.memoryId)) clues.delete(windowId)
+      else clue.ids = clue.ids.filter(id => !ids.has(id))
+    }
+    for (const [windowId, turn] of evidence) {
+      if (turn.rows.some(row => ids.has(row.id)) || ids.has(turn.excludeId)) invalid.add(windowId)
+      turn.rows = turn.rows.filter(row => !ids.has(row.id))
+      if (!turn.rows.length || ids.has(turn.excludeId)) evidence.delete(windowId)
+    }
+    return invalid
+  }
+
   function noteCandidates(windowId, memoryId, ids) {
     if (!windowId || !memoryId || !Array.isArray(ids)) return
     clues.delete(windowId)
@@ -91,14 +136,15 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     } catch { return null }
   }
 
-  function query(message, windowId, excludeId) {
+  function query(message, windowId, excludeId, limits) {
     const q = String(message ?? '').trim()
     if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return null
     // 无会话参数的旧独立调用只保留给不带作用域的测试/旧宿主。真实大脑缺少会话时禁止召回。
     const sessions = windowId === undefined && !host.promptState ? undefined : visibleSessions(host.config, windowId)
     if (sessions && !sessions.length) return null
-    const { timezone, embedMode, embedFloor } = host.config || {}
-    return { q, sessions, key: JSON.stringify([q, sessions, excludeId, parameters(), timezone, embedMode, embedFloor]), excludeId }
+    const { timezone, embedMode, embedFloor, archiveRecallEnabled } = host.config || {}
+    const key = JSON.stringify([q, sessions, excludeId, limits ?? parameters(), timezone, embedMode, embedFloor, archiveRecallEnabled])
+    return { q, sessions, key, excludeId }
   }
 
   function current(request, windowId) {
@@ -116,19 +162,22 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     let version
     try { version = JSON.stringify(host.memory?.version?.()) } catch { return }
     if (hit && hit.version === version) return hit.pending
-    const entry = { key: request.key, version, at: now(), seeds: [] }
+    const generation = invalidation
+    const entry = { key: request.key, version, excludeId, at: now(), seeds: [] }
     cache.delete(windowId)
     cache.set(windowId, entry)
     if (cache.size > 100) cache.delete(cache.keys().next().value)
     const clue = clues.get(windowId)
     const hints = clue && clue.memoryId === excludeId && now() >= clue.at && now() - clue.at < LIMITS.ttlMs ? clue.ids : []
     function accept(seeds) {
-      if (current(request, windowId) !== entry) return
+      if (generation !== invalidation || current(request, windowId) !== entry) return
       const seen = new Set()
+      const asked = request.q.replace(/\s+/gu, ' ').toLowerCase()
       entry.seeds = (Array.isArray(seeds) ? seeds : []).filter(s => {
-        if (!s || typeof s.content !== 'string' || !s.content.trim() || containsExpressionCue(s.content)
-          || s.content.trim() === request.q || (excludeId && s.id === excludeId)) return false
-        const key = JSON.stringify([s.origin, s.recordType, s.content.trim().replace(/\s+/gu, ' ')])
+        if (!s || typeof s.content !== 'string' || (excludeId && s.id === excludeId) || containsExpressionCue(s.content)) return false
+        const content = s.content.trim().replace(/\s+/gu, ' ')
+        if (!content || content.toLowerCase() === asked) return false
+        const key = JSON.stringify([s.origin, s.recordType, content])
         if (seen.has(key)) return false
         seen.add(key)
         return true
@@ -155,33 +204,93 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   }
 
   // 在使用时重新检查绑定、沉寂及内容，异步检索期间被撤销的记录也不得外发。
-  function visibleSeeds(message, windowId, excludeId) {
-    const req = query(message, windowId, excludeId)
-    const seeds = current(req, windowId)?.seeds ?? []
-    return seeds.filter((s) => {
-      if (!host.memory?.get) return true
+  const canRead = () => host?.memory?.getForReply || host?.memory?.getForSessions || host?.memory?.get
+  function visibleSeeds(message, windowId, excludeId, limits = parameters()) {
+    const req = query(message, windowId, excludeId, limits)
+    const entry = current(req, windowId)
+    if (!entry) return []
+    const visible = []
+    let archives = 0
+    function recheck(s) {
+      const archived = s.archived === true
+      if (!archived && !canRead()) return !host.promptState && s
       try {
-        const m = host.memory.getForSessions ? host.memory.getForSessions(s.id, req.sessions) : host.memory.get(s.id)
-        if (!m || m.silenced || m.layer === 'rejected' || (req.sessions && !req.sessions.includes(m.session))) return false
+        // 冷档由原会话本次明确的查询单独授权。版本过期时不复用旧结果或退回普通读取。
+        let m
+        if (archived) {
+          if (!req.sessions?.includes(windowId) || host.config?.archiveRecallEnabled === false
+            || archives >= ARCHIVE_LIMIT || entry.version === undefined
+            || JSON.stringify(host.memory.version()) !== entry.version) return false
+          m = host.memory.archivedForReply?.(s.id, windowId, req.q)
+          if (!m || m.session !== windowId || m.id !== s.id) return false
+        } else {
+          // 新接口的空结果就是拒绝，不可再绕过它读取旧层。
+          if (host.memory.getForReply) m = host.memory.getForReply(s.id, req.sessions)
+          else if (host.memory.getForSessions) m = host.memory.getForSessions(s.id, req.sessions)
+          else m = host.memory.get(s.id)
+          if (!m || m.silenced || m.archived || m.layer === 'archive' || (req.sessions && !req.sessions.includes(m.session))) return false
+        }
+        if (m.layer === 'rejected') return false
         // 绑定私聊允许共享对话。工具摘要及其来源标签必须在消费缓存时重新核对。
         const meta = memoryMetadata(m)
         if (meta.recordType !== s.recordType || meta.origin !== s.origin || meta.at !== s.at) return false
         if (meta.recordAt !== s.recordAt || correctionInfo(m) !== (s.correction ?? null)) return false
         if (m.session !== windowId && !shareable(m, meta)) return false
-        return s.content === sourceText(m) && !containsExpressionCue(s.content) && validSource(m, host.memory, req.sessions)
+        if (s.content !== sourceText(m) || containsExpressionCue(s.content)) return false
+        if (archived) {
+          archives++
+          return s
+        }
+        if (!validSource(m, host.memory, req.sessions)) return false
+        // 预取后可能已经办妥或取消。读取当前状态，不能把过时的待办重新交给模型。
+        if (host.memory.affairState) return { ...s, affair:host.memory.affairState(m) }
+        if (host.memory.affairs?.status) return { ...s, affair:host.memory.affairs.status(m.id)?.state }
+        return s
       } catch { return false }
-    }).slice(0, parameters().count)
+    }
+    for (const s of entry.seeds) {
+      if (visible.length >= limits.count) break
+      const checked = recheck(s)
+      if (checked) visible.push(checked)
+    }
+    return visible
   }
 
   // 供宿主单独取上下文片段。只接受宿主的会话 ID，不接受调用者自拟的可见范围。
   async function recall({ windowId, message, excludeId } = {}) {
-    if (!host?.promptState || !host.memory?.get || typeof windowId !== 'string' || !windowId.trim()) return []
+    if (!host?.promptState || !canRead() || typeof windowId !== 'string' || !windowId.trim()) return []
     await prime(message, { windowId, excludeId })
     const terms = responseTerms(message)
-    const { chars } = parameters()
-    return visibleSeeds(message, windowId, excludeId).map(({ content, origin, recordType, at }) => ({
-      content: excerpt(content, terms, chars), origin, recordType, at: recordType === 'speech' ? at : null,
+    const limits = parameters()
+    return visibleSeeds(message, windowId, excludeId, limits).map(({ content, origin, recordType, at, archived }) => ({
+      content: excerpt(content, terms, limits.chars), origin, recordType, at: recordType === 'speech' ? at : null,
+      ...(archived === true ? { archived:true } : {}),
     }))
+  }
+
+  // 主动说话不借用任何一轮对话证据。
+  function styleBrief(windowId) {
+    if (!windowId || !host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return ''
+    const st = stateOf(windowId)
+    return st ? expressionHints(st,now()) : ''
+  }
+
+  // 同步接口只消费预取且仍可见的候选。诊断所用的全局 status 不能替代会话授权。
+  function renderBrief({ message = '', windowId, excludeId } = {}) {
+    if (typeof windowId !== 'string' || !windowId.trim()) return ''
+    if (!excludeId || evidence.get(windowId)?.excludeId !== excludeId) evidence.delete(windowId)
+    if (!host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return ''
+    const q = typeof message === 'string' ? message.trim() : ''
+    const limits = parameters()
+    const seeds = q ? visibleSeeds(q, windowId, excludeId, limits) : []
+    // 格式化记忆只需要时区。避免每个模型步骤都重新取得情绪、亲疏或表达反馈。
+    const result = composeBrief({config:{timezone:host.config?.timezone}},q,seeds,limits)
+    if (result.evidence.length && !cache.get(windowId)?.consumed) {
+      evidence.delete(windowId)
+      evidence.set(windowId,{ excludeId, rows:result.evidence })
+      if (evidence.size > 100) evidence.delete(evidence.keys().next().value)
+    }
+    return result.text
   }
 
   // 动态上下文刷新是同步的，仅消费已就绪、未撤销的结果。
@@ -331,7 +440,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     const terms = responseTerms(message)
     const { chars } = parameters()
     const entries = seeds.map(s => ({
-      label: `  · [${formatMemoryLabel(s, st.config?.timezone)}${s.correction ? '；更正' + correctionSubject(s.correction) : ''}] `,
+      label: `  · [${s.archived === true ? '档案·' : ''}${formatMemoryLabel(s, st.config?.timezone)}${s.correction ? '；更正' + correctionSubject(s.correction) : ''}${Object.hasOwn(AFFAIR_LABELS,s.affair) ? '；' + AFFAIR_LABELS[s.affair] : ''}] `,
       content: s.content, text: excerpt(s.content, terms, chars),
     }))
     // 先预算标签和规则，防止整段截断吞掉最后几条原话。剩余额度优先分给短条目。
@@ -350,6 +459,10 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return [...lines, ...rules, ...entries.map(row => row.label + row.text)].join('\n')
   }
 
-  const api = { build, render, prime, recall, attach, noteCandidates }
+  const api = {
+    build, render, renderBrief, styleBrief, briefRules:BRIEF_RULES, prime, recall, attach, noteCandidates,
+    isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
+    takeReplyEvidence, forgetEvidence, forgetMemories,
+  }
   return api
 }

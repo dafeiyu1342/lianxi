@@ -28,6 +28,7 @@ import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
+import { registerSelfState } from './self-state.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
@@ -119,6 +120,10 @@ const OWNER_RULES = {
   encryptionEnabled: booleanError,
   retentionEnabled: booleanError,
   retentionDays: retentionDaysError,
+  archiveEnabled: booleanError,
+  selfSenseEnabled: booleanError,
+  archiveAfterDays: integerRange(1, 3650),
+  archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
   dailyLimit: integerRange(1, 999),
   bucketShares: sharesError,
@@ -357,6 +362,8 @@ function jsonAction(req) {
 function statusForPeer(status, peer) {
   if (!status || owner(peer)) return status
   const out = { ...status }
+  delete out.memoryTiers
+  delete out.affairs
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
     out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
@@ -411,6 +418,30 @@ export async function apply(ctx, config) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
 
+  // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
+  const stateTools = new Set()
+  function attachState(scope) {
+    if (!engine.brain) return
+    let dispose = null
+    const refresh = () => {
+      try {
+        if (engine.brain?.config?.engineEnabled && engine.brain.config.selfSenseEnabled) {
+          dispose ??= registerSelfState(scope,engine.brain)
+        } else {
+          dispose?.()
+          dispose = null
+        }
+      } catch { ctx.logger?.warn?.('[lianxi-panel] 状态工具不可用，保留本地感受') }
+    }
+    scope.effect(() => {
+      stateTools.add(refresh)
+      refresh()
+      return () => { stateTools.delete(refresh); dispose?.() }
+    },'lianxi-panel: 按需感知')
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
+  else attachState(ctx)
+
   // 动态上下文由神经接线在获准进入本轮后刷新。仅注册一个消息入口，避免重复预取和写入。
   let section = null
   if (engine.brain?.cognition) {
@@ -447,6 +478,7 @@ export async function apply(ctx, config) {
   watcher.start(engine.brain?.bus)
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
   function publishChange(reason) {
+    if (reason === 'config') for (const refresh of stateTools) refresh()
     try { watcher.sampleNow(reason) }
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
   }

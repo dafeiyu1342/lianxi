@@ -40,6 +40,16 @@ const configNow = async () => (await call('/api/lianxi/config')).body.config
 // ============ [1] Host：取值校验 ============
 console.log('\n[1] Host：日志清理的取值校验')
 let cfg = await configNow()
+check('五层沉淀默认 30 天，可分别关闭归档和翻档',
+  cfg.archiveEnabled === true && cfg.archiveRecallEnabled === true && cfg.archiveAfterDays === 30)
+for (const value of [0,-1,30.1,3651,'30',null]) {
+  check('拒绝非法归档期限 ' + value, (await post('/api/lianxi/config',{patch:{archiveAfterDays:value}})).status === 400)
+}
+const savedArchive = await post('/api/lianxi/config', {patch:{archiveAfterDays:90,archiveEnabled:false}})
+check('修改归档后不改变按需翻档与清理开关', savedArchive.status === 200 &&
+  savedArchive.body.config.archiveAfterDays === 90 && savedArchive.body.config.archiveEnabled === false &&
+  savedArchive.body.config.archiveRecallEnabled === true && savedArchive.body.config.retentionEnabled === true)
+await post('/api/lianxi/config',{patch:{archiveAfterDays:30,archiveEnabled:true}})
 check('默认开启', cfg.retentionEnabled === true)
 check('默认保留天数', JSON.stringify(cfg.retentionDays) === JSON.stringify({ events: 30, evidence: 30, review: 90, audit: 180, contextual: 90 }), JSON.stringify(cfg.retentionDays))
 
@@ -76,6 +86,9 @@ check('部分对象也合法（缺的类别由引擎回退默认）', (await pos
 await post('/api/lianxi/config', { patch: { retentionDays: { events: 30, evidence: 30, review: 90, audit: 180, contextual: 90 } } })
 
 const st = (await call('/api/lianxi/status')).body.status
+check('所有者状态只有五层和事项计数', Object.keys(st.memoryTiers || {}).length === 5 &&
+  Object.values(st.memoryTiers).every(Number.isSafeInteger) && Object.keys(st.affairs || {}).length === 4 &&
+  Object.values(st.affairs).every(Number.isSafeInteger))
 check('status 带 retention：开关/天数/次数/体积/快照', st.retention && 'enabled' in st.retention && 'days' in st.retention && 'counts' in st.retention && 'bytes' in st.retention && 'snapshots' in st.retention, JSON.stringify(Object.keys(st.retention || {})))
 check('counts 覆盖 5 类', ['events', 'evidence', 'review', 'audit', 'contextual'].every((k) => typeof st.retention.counts[k] === 'number'))
 
@@ -135,6 +148,8 @@ function renderStatus(retention) {
 const days = { events: 30, evidence: 0, review: 90, audit: 180, contextual: 90 }
 let html = renderStatus({ enabled: true, days, counts: { events: 12, evidence: 3, review: 5, audit: 1234, contextual: 77 }, bytes: 5 * 1024 * 1024 + 300000, snapshots: { count: 10, bytes: 2048 }, last: { at: Date.now() - 2 * 3600e3, total: 42, purged: { events: 42 } } })
 check('有「日志清理」折叠区块', html.includes('data-lianxi-fold="retention"'))
+check('状态页展示五层与未确认状态', ['身份与自我','规则与约定','长期知识','近期经历','沉淀档案','久未确认','已取消']
+  .every(s=>html.includes(s)))
 check('头部显示已开启', /data-lianxi-fold="retention".{0,200}已开启/.test(html))
 check('列出 5 类，各自现有多少条', ['事件流水', '因果证据（已消化）', '审核单（已裁决）', '审计链（压缩，不删）', '情景记录（已沉淀）'].every((n) => html.includes(n)) && html.includes('>1234<') && html.includes('>77<'))
 check('显示保留天数', html.includes('保留 30 天') && html.includes('保留 180 天'))
@@ -164,6 +179,19 @@ const dayInput = (tree, kind) => findNode(group(tree), (n) => n.type === 'input'
 
 MiniReact.resetInstances()
 let tree = await settingsTree()
+const archiveGroup = tree => findNode(tree,n=>n.props?.['data-lianxi-group']==='archive')
+const archiveInput = tree => findNode(archiveGroup(tree),n=>n.props?.type==='number')
+const archiveSwitches = tree => findAll(archiveGroup(tree),n=>n.props?.role==='switch')
+check('沉淀组双开关和独立的天数框', archiveSwitches(tree).length===2 && archiveInput(tree)?.props.value==='30')
+archiveInput(tree).props.onChange({target:{value:'12'}})
+archiveInput(MiniReact.renderToTree(SettingsBody,{t})).props.onBlur()
+await settle(50)
+tree = await settingsTree()
+archiveSwitches(tree)[1].props.onClick()
+await settle(50)
+cfg = await configNow()
+check('调整归档间隔和翻档开关不会改变自动归档',cfg.archiveAfterDays===12 && cfg.archiveRecallEnabled===false && cfg.archiveEnabled===true)
+tree = await settingsTree()
 check('设置页有「日志清理」组', group(tree) !== null)
 check('说明里写清了「0 = 永不清理」和「审计链是压缩不是删除」', MiniReact.renderToMarkup(SettingsBody, { t }).includes('0 = 这一类永不清理') && MiniReact.renderToMarkup(SettingsBody, { t }).includes('审计链是压缩不是删除'))
 check('有总开关，反映引擎里的值（开）', findNode(group(tree), (n) => n.props?.role === 'switch').props['aria-checked'] === true)

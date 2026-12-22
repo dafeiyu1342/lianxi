@@ -13,7 +13,7 @@ import { gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
 import { correctionInfo, isAppointment, linkedCorrection, superseded } from '../memory/corrections.js'
-import { sourceText } from '../memory/reply.js'
+import { sourceText, validSource } from '../memory/reply.js'
 import { containsExpressionCue } from '../core/expression.js'
 // 别名：createSleep 里已经有一个 sqlite 版的 retell()，同名会把这里的遮住
 import { retellBatch, retell as retellNode, reappraiseBatch, reappraise as reappraiseNode, closeWindows } from '../memory/reconsolidate.js'
@@ -22,6 +22,21 @@ import { retellBatch, retell as retellNode, reappraiseBatch, reappraise as reapp
 const SLEEP = { replayMax: 40, replayGapMinutes: 60, replayUse: 0.15, interleave: 6, scale: 0.95, deepAt: 0.5, remPairs: 2, remReach: 0.3 }
 const ORDER = { minGapMs: 2000, rate: 0.2 }
 const PRACTICE = { replay: 0.5 }
+// 每份摘要只汇总少量材料，避免撤回一条就连带整晚的记录。
+const GROUP_LIMIT = 4
+const RETELL_CHECKED = 'retell-checked:v4'
+
+function textOf(item) {
+  const prefix = '[' + item.session + '] '
+  return item.session && item.content.startsWith(prefix) ? item.content.slice(prefix.length) : item.content
+}
+
+function sameSource(a, b) {
+  return !!a && !!b && a.id === b.id && a.session === b.session && a.layer === b.layer
+    && a.content === b.content && a.createdAt === b.createdAt && a.sensitivity === b.sensitivity
+    && a.protected === b.protected && a.verificationState === b.verificationState
+    && JSON.stringify(a.tags) === JSON.stringify(b.tags)
+}
 
 export function createSleep({ memory, audit, config = {}, tunnel = null, desire = null, emotion = null, holds = () => false, now = Date.now } = {}) {
   const quietStart = config.quietStart || '22:00'
@@ -29,8 +44,65 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   let sleptAt = 0   // 上次睡醒整理的时间（对应 psyche.sleptAt）
   let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
 
-  const skipSummary = item => !!item && (item.layer === 'rejected' || localWork(item) || superseded(item)
+  const skipSummary = item => !!item && (item.archived || item.layer === 'rejected' || item.verificationState === 'rejected'
+    || localWork(item) || superseded(item)
+    || (item.tags?.includes('retold') && !item.tags.includes(RETELL_CHECKED))
     || containsExpressionCue(sourceText(item)) || correctionInfo(item) || linkedCorrection(item) || isAppointment(sourceText(item)))
+
+  // 复述、沉淀和归纳只从原始情景与有效摘记取材。显式撤回、冷档及未完成约定均不消化。
+  function eligible(item) {
+    if (!item || item.silenced || item.layer !== 'contextual' || holds(item.id) || skipSummary(item)
+        || item.protected || !['internal', 'public'].includes(item.sensitivity)
+        || !['speech', 'unknown'].includes(memoryMetadata(item).recordType)
+        || item.tags.some(tag => tag.startsWith('derived-from:'))) return false
+    const links = item.tags.filter(tag => tag.startsWith('source-id:'))
+    if (links.length === 0) return true
+    if (links.length !== 1 || !item.tags.includes('jot') || !validSource(item, memory)) return false
+    const original = memory.getForSessions(links[0].slice(10), [item.session])
+    return !!original && original.layer === 'contextual' && !original.tags.includes('jot')
+      && !original.tags.some(tag => tag.startsWith('source-id:')) && eligible(original)
+  }
+
+  function unchanged(items) {
+    return items.every(before => {
+      const current = memory.get(before.id)
+      return sameSource(before, current) && eligible(current)
+    })
+  }
+
+  // 同一保存点内写明来源、记账并标记原件。模型等待不占用事务；返回时再次检查来源。
+  function publish(items, type, origin, content, marker) {
+    return memory.transaction(() => {
+      if (!unchanged(items)) return null
+      const refs = new Set()
+      for (const item of items) {
+        refs.add(item.id)
+        for (const tag of item.tags) if (tag.startsWith('source-id:')) refs.add(tag.slice(10))
+      }
+      const tags = ['record:' + type, 'origin:' + origin, ...Array.from(refs, id => 'derived-from:' + id)]
+      const r = gateWrite(memory, audit, 'knowledge', content, {
+        session: items[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now(),
+      })
+      if (!r.id) return null
+      const written = memory.update(r.id, { tags })
+      if (!written || !tags.every(tag => written.tags.includes(tag)) || !memory.validParents(written)) {
+        throw new Error('睡眠整理来源未完整写入')
+      }
+      for (const item of items) {
+        mark(item, marker)
+        if (marker === 'consolidated' && !memory.silence(item.id, marker)) throw new Error('睡眠整理未完成沉淀')
+      }
+      return r.id
+    })
+  }
+
+  function mark(item, marker) {
+    // 旧版 retold 曾覆盖过原件。本版仅追加标记，绝不为旧行补写原件证明。
+    const marks = marker === 'retold' ? [marker, RETELL_CHECKED] : [marker]
+    const row = memory.update(item.id, { tags: [...item.tags, ...marks] })
+    if (!row || !marks.every(tag => row.tags.includes(tag))) throw new Error('睡眠整理标记未写入')
+  }
+
   function isEligibleTunnelNode(node) {
     if (node?.recordType === 'work' || containsExpressionCue(node?.text)) return false
     const memoryId = node?.memId || node?.id
@@ -38,19 +110,31 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return !skipSummary(source)
   }
 
-  // Tunnel nodes do not retain session metadata. Resolve their source memory before
-  // sending any text to a model; derived/copy nodes use memId when present.
-  function ownedModelGroups(nodes) {
-    const groups = new Map()
+  // 隧道里的复制节点可能沿用旧正文。按 memId 回查，先取优先级最高的一个会话。
+  function modelSource(node) {
+    const id = node.memId || node.id
+    const source = id ? memory?.get?.(id) : null
+    if (!source || source.silenced || typeof source.session !== 'string' || !source.session.trim()
+      || holds(id) || skipSummary(source) || node.recordType === 'work' || containsExpressionCue(node.text)) return null
+    if (source.layer && !eligible(source)) return null
+    if (typeof source.content === 'string' && textOf(source) !== (node.raw || node.text)) return null
+    return source
+  }
+
+  function modelBatch(nodes) {
+    const group = []
     for (const node of nodes) {
-      const memoryId = node.memId || node.id
-      const source = memoryId ? memory?.get?.(memoryId) : null
-      if (!source || source.silenced || skipSummary(source) || node.recordType === 'work' || containsExpressionCue(node.text)
-          || holds(memoryId) || typeof source.session !== 'string' || !source.session.trim()) continue
-      if (!groups.has(source.session)) groups.set(source.session, [])
-      groups.get(source.session).push(node)
+      const source = modelSource(node)
+      if (!source || (group.length && source.session !== group[0].source.session)) continue
+      group.push({ node, source, id:node.id, text:node.text })
     }
-    return groups
+    return group
+  }
+
+  // 同一模型请求内材料相互可见。其间任意来源被撤回、归档或换了内容，丢弃整批输出。
+  function batchCurrent(group) {
+    return group.every(({ node, source, id, text }) => tunnel.node(id) === node && node.text === text
+      && sameSource(source, modelSource(node)))
   }
 
   function isQuiet(hour) {
@@ -65,10 +149,15 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
   function consolidate() {
-    // 预算只计合格记录，jot 属于学习管线，不能挤占情景整理名额。
-    const fresh = memory.list({ layer: 'contextual', limit: 200,
-      filter: (i) => !holds(i.id) && !skipSummary(i)
-        && !(i.tags || []).includes('consolidated') && !(i.tags || []).includes('jot') })
+    // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
+    const topics = new Map()
+    const fresh = memory.list({ layer: 'contextual', limit: 200, filter: item => {
+      if (item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
+      const words = extractKeywords(textOf(item))
+      if (!words.length) return false
+      topics.set(item.id, words)
+      return true
+    } })
     if (fresh.length === 0) return { merged: 0, skipped: 0 }
 
     // 同一会话、同一来源才可合并。私聊授权日后可能解除，原始会话边界必须保留。
@@ -77,39 +166,25 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const origin = memoryMetadata(item).origin ?? 'unknown'
       const session = item.session ?? null
       const key = JSON.stringify([session, origin])
-      if (!groups.has(key)) groups.set(key, { session, origin, items: [] })
+      if (!groups.has(key)) groups.set(key, { origin, items: [] })
       groups.get(key).items.push(item)
     }
 
-    // 每组单独归并，产出带来源标记
+    // 只写精简主题，避免把多条原话拼成新的长文。原话留在有独立 ID 的情景记录里。
     const produced = []
-    for (const { session, origin, items: groupItems } of groups.values()) {
-      const prefix = '[' + session + '] '
-      const texts = groupItems.map((i) => i.content.startsWith(prefix) ? i.content.slice(prefix.length) : i.content)
-      const keywords = extractKeywords(texts, 5)
-      const originLabel = origin === 'user' ? '用户说的' : origin === 'self' ? '我自己想的' : '来源未知'
-      const summary = `# 今日沉淀（${originLabel}）\n关键词：${keywords.join(' / ')}\n${texts.join('；')}`
-      const r = gateWrite(memory, audit, 'knowledge',
-        summary,
-        { session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now() }
-      )
-      // 产出标记来源（self 整理的产物，标 origin:self；user 的沉淀标 origin:user 保持可追溯）
-      const producedNode = memory.get(r.id)
-      if (producedNode) {
-        memory.update(r.id, { tags: [...(producedNode.tags || []), `origin:${origin}`, 'record:summary'] })
-      }
-      produced.push({ origin, node: r.id, keywords })
-
-      // 归并后：标记源记录（沉寂），避免下次重复归并
-      for (const item of groupItems) {
-        const cur = memory.get(item.id)
-        if (cur) {
-          memory.update(item.id, { tags: [...(cur.tags || []), 'consolidated'] })
-          memory.silence(item.id)
-        }
+    let merged = 0
+    for (const { origin, items } of groups.values()) {
+      for (let i = 0; i < items.length; i += GROUP_LIMIT) {
+        const batch = items.slice(i, i + GROUP_LIMIT)
+        const keywords = [...new Set(batch.flatMap(item => topics.get(item.id)))]
+        const summary = '# 整理摘要\n提到的主题：' + keywords.join('、')
+        const node = publish(batch, 'summary', origin, summary, 'consolidated')
+        if (!node) continue
+        produced.push({ origin, node, keywords })
+        merged += batch.length
       }
     }
-    return { merged: fresh.length, groups: produced }
+    return { merged, groups: produced }
   }
 
   // reflect：反思成自我认知（写入 self 层，tier 3 需 reflect+verify+human）
@@ -127,11 +202,17 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
-  // LLM 注入点：config.llm 提供 complete 时，用它总结真实规律
   async function generalize({ llm = null } = {}) {
-    const jots = memory.list({ layer: 'contextual', limit: 200,
-      filter: (m) => (m.tags || []).includes('jot') && !(m.tags || []).includes('generalized')
-        && !(m.tags || []).includes('origin:self') && !skipSummary(m) })
+    // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
+    const seen = new Set()
+    const jots = memory.list({ layer: 'contextual', limit: 200, filter: m => {
+      if (!m.tags.includes('jot') || m.tags.includes('generalized')
+          || memoryMetadata(m).origin !== 'user' || !eligible(m)) return false
+      const id = m.tags.find(tag => tag.startsWith('source-id:'))?.slice(10) ?? m.id
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    } })
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组
@@ -139,59 +220,51 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     let made = 0
     const nodes = []
     for (const group of groups) {
-      if (group.length < 2) continue  // 只经历过一次的，不够总结
-      const key = group[0].content.slice(0, 8)
-      const text = llm
-        ? await llmGeneralize(llm, group)   // 有模型：总结真实规律
-        : `和「${key}」有关的这类事，经历过好几次`  // 无模型：只留印象
-      const r = gateWrite(memory, audit, 'knowledge',
-        `# 常识\n${text}`,
-        { session: group[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now() }
-      )
-      if (r && r.id) {
-        const node = memory.get(r.id)
-        memory.update(r.id, { tags: [...(node.tags || []), 'origin:user', 'record:generalization'] })
-        made++
-        nodes.push({ id: r.id, text: `# 常识\n${text}` })
-        // 标记碎片已泛化
-        for (const item of group) {
-          const cur = memory.get(item.id)
-          if (cur) memory.update(item.id, { tags: [...(cur.tags || []), 'generalized'] })
-        }
+      if (group.length < 2 || !unchanged(group)) continue
+      const key = textOf(group[0]).slice(0, 8)
+      let text = `和「${key}」有关的这类事，经历过好几次`
+      if (llm && group[0].session?.trim()) {
+        try {
+          const result = await llm({ purpose: 'generalize', content: group.map(textOf) })
+          const answer = typeof result === 'string' ? result : result?.text
+          if (typeof answer === 'string' && answer.trim()) text = answer.trim().slice(0, 240)
+        } catch { /* 模型不可用时保留本地印象 */ }
       }
+      const content = '# 常识\n' + text
+      const id = publish(group, 'generalization', 'self', content, 'generalized')
+      if (!id) continue
+      made++
+      nodes.push({ id, text: content })
     }
     return { generalized: made, nodes }
   }
 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
-  // 规则版：没有 LLM 时，标记已复述；有 LLM 时用它「用自己的话重讲、保留大意、丢掉细节」，
-  // 重讲的结果写回——但只能变短（和 retellNodes 同一条铁律：模型不能借复述往记忆里塞新东西）。
+  // 原件与同字摘记只调用一次。模型有更短的复述时另写一条无发言锚的衍生记录。
   async function retell({ llm = null } = {}) {
     const toRetell = memory.list({ layer: 'contextual', limit: 100,
-      filter: (m) => !holds(m.id) && !skipSummary(m) && !(m.tags || []).includes('retold') })
+      filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
     if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0
     let byModel = 0
     for (const item of toRetell) {
-      if (llm) {
+      if (!unchanged([item])) continue
+      const content = textOf(item).trim()
+      let text = ''
+      if (llm && item.session?.trim() && content) {
         try {
-          const prefix = '[' + item.session + '] '
-          const content = typeof item.session === 'string' && item.content.startsWith(prefix)
-            ? item.content.slice(prefix.length) : item.content
-          const r = typeof item.session === 'string' && item.session.trim()
-            ? await llm({ purpose: 'retell', content }) : null
-          const text = r && typeof r === 'object' ? (r.text ?? null) : (typeof r === 'string' ? r : null)
-          const orig = String(item.content || '')
-          const trimmed = typeof text === 'string' ? text.trim() : ''
-          // 只认「非空、且不比原文长」的重讲；回废话/变长了就保留原文（降级，不硬写）
-          if (trimmed && trimmed.length <= orig.length) {
-            memory.update(item.id, { content: trimmed })
-            byModel++
-          }
+          const result = await llm({ purpose: 'retell', content })
+          const answer = typeof result === 'string' ? result : result?.text
+          if (typeof answer === 'string') text = answer.trim()
         } catch { /* 模型不可用：降级到规则版（只标记） */ }
       }
-      const cur = memory.get(item.id)
-      if (cur) memory.update(item.id, { tags: [...(cur.tags || []), 'retold'] })
+      if (text && text.length < content.length) {
+        if (!publish([item], 'retelling', 'self', text, 'retold')) continue
+        byModel++
+      } else {
+        if (!unchanged([item])) continue
+        mark(item, 'retold')
+      }
       retold++
     }
     return { retold, byModel }
@@ -348,8 +421,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     if (llm && batch.length) {
       // Keep the existing one-call sleep budget. Remaining sessions use the
       // local gist path below and can be considered in a later sleep window.
-      const group = ownedModelGroups(batch).values().next().value
-      if (group) {
+      const group = modelBatch(batch)
+      if (group.length) {
         try {
           const r = await llm({ purpose: 'retell', items: group.map((n) => ({ id: n.id, text: n.text })) })
           const map = r && typeof r === 'object' && !Array.isArray(r) ? (r.items || r) : {}
@@ -357,10 +430,16 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             if (group.some((n) => n.id === id) && typeof value === 'string') told.set(id, value)
           }
         } catch { /* 模型不可用：退回要旨 */ }
+        if (!batchCurrent(group)) return { retold: 0, byModel: 0 }
       }
     }
-    for (const n of batch) retellNode(n, told.get(n.id))
-    return { retold: batch.length, byModel: told.size }
+    let retold = 0
+    for (const n of batch) {
+      if (!isEligibleTunnelNode(n) || holds(n.memId || n.id)) continue
+      retellNode(n, told.get(n.id))
+      retold++
+    }
+    return { retold, byModel: told.size }
   }
 
   /**
@@ -376,14 +455,17 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     const views = new Map()
     // Keep the existing one-call sleep budget while containing each request to
     // the highest-priority eligible session in this phase.
-    const group = ownedModelGroups(batch).values().next().value
-    if (group) {
+    const group = modelBatch(batch)
+    if (group.length) {
       try {
-        const r = await reframe(group.map((n) => ({ id: n.id, text: String(n.text).slice(0, 160), emotion: n.emotion.name, value: n.emotion.value })))
+        const r = await reframe(group.map(({ id, text, node }) => ({
+          id, text: String(text).slice(0, 160), emotion: node.emotion.name, value: node.emotion.value,
+        })))
         if (r && typeof r === 'object') {
           for (const node of group) if (typeof r[node.id] === 'string') views.set(node.id, r[node.id])
         }
       } catch { /* 该会话本地保持等待，不把其他会话带进同一请求 */ }
+      if (!batchCurrent(group)) return { reframed: 0, waiting: batch.length }
     }
     let reframed = 0
     let cur = skill
@@ -437,9 +519,10 @@ function groupBySharedKeyword(jots) {
     used.add(a.id)
     for (const b of jots) {
       if (used.has(b.id)) continue
-      if ((a.session ?? null) === (b.session ?? null) && shareKeyword(a.content, b.content)) {
+      if ((a.session ?? null) === (b.session ?? null) && shareKeyword(textOf(a), textOf(b))) {
         group.push(b)
         used.add(b.id)
+        if (group.length === GROUP_LIMIT) break
       }
     }
     groups.push(group)
@@ -451,13 +534,8 @@ function shareKeyword(a, b) {
   // 单字 + 2字词都参与共享判断（"鱼"这种单字也能建立关联）
   const STOP = new Set(['我', '你', '他', '她', '它', '们', '的', '了', '是', '在', '很', '就', '都', '也', '有', '和', '与', '不', '这', '那', '好'])
   const ta = (String(a).match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !STOP.has(c))
-  const tb = (String(b).match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !STOP.has(c))
-  return ta.some((t) => tb.includes(t))
-}
-
-async function llmGeneralize(llm, group) {
-  const r = await llm({ purpose: 'generalize', content: group.map((g) => g.content) })
-  return typeof r === 'string' ? r : (r?.text || group[0].content.slice(0, 8))
+  const tb = new Set(String(b).match(/[\u4e00-\u9fa5]/g) || [])
+  return ta.some(t => tb.has(t))
 }
 
 function hhmmToMin(hhmm) {
@@ -466,20 +544,21 @@ function hhmmToMin(hhmm) {
   return Number(m[1]) * 60 + Number(m[2])
 }
 
-// 粗粒度中文关键词抽取：按词频取 top N（不依赖分词库）
-function extractKeywords(contents, n) {
-  const freq = new Map()
-  const stop = new Set(['的', '了', '是', '在', '和', '就', '都', '也', '有', '不', '我', '你', '他', '她', '这', '那', '个', '们', '今天', '我们', '一个', '什么', '怎么', '可以', '就是', '还是'])
-  for (const text of contents) {
-    // 简单切分：连续汉字/字母数字算一个词
-    const words = String(text).match(/[\u4e00-\u9fa5]{2,}|[A-Za-z0-9_-]{3,}/g) || []
-    for (const w of words) {
-      if (stop.has(w) || w.length < 2) continue
-      freq.set(w, (freq.get(w) || 0) + 1)
+// 只取短主题，保留连续短语，避免把截断的长句当作事实或将原话全量拼接。
+const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' })
+const stop = new Set(['的','了','我','你','他','她','我们','今天','一个','什么','怎么','可以','就是','还是'])
+function extractKeywords(text) {
+  const out = new Set()
+  let phrase = ''
+  for (const { segment, isWordLike } of segmenter.segment(text)) {
+    const omit = !isWordLike || stop.has(segment) || segment.length > 12
+    if (omit || phrase.length + segment.length > 12) {
+      if (phrase.length >= 2) out.add(phrase)
+      phrase = ''
+      if (out.size === 3) break
     }
+    if (!omit) phrase += segment
   }
-  return [...freq.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, n)
-    .map(([w]) => w)
+  if (phrase.length >= 2) out.add(phrase)
+  return [...out]
 }

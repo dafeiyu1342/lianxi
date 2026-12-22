@@ -11,9 +11,11 @@ import { getMeta, setMeta } from './store.js'
 import { mkdirSync } from 'node:fs'
 import { migrateContacts } from './experience.js'
 import { ensureAuditSchema } from '../governance/audit.js'
+import { ensureArchiveSchema } from '../memory/archive.js'
+import { ensureAffairsSchema } from '../memory/affairs.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -26,6 +28,11 @@ export function registerMigration(from, to, up, down) {
 registerMigration(1, 2, migrateContacts)
 // 旧程序不能验证新格式的审计行。扩表之前备份并更新库版本，让旧程序拒绝混写。
 registerMigration(2, 3, ensureAuditSchema)
+// v4 增加独立冷档和来源索引。旧版不认识归档占位，拒绝混写。
+registerMigration(3, 4, db => {
+  ensureArchiveSchema(db)
+  ensureAffairsSchema(db)
+})
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0

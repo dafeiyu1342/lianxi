@@ -1,6 +1,6 @@
 // src/core/wiring.test.js
 // 接线回归：把「写好了但没真起作用」的空壳逐条锁住——
-// 睡眠整理真用模型、复述写回只能变短、预料自己真生成真核对、睡前真反思自己、
+// 睡眠整理真用模型、短复述单独留存、预料自己真生成真核对、睡前真反思自己、
 // 配置开关真生效、答应过的事真被记下、分桶真限流、意思相近入口真通。
 // 这些机制以前只有入口/只有测试在调，生产路径空转。这里证明它们现在真接上了。
 
@@ -89,22 +89,27 @@ test('接线：没接模型时睡眠整理仍走规则版，不报错、不假�
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('接线：复述写回只能变短——模型回短文本才写回，回长了保留原文', async () => {
+test('接线：短复述另存为有来源的衍生记录，模型返回长文本时不产生衍生记录', async () => {
   const root = mkdtempSync(join(tmpdir(), 'lianxi-retell-'))
+  const store = openStore(root)
   try {
-    const store = openStore(root)
     const memory = createMemory(store)
     const orig = '这是一段比较长的原始记忆内容，包含若干细节'
     const m = memory.add({ layer: 'contextual', content: orig, session: 'sample-session', tags: [] })
     const sleep = createSleep({ memory, audit: { record() {} }, config: {} })
-    // 模型回短文本 → 写回
-    await sleep.retell({ llm: async () => ({ text: '短重讲' }) })
-    assert.equal(memory.get(m.id).content, '短重讲', '短的重讲写回')
-    // 再来一条，模型回比原文长的 → 不写回
+    const short = await sleep.retell({ llm: async () => ({ text: '短重讲' }) })
+    assert.equal(short.byModel, 1)
+    assert.equal(memory.get(m.id).content, orig)
+    const [derived] = memory.list({ layer:'knowledge' })
+    assert.equal(derived.content, '短重讲')
+    assert.equal(derived.session, 'sample-session')
+    assert.ok(derived.tags.includes('record:retelling') && derived.tags.includes('derived-from:' + m.id))
     const m2 = memory.add({ layer: 'contextual', content: '短原文', session: 'sample-session', tags: [] })
-    await sleep.retell({ llm: async () => ({ text: '这是一段比原文长得多的重讲内容，塞进了新东西' }) })
+    const long = await sleep.retell({ llm: async () => ({ text: '这是一段比原文长得多的重讲内容，塞进了新东西' }) })
+    assert.equal(long.byModel, 0)
     assert.equal(memory.get(m2.id).content, '短原文', '变长了不写回（模型不能借复述塞东西）')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+    assert.equal(memory.count({layer:'knowledge'}), 1)
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
 test('接线：预料自己真生成——有强欲望/情绪/困意时下达判断，到点真核对', async () => {

@@ -5,6 +5,9 @@ import { specificity, literalEvidence } from './evidence.js'
 import { correctionInfo, correctionTags, cuesFor, currentFact, isAppointment } from './corrections.js'
 import { ymdIn } from '../core/tz.js'
 import { hashOf } from './embed.js'
+import { archiveRequest, ARCHIVE_LIMIT } from './archive.js'
+import { personalRequest, personalEvidence } from './personal-facts.js'
+import { groupSession } from '../core/experience.js'
 
 const DAY = 86400_000
 const stop = new Set(['之前', '回想', '我们', '你们', '告诉', '回答', '什么', '如何', '时候', '事情', '内容',
@@ -27,10 +30,11 @@ export function sourceText(m) {
 
 // 一句原话有时另有一份便于整理的摘记。撤销原话后不能借摘记取回被撤销的内容。
 export function validSource(m, memory, sessions = [m.session]) {
-  if (!currentFact(m, memory, sessions)) return false
+  if (m.verificationState === 'rejected' || !currentFact(m, memory, sessions)
+      || (memory.validParents && !memory.validParents(m))) return false
   const source = m.tags?.find?.(t => typeof t === 'string' && t.startsWith('source-id:'))
   if (!source) return true
-  const original = memory.getForSessions ? memory.getForSessions(source.slice(10), [m.session]) : memory.get(source.slice(10))
+  const original = (memory.getForReply || memory.getForSessions || memory.get)(source.slice(10), [m.session])
   if (!original || !currentFact(original, memory, sessions) || original.silenced || original.layer === 'rejected'
       || original.session !== m.session || original.createdAt !== m.createdAt || localWork(original) !== localWork(m)) return false
   const meta = memoryMetadata(original)
@@ -52,10 +56,25 @@ function askedOn(query, zone) {
 }
 
 const outward = /(?:在旁边|在身边|面前|当着|转发|转告|转交|代写|公开|朋友圈|群里|发给|给.{1,12}写|帮我(?:直接|给.{1,8})?(?:问|写|发|说))/u
+export const isOutward = query => outward.test(query)
 const privacy = /(?:保密|私密|私信.{0,30}公开|别让|别当着|瞒着|不公开|(?:先别|别|不能|不许|不要|避免)[^，。！？\n]{0,12}(?:提起|面前提|透露|告诉|讲给|写进|公开|知道|看见|发给|转发|说出去))/u
 const boilerplate = new Set(['我想','我问','一句','问一','一下','旁边','身边','面前','就在','在旁','现在','怎么','帮忙',
   '今天','当着','不要','微信','消息','别说','别提','写一','我写','我发','说的','我按','说一','给他','给她'])
 const doubtful = /(?:好像|是不是|想岔|记混|记不清|不确定|记反了|没弄清|大概是)[^。！？\n]{0,80}[?？]/u
+
+// 仅独立的清单请求走事项索引。具体主题、转述或代写仍走相关性检索。
+function affairQuestion(query) {
+  if (query.length > 100 || isOutward(query) ||
+      !/哪些|什么|待办|清单|列表|列出|查一下|查查|看看|还有.+[吗?？]/u.test(query)) return null
+  const s = query.replace(/[？?。！!]+$/u,'')
+    .replace(/^(?:请|麻烦|帮我|看看|列出|查一下|查查|告诉我|我们|我|的|还有|有|一下|最近|目前|现在|哪些|什么|事情|事项|任务|事|\s)+/u,'')
+    .replace(/(?:了|的|呢|吗|呀|有哪些|有什么|哪些|什么|事项|事情|事|任务|清单|列表|\s)+$/u,'')
+  if (/^(?:待办|未办|未完成|待处理|还?没(?:有)?(?:办|做|处理|完成)(?:好|完|完毕|妥)?|要做|没办的待办)$/u.test(s)) return ['open','stale']
+  if (/^(?:很久没提(?:起来|起)?过?|搁置很久|久未确认|待确认|很久没下文)(?:的待办)?$/u.test(s)) return ['stale']
+  if (/^(?:已经?完成|已经?办(?:好|完|妥)?|办完|做完|完成)$/u.test(s)) return ['done']
+  if (/^(?:已经?)?取消$/u.test(s)) return ['cancelled']
+  return null
+}
 
 // 问两次或更多次的经过时，给最早同时命中主题短语的用户原话留出权重。
 // 过滤序数词本身，防止把别的“第一次”误当成同一件事。
@@ -75,11 +94,27 @@ export async function replyRecall({ memory, embedder, now }, q, {
   if (!allowed.size || !allowed.has(workSession) || !Number.isFinite(limit) || limit < 1) return []
   const at = now()
   const query = clean(q).toLowerCase()
+  // 明确翻档只在请求来自的原窗口取证。没有合格结果就留空，不能用近似的热记忆顶替。
+  if (archiveRequest(q, workSession)) {
+    const rows = memory.archiveMatches?.(workSession,q) || []
+    const seeds = []
+    for (const m of rows) {
+      if (seeds.length >= Math.min(limit,ARCHIVE_LIMIT)) break
+      if (!m?.archived || m.id === excludeId || m.session !== workSession || m.layer !== 'contextual') continue
+      const content = sourceText(m)
+      const meta = memoryMetadata(m)
+      if (!content.trim() || meta.recordAt == null || meta.recordAt > at || (allowText && !allowText(content))) continue
+      seeds.push({ id:m.id, content, ...meta, score:m.archiveMatches || 1, correction:null, archived:true })
+    }
+    onLiteral?.(seeds)
+    return seeds
+  }
   if (allowText && /^(?:你好呀?|嗨|早安|晚安|在吗|还在吗|好的?|明白了|谢谢你?|嗯+|哈+|继续|hello|hi|ok)[!?。！？.～~]*$/u.test(query)) return []
   const terms = responseTerms(query)
   const asksMeeting = /^(?:咱们|我们|咱俩|你和我)?(?:之前|刚才)?约(?:好|定)?的?(?:是|在)?(?:什么时候|时间|几点)(?:见面|见|碰头|来着|呀|呢)?[？?。!！]*$/u.test(query)
   const asksTime = /^(?:是|约在)?几点(?:钟)?(?:来着|见|见面|碰头|呢)[？?。!！]*$/u.test(query)
   const hinted = new Set(hints.slice(0, 8))
+  const fields = groupSession(workSession) || isOutward(query) ? [] : personalRequest(query)
   const accessible = m => {
     if (!m || m.silenced || !allowed.has(m.session) || m.id === excludeId || m.layer === 'rejected') return false
     const meta = memoryMetadata(m)
@@ -89,7 +124,19 @@ export async function replyRecall({ memory, embedder, now }, q, {
     return text.trim() && clean(text).toLowerCase() !== query && (!allowText || allowText(text)) && validSource(m, memory, sessions)
   }
   const scope = { sessions: [...allowed], filter: accessible, limit: 200 }
-  const recent = memory.list(scope)
+  const states = affairQuestion(query)
+  if (states && memory.affairs) {
+    const seeds = []
+    for (const entry of memory.affairs.list(workSession,{states,limit:Math.min(limit,5)})) {
+      const m = memory.getForReply(entry.id,[workSession])
+      if (!accessible(m) || m.session !== workSession || !states.includes(entry.state)) continue
+      seeds.push({id:m.id,content:sourceText(m),...memoryMetadata(m),score:2,correction:null,affair:entry.state})
+    }
+    onLiteral?.(seeds)
+    return seeds
+  }
+  const list = memory.listForReply || memory.list
+  const recent = list(scope)
   const pool = new Map()
   const grouped = new Map()
   function collect(m) {
@@ -102,6 +149,8 @@ export async function replyRecall({ memory, embedder, now }, q, {
     if (!row) {
       const aliases = cuesFor(body, correctionInfo(m))
       row = { m, meta, content, body, words: aliases.length ? body + ' ' + aliases.join(' ') : body, score: 0, semantic: 0, hinted: false }
+      row.facts = meta.origin === 'user' && meta.recordType === 'speech'
+        ? personalEvidence(body,fields,correctionInfo(m)) : 0
       grouped.set(key, row)
     } else if (m.createdAt > row.m.createdAt ||
         (m.createdAt === row.m.createdAt && row.m.tags.includes('jot') && !m.tags.includes('jot'))) {
@@ -114,15 +163,21 @@ export async function replyRecall({ memory, embedder, now }, q, {
   for (const m of recent) collect(m)
   // 即使眼前已有足够多的弱命中，仍给被直接提及的旧事实一次机会。
   if (recent.length === scope.limit && terms.length) {
-    for (const m of memory.list({ ...scope, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+    for (const m of list({ ...scope, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+  }
+  if (recent.length === scope.limit && fields.length) {
+    const containsAny = fields.flatMap(field=>field.terms)
+    const match = m => accessible(m) && memoryMetadata(m).origin === 'user' &&
+      memoryMetadata(m).recordType === 'speech' && personalEvidence(sourceText(m),fields,correctionInfo(m))
+    for (const m of list({...scope, filter:match, containsAny, tagAny:correctionTags(containsAny), limit:24})) collect(m)
   }
   if (recent.length === scope.limit && (asksMeeting || asksTime)) {
     const meeting = m => accessible(m) && memoryMetadata(m).recordType === 'speech' && isAppointment(sourceText(m))
-    for (const m of memory.list({ ...scope, filter:meeting, limit:8 })) collect(m)
+    for (const m of list({ ...scope, filter:meeting, limit:8 })) collect(m)
   }
   const extra = (id, fingerprint) => {
     if (pool.has(id) && !fingerprint) return pool.get(id)
-    const m = memory.getForSessions ? memory.getForSessions(id, scope.sessions) : memory.get(id)
+    const m = (memory.getForReply || memory.getForSessions || memory.get)(id, scope.sessions)
     if (!accessible(m) || (fingerprint && hashOf(m.content) !== fingerprint)) return null
     return collect(m)
   }
@@ -152,7 +207,7 @@ export async function replyRecall({ memory, embedder, now }, q, {
       const phrase = phrases.some(t => ascii.test(t) ? matches(row, t) : row.body.includes(t))
       const appointment = (asksMeeting || (asksTime && row.meta.at != null && at - row.meta.at < DAY))
         && row.meta.recordType === 'speech' && isAppointment(row.body)
-      const literal = exact ? 2 : appointment ? 1.25 : phrase ? 1 : 0
+      const literal = Math.max(exact ? 2 : appointment ? 1.25 : phrase ? 1 : 0, row.facts ? 1.4+.3*row.facts : 0)
       if (!literal && !row.semantic && (hits === 0 || (hits < 2 && evidence < .3))) {
         row.score = 0
         continue
@@ -181,8 +236,10 @@ export async function replyRecall({ memory, embedder, now }, q, {
     if (restriction) restriction.row.score += .55
     if (earliest) earliest.score += .25
     return rows.filter(x => x.score > 0).sort((a, b) => b.score - a.score || b.m.createdAt - a.m.createdAt)
-      .slice(0, limit).map(({ m, meta, content, score }) => ({ id: m.id, content, score, ...meta,
-        correction: correctionInfo(m) }))
+      .slice(0, limit).map(({ m, meta, content, score }) => {
+        const affair = memory.affairState?.(m)
+        return { id:m.id, content, score, ...meta, correction:correctionInfo(m), ...(affair ? {affair} : {}) }
+      })
   }
   const local = rank()
   onLiteral?.(local)

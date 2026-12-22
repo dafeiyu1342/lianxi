@@ -42,8 +42,8 @@ test('长问句：授权会话 200 窗口已满时找回旧记录；沉寂、exc
     content: '[private-C] 约在乌桕桥东侧取件时，暗语是另一个暗语。' })
 
   let fallbackCalls = 0
-  const originalList = brain.memory.list
-  brain.memory.list = (options = {}) => {
+  const originalList = brain.memory.listForReply
+  brain.memory.listForReply = (options = {}) => {
     if (options.containsAny?.length) fallbackCalls++
     return originalList(options)
   }

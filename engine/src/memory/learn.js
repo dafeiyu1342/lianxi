@@ -112,7 +112,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
    * @param {{ windowId?: string|null, origin?: 'user'|'self' }} [opts]
    * @returns {object|null} 记下了返回节点；不值得记 / 重复了返回 null
    */
-  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech', sourceId = null, workLocal = false } = {}) {
+  function retain(text, { windowId = null, origin = 'user', at = now(), recordType = 'speech', sourceId = null, workLocal = false, evidence = [] } = {}) {
     const s = String(text || '').trim()
     if (s.length < 2) return null
 
@@ -147,6 +147,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       importance: v.importance,
       tags: ['jot', `origin:${origin}`, `record:${recordType}`,
         ...(sourceId ? ['source-id:' + sourceId] : []), ...(workLocal ? ['scope:work'] : []),
+        ...evidence.map(id => 'derived-from:' + id),
         ...v.reasons.map((r) => `why:${r}`)],
     })
     audit.record('retain', { nodeId: node.id, payload: { importance: v.importance, reasons: v.reasons } })
@@ -171,7 +172,9 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       ...reply, sessions: [...allowed], excludeId, workSession, limit,
     })
     const accessible = (m) => {
-      if (!m || superseded(m) || m.id === excludeId || (scoped && (typeof m.session !== 'string' || !allowed.has(m.session)))) return false
+      if (!m || m.silenced || m.layer === 'archive' || m.layer === 'rejected' || m.verificationState === 'rejected'
+        || superseded(m) || (memory.validParents && !memory.validParents(m))
+        || m.id === excludeId || (scoped && (typeof m.session !== 'string' || !allowed.has(m.session)))) return false
       if (workSession === undefined || m.session === workSession) return true
       return shareable(m)
     }
@@ -269,7 +272,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   function reflect() {
     const jots = memory.list({ layer: 'contextual', limit: 200,
       filter: (m) => !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
-        && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
+        && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
 
     // 各窗口分开归纳：不同窗口的原话不合成同一个心智模型。
@@ -289,28 +292,28 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
 
       const model = patterns.map((p) => `· ${p.subject}${p.predicate}`).join('\n')
       // 心智模型是写入，必须过治理闸（self 层，需要 reflect+verify+human）
-      const r = gateWrite(memory, audit, 'self',
-        `# 心智模型\n${model}`,
-        { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
-      )
-      if (!r.id) continue // 进入人工裁决的模型不消化原始碎片
-
-      const derived = memory.get(r.id)
-      if (derived) {
-        const tags = new Set(derived.tags || [])
+      const write = () => {
+        const r = gateWrite(memory, audit, 'self',
+          `# 心智模型\n${model}`,
+          { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
+        )
+        if (!r.id) return r // 进入人工裁决的模型不消化原始碎片
+        const tags = new Set(memory.get(r.id)?.tags || [])
         tags.add('origin:self')
         tags.add('record:reflection')
-        memory.update(r.id, { tags: [...tags] })
-      }
-
-      // 碎片标记已消化
-      for (const j of group) {
-        const cur = memory.get(j.id)
-        if (cur) {
-          memory.update(j.id, { tags: [...(cur.tags || []), 'reflected'] })
-          memory.silence(j.id)
+        for (const j of group) {
+          tags.add('derived-from:' + j.id)
+          for (const tag of j.tags) if (tag.startsWith('source-id:')) tags.add('derived-from:' + tag.slice(10))
         }
+        memory.update(r.id, { tags: [...tags] })
+        for (const j of group) {
+          memory.update(j.id, { tags: [...j.tags, 'reflected'] })
+          memory.silence(j.id, 'reflected')
+        }
+        return r
       }
+      const r = memory.transaction ? memory.transaction(write) : write()
+      if (!r.id) continue
       reflected += group.length
       if (r.id) nodes.push(r.id)
       allPatterns.push(...patterns)

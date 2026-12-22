@@ -978,6 +978,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.memory.nodes': '记忆节点',
       'status.memory.review': '待裁决',
       'status.memory.audit': '审计记录',
+      'status.tiers.title': '五层记忆',
+      'status.tiers.identity': '身份与自我',
+      'status.tiers.rules': '规则与约定',
+      'status.tiers.knowledge': '长期知识',
+      'status.tiers.recent': '近期经历',
+      'status.tiers.archive': '沉淀档案',
+      'status.tiers.help': '这里只显示数量。第 5 层不参与日常联想，翻档需要支持单次注入的宿主。',
+      'status.affairs.title': '近期事项',
+      'status.affairs.open': '待办',
+      'status.affairs.stale': '久未确认',
+      'status.affairs.done': '已办',
+      'status.affairs.cancelled': '已取消',
+      'status.affairs.help': '仅统计有明确依据的事项。工具成功只计这一步。久未确认的事项保留，不会自动结案或催办。',
 
       'status.emotion.mood': '心境',
       'status.emotion.blends': '混在一起的感受',
@@ -1118,7 +1131,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.speak': '主动说话',
       'settings.features.sleep': '睡眠整理',
       'settings.features.feel': '情绪感受',
-      'settings.features.inject': '状态注入会话',
+      'settings.features.inject': '对话中引用记忆',
+      'settings.features.sense': '按需感知状态',
+      'settings.features.sense.hint': '平时不发送状态。问到鲢汐的感受时，模型可以读取当下心情、精力和睡意。',
       'settings.features.evolution': '持续进化',
       'settings.features.evolution.hint': '仅允许提出限定范围的参数建议。须经人工审批，不会自动修改代码。',
       'settings.windows.title': '时段',
@@ -1241,6 +1256,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.retention.kind.contextual': '情景记录（已沉淀）',
 
       'settings.retention.title': '日志清理',
+      'settings.archive.title': '记忆沉淀',
+      'settings.archive.hint': '短记录和已结束事项保留一个周期，详细经历两个，反复引用的经历三个。偏好、待办和受保护记录继续保留。',
+      'settings.archive.enabled': '自动归档',
+      'settings.archive.days': '归档与待确认期限（天）',
+      'settings.archive.recall': '允许在原私聊按主题翻档',
+      'settings.archive.example': '在支持单次注入的宿主中，可说“翻档案，找一下那次旅行的车票”。每次最多两条。',
       'settings.retention.enabled': '定期清理',
       'settings.retention.hint': '每天最多一次；只清已消化 / 已沉寂的，知识层、自我层不碰；审计链是压缩不是删除；天数填 0 = 这一类永不清理',
       'settings.retention.days': '{kind}（天）',
@@ -1489,6 +1510,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.memory.nodes': 'Nodes',
       'status.memory.review': 'Pending review',
       'status.memory.audit': 'Audit records',
+      'status.tiers.title': 'Memory layers',
+      'status.tiers.identity': 'Identity and self',
+      'status.tiers.rules': 'Rules',
+      'status.tiers.knowledge': 'Knowledge',
+      'status.tiers.recent': 'Recent events',
+      'status.tiers.archive': 'Archive',
+      'status.tiers.help': 'Only counts appear here. Routine recall skips the archive. Retrieval requires a host with per-request context.',
+      'status.affairs.title': 'Recent tasks',
+      'status.affairs.open': 'Open',
+      'status.affairs.stale': 'Unconfirmed',
+      'status.affairs.done': 'Done',
+      'status.affairs.cancelled': 'Cancelled',
+      'status.affairs.help': 'Counts reflect explicit evidence. Tool results cover individual steps. Inactive tasks stay open without prompting you.',
 
       'status.emotion.mood': 'Mood',
       'status.emotion.blends': 'Mixed feelings',
@@ -1629,7 +1663,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.speak': 'Speak proactively',
       'settings.features.sleep': 'Sleep consolidation',
       'settings.features.feel': 'Feel emotions',
-      'settings.features.inject': 'Inject state into sessions',
+      'settings.features.inject': 'Recall memories in chat',
+      'settings.features.sense': 'On-demand self-check',
+      'settings.features.sense.hint': 'When asked, the model can check current mood, energy and sleepiness. No automatic status messages.',
       'settings.features.evolution': 'Self evolution',
       'settings.features.evolution.hint': 'Only a limited set of parameter changes may be suggested. Human approval is required. Code never changes automatically.',
       'settings.windows.title': 'Time windows',
@@ -1735,6 +1771,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.retention.kind.contextual': 'Episodic records (consolidated)',
 
       'settings.retention.title': 'Log cleanup',
+      'settings.archive.title': 'Memory archive',
+      'settings.archive.hint': 'Keep short events and closed tasks for one interval, detailed events for two, and frequently cited events for three. Preferences, open tasks and protected records stay available.',
+      'settings.archive.enabled': 'Archive automatically',
+      'settings.archive.days': 'Days until archival or review',
+      'settings.archive.recall': 'Allow topic searches in the original private chat',
+      'settings.archive.example': 'On a host with per-request context, try “翻档案，找一下那次旅行的车票”. Each search returns up to two records.',
       'settings.retention.enabled': 'Periodic cleanup',
       'settings.retention.hint': 'At most once a day; only digested / silenced records; knowledge and self layers are never touched; the audit chain is compacted, not deleted; 0 days = never clean that kind',
       'settings.retention.days': '{kind} (days)',
@@ -2186,6 +2228,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-relationship div+div{border-inline-start:1px solid var(--lx-line)}
 .lx-relationship dt{font-size:12px;color:var(--lx-muted)}
 .lx-relationship dd{font:650 20px var(--lx-sans);font-variant-numeric:tabular-nums;margin:4px 0 0;color:var(--lx-ink)}
+.lx-memory-counts{margin:14px 0 0}
+.lx-memory-counts h4{font-size:14px;font-weight:600;margin:0 0 8px}
+.lx-memory-counts dl{padding:6px 12px;margin:0;background:var(--lx-soft);border-radius:14px}
+.lx-memory-counts dl>div{display:flex;align-items:baseline;gap:8px;padding:8px 0}
+.lx-memory-counts dl>div+div{border-block-start:1px solid var(--lx-line)}
+.lx-memory-counts dt{font-size:13px;overflow-wrap:anywhere}
+.lx-memory-counts dt span{display:inline-block;font-size:11px;font-variant-numeric:tabular-nums;color:var(--lx-muted);margin-right:10px}
+.lx-memory-counts dd{margin:0 0 0 auto;font:650 15px var(--lx-sans);font-variant-numeric:tabular-nums}
+.lx-memory-counts p{margin-top:7px}
 
 /* 输入 */
 .lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
@@ -3822,6 +3873,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className:'lx-sub' }, t('status.relationship.note')))
     }
 
+    function MemoryCounts({ data, kind, t }) {
+      const layers = kind === 'tiers'
+      const keys = layers ? ['identity','rules','knowledge','recent','archive'] : ['open','stale','done','cancelled']
+      if (!data || !keys.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) return null
+      const tr = key => t('status.' + kind + '.' + key)
+      return h('div', { className:'lx-memory-counts', 'data-lianxi-counts':kind },
+        h('h4', null, tr('title')),
+        h('dl', null, keys.map((key,index) => h('div', { key },
+          h('dt', null, layers && h('span', null, '0' + (index + 1)), tr(key)),
+          h('dd', null, String(data[key]))))),
+        h('p', { className:'lx-sub' }, tr('help')))
+    }
+
     function StatusBody({ t }) {
       const [frame, setFrame] = useState(null)
       const snapshot = frame?.snapshot ?? null
@@ -4260,6 +4324,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                     h('span', { className: 'lx-card-value' }, String(snapshot.auditCount || 0)),
                     h('span', { className: 'lx-card-label' }, t('status.memory.audit'))),
                 ),
+                h(MemoryCounts, { data:snapshot.memoryTiers, kind:'tiers', t }),
+                h(MemoryCounts, { data:snapshot.affairs, kind:'affairs', t }),
               ),
 
               // 本子：她自己写下来的
@@ -5694,7 +5760,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'gov', label: t('tab.settings.gov'), icon: 'book' },
       ]
       const SETTINGS_SEARCH_ITEMS = [
-        { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议' },
+        { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota 预算 上限 写入 闸门' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
@@ -5702,6 +5768,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'review audit encryption governance approval 审批 审计 加密 治理' },
+        ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
+          hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ]
       const searchNeedle = settingsSearch.trim().toLocaleLowerCase()
@@ -5808,6 +5876,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               checked: config.stateInjectEnabled === true,
               disabled: pending,
               onChange: (next) => toggle('stateInjectEnabled', next),
+            }),
+            typeof config.selfSenseEnabled==='boolean' && h(SwitchRow, {
+              label:t('settings.features.sense'),
+              hint:t('settings.features.sense.hint'),
+              checked:config.selfSenseEnabled,
+              disabled:pending,
+              onChange:next=>toggle('selfSenseEnabled',next),
             }),
             h(SwitchRow, {
               label: t('settings.features.evolution'),
@@ -5966,6 +6041,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
+
+          typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive' },
+            h('h3', { className:'lx-section-title' }, t('settings.archive.title')),
+            h('p', { className:'lx-sub' }, t('settings.archive.hint')),
+            h(SwitchRow, { label:t('settings.archive.enabled'), checked:config.archiveEnabled,
+              disabled:pending, onChange:next => toggle('archiveEnabled',next) }),
+            h(NumberRow, { label:t('settings.archive.days'), value:config.archiveAfterDays ?? 30, min:1, max:3650,
+              disabled:pending, onCommit:next => apply({ archiveAfterDays:next }) }),
+            h(SwitchRow, { label:t('settings.archive.recall'), checked:config.archiveRecallEnabled === true,
+              disabled:pending, onChange:next => toggle('archiveRecallEnabled',next) }),
+            h('p', { className:'lx-sub' }, t('settings.archive.example')),
+          ),
 
           // 日志清理：每类单独设保留天数，0 = 这一类永不清理
           h('section', { className: 'lx-section', 'data-lianxi-group': 'retention' },

@@ -1,14 +1,13 @@
 // src/cognition.js
-// 面板这边：把引擎的「鲢汐此刻」接到 DSH 的系统提示词上。
-//
-// 新宿主会在 agent/pre-step 后重新读取动态上下文。提示词只能同步渲染，
-// 预取尚未完成时先给当下感受。旧宿主兼容普通 section，最多晚一轮更新。
+// 静态使用规则只注册一次。动态参考由宿主在 agent/pre-step 之后同步读取。
+// 支持请求级扩展时正文仅交给本次请求。普通宿主保留受限的上下文快照。
 
 /** 这一段在提示词里的位置：排在人格之后、其余段落之前（persona 的 order 小于 100）。 */
 export const SECTION_ORDER = 950
 
 /** 段落名。全局唯一，重复注册会抛。 */
 export const SECTION_NAME = 'lianxi:cognition'
+export const RULES_NAME = 'lianxi:cognition-rules'
 
 /**
  * @param {object} options
@@ -17,32 +16,52 @@ export const SECTION_NAME = 'lianxi:cognition'
  */
 export function createSection({ cognition = null, logger = null } = {}) {
   const said = new Map()
+  const brief = typeof cognition?.renderBrief === 'function'
+  // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
+  const transientTurns = new WeakMap()
+  const canUseArchive = (sid, signal) => !!signal && !signal.aborted && transientTurns.get(signal) === sid
   const idOf = (carrier) => typeof carrier === 'string' ? carrier : carrier?.id
   function note(sessionId, text, excludeId) {
     const sid = idOf(sessionId)
     const s = String(text ?? '').trim().slice(0, 4000)
     if (!sid || !s) return
     said.delete(sid)
-    said.set(sid, { message: s, excludeId, at: Date.now() })
+    const archive = cognition?.isArchiveRequest?.(s, sid) === true
+    said.set(sid, { message: s, excludeId, archive, at: Date.now() })
     if (said.size > 100) said.delete(said.keys().next().value)
     return s
   }
 
-  async function prime(sessionId, text, excludeId) {
+  async function prime(sessionId, text, excludeId, signal) {
+    const sid = idOf(sessionId)
     const s = note(sessionId, text, excludeId)
     if (!cognition || !s) return
     try {
-      await cognition.prime(s, { windowId: idOf(sessionId), excludeId })
-    } catch { logger?.warn?.('[lianxi-panel] 认知预取失败，本轮只提供状态') }
+      // 普通快照会被后续请求和压缩重放。该路径连档案正文都不预取。
+      if (said.get(sid)?.archive && !canUseArchive(sid, signal)) {
+        said.delete(sid)
+        cognition.forgetEvidence?.(sid)
+        return
+      }
+      await cognition.prime(s, { windowId: sid, excludeId })
+    } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId) {
+  function render(sessionId, signal) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
-    if (last && Date.now() - last.at >= 30_000) said.delete(windowId)
+    const at = Date.now()
+    if (last && (last.at > at || at - last.at >= 30_000)) said.delete(windowId)
     try {
-      const { message = '', excludeId } = said.get(windowId) ?? {}
+      const { message = '', excludeId, archive } = said.get(windowId) ?? {}
+      if (archive && !canUseArchive(windowId, signal)) return ''
+      if (brief) {
+        if (!windowId || !message) return ''
+        const text = cognition.renderBrief({ windowId, message, excludeId })
+        return typeof text === 'string' && text.trim() ? 'Memory\n' + text : ''
+      }
+      // 保持对尚无短摘要接口的旧引擎的兼容。
       return cognition.render({ windowId, message, excludeId })
     } catch {
       logger?.warn?.('[lianxi-panel] 认知段落渲染失败')
@@ -50,7 +69,7 @@ export function createSection({ cognition = null, logger = null } = {}) {
     }
   }
 
-  // 未提供会话时，只能读取不带个人信息的状态。
+  // 未提供可信会话时不提供记忆。
   function sessionIdOf(context) {
     return idOf(context?.session) ?? idOf(context?.agent?.session) ?? idOf(context?.agent) ?? idOf(context?.scope) ?? null
   }
@@ -65,16 +84,43 @@ export function createSection({ cognition = null, logger = null } = {}) {
       logger?.warn?.('[lianxi-panel] 宿主没有 systemPrompt.section，鲢汐此刻不进提示词')
       return null
     }
-    const dispose = service[method]({
-      name: SECTION_NAME,
-      order: SECTION_ORDER,
-      // 组装上下文带 agent（= 那个会话），按它的 id 取「当下那句话」；
-      // 缺少会话时不回退到任何其他窗口。
-      text: (context) => render(sessionIdOf(context)),
-      // 她的状态里有大括号也只是普通文字，别当模板变量去插值
-      interpolate: false,
-    })
-    return dispose
+    const rules = brief && typeof cognition.briefRules === 'string' ? cognition.briefRules.trim() : ''
+    const hasSection = typeof service.section === 'function'
+    const fixed = rules && hasSection ? service.section({
+      name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: rules,
+    }) : null
+    try {
+      const dispose = service[method]({
+        name: SECTION_NAME,
+        order: SECTION_ORDER,
+        interpolate: false,
+        text(context) {
+          const sid = sessionIdOf(context)
+          const slot = brief && method === 'context' && context?.lianxiRequest
+          // 预检阶段不能把记忆交给候选快照。只有通过宿主准入后才提供当前值。
+          if (slot?.version === 1 && slot.phase === 'prepare') {
+            if (sid && context.signal && typeof context.signal === 'object') transientTurns.set(context.signal, sid)
+            return ''
+          }
+          const single = slot?.version === 1 && slot.phase === 'request'
+          const value = render(sid, single ? context.signal : undefined)
+          const text = value && rules && !hasSection ? rules + '\n' + value : value
+          if (single) {
+            try { slot.accept(sid, text) }
+            catch { logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入') }
+            return ''
+          }
+          return text
+        },
+      })
+      return async () => {
+        said.clear()
+        try { await dispose?.() } finally { await fixed?.() }
+      }
+    } catch (error) {
+      fixed?.()
+      throw error
+    }
   }
 
   return { register, prime, render, note, said, sessionIdOf }

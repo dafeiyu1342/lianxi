@@ -194,6 +194,23 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     return tunnels.find((t) => (t.a === a && t.b === b) || (t.a === b && t.b === a))
   }
 
+  // 归档或撤回要同时移掉原节点、搬家副本和所有关联。被复用的旧壳以新的 memId 为准。
+  function detachMemories(ids) {
+    const removed = new Set(nodes.filter(n => ids.has(n.memId || n.id)).map(n => n.id))
+    if (!removed.size) return 0
+    const keep = (a,b) => !removed.has(a) && !removed.has(b)
+    nodes = nodes.filter(n => !removed.has(n.id))
+    tunnels = tunnels.filter(t => keep(t.a,t.b))
+    scars = scars.filter(s => keep(s.a,s.b))
+    contacts = contacts.filter(([a,b]) => keep(a,b))
+    contactIndex = null
+    firing = firing.filter(f => !removed.has(f.id))
+    for (const key of Object.keys(detours)) if (!keep(...key.split('|'))) delete detours[key]
+    for (const key of usedTunnels) if (!keep(...key.split('|'))) usedTunnels.delete(key)
+    for (const id of removed) reuseHook?.(id)
+    return removed.size
+  }
+
   // ---- 贴合 ----
   function contactIdx() {
     if (contactIndex) return contactIndex
@@ -1077,7 +1094,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   return {
     // 公开接口（backward-compatible）
-    plant, recall, spread, fade, snapshot, summary, state, loadState,
+    plant, recall, spread, fade, snapshot, summary, state, loadState, detachMemories,
     affinity: affinityScore,
     transmit,
     edge: getTunnel,

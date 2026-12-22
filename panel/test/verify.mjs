@@ -144,10 +144,15 @@ check('config 也在里面', s?.config?.engineEnabled !== undefined)
 const gesture = { kind: 'pat', eventId: 'pat-1' }
 const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, ownerPeer)
 check('模型能按需查询自身感受',exposed.has('lianxi_state'))
+check('模型能按需调用联网搜索',exposed.has('lianxi_search'))
 check('关闭后注销工具，避免保留无用定义',
   (await post('config',{patch:{selfSenseEnabled:false}})).status===200 && !exposed.has('lianxi_state'))
 check('重新开启会恢复感受工具',
   (await post('config',{patch:{selfSenseEnabled:true}})).status===200 && exposed.has('lianxi_state'))
+check('关闭引擎总开关会同时注销状态与搜索工具',
+  (await post('config',{patch:{engineEnabled:false}})).status===200 && !exposed.has('lianxi_state') && !exposed.has('lianxi_search'))
+check('重新开启引擎总开关会恢复状态与搜索工具',
+  (await post('config',{patch:{engineEnabled:true}})).status===200 && exposed.has('lianxi_state') && exposed.has('lianxi_search'))
 check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
 check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
 for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {

@@ -29,6 +29,7 @@ import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
+import { registerWebSearch } from './web-search.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
@@ -423,6 +424,7 @@ export async function apply(ctx, config) {
   function attachState(scope) {
     if (!engine.brain) return
     let dispose = null
+    let disposeSearch = null
     const refresh = () => {
       try {
         if (engine.brain?.config?.engineEnabled && engine.brain.config.selfSenseEnabled) {
@@ -432,11 +434,19 @@ export async function apply(ctx, config) {
           dispose = null
         }
       } catch { ctx.logger?.warn?.('[lianxi-panel] 状态工具不可用，保留本地感受') }
+      try {
+        if (engine.brain?.config?.engineEnabled && typeof engine.brain.search === 'function') {
+          disposeSearch ??= registerWebSearch(scope,engine.brain)
+        } else {
+          disposeSearch?.()
+          disposeSearch = null
+        }
+      } catch { ctx.logger?.warn?.('[lianxi-panel] 搜索工具不可用') }
     }
     scope.effect(() => {
       stateTools.add(refresh)
       refresh()
-      return () => { stateTools.delete(refresh); dispose?.() }
+      return () => { stateTools.delete(refresh); dispose?.(); disposeSearch?.() }
     },'lianxi-panel: 按需感知')
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)

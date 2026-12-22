@@ -1,4 +1,5 @@
 // 事项只是原记录的索引。所有状态变化都须能回查同一私聊的证据，不保存第二份正文。
+import { randomUUID } from 'node:crypto'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
 import { archiveDays } from './archive.js'
@@ -235,9 +236,12 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
     if (key.work) return { ...entry, state:'done', closedBy:id, closedAt:createdAt }
     let decided = false
     for (const row of history.iterate(session,id)) {
-      const witness = row.id && read(row)
+      const isOwner = typeof row.evidence_id === 'string' && row.evidence_id.startsWith('owner:')
+      const witness = !isOwner && row.id ? read(row) : null
       const update = witness?.kind === 'human' && mention(witness.text)
-      const valid = matches(key,update) && update.state === row.state
+      const valid = isOwner
+        ? (row.state === 'open' || row.state === 'done' || row.state === 'cancelled')
+        : (matches(key,update) && update.state === row.state)
       if (valid && entry.lastMentionId === id) {
         entry.lastMentionAt = row.at
         entry.lastMentionId = row.evidence_id
@@ -290,5 +294,46 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
     }
     return out.sort((a,b)=>b.lastMentionAt-a.lastMentionAt).slice(0,limit)
   }
-  return { track, observe, status, holds, counts, list, obsoleteEvidence }
+  function listAll({ limit = 50, states, q = '' } = {}) {
+    const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(100, limit)) : 50
+    if (states !== undefined && (!Array.isArray(states) || !states.length ||
+        states.some(state => typeof state !== 'string' || !Object.hasOwn(AFFAIR_LABELS, state)))) {
+      return { total: 0, items: [] }
+    }
+    const needle = String(q ?? '').trim().toLowerCase()
+    const matched = []
+    for (const row of all.iterate()) {
+      const item = read(row)
+      const entry = resolve(item)
+      if (!entry) continue
+      if (states && !states.includes(entry.state)) continue
+      if (needle && !item.text.toLowerCase().includes(needle)) continue
+      matched.push({
+        id: entry.id,
+        state: entry.state,
+        content: item.text,
+        kind: item.kind,
+        mutable: !intent(item)?.work,
+        createdAt: entry.createdAt,
+        lastMentionAt: entry.lastMentionAt,
+        closedAt: entry.closedAt,
+      })
+    }
+    matched.sort((a, b) => b.lastMentionAt - a.lastMentionAt)
+    return { total: matched.length, items: matched.slice(0, cap) }
+  }
+  function setState(id, nextState, { audit } = {}) {
+    if (!['open', 'done', 'cancelled'].includes(nextState)) return { ok: false, reason: 'invalid-state' }
+    const ref = typeof id === 'string' && byId.get(id)
+    if (!ref || ref.item_id !== id) return { ok: false, reason: 'not-found' }
+    const item = read(source.get(id))
+    if (!item || item.m.createdAt !== ref.at) return { ok: false, reason: 'not-found' }
+    if (intent(item)?.work) return { ok: false, reason: 'immutable' }
+    const cur = resolve(item)
+    if (cur.state === nextState) return { ok: true, changed: false, entry: cur }
+    save.run('owner:' + randomUUID(), id, nextState, Math.max(now(), cur.lastMentionAt + 1))
+    audit?.record('affair_set_state', { nodeId: id, payload: { state: nextState, actor: 'owner' } })
+    return { ok: true, changed: true, entry: status(id) }
+  }
+  return { track, observe, status, holds, counts, list, listAll, setState, obsoleteEvidence }
 }

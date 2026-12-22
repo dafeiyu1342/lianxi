@@ -1,0 +1,190 @@
+// test/memory-vault-ui.mjs
+// 验证五层记忆与事项管理 UI：非 owner 不渲染且零请求；owner 可切层、切事项、改状态与二次确认撤回。
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import * as MiniReact from './mini-react.mjs'
+
+const PANEL_ROOT = join(import.meta.dirname, '..')
+let passed = 0
+let failed = 0
+function check(name, condition, detail = '') {
+  if (condition) { passed++; console.log(`  ok   ${name}`) }
+  else { failed++; console.log(`  FAIL ${name}${detail === '' ? '' : ` — ${detail}`}`) }
+}
+
+class FakeEventSource {
+  static instances = []
+  constructor(url) { this.url = url; this.handlers = new Map(); this.closed = false; FakeEventSource.instances.push(this) }
+  addEventListener(type, fn) { this.handlers.set(type, fn) }
+  close() { this.closed = true }
+  fire(type, evt) { this.handlers.get(type)?.(evt) }
+}
+globalThis.EventSource = FakeEventSource
+
+let factory = null
+const doc = {
+  head: { appendChild: () => {} },
+  createElement: (tag) => ({ tag, dataset: {}, textContent: '' }),
+  querySelector: () => null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+}
+const w = { __ModuleLoader__: { load: (d) => { factory = d.factory } } }
+new Function('window', 'document', readFileSync(join(PANEL_ROOT, 'client.js'), 'utf8'))(w, doc)
+
+const exports = factory((name) => {
+  if (name !== 'react') throw new Error(`意外 require：${name}`)
+  return {
+    createElement: MiniReact.createElement,
+    useState: MiniReact.useState,
+    useEffect: MiniReact.useEffect,
+    useCallback: MiniReact.useCallback,
+    useRef: MiniReact.useRef,
+  }
+})
+
+let dicts = {}
+const slots = []
+const ctx = {
+  locale: {
+    bind: () => (key, args) => {
+      let text = dicts.zh?.[key] ?? key
+      if (args !== undefined) {
+        for (const [k, v] of Object.entries(args)) text = text.replace(`{${k}}`, String(v))
+      }
+      return text
+    },
+    register: (_ns, d) => { dicts = d },
+  },
+  effect: (fn) => fn(),
+  sidebarRightTabs: { register: () => () => {} },
+  slots: {
+    inject: (_name, register) => register(),
+    register: (options, component) => { slots.push({ options, component }); return () => {} },
+  },
+}
+exports.apply(ctx)
+const t = ctx.locale.bind('lianxiPanel')
+const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
+
+const requests = []
+const mockTiers = { identity: 1, rules: 0, knowledge: 0, recent: 1, archive: 1 }
+const mockAffairs = { open: 1, stale: 0, done: 0, cancelled: 0 }
+const baseStatus = {
+  config: { engineEnabled: true },
+  memory: 3,
+  reviewPending: 0,
+  auditCount: 5,
+  clock: { asleep: false, hour: 12, pressure: 0.2, strain: 0.1, focus: 0.9 },
+  emotion: { mood: 0.1, moodText: '平静', dims: {}, blends: [], pent: {} },
+  loop: { urge: 0.1, resting: false, desires: [] },
+  psyche: { coreAffect: { text: '平静', energy: 0.8, valence: 0.1, arousal: 0.2 }, cares: [], habits: [] },
+  experience: { revision: 1, at: Date.now(), source: 'human', reason: '', expression: '' },
+}
+
+globalThis.fetch = async (url, init = {}) => {
+  const s = String(url)
+  const method = init.method ?? 'GET'
+  requests.push({ url: s, method, body: init.body ? JSON.parse(init.body) : null })
+  if (s.includes('/api/lianxi/memory-vault')) {
+    if (method === 'POST') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: JSON.parse(init.body).action, result: { moved: 1 }, tiers: mockTiers, affairs: mockAffairs }) }
+    }
+    if (s.includes('view=affairs')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          ok: true, view: 'affairs', state: 'all', tiers: mockTiers, affairs: mockAffairs, total: 1,
+          items: [{ id: 'a1', state: 'open', content: '明天买去杭州的车票', mutable: true, lastMentionAt: Date.now() }],
+        }),
+      }
+    }
+    if (s.includes('tier=archive')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          ok: true, view: 'tiers', tier: 'archive', tiers: mockTiers, affairs: mockAffairs, total: 1,
+          items: [{ id: 'c1', tier: 'archive', layer: 'contextual', content: '去年春天的旧归档', preview: '去年春天的旧归档', archivedAt: Date.now(), origin: 'user', protected: false }],
+        }),
+      }
+    }
+    return {
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true, view: 'tiers', tier: 'recent', tiers: mockTiers, affairs: mockAffairs, total: 1,
+        items: [{ id: 'r1', tier: 'recent', layer: 'contextual', content: '窗台风铃响了', preview: '窗台风铃响了', createdAt: Date.now(), origin: 'user', protected: false, canWithdraw: true, archiveDecision: { reason: 'recent' } }],
+      }),
+    }
+  }
+  return { ok: true, status: 200, json: async () => ({ ok: true, status: baseStatus }) }
+}
+
+function findNode(node, predicate) {
+  if (node === null || node === undefined || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const c of node) { const f = findNode(c, predicate); if (f) return f }
+    return null
+  }
+  if (predicate(node)) return node
+  for (const c of node.children ?? []) { const f = findNode(c, predicate); if (f) return f }
+  return null
+}
+async function flush() {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 3))
+}
+
+async function renderAndFlush() {
+  MiniReact.renderToTree(StatusBody, { t })
+  await flush()
+  MiniReact.renderToTree(StatusBody, { t })
+  await flush()
+  return { tree: MiniReact.renderToTree(StatusBody, { t }), html: MiniReact.renderToMarkup(StatusBody, { t }) }
+}
+
+// 1. 非 owner（无 memoryTiers）不渲染管理区且零请求
+MiniReact.renderToTree(StatusBody, { t })
+const es = FakeEventSource.instances[0]
+es.fire('message', { data: JSON.stringify({ type: 'status', status: baseStatus }) })
+const { html: memberHtml } = await renderAndFlush()
+check('非 owner 不渲染管理区', !memberHtml.includes('data-lianxi-vault-mgr'))
+check('非 owner 不请求 memory-vault', !requests.some(r => r.url.includes('/memory-vault')))
+
+// 2. owner 切到 vault 子页后自动拉取五层列表
+es.fire('message', { data: JSON.stringify({ type: 'status', status: { ...baseStatus, memoryTiers: mockTiers, affairs: mockAffairs } }) })
+const { tree: t0 } = await renderAndFlush()
+const vaultTab = findNode(t0, n => n.props?.['data-lianxi-subtab'] === 'vault')
+check('找到记忆与治理子标签', vaultTab !== null)
+vaultTab.props.onClick()
+const { tree: t1, html: ownerHtml } = await renderAndFlush()
+check('owner 渲染管理区与近期记录', ownerHtml.includes('data-lianxi-vault-mgr') && ownerHtml.includes('窗台风铃响了'), ownerHtml.slice(0, 200))
+check('已发起近期层 GET 请求', requests.some(r => r.method === 'GET' && r.url.includes('tier=recent')))
+
+// 3. 点击撤回 -> 弹出二次确认框 -> 确认后才发 POST
+const withdrawBtn = findNode(t1, n => n.props?.['data-lianxi-vault-action'] === 'withdraw')
+withdrawBtn.props.onClick()
+const { tree: t2, html: confirmHtml } = await renderAndFlush()
+check('撤回前没有立刻发 POST', !requests.some(r => r.method === 'POST' && r.body?.action === 'withdraw'))
+check('撤回弹出二次确认框', confirmHtml.includes('data-lianxi-dialog="confirm"'))
+const confirmBtn = findNode(t2, n => n.props?.['data-lianxi-confirm'] === 'accept')
+confirmBtn.props.onClick()
+const { tree: t3 } = await renderAndFlush()
+check('确认后发送 withdraw POST', requests.some(r => r.method === 'POST' && r.body?.action === 'withdraw' && r.body?.id === 'r1'))
+
+// 4. 切到第 5 层沉淀档案
+const archiveTab = findNode(t3, n => n.props?.['data-lianxi-vault-tier'] === 'archive')
+archiveTab.props.onClick()
+const { tree: t4, html: archiveHtml } = await renderAndFlush()
+check('显示沉淀档案内容', archiveHtml.includes('去年春天的旧归档'))
+
+// 5. 切到事项管理并点击标为已办
+const affairsMode = findNode(t4, n => n.props?.['data-lianxi-vault-mode'] === 'affairs')
+affairsMode.props.onClick()
+const { tree: t5, html: affairsHtml } = await renderAndFlush()
+check('显示事项内容', affairsHtml.includes('明天买去杭州的车票'))
+const markDoneBtn = findNode(t5, n => n.props?.['data-lianxi-vault-action'] === 'mark-done')
+markDoneBtn.props.onClick()
+await renderAndFlush()
+check('点击标为已办发送 affair-state POST', requests.some(r => r.method === 'POST' && r.body?.action === 'affair-state' && r.body?.state === 'done' && r.body?.id === 'a1'))
+
+console.log(`\nmemory-vault-ui: ${passed} 通过 / ${failed} 失败`)
+if (failed > 0) process.exit(1)

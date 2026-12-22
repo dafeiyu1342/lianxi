@@ -29,6 +29,7 @@ async function invokeHandler(handler, request, peer) {
   const reqEmitter = new EventEmitter()
   const req = {
     method,
+    url: url.pathname + url.search,
     headers,
     socket: { encrypted: url.protocol === 'https:' },
     on(ev, fn) { reqEmitter.on(ev, fn); return this },

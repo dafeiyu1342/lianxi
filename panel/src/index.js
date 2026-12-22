@@ -30,6 +30,7 @@ import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
 import { registerWebSearch } from './web-search.js'
+import { registerMemoryVault } from './memory-vault.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
@@ -664,6 +665,10 @@ export async function apply(ctx, config) {
       } catch { return fail(500, 'verification-failed') }
     },
   }), 'lianxi-panel: 回复参数审批')
+
+  ctx.effect(() => registerMemoryVault(ctx, {
+    engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,
+  }), 'lianxi-panel: 五层记忆管理')
 
   // 模型列表（只读）：拉取 DSH 里已配置的模型，给面板的模型选择器用。
   // 数据从 ctx.llm 来：listProviders() 拿 provider（id/name），listModels() 拿模型，

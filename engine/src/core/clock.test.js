@@ -317,3 +317,88 @@ test('挡睡：恢复快照时 blockedSince 为 null 不能被当成 0（否则�
   restored.noteSleepPressure({ arousal: 0.9 })
   assert.equal(restored.sleepBlocked(), true, '现在开始挡，而且是正常的 1 小时内')
 })
+
+test('身体时钟：入睡清空醒着时长，睡醒从 0 重新计算，困意曲线不变', () => {
+  const time = { t: at('2026-12-05T04:00:00Z') }           // 上海 12:00
+  const c = createClock({ now: () => time.t, timezone: SHANGHAI })
+  const advance = (to) => {
+    while (time.t < to) {
+      time.t = Math.min(time.t + 60e3, to)
+      c.tick()
+    }
+  }
+  const t0 = time.t
+  advance(t0 + 16 * 3600e3)                                // 清醒 16 小时
+  assert.equal(c.snapshot().awakeHours, 16)
+  const pBefore = c.pressure()
+
+  c.fallAsleep()
+  const atSleep = c.snapshot()
+  assert.equal(atSleep.asleep, true)
+  assert.equal(atSleep.awakeHours, 0, '入睡后醒着时长应立即清零')
+  assert.equal(atSleep.awakeMs, 0)
+  assert.equal(c.awakeHours(), 0)
+  assert.ok(Math.abs(c.pressure() - pBefore) < 1e-9, `入睡瞬间困意不应变化：${pBefore} → ${c.pressure()}`)
+
+  // 睡 2 小时：醒着时长保持 0，但困意按 SLEEP.recovery=2 消掉 4 小时清醒压力
+  advance(t0 + 18 * 3600e3)
+  assert.equal(c.snapshot().awakeHours, 0, '睡着期间醒着时长保持 0')
+  assert.ok(c.pressure() < pBefore, `睡 2 小时困意应下降：${pBefore} → ${c.pressure()}`)
+  assert.equal(c.restedEnough(), false, '只睡 2 小时远未睡够')
+
+  const pAtWake = c.pressure()
+  const dAtWake = pAtWake - c.circadian()
+  c.wakeUp()
+  assert.equal(c.snapshot().asleep, false)
+  assert.equal(c.snapshot().awakeHours, 0, '刚睡醒时醒着时长应为 0')
+  assert.equal(c.snapshot().awakeMs, 0)
+  assert.ok(Math.abs(c.pressure() - pAtWake) < 1e-9, `叫醒瞬间困意保留：${pAtWake} → ${c.pressure()}`)
+
+  // 醒来后再清醒 1.5 小时：醒着时长从 0 累计到 1.5，去除昼夜偏移（06:00→07:30 退困）后的清醒压力精确增加 1.5/16
+  advance(t0 + 19.5 * 3600e3)
+  assert.equal(c.snapshot().awakeHours, 1.5, '睡醒后 1.5 小时 awakeHours 应为 1.5')
+  assert.equal(c.awakeHours(), 1.5)
+  const dAfter = c.pressure() - c.circadian()
+  assert.ok(Math.abs(dAfter - (dAtWake + 1.5 / 16)) < 1e-6, `醒后清醒压力增量应保持原算法：${dAtWake} → ${dAfter}`)
+})
+
+test('身体时钟：state/loadState 分别恢复 awake 与 sleepDrive，兼容旧版睡着快照', () => {
+  const time = { t: at('2026-12-05T04:00:00Z') }           // 上海 12:00
+  const c = createClock({ now: () => time.t, timezone: SHANGHAI })
+  const advance = (to) => {
+    while (time.t < to) {
+      time.t = Math.min(time.t + 60e3, to)
+      c.tick()
+    }
+  }
+  const t0 = time.t
+  advance(t0 + 16 * 3600e3)
+  c.fallAsleep()
+  advance(t0 + 18 * 3600e3)                                // 睡 2 小时
+
+  // 睡着中途保存并恢复
+  const sleepingSaved = JSON.parse(JSON.stringify(c.state()))
+  const cSleeping = createClock({ now: () => time.t, timezone: SHANGHAI })
+  cSleeping.loadState(sleepingSaved)
+  assert.equal(cSleeping.snapshot().asleep, true)
+  assert.equal(cSleeping.snapshot().awakeHours, 0)
+  assert.ok(Math.abs(cSleeping.pressure() - c.pressure()) < 1e-9, '睡着恢复后困意应与原时钟一致')
+
+  // 叫醒后再醒 1 小时保存并恢复：不能把 sleepDrive 误重置成 1 小时
+  c.wakeUp()
+  advance(t0 + 19 * 3600e3)
+  const awakeSaved = JSON.parse(JSON.stringify(c.state()))
+  const cAwake = createClock({ now: () => time.t, timezone: SHANGHAI })
+  cAwake.loadState(awakeSaved)
+  assert.equal(cAwake.snapshot().asleep, false)
+  assert.equal(cAwake.snapshot().awakeHours, 1)
+  assert.ok(Math.abs(cAwake.pressure() - c.pressure()) < 1e-9, '醒后恢复不应丢掉未还完的困意压力')
+
+  // 兼容旧版睡着快照（无 sleepDriveMs）
+  const legacy = createClock({ now: () => time.t, timezone: SHANGHAI })
+  legacy.loadState({ asleep: true, awakeMs: 12 * 3600e3, debtMs: 0, slowMs: 0 })
+  assert.equal(legacy.snapshot().asleep, true)
+  assert.equal(legacy.snapshot().awakeHours, 0, '旧版睡着快照恢复后醒着时长也应为 0')
+  assert.equal(legacy.snapshot().awakeMs, 0)
+  assert.equal(legacy.restedEnough(), false, '旧版睡着快照里的 12h 压力仍应保留在困意里')
+})

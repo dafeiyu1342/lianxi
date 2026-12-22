@@ -52,3 +52,80 @@ test('本子：loadState 遇到坏数据不崩、坏的篇丢掉、上限照守'
   nb.loadState({ pieces: big })
   assert.ok(nb.list().length <= 200, '篇数上限')
 })
+
+test('独立本子：返回值及快照是副本，旧接口仍可编辑、删除和往返', () => {
+  let time = 5
+  const nb = createNotebook({ now:() => time })
+  const p = nb.write('一起来画月亮', { source:'lianxi', kind:'draft' })
+  p.title = '不能篡改'
+  nb.read(p.id).text = '不能篡改'
+  nb.list()[0].version = 123
+  nb.snapshot().pieces[0].source = 'owner'
+  nb.state().pieces[0].kind = 'note'
+  assert.equal(nb.read(p.id).title,'一起来画月亮')
+  assert.equal(nb.read(p.id).text,'一起来画月亮')
+  assert.equal(nb.read(p.id).source,'lianxi')
+  assert.equal(nb.read(p.id).kind,'draft')
+  time = 10
+  const saved = nb.edit(p.id,'月亮映在水里', { expectedVersion:1, favorite:true })
+  assert.equal(saved.version,2)
+  assert.equal(saved.touched,10)
+  const copy = createNotebook()
+  assert.ok(copy.loadState(JSON.parse(JSON.stringify(nb.state()))))
+  assert.deepEqual(copy.list(),nb.list())
+  assert.equal(copy.remove(p.id),true)
+  assert.equal(copy.read(p.id),null)
+  assert.equal(copy.remove(p.id),false)
+  assert.equal(copy.write('新页').id,'n2')
+})
+
+test('校验书名、标题、正文与只读字段，失败不占编号或改动版本', () => {
+  const nb = createNotebook({ now:()=>0 })
+  for (const text of ['', ' \n\t', '\u200b\u200d', null, {}, 42, '空\x00字', '\ud83d']) {
+    assert.equal(nb.write(text)?.code,'invalid')
+  }
+  for (const options of [{book:'  '}, {book:'日\n记'}, {book:'书'.repeat(33)}, {book:{}}, {title:'   '},
+    {title:'第一行\n第二行'}, {title:false}, {title:'题'.repeat(81)}, {favorite:1}, {pinned:'1'},
+    {kind:'album'}, {source:'legacy'}, {source:'user'}]) {
+    assert.equal(nb.write('正文',options).code,'invalid')
+  }
+  const text = '一二三四五六七八九十甲🐟\n第一行\n第二行'
+  const p = nb.write('  '+text+'  ')
+  assert.equal(p.id,'n1')
+  assert.equal(p.title,'一二三四五六七八九十甲🐟')
+  assert.equal(p.text,text)
+  assert.equal(p.book,'默认')
+  assert.equal(p.source,'owner')
+  assert.equal(p.kind,'note')
+  for (const patch of [{text:' \n '},{book:null},{title:'\t'},{source:'lianxi'},{kind:'draft'},
+    {version:3},{at:0},{id:'n2'},{pinned:123},{favorite:'true'},{}]) {
+    assert.equal(nb.update(p.id,patch,1)?.code,'invalid')
+  }
+  assert.deepEqual(nb.read(p.id),p)
+  assert.equal(nb.update('n01',{book:'另一本'},1),null)
+  assert.equal(nb.update(p.id,{book:'书'.repeat(32),title:'题'.repeat(80)},1).version,2)
+})
+
+test('置顶与收藏彼此独立，筛选支持本子、画稿、标题和正文中的字面关键词', () => {
+  let time = 100
+  const nb = createNotebook({now:()=>time})
+  const first = nb.write('第一篇',{book:'旅行',title:'渡口',pinned:true})
+  time += 10
+  const draft = nb.write('雾中有一只小船',{book:'画册',title:'Moon 100%_',source:'lianxi',kind:'draft',favorite:true})
+  const last = nb.write('在渡口看船',{book:'旅行',favorite:true})
+  assert.deepEqual(nb.list().map(p=>p.id),[first.id,last.id,draft.id])
+  assert.deepEqual(nb.list({book:'旅行',q:'渡口',favorite:true}).map(p=>p.id),[last.id])
+  assert.deepEqual(nb.list({kind:'draft',q:'moon 100%_'}).map(p=>p.id),[draft.id])
+  assert.deepEqual(nb.list({q:'画册'}).map(p=>p.id),[draft.id])
+  const snap = nb.snapshot({q:'小船',kind:'draft'})
+  assert.deepEqual(snap.pieces,[draft])
+  assert.equal(snap.count,1)
+  assert.equal(snap.total,3)
+  assert.equal(snap.totalChars,first.text.length+draft.text.length+last.text.length)
+  assert.deepEqual(snap.books,['旅行','画册'])
+  assert.equal(snap.limits.q,120)
+  assert.deepEqual(nb.list({kind:'bogus'}),[])
+  nb.write('甲'.repeat(121))
+  assert.equal(nb.list({q:'甲'.repeat(120)}).length,1)
+  assert.equal(nb.list({q:'甲'.repeat(121)}).length,0)
+})

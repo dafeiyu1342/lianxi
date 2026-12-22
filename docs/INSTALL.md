@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.4.0-preview.1<!--/v-->
+版本 <!--v-->1.4.0-preview.2<!--/v-->
 
-> **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 4，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
+> **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 5，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 请从[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
+> 请从[随笔与画作分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-notes-studio)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch main --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch feat/lianxi-notes-studio --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -63,7 +63,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 **需要单次记忆参考和按主题翻档时**，从预览包或源码根目录运行下面的命令。脚本只操作新建目录，支持已核对的 DSH 0.3.0-rc.4 安装。复制的宿主和插件共需约 1 GB 空间。可预先将 `TMPDIR` 指向数据盘上的可写目录。示例使用 Linux、Bash、Node.js 和 pnpm。
 
 ```bash
-bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.1.tgz
+bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.2.tgz
 ```
 
 将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录。脚本不会复制现有账户、聊天、模型配置或密钥。使用完毕按 Ctrl+C 停止，保留输出的试用目录以便核对。详见[副本校验与限制](../integrations/dsh/README.md)。
@@ -76,7 +76,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.1.tgz
 (
   set -eu
   umask 077
-  package="$PWD/local-lianxi-panel-1.4.0-preview.1.tgz"
+  package="$PWD/local-lianxi-panel-1.4.0-preview.2.tgz"
   test -f "$package"
   trial=$(mktemp -d)
   mkdir -p "$trial/home" "$trial/work" "$trial/data"
@@ -168,9 +168,12 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.1.tgz
 
 ## 4. 配画图 / 搜索（可选）
 
-设置页里有“画图”“搜索”两组：
+在「设置」中分别配置画图与搜索。写本子、另存画稿、复制提示词和导入已有画作无需画图服务。
 
-- **画图**：开关、服务（`openai` / `custom`，都走 OpenAI 兼容的 `/images/generations`）、API 地址、模型、**画图密钥**。没配好就静默不画，不报错。
+- **创作权限**　支持原生工具的宿主可在当前私聊启用 `lianxi_jot`。每轮最多新增一条想法和一份画稿。关闭「允许鲢汐写本子和画稿」会撤掉工具。模型不能从此工具浏览、改写、删除，也无法提交绘制。
+- **画图**　选择协议。OpenAI 兼容服务会使用 `/images/generations`，通义万相使用异步提交与轮询。模型和画图密钥需单独填写，通义端点可留空。服务标签 `imageProvider` 不改变协议。服务支持的尺寸、模型和计费方式由服务商决定。
+- **确认**　打开「此刻 → 记忆 → 画室」。每次核对提示、模型、大小和发送目标后才可提交一张。关闭绘制不影响写画稿。取消等待不能保证上游停止处理或退款。如果连接中断，先查询原任务再决定是否重新提交。
+- **导入**　选择本机文件，确认后才把原图保存到运行鲢汐的设备。最大 8 MiB，支持 PNG、JPEG、WebP 或 GIF。原图可能有位置等元数据。画室导入可保留当前提示，画册直接导入不带提示。
 - **搜索**：服务（`tavily` / `free`）、API 地址（留空用默认）、**搜索密钥**。Tavily 无密钥、无结果或请求失败时可回退到公网搜索。敏感查询不要交给外部搜索服务。
 - API 地址必须是 `http(s)://` 开头、不含空白的地址；其他值会被拒绝。
 
@@ -185,7 +188,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.1.tgz
 ## 6. 升级、备份、回滚
 
 1. 停止使用该数据目录的引擎或宿主。将代码和**完整数据目录**各备份一份，包含配置、凭据、数据库、快照及隐藏文件。限制对备份的访问。
-2. 优先在目录副本上试升级。首次打开 v1、v2 或 v3 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 4。备份失败会阻止迁移。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加档案、检索词、整理标记、来源和事项索引。原先无法辨认撤回原因的沉寂行不会重新开放。迁移不会重新触发感受。
+2. 优先在目录副本上试升级。首次打开 v1 至 v4 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 5。备份失败会阻止迁移。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
 4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。旧版不能直接打开新版数据库，单独替换数据库也无法恢复同期的凭据和快照。
 

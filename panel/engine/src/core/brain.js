@@ -5,6 +5,7 @@
 // 一个进程、一个 brain，所有窗口共享同一份状态。
 
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
 import { openStore } from './store.js'
 import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState } from './credentials.js'
@@ -22,6 +23,7 @@ import { createMemory, memoryMetadata, workInstruction } from '../memory/memory.
 import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from '../memory/corrections.js'
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
+import { createStudio } from './studio.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
 import { createEmbedder, hashOf } from '../memory/embed.js'
@@ -66,7 +68,8 @@ function isImagePayload(text) {
   return IMAGE_TEXT.test(String(text || ''))
 }
 
-export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now, embedLoad = undefined } = {}) {
+export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now,
+  embedLoad = undefined, paintFetch, paintLookup } = {}) {
   const root = dataRoot || defaultDataRoot()
   const store = openStore(root)
   let config, audit
@@ -122,8 +125,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   // 悲让贴合更容易（隧道又短又宽就并成贴合，悲时阈值放宽）；emotion 在后面才建，调用时早已就绪
   const tunnel = createTunnel({ now, timezone: config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
-  const notebook = createNotebook()
-  const paintings = createPaintings({ dir: join(root, 'paintings') })   // 每张画单独存一个文件，不走快照
+  const notebook = createNotebook({store,now})
+  const paintings = createPaintings({ now, dir: join(root, 'paintings') })
   const tuningKey = Symbol()
   const review = createReview(store, audit, tuningKey)
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
@@ -316,6 +319,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function endTurn(windowId) {
     activeTurns.delete(windowId)
     cognition.forgetEvidence(windowId)
+  }
+  // 聊天里只允许追加自己的想法或草稿。不能列出本子，不能读取或改写其他条目，更不能发起画图。
+  function jotIdea(windowId,idea) {
+    const turn=activeTurns.get(windowId)
+    if (!config.engineEnabled || !config.creativeNotesEnabled || !contactWindow(windowId) ||
+        !turn?.id || turn.blocked || store.isOpen===false) return 'unavailable'
+    if (!idea || typeof idea!=='object' || Array.isArray(idea)
+      || Object.keys(idea).some(key=>!['kind','title','text'].includes(key))
+      || !['note','draft'].includes(idea.kind) || typeof idea.text!=='string'
+      || idea.text.length>(idea.kind==='draft'?4000:2000)) return 'invalid'
+    turn.jots ??= new Map()
+    const {kind,title='',text}=idea
+    const requestId=turn.jots.get(kind) || randomUUID()
+    const result=studio.jot({kind,title,text,book:kind==='draft'?'画稿':'随想'},requestId)
+    if (result.ok) turn.jots.set(kind,requestId)
+    return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
   }
   function recentTurns(windowId) {
     const ids = windowId == null ? [null] : visibleSessions(config, windowId)
@@ -1551,9 +1570,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function saveSecret(name, value) { return setSecret(store, name, value) }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */
+  function imageSetup() {
+    const protocol=normalizeProtocol(config.imageProtocol)
+    const endpoint=String(config.imageApiEndpoint || '').trim() || (protocol==='dashscope' ? DASHSCOPE_BASE : '')
+    return {enabled:!!config.imageEnabled && config.engineEnabled!==false, protocol, endpoint,
+      model:String(config.imageModel||'').trim(), secret:getSecret(store,'image')}
+  }
   function imageReady() {
-    const endpoint = config.imageApiEndpoint || (normalizeProtocol(config.imageProtocol) === 'dashscope' ? DASHSCOPE_BASE : '')
-    return !!(config.imageEnabled && endpoint && config.imageModel && getSecret(store, 'image'))
+    const setup=imageSetup()
+    return !!(setup.enabled && setup.endpoint && setup.model && setup.secret)
   }
 
   /**
@@ -1561,15 +1586,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 配好了画不出来，才记一次「没成」（能动感）。
    */
   async function paint(prompt, opts = {}) {
-    const { fetchFn } = opts
-    if (!imageReady()) return null
-    const r = await paintTool({
-      baseUrl: config.imageApiEndpoint, model: config.imageModel, apiKey: getSecret(store, 'image'), protocol: config.imageProtocol,
-    }, prompt, { ...(fetchFn ? { fetchFn } : {}), ...(opts.paintOpts || {}), onError: (msg) => { lastToolError.paint = { at: Date.now(), message: msg } } })
+    const {fetchFn=paintFetch,paintOpts={},requestId}=opts
+    const {enabled,endpoint,model,secret,protocol}=imageSetup()
+    if (!enabled || !endpoint || !model || !secret || paintOpts.signal?.aborted) return null
+    const r=await paintTool({baseUrl:endpoint,model,apiKey:secret,protocol,size:paintOpts.size},prompt,{
+      ...(fetchFn?{fetchFn}:{}), ...(paintLookup?{lookup:paintLookup}:{}), ...paintOpts,
+      onError(message,code) {
+        if (paintOpts.signal?.aborted || store.isOpen===false) return
+        lastToolError.paint={at:now(),message}
+        opts.onError?.(message,code)
+      },
+    })
+    if (paintOpts.signal?.aborted || store.isOpen===false) return null
     psyche.noteTool('paint')
     if (!r) { self.noteAgency('paint', 0, { label: '画画' }); return null }
     if (!r.ephemeral) lastToolError.paint = null          // 只存了会过期的链接（图没下载下来）：那条提示留着，面板要看得到
-    const p = paintings.add({ prompt, url: r.url || null, b64: r.b64 || null, ext: r.ext, ephemeral: !!r.ephemeral })
+    const p = paintings.add({ prompt, url: r.url || null, b64: r.b64 || null, ext: r.ext, ephemeral: !!r.ephemeral, requestId })
     self.noteAgency('paint', 1, { label: '画画' })
     return p
   }
@@ -1625,7 +1657,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return { memoryTiers:{...tierStats.tiers}, affairs:{...tierStats.affairs} }
   }
 
-  function status({ compact = false } = {}) {
+  function status({ compact = false,countsOnly=false } = {}) {
     const current = experience.snapshot()
     const frame = emotion.snapshot()
     const { privateSessionGroups, ...publicConfig } = config
@@ -1648,10 +1680,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       memory: memory.count(),
       ...memoryStats(),
       tunnel: compact ? tunnel.summary() : tunnel.snapshot(),
-      // 面板推送用的轻量版：本子只给最近几篇的开头，画册只给最近几张的链接；
-      // 图片数据（b64）不进推送帧，否则每张几百 KB，每次变化都推一遍
-      notebook: compact ? notebookSummary() : notebook.snapshot(),
-      paintings: compact ? paintingsSummary() : paintings.snapshot(),
+      // 状态流只查询数量。旧的进程内诊断接口仍可主动请求摘要。
+      notebook: countsOnly ? {count:notebook.count()} : compact ? notebookSummary() : notebook.snapshot(),
+      paintings: countsOnly ? {count:paintings.count()} : compact ? paintingsSummary() : paintings.snapshot(),
       retention: retention.stats(),
       recall: recaller.snapshot(),
       tools: {
@@ -1689,9 +1720,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   /** 面板用的轻量状态：和 status() 同构，精神网只给摘要。 */
-  function view() { return status({ compact: true }) }
+  function view({countsOnly=false}={}) { return status({compact:true,countsOnly}) }
 
+  const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,paint,
+    notify:()=>bus.emit('studio:changed',{})})
   const brain = {
+    studio, jotIdea,
     beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, status, view,

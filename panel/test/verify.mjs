@@ -86,13 +86,13 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-check('只注册 12 条状态与操作路由、固定动画模块和已审核短片', routes.size === 12 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+check('只注册 15 条状态与操作路由、固定动画模块和已审核短片', routes.size === 15 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
+for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret','studio','painting','painting-import']) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
@@ -148,6 +148,12 @@ check('关闭后注销工具，避免保留无用定义',
   (await post('config',{patch:{selfSenseEnabled:false}})).status===200 && !exposed.has('lianxi_state'))
 check('重新开启会恢复感受工具',
   (await post('config',{patch:{selfSenseEnabled:true}})).status===200 && exposed.has('lianxi_state'))
+check('模型可写本地想法，但没有生成图片的工具',exposed.has('lianxi_jot') && exposed.size===2)
+check('停用手记独立于状态感知',
+  (await post('config',{patch:{creativeNotesEnabled:false}})).status===200 && !exposed.has('lianxi_jot') && exposed.has('lianxi_state'))
+check('画图开关与本地画稿独立',
+  (await post('config',{patch:{creativeNotesEnabled:true,imageEnabled:false}})).status===200 && exposed.has('lianxi_jot'))
+await post('config',{patch:{imageEnabled:true}})
 check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
 check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
 for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {
@@ -256,12 +262,12 @@ check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvol
 // 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
 const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
   'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
-  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled']
+  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled','creativeNotesEnabled']
 const invalidFields = {
   ...Object.fromEntries(switches.map(k => [k,'false'])),
   quietStart:'-1:30', quietEnd:'24:00', speakStart:'8:00', speakEnd:'00:60',
   deepTidyHour:24, dailyLimit:0, bucketShares:{muse:.9}, timezone:'No/Such_Zone', writeGate:'disabled',
-  retentionDays:{audit:-1}, archiveAfterDays:0, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageModel:12,
+  retentionDays:{audit:-1}, archiveAfterDays:0, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageProtocol:'unknown', imageModel:12,
   imageApiEndpoint:'http://:', searchProvider:'unknown', searchApiEndpoint:'https://a b', chatChannel:42,
   chatChannelName:{}, chatHostProvider:'x\n', chatApiEndpoint:'not-a-url', chatModel:[], chatHeaders:{bad:null},
   chatChannels:[{ id:'a',name:'ok',extra:true }], chatDiscoveredModels:[{id:'ok',secret:'PRIVATE'}],
@@ -310,6 +316,7 @@ check('普通账号不读取原窗事项和分层统计', memberSnapshot && !('a
 const modelPath = '/api/lianxi/model-connect'
 const configRoute = '/api/lianxi/config'
 const protectedFields = {
+  creativeNotesEnabled:false,imageProtocol:'dashscope',
   archiveEnabled:false, archiveRecallEnabled:false, archiveAfterDays:7,selfSenseEnabled:false,
   selfEvolutionEnabled:true,reviewEnabled:false,auditEnabled:false,encryptionEnabled:false,
   writeGate:'off',retentionEnabled:false,retentionDays:{events:1},dailyLimit:555,bucketShares:{muse:.2},timezone:'UTC',

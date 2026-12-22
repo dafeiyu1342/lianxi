@@ -8,7 +8,10 @@
 //   API 空 → 默认不画（fail-open，静默返回 null，不报错）。
 // 搜索：有 Tavily 密钥就先用 Tavily；没填、或它失败 / 没结果，就用必应，必应给不出相关的再试 360。见 web.js。
 
-import { withTimeout, searchWeb, fetchImageBytes, TIMEOUT_MS as WEB_TIMEOUT } from './web.js'
+import { setTimeout as wait } from 'node:timers/promises'
+import { searchWeb, TIMEOUT_MS as WEB_TIMEOUT } from './web.js'
+import { IMAGE_BYTES, IMAGE_MIME, decodeBase64, imageFormat } from './painting-image.js'
+import { PaintError, bounded, paintJson, resultUrl, downloadPainting } from './painting-network.js'
 
 const IMAGE_ENDPOINT_SUFFIX = '/images/generations'
 export const DASHSCOPE_BASE = 'https://dashscope.aliyuncs.com'
@@ -22,118 +25,126 @@ export function normalizeProtocol(p) {
   return IMAGE_PROTOCOLS.includes(p) ? p : 'openai'
 }
 
-const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const delay = (ms, max) => Number.isFinite(ms) && ms>0 ? Math.min(ms,max) : max
+const badImage = () => new PaintError('画图服务未返回有效图片','image-unavailable')
+const submitPath = '/api/v1/services/aigc/text2image/image-synthesis'
 
-/**
- * 画一张图。
- * @param {object} cfg - { baseUrl, apiKey, model, size, protocol }
- * @param {string} prompt - 描述
- * @param {object} [opts] - { fetchFn, timeoutMs, lookup, sleep, pollMs, onError(msg) }
- * @returns {Promise<{ url?: string, b64?: string, ext?: string, ephemeral?: boolean } | null>} null = 没配 API / 画不出来，不画
- */
-export async function paint(cfg, prompt, opts = {}) {
-  const protocol = normalizeProtocol(cfg && cfg.protocol)
-  const baseUrl = cfg && (cfg.baseUrl || (protocol === 'dashscope' ? DASHSCOPE_BASE : ''))
-  if (!cfg || !baseUrl || !cfg.model || !cfg.apiKey) {
-    return null  // 没配 API，默认不画（fail-open）
-  }
-  return protocol === 'dashscope'
-    ? paintDashscope({ ...cfg, baseUrl }, prompt, opts)
-    : paintOpenAI({ ...cfg, baseUrl }, prompt, opts)
+function sizeOf(size, dash) {
+  if (size==null || size==='') return dash ? '1024*1024' : '1024x1024'
+  if (!dash && size==='auto') return size
+  const match=typeof size==='string' && /^([1-9]\d{1,3})[x*]([1-9]\d{1,3})$/u.exec(size)
+  if (!match || match.slice(1).some(side=>+side<64 || +side>4096)) throw new PaintError('画图尺寸无效')
+  return match[1]+(dash?'*':'x')+match[2]
 }
 
-async function paintOpenAI(cfg, prompt, { fetchFn = fetch, timeoutMs = TIMEOUT_MS.paint, onError = () => {} } = {}) {
-  const root = String(cfg.baseUrl).trim().replace(/\/images\/generations$/, '')
-  const url = `${root}${IMAGE_ENDPOINT_SUFFIX}`
-  const headers = { 'content-type': 'application/json' }
-  if (cfg.apiKey) headers.authorization = `Bearer ${cfg.apiKey}`
-  const body = {
-    model: cfg.model,
-    prompt: String(prompt || '').slice(0, 4000),
-    n: 1,
-    size: cfg.size || '1024x1024',
+function endpoint(raw, suffix) {
+  const url=new URL(raw)
+  if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.hash) {
+    throw new PaintError('画图服务地址无效')
+  }
+  const root=url.pathname.replace(/\/+$/u,'')
+  url.pathname=root.endsWith(suffix) ? root : root+suffix
+  return url.href
+}
+
+async function resultImage(value, cfg, opts, signal) {
+  const url=resultUrl(value,cfg.apiKey)
+  if (!cfg.dash && !opts.download) return {url:url.href}
+  const result=await bounded(signal,WEB_TIMEOUT.image,sub=>downloadPainting(url,cfg.apiKey,opts,sub))
+  signal.throwIfAborted()
+  if (result) return result
+  // 仅公网已核验且下载暂时不可用时才保留链接。格式伪造、超限、取消、私网等均直接拒绝。
+  return {url:url.href,ephemeral:true}
+}
+
+async function paintOpenAI(cfg,prompt,opts,signal) {
+  const data=await paintJson(opts.fetchFn || fetch,endpoint(cfg.baseUrl,IMAGE_ENDPOINT_SUFFIX),{
+    method:'POST',
+    headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
+    body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
+  },signal,'画图 API 返回',Math.ceil(IMAGE_BYTES/3)*4+128*1024)
+  if (data.code!=null && ![0,200,'0','200','success','OK'].includes(data.code)) throw badImage()
+  const items=data.data ?? data.images
+  const item=Array.isArray(items) && items[0]
+  if (!item || typeof item!=='object' || item.error || item.code) throw badImage()
+  const raw=item.b64_json ?? item.b64 ?? item.base64 ?? (typeof item.url==='string' && item.url.startsWith('data:') ? item.url : null)
+  if (raw!=null) {
+    if (typeof raw!=='string') throw badImage()
+    const prefix=/^data:(image\/(?:png|jpe?g|gif|webp));base64,/iu.exec(raw)
+    const bytes=decodeBase64(prefix ? raw.slice(prefix[0].length) : raw)
+    const ext=imageFormat(bytes)
+    if (!ext || (prefix && IMAGE_MIME[ext]!==prefix[1].toLowerCase().replace('image/jpg','image/jpeg'))) throw badImage()
+    return {b64:bytes.toString('base64'),ext}
+  }
+  if (typeof item.url!=='string') throw badImage()
+  return resultImage(item.url,cfg,opts,signal)
+}
+
+function taskStatus(status) {
+  if (status==='FAILED') throw new PaintError('通义万相任务 FAILED')
+  if (status==='CANCELED' || status==='CANCELLED') throw new PaintError('通义万相任务 CANCELED','cancelled')
+  if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN')
+  return status
+}
+
+async function paintDashscope(cfg,prompt,opts,signal) {
+  const {fetchFn=fetch}=opts
+  const step=(url,init,label)=>bounded(signal,delay(opts.stepTimeoutMs,TIMEOUT_MS.dashscopeStep),
+    sub=>paintJson(fetchFn,url,init,sub,label))
+  const auth={authorization:'Bearer '+cfg.apiKey}
+  const submit=endpoint(cfg.baseUrl,submitPath)
+  const data=await step(submit,{
+    method:'POST',headers:{...auth,'content-type':'application/json','X-DashScope-Async':'enable'},
+    body:JSON.stringify({model:cfg.model,input:{prompt},parameters:{size:cfg.size,n:1}}),
+  },'通义万相提交失败')
+  const id=data.output?.task_id
+  if (data.code || typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id')
+  if (data.output.task_status!=null) taskStatus(data.output.task_status)
+  const poll=new URL(submit)
+  poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
+  const pause=opts.pollMs===0 ? 1 : delay(opts.pollMs ?? 2000,30_000)
+  for (let i=0;i<300;i++) {
+    signal.throwIfAborted()
+    const body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败')
+    const output=body.output
+    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效')
+    const status=taskStatus(output.task_status)
+    if (status==='SUCCEEDED') {
+      const first=Array.isArray(output.results) && output.results.find(item=>item && !item.code && !item.error &&
+        typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
+      if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable')
+      return resultImage(first.url,cfg,opts,signal)
+    }
+    if (opts.sleep) await opts.sleep(pause,signal)
+    else await wait(pause,undefined,{signal})
+  }
+  throw new PaintError('通义万相等太久了','timeout')
+}
+
+/** 未配置时静默返回 null。真实请求限时、可取消，错误只交付本地固定文案和错误码。 */
+export async function paint(cfg,prompt,opts={}) {
+  const dash=normalizeProtocol(cfg?.protocol)==='dashscope'
+  const baseUrl=cfg?.baseUrl || (dash ? DASHSCOPE_BASE : '')
+  if (![baseUrl,cfg?.model,cfg?.apiKey].every(v=>typeof v==='string' && v.trim())) return null
+  function report(error) {
+    try { opts.onError?.(error.message,error.code) } catch { /* 诊断失败不能触发重投 */ }
   }
   try {
-    const res = await withTimeout(fetchFn, url, { method: 'POST', headers, body: JSON.stringify(body) }, timeoutMs)
-    if (!res.ok) { onError(`画图 API 返回 ${res.status}`); return null }  // 画图失败也静默不画
-    const data = await res.json()
-    const item = (data.data || data.images || [])[0]
-    if (!item) return null
-    // OpenAI 兼容：返回 url 或 b64_json
-    if (item.url) return { url: item.url }
-    if (item.b64_json) return { b64: item.b64_json, ext: 'png' }
+    if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') ||
+        !prompt.isWellFormed()) throw new PaintError('画图提示词无效')
+    const options={...cfg,baseUrl,dash,size:sizeOf(opts.size ?? cfg.size,dash)}
+    const limit=dash ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.paint
+    const text=prompt.slice(0,dash?800:4000).replace(/[\ud800-\udbff]$/u,'')
+    const result=await bounded(opts.signal,delay(opts.timeoutMs,limit),signal=>
+      (dash ? paintDashscope : paintOpenAI)(options,text,opts,signal),dash?'通义万相等太久了':'画图请求超时')
+    if (opts.signal?.aborted) throw new PaintError('已取消画图','cancelled')
+    if (result.ephemeral) report(new PaintError(dash
+      ? '图片下载转存失败，只存链接（24 小时后失效）' : '图片下载转存失败，只保留临时链接','image-unavailable'))
+    return result
+  } catch (error) {
+    report(error instanceof PaintError ? error : new PaintError('无法取得画图结果，请检查服务配置与网络'))
     return null
-  } catch (err) {
-    onError(String(err && err.message || err).slice(0, 120))
-    return null  // 网络/解析失败，静默不画
   }
-}
-
-/**
- * 通义万相（DashScope）异步文生图。请求和响应字段照官方文档（help.aliyun.com 文生图 V1 / V2 API 参考）：
- *   提交  POST {base}/api/v1/services/aigc/text2image/image-synthesis
- *         头：Authorization: Bearer <key>、X-DashScope-Async: enable（HTTP 只支持异步，缺了会报错）
- *         体：{ model, input: { prompt }, parameters: { size: "1024*1024", n: 1 } }  → output.task_id
- *   查询  GET  {base}/api/v1/tasks/{task_id}（只要 Authorization）
- *         output.task_status：PENDING / RUNNING / SUCCEEDED / FAILED / CANCELED / UNKNOWN；
- *         成功时 output.results[].url（24 小时有效）；某张失败时那一项是 { code, message }
- * 本机没有密钥，**只用假响应测过**；已确认两个路径在线上存在（无密钥返回 401 InvalidApiKey，不是 404）。
- */
-async function paintDashscope(cfg, prompt, {
-  fetchFn = fetch, lookup, sleep = sleepMs, pollMs = 2000, onError = () => {},
-  timeoutMs = TIMEOUT_MS.dashscopeTotal, stepTimeoutMs = TIMEOUT_MS.dashscopeStep,
-} = {}) {
-  const root = String(cfg.baseUrl).trim().replace(/\/+$/, '')
-  const auth = { authorization: `Bearer ${cfg.apiKey}` }
-  const deadline = Date.now() + timeoutMs
-  const fail = (msg) => { onError(msg); return null }
-  try {
-    const submit = await withTimeout(fetchFn, `${root}/api/v1/services/aigc/text2image/image-synthesis`, {
-      method: 'POST',
-      headers: { ...auth, 'content-type': 'application/json', 'X-DashScope-Async': 'enable' },
-      body: JSON.stringify({
-        model: cfg.model,
-        input: { prompt: String(prompt || '').slice(0, 800) },     // 官方：正向提示词 ≤ 800 字符
-        parameters: { size: cfg.size || '1024*1024', n: 1 },
-      }),
-    }, stepTimeoutMs)
-    const submitted = await safeJson(submit)
-    if (!submit.ok) return fail(`通义万相提交失败 ${submit.status}${submitted && submitted.code ? `：${submitted.code}` : ''}`)
-    const taskId = submitted && submitted.output && submitted.output.task_id
-    if (!taskId) return fail('通义万相没有返回 task_id')
-
-    let result = null
-    for (;;) {
-      const q = await withTimeout(fetchFn, `${root}/api/v1/tasks/${encodeURIComponent(taskId)}`, { method: 'GET', headers: auth }, stepTimeoutMs)
-      const body = await safeJson(q)
-      if (!q.ok) return fail(`通义万相查询失败 ${q.status}${body && body.code ? `：${body.code}` : ''}`)
-      const status = body && body.output && body.output.task_status
-      if (status === 'SUCCEEDED') { result = body.output; break }
-      if (status === 'FAILED' || status === 'CANCELED' || status === 'UNKNOWN') {
-        const why = body.output && (body.output.message || body.output.code)
-        return fail(`通义万相任务${status}${why ? `：${String(why).slice(0, 80)}` : ''}`)
-      }
-      if (Date.now() + pollMs >= deadline) return fail('通义万相等太久了（还没画完），放弃')
-      await sleep(pollMs)                                            // PENDING / RUNNING：接着等
-    }
-    const first = (Array.isArray(result.results) ? result.results : []).find((r) => r && typeof r.url === 'string' && /^https?:\/\//.test(r.url))
-    if (!first) return fail('通义万相任务成功了但没有图片链接')
-
-    // 链接只有 24 小时有效：立刻下载转存。下载失败退回只存链接（标 ephemeral，让相册知道它会过期）
-    try {
-      const img = await fetchImageBytes(first.url, { fetchFn, lookup })
-      return { b64: img.buffer.toString('base64'), ext: img.ext }
-    } catch (err) {
-      onError(`图片下载转存失败，只存链接（24 小时后失效）：${String(err.message).slice(0, 80)}`)
-      return { url: first.url, ephemeral: true }
-    }
-  } catch (err) {
-    return fail(String(err && err.message || err).slice(0, 120))
-  }
-}
-
-async function safeJson(res) {
-  try { return await res.json() } catch { return null }
 }
 
 /**

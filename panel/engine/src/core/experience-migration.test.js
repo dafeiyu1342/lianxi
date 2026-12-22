@@ -76,7 +76,7 @@ test('v1 migration backs up before changes, reconstructs only genuine speech con
   let closed = false
   t.after(() => { if (!closed) brain.store.close() })
 
-  assert.equal(getMeta(brain.store, 'SCHEMA_VERSION'), '4')
+  assert.equal(getMeta(brain.store, 'SCHEMA_VERSION'), '5')
   assert.equal(brain.store.prepare('SELECT count(*) AS n FROM nodes').get().n, 14, 'migration leaves every original memory in the live database')
   assert.equal(brain.store.prepare('SELECT current FROM stage_state WHERE singleton=1').get().current, '{"pending":3}',
     'legacy stage table is retained')
@@ -112,7 +112,7 @@ test('v1 migration backs up before changes, reconstructs only genuine speech con
   const again = createBrain({ dataRoot: dir })
   let againClosed = false
   t.after(() => { if (!againClosed) again.store.close() })
-  assert.equal(getMeta(again.store, 'SCHEMA_VERSION'), '4')
+  assert.equal(getMeta(again.store, 'SCHEMA_VERSION'), '5')
   assert.equal(readdirSync(join(dir, 'backups')).filter((name) => name.endsWith('.db')).length, 1,
     'second v2 boot does not create another migration backup')
   assert.equal(again.experience.relationship('A').turns, 4, 'backfilled contact counts do not double on restart')
@@ -167,7 +167,7 @@ test('v2 backfill repairs stale counts once and avoids double-counting linked sp
   const brain = createBrain({ dataRoot: dir })
   let closed = false
   t.after(() => { if (!closed) brain.store.close() })
-  assert.equal(getMeta(brain.store, 'SCHEMA_VERSION'), '4', 'v2 receives the audit and archive migrations before contact repair')
+  assert.equal(getMeta(brain.store, 'SCHEMA_VERSION'), '5', 'v2 receives the audit, archive and notebook migrations before contact repair')
   assert.equal(readdirSync(join(dir, 'backups')).filter(name => name.startsWith('state-v2-')).length, 1)
   assert.equal(brain.experience.relationship('A').turns, 2,
     'existing receipt and one unlinked legacy speech count once; stale count and excluded rows are discarded')

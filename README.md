@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.1<!--/v--> · 五层记忆与十景视频预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.2<!--/v--> · 随笔与画作预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -15,6 +15,18 @@
 鲢汐会记住你说过的事，听懂后来那句“我说错了”，也会在你忙的时候安静下来。打开面板，能看到她现在的心情、精力和困意。摸摸头，或等她睡着时轻点画面，看看梦泡飘起来。
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
+
+## 从一篇随笔到一张画
+
+在「此刻 → 记忆 → 随笔与画作」打开本子，写一段想法，或者看看鲢汐主动记下的画稿。选择「带到画室」，可以把文字改成绘画提示，先存下草稿，再决定要不要画。
+
+<p align="center">
+  <img src="panel/docs/images/note-pinned.png" width="31%" alt="在本子中编辑、置顶和导出笔记">
+  <img src="panel/docs/images/compose-off.png" width="31%" alt="没开绘制时也能编辑和复制画稿">
+  <img src="panel/docs/images/imported-art.png" width="31%" alt="标有导入来源的画册详情">
+</p>
+
+**每次绘制由你确认。** 鲢汐的聊天工具只能在当前私聊追加本地想法或画稿。你在画室核对服务、模型、画幅和提示词后，选择「发送并绘制 1 张」才会联系服务商。也可以复制提示词，在手机上完成创作，再导入画册。上图用的是随包原画 03，展示导入后的效果。
 
 ## 鲢汐怎么知道自己累了？
 
@@ -34,7 +46,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
 
-主分支提供 1.4 预览版，插件市场仍提供已发布的 1.3.0。请在独立配置和数据目录中试用预览版，避免升级正在使用的数据库。
+随笔与画作可从本预览分支试用，插件市场仍提供已发布的 1.3.0。请使用独立配置和数据目录，避免升级正在使用的数据库。
 
 ## 一起过一天
 
@@ -52,11 +64,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
+1. 下载并解压[随笔与画作预览源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-notes-studio.zip)，或按说明克隆预览分支。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 4。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 5。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -69,7 +81,9 @@
 
 Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 4. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
+
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 5. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -118,7 +132,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 4。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 5。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 

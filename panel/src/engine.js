@@ -33,16 +33,18 @@ const AUDIT_FIELDS = [
   'imageApiEndpoint', 'imageModel', 'searchProvider', 'searchApiEndpoint', 'retentionEnabled',
   'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
   'archiveEnabled', 'archiveAfterDays', 'archiveRecallEnabled', 'selfSenseEnabled',
+  'creativeNotesEnabled', 'imageProtocol',
   'chatAutoConnect', ...MODEL_SETTINGS,
 ]
 
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
+    'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
   if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
+  if (Object.hasOwn(patch,'imageProtocol') && ['openai','dashscope'].includes(config.imageProtocol)) result.imageProtocol=config.imageProtocol
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
   if (Object.hasOwn(patch, 'archiveAfterDays') && Number.isSafeInteger(config.archiveAfterDays)
@@ -132,7 +134,7 @@ function statusConfig(config) {
   for (const key of [
     'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled',
+    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
@@ -496,8 +498,8 @@ export class EngineHost {
     if (this.brain === null) return null
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
-    const status = typeof this.brain.view === 'function' ? this.brain.view() : this.brain.status()
-    return { ...publicStatus(status), configRevision: this.configRevision }
+    const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
+    return { ...publicStatus(status), configRevision: this.configRevision, studio:!!this.brain.studio }
   }
 
   /** Owner-only configuration view. Never use this in /status or SSE. */

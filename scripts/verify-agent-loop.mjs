@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 
 import { createNerve } from '../panel/src/nerve.js'
 import { registerSelfState } from '../panel/src/self-state.js'
+import { registerJot } from '../panel/src/jot.js'
 import { createSection, SECTION_NAME } from '../panel/src/cognition.js'
 import { createBrain } from '../engine/src/core/brain.js'
 import { routeIncoming, detectBedtime, pickOutgoing } from '../engine/src/core/nerve-route.js'
@@ -52,6 +53,13 @@ const calls = []
 const receives = []
 const replies = []
 const handles = []
+const jotPlans = new Map()
+const network = { chat:0, embeddings:0, fetch:0 }
+const originalFetch = globalThis.fetch
+const blocked = name => async () => {
+  network[name]++
+  throw new Error('offline fixture blocked an external request')
+}
 let brain
 let nerve
 let unregisterAdapter
@@ -79,15 +87,18 @@ class EchoAdapter extends llm.LlmAdapter {
     const human = request.messages.findLastIndex(m => m.source?.kind === 'user')
     const askState = human >= 0 && textOf(request.messages[human]) === stateQuestion &&
       !request.messages.slice(human + 1).some(m => m.role === 'tool' || m.role === 'assistant')
-    if (remaining > 0 || askState) {
-      if (!askState) remaining--
+    // Only the adapter knows these ideas. Each step goes through the real native tool registry.
+    const jot = jotPlans.get(request.sessionId)?.shift()
+    if (remaining > 0 || askState || jot) {
+      if (!askState && !jot) remaining--
       // First step announces work and calls a tool. The next contains only the call.
       const index = remaining === 1 ? 1 : 0
       if (index) {
         yield { type:'block-start', index:0, blockType:'text' }
         yield { type:'block-end', index:0, block:{ type:'text', text:'先核对一下。' } }
       }
-      const block = { type: 'tool-call', id: 'call-' + calls.length, name: askState ? 'lianxi_state' : 'fixture_echo', arguments: '{}' }
+      const name = jot ? 'lianxi_jot' : askState ? 'lianxi_state' : 'fixture_echo'
+      const block = { type:'tool-call', id:'call-' + calls.length, name, arguments:JSON.stringify(jot || {}) }
       yield { type: 'block-start', index, blockType: 'tool-call' }
       yield { type: 'tool-call-delta', index, id: block.id, name: block.name, argumentsDelta: block.arguments }
       yield { type: 'block-end', index, block }
@@ -108,7 +119,138 @@ function contextOf(request) {
   return snapshots(request).at(-1)?.source.sections?.find(s => s.name === SECTION_NAME)?.text || ''
 }
 
+// The in-process adapter originates the note content. Real DSH still dispatches the
+// calls, assembles the next request and closes the turn. The owner's sentinel is
+// never in a user input, tool argument or reply.
+async function verifyJot({send, qq, archived, lookup}) {
+  const make = async sessionId => {
+    const h = await ctx.agents.create({sessionId,agentOptions:{provider:'fixture',model:'echo'}})
+    handles.push(h)
+    return h
+  }
+  const web = await make('web:journal-fixture')
+  const group = await make('onebot-group-851-fixture')
+  const own = web.agent.session.id, other = qq.agent.session.id
+  const stats = { turns:0, toolCalls:0, savedNotes:0, savedDrafts:0, invalid:0, drawDenied:0,
+    groupDenied:0, archiveDenied:0, disabledDenied:0, limitDenied:0, siblingDenied:0, endedDenied:0 }
+  const start = calls.length
+  const privateText = 'PRIVATE_PAGE_RN8C'
+  const thought = {kind:'note',title:'晨光',text:'晨雾里的风铃 JOT_WEB_R9'}
+  const draft = {kind:'draft',title:'一页水彩',text:'橙色灯火映在水面 DRAFT_WEB_J7'}
+  const qqIdea = {kind:'note',text:'小舟靠在桥下 JOT_QQ_T5'}
+  const probe = {kind:'note',text:'这条不应写入'}
+  assert.equal(brain.notebook.list().length,0,'ordinary turns do not create notes')
+  const owner = brain.notebook.write('岩兰草的代号是 '+privateText,{title:'私人页'})
+  assert.equal(owner.source,'owner')
+  const realJot = brain.jotIdea.bind(brain)
+  let current
+  brain.jotIdea = (sid, data) => {
+    assert.equal(sid,current,'use the session of this tool execution')
+    assert.equal(realJot(sid===own ? other : own,probe),'unavailable')
+    stats.siblingDenied++
+    return realJot(sid,data)
+  }
+  const expected = {
+    savedNotes:'Local note saved.',
+    savedDrafts:'Local draft saved. Owner approval needed to draw.',
+    invalid:'Invalid entry', drawDenied:'Invalid entry', limitDenied:'Already saved this turn',
+    groupDenied:'Unavailable', archiveDenied:'Unavailable', disabledDenied:'Unavailable',
+  }
+  async function turn(handle, prompt, cases, kind='user') {
+    const from = calls.length
+    current = handle.agent.session.id
+    jotPlans.set(handle.agent.id,cases.map(([args])=>args))
+    const result = await send(handle,prompt,{kind})
+    assert.equal(result.receiveDelta,1)
+    assert.equal(jotPlans.get(handle.agent.id).length,0)
+    jotPlans.delete(handle.agent.id)
+    const steps = calls.slice(from)
+    assert.equal(steps.length,cases.length+1,'one request per synthetic call, plus the final response')
+    for (const step of steps) {
+      const schema = step.tools.filter(t=>t.name==='lianxi_jot')
+      assert.equal(schema.length,1)
+      assert.ok(!step.tools.some(t=>t.name==='lianxi_paint'))
+      assert.equal(schema[0].parameters.additionalProperties,false)
+      assert.deepEqual(schema[0].parameters.required,['kind','text'])
+      assert.deepEqual(Object.keys(schema[0].parameters.properties).sort(),['kind','text','title'])
+      assert.deepEqual(schema[0].parameters.properties.kind.enum,['note','draft'])
+    }
+    for (const [index,[args,outcome]] of cases.entries()) {
+      const id = 'call-'+(from+index+1)
+      const messages = steps[index+1].messages
+      const pair = messages.filter(m=>m.role==='tool' && m.toolCallId===id)
+      assert.equal(pair.length,1)
+      const previous = messages[messages.indexOf(pair[0])-1]
+      const block = previous.content.find(p=>p.type==='tool-call' && p.id===id)
+      assert.equal(previous.role,'assistant')
+      assert.equal(block?.name,'lianxi_jot')
+      assert.deepEqual(JSON.parse(block.arguments),args)
+      assert.equal(textOf(pair[0]),expected[outcome],outcome)
+      stats[outcome]++
+      stats.toolCalls++
+    }
+    assert.equal(realJot(current,probe),'unavailable','a finished turn cannot append a page')
+    stats.endedDenied++
+    stats.turns++
+  }
+
+  await turn(web,'今天码头的风很轻。',[
+    [thought,'savedNotes'],[draft,'savedDrafts'],[{...thought,text:'这一轮第二篇'},'limitDenied'],
+  ])
+  await turn(qq,'[09:40] <user_message qq="123" nickname="A" mid="qq-jot-1">\n沿河走了很远。\n</user_message>',
+    [[qqIdea,'savedNotes']],'plugin:dsh-onebot')
+  await turn(group,'[09:42 Fixture(851)·成员][@我] <user_message qq="851" nickname="B" mid="group-jot-1">\n一起去岸边。\n</user_message>',
+    [[probe,'groupDenied']],'plugin:dsh-onebot')
+  await turn(web,'再说说春天。',[
+    [{kind:'note',text:'   '},'invalid'],
+    [{...probe,windowId:other},'invalid'],
+    [{...probe,id:owner.id,action:'notes.get'},'invalid'],
+  ])
+  await turn(web,'想象一幅画。',[
+    [{kind:'paint',text:'直接出图'},'drawDenied'],
+    [{kind:'draft',text:'直接出图',confirm:true},'drawDenied'],
+  ])
+  await turn(archived,lookup,[[probe,'archiveDenied']])
+  brain.config.creativeNotesEnabled = false
+  await turn(web,'接着聊聊。',[[probe,'disabledDenied']])
+  brain.config.creativeNotesEnabled = true
+  assert.equal(stats.siblingDenied,stats.toolCalls-stats.disabledDenied)
+  assert.equal(calls.length-start,stats.turns+stats.toolCalls)
+  const notes = brain.notebook.list()
+  assert.equal(notes.length,4)
+  assert.deepEqual(brain.notebook.read(owner.id),owner)
+  for (const item of [thought,draft,qqIdea]) {
+    const stored = notes.find(p=>p.text===item.text)
+    assert.equal(stored?.source,'lianxi')
+    assert.equal(stored.kind,item.kind)
+    assert.equal(stored.book,item.kind==='draft'?'画稿':'随想')
+  }
+  const protectedText = /PRIVATE_PAGE_RN8C|JOT_WEB_R9|DRAFT_WEB_J7|JOT_QQ_T5/u
+  assert.doesNotMatch(JSON.stringify(brain.memory.all()),protectedText)
+  await send(web,'岩兰草的代号是什么？那页水彩画了什么？')
+  await send(qq,'[09:45] <user_message qq="123" nickname="A" mid="qq-jot-2">\n岩兰草的代号是什么？\n</user_message>',{kind:'plugin:dsh-onebot'})
+  const journalCalls = calls.slice(start)
+  assert.equal(journalCalls.length,stats.turns+stats.toolCalls+2)
+  const privatePageRequests = journalCalls.filter(r=>JSON.stringify(r.messages).includes(privateText)).length
+  const automaticReferences = journalCalls.flatMap(r=>[...snapshots(r),...references(r)])
+    .filter(m=>protectedText.test(JSON.stringify(m))).length
+  assert.equal(privatePageRequests,0)
+  assert.equal(automaticReferences,0)
+  for (const request of journalCalls) {
+    const messages = JSON.stringify(request.messages)
+    // Original tool arguments belong to that session's history; no auto-injection or cross-window copy.
+    if (request.sessionId!==web.agent.id) assert.doesNotMatch(messages,/JOT_WEB_R9|DRAFT_WEB_J7/u)
+    if (request.sessionId!==qq.agent.id) assert.doesNotMatch(messages,/JOT_QQ_T5/u)
+  }
+  const imageJobs = brain.store.prepare("SELECT count(*) AS n FROM studio_requests WHERE kind='paint'").get().n
+  assert.equal(imageJobs,0)
+  assert.equal(brain.paintings.list().length,0)
+  assert.equal(brain.llm.usage().used,0)
+  return {...stats, modelRequests:journalCalls.length, imageJobs, automaticReferences, privatePageRequests}
+}
+
 try {
+  globalThis.fetch = blocked('fetch')
   await writeFile(join(dataRoot, 'config.json'), JSON.stringify({
     modelEnabled: false,
     embedMode: 'off',
@@ -117,6 +259,7 @@ try {
     engineEnabled: true,
     stateInjectEnabled: true,
     selfSenseEnabled: true,
+    creativeNotesEnabled: true,
     archiveEnabled: true,
     archiveRecallEnabled: true,
     archiveAfterDays: 30,
@@ -150,8 +293,8 @@ try {
   ctx.systemPrompt.context({ name: 'fixture:other', order: 12, text: () => 'OTHER_CONTEXT_' + contextVersion })
   brain = createBrain({
     dataRoot,
-    chatFetch: async () => { throw new Error('offline fixture blocked external chat fetch') },
-    embedLoad: async () => { throw new Error('offline fixture blocked embedding model load') },
+    chatFetch: blocked('chat'),
+    embedLoad: blocked('embeddings'),
   })
   assert.equal(brain.config.modelEnabled, false)
   assert.equal(brain.config.embedMode, 'off')
@@ -216,6 +359,8 @@ try {
   }
   const unregisterState = registerSelfState(ctx, brain)
   assert.equal(typeof unregisterState, 'function')
+  const unregisterJot = registerJot(ctx,brain)
+  assert.equal(typeof unregisterJot,'function')
   nerve = createNerve({ ctx, brain, route: { routeIncoming, detectBedtime, pickOutgoing }, section })
   nerve.start()
 
@@ -467,6 +612,9 @@ try {
   assert.equal(results(calls.at(-1).messages).length, 0)
   assert.doesNotMatch(JSON.stringify(calls.at(-1).messages), /LOCAL_HUSH|mood=|feeling=|energy=/)
   assert.equal(readings.length, 1)
+  const jot = await verifyJot({send, qq, archived, lookup})
+  assert.deepEqual(network, {chat:0, embeddings:0, fetch:0})
+  await unregisterJot()
   await unregisterState()
   await unregisterSection()
   console.log(JSON.stringify({
@@ -480,6 +628,7 @@ try {
     surfaceRefs: surface.filter(isBrief).length,
     summaryRefs: summary.messages.filter(isBrief).length,
     intermediateReplies: replies.filter(r => r.intermediate).length,
+    jot, network,
     state: {
       toolReads: readings.length, ordinaryTurns: smallTalk.length,
       automaticReferences: stateCalls.flatMap(call => call.messages).filter(isBrief).length,
@@ -490,9 +639,10 @@ try {
       log: contains(cold.snapshotEvents()), summary: contains(coldSummary.messages),
       postCompaction: contains(after.messages), originalDialogueMessages: expected.length,
     },
-    scenarios: ['old snapshot with sibling', 'stable-ID redelivery', 'work mode', 'OneBot mid and no-mid', 'web/QQ isolation', 'native tool pairs', 'compaction', 'retry'],
+    scenarios: ['old snapshot with sibling', 'stable-ID redelivery', 'work mode', 'OneBot mid and no-mid', 'web/QQ isolation', 'native tool pairs', 'compaction', 'retry', 'local notes and drafts', 'private pages', 'reject direct image generation'],
   }, null, 2))
 } finally {
+  globalThis.fetch = originalFetch
   nerve?.stop()
   for (const handle of handles.reverse()) await handle.dispose().catch(() => {})
   unregisterAdapter?.()

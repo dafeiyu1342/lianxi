@@ -2,7 +2,7 @@
 // 画图 / 搜索设置 + 本子 / 画册 展示：
 //   · Host：具名密钥（image / search）、取值校验、白名单、明文绝不外泄
 //   · 前端：设置页「画图」「搜索」组真的写对 patch、密钥保存后徽标立刻更新
-//   · 状态页：本子、画册（缩略图只认 http(s)）、工具就绪状态
+//   · 状态页：本子和画册只发布数量，目录与预览走所有者专用接口
 //
 // 前端的 fetch 直接转给真 Host 路由，Host 背后是真引擎：整条链路端到端走通。
 // 跑法：node test/panel-tools.mjs [引擎目录]
@@ -615,15 +615,15 @@ demo.saveSecret('search', 'tvly-demo-key-1234567890')
 demo.config.searchProvider = 'tavily'
 const frame = JSON.parse(JSON.stringify(demo.view()))
 page = renderFrame(frame)
-check('本子：列出标题', page.includes('data-lianxi-notebook') && page.includes('海边') && page.includes('待办'))
-check('本子：只显示开头，不显示全文（预览最多 80 字，全文有 300+ 字）', page.includes('今天画了一幅海边的画') && !page.includes('字'.repeat(100)))
-check('本子：显示字数', /\d+ 字/.test(page))
+check('无所有者标志不能从旧状态帧打开本子', !page.includes('data-lianxi-studio-tab=') && !page.includes('海边'))
+check('旧状态帧内的私有开头和全文不渲染', !page.includes('今天画了一幅海边的画') && !page.includes('字'.repeat(100)))
+check('本子：仅显示私有篇数', page.includes('有 2 篇'))
 check('本子：折叠区头部显示篇数', /data-lianxi-fold="notebook"[^>]*><summary[^>]*><span>本子<\/span><span[^>]*>2<\/span>/.test(page))
-check('画册：https 链接渲染成缩略图', page.includes('<img') && page.includes('src="https://img.example.com/sea.png"'))
-check('画册：缩略图懒加载、不带 referrer', page.includes('loading="lazy"') && page.includes('referrerPolicy="no-referrer"'))
+check('画册：旧状态帧里的 https 链接不能触发外部请求', !page.includes('https://img.example.com/sea.png'))
+check('画册：未打开不能请求原图', !page.includes('/api/lianxi/painting?id='))
 check('画册：javascript: 链接不渲染成图', !page.includes('javascript:'))
 check('画册：data: 链接不渲染成图', !page.includes('data:image/svg'))
-check('画册：只有 b64 的显示占位，不带图片数据', page.includes('🖼') && !page.includes('QUJDQUJD'))
+check('画册：不显示旧帧里的提示词或图片数据', !page.includes('花园（只有 b64）') && !page.includes('QUJDQUJD'))
 check('推送帧里没有图片 b64 数据', !JSON.stringify(frame).includes('QUJDQUJD'))
 check('推送帧里没有任何明文密钥', !JSON.stringify(frame).includes('demo-key'))
 check('推送帧很小（本子全文/b64 不进帧）', JSON.stringify(frame).length < 25000, String(JSON.stringify(frame).length))

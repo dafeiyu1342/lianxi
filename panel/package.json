@@ -1,9 +1,9 @@
 {
   "name": "@local/lianxi-panel",
-  "version": "1.4.0-preview.1",
+  "version": "1.4.0-preview.2",
   "private": true,
   "type": "module",
-  "description": "Lianxi (鲢汐) for DeepSeek Harness. Ten interactive scenes, mood and sleep, private chat memories, quiet hours and a bundled local engine.",
+  "description": "Lianxi (鲢汐) for DeepSeek Harness. A private notebook, owner-approved drawing studio, local gallery, ten interactive scenes and a bundled companion engine.",
   "exports": {
     ".": "./src/index.js",
     "./client": "./client.js",
@@ -34,7 +34,7 @@
     "engine"
   ],
   "scripts": {
-    "test": "node test/verify.mjs && node test/config-save.mjs && node test/render.mjs && node test/interaction.mjs && node test/realtime.mjs && node test/live-client.mjs && node --test test/portrait-rig.mjs test/portrait-resources.mjs test/portrait-input.mjs test/portrait-video-http.mjs test/portrait-video-player.mjs && node test/panel-v2.mjs && node test/panel-tools.mjs && node test/panel-retention.mjs && node test/cognition.mjs && node test/work-note.mjs && node test/nerve.mjs && node test/onebot.mjs && node test/cognition-live.mjs && node test/engine-root.mjs"
+    "test": "node test/verify.mjs && node test/config-save.mjs && node test/render.mjs && node test/interaction.mjs && node test/realtime.mjs && node test/live-client.mjs && node --test test/portrait-rig.mjs test/portrait-resources.mjs test/portrait-input.mjs test/portrait-video-http.mjs test/portrait-video-player.mjs test/studio-ui.mjs && node test/panel-v2.mjs && node test/panel-tools.mjs && node test/panel-retention.mjs && node test/cognition.mjs && node test/work-note.mjs && node test/nerve.mjs && node test/onebot.mjs && node test/cognition-live.mjs && node test/engine-root.mjs"
   },
   "dsh": {
     "bundle": {

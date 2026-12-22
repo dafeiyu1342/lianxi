@@ -29,6 +29,8 @@ import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
+import { registerJot } from './jot.js'
+import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
@@ -122,6 +124,7 @@ const OWNER_RULES = {
   retentionDays: retentionDaysError,
   archiveEnabled: booleanError,
   selfSenseEnabled: booleanError,
+  creativeNotesEnabled: booleanError,
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
@@ -130,6 +133,7 @@ const OWNER_RULES = {
   timezone: timezoneError,
   imageEnabled: booleanError,
   imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
+  imageProtocol: v => ['openai','dashscope'].includes(v) ? null : '画图协议只能是 openai / dashscope',
   searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
   imageApiEndpoint: endpointError,
   searchApiEndpoint: endpointError,
@@ -364,6 +368,7 @@ function statusForPeer(status, peer) {
   const out = { ...status }
   delete out.memoryTiers
   delete out.affairs
+  delete out.studio
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
     out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
@@ -379,7 +384,7 @@ function statusForPeer(status, peer) {
 }
 
 // 使用凭据或可能产生上游调用的路由必须先鉴别身份、来源和格式，读完请求体再核对一次身份。
-function ownerPost(engine, handle) {
+function ownerPost(engine, handle,limit) {
   return async (req, res, peer) => {
     const fail = (code, reason) => sendJson(res, code, { ok:false, reason })
     if (req.method !== 'POST') return fail(405, 'method-not-allowed')
@@ -387,7 +392,7 @@ function ownerPost(engine, handle) {
     if (!jsonAction(req)) return fail(415, 'json-required')
     if (engine.brain === null) return fail(503, 'engine-unavailable')
     let body
-    try { body = await readJsonBody(req) }
+    try { body = await readJsonBody(req,limit) }
     catch (error) { return error?.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'bad-json') }
     if (!owner(peer)) return fail(403, 'forbidden')
     if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'bad-request')
@@ -420,24 +425,28 @@ export async function apply(ctx, config) {
 
   // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
   const stateTools = new Set()
-  function attachState(scope) {
+  function attachTool(scope,setting,register) {
     if (!engine.brain) return
     let dispose = null
     const refresh = () => {
       try {
-        if (engine.brain?.config?.engineEnabled && engine.brain.config.selfSenseEnabled) {
-          dispose ??= registerSelfState(scope,engine.brain)
+        if (engine.brain?.config?.engineEnabled && engine.brain.config[setting]) {
+          dispose ??= register(scope,engine.brain)
         } else {
           dispose?.()
           dispose = null
         }
-      } catch { ctx.logger?.warn?.('[lianxi-panel] 状态工具不可用，保留本地感受') }
+      } catch { ctx.logger?.warn?.('[lianxi-panel] 可选工具不可用，保留本地功能') }
     }
     scope.effect(() => {
       stateTools.add(refresh)
       refresh()
       return () => { stateTools.delete(refresh); dispose?.() }
-    },'lianxi-panel: 按需感知')
+    },'lianxi-panel: '+setting)
+  }
+  function attachState(scope) {
+    attachTool(scope,'selfSenseEnabled',registerSelfState)
+    attachTool(scope,'creativeNotesEnabled',registerJot)
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
@@ -484,6 +493,20 @@ export async function apply(ctx, config) {
   }
   // 插件卸载时停掉采样器。
   ctx.effect(() => () => watcher.stop(), 'lianxi-panel: 状态观察者')
+
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/studio',auth:'required',
+    handler:ownerPost(engine,studioAction(engine,sendJson)),
+  }),'lianxi-panel: 本子和画室')
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/painting',auth:'required',
+    resource:paintingResource(engine,owner),
+  }),'lianxi-panel: 私有画作')
+  // 8 MiB 的 base64 文件体及少量 JSON 元数据。其它接口继续使用原有上限。
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/painting-import',auth:'required',
+    handler:ownerPost(engine,studioAction(engine,sendJson,true),4*Math.ceil(8*1024*1024/3)+65536),
+  }),'lianxi-panel: 导入画作')
 
   // 状态路由：只读。给面板首屏用，也给 SSE 断线时兜底用。
   ctx.effect(() => ctx.webServer.register({

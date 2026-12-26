@@ -5,12 +5,13 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createRollingBackup } from './rolling-backup.js'
 import { openStore } from './store.js'
+import { boot } from '../index.js'
 
 const cp = (store) => store.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 
@@ -25,6 +26,7 @@ function makeRoot() {
 const cleanup = (dir) => {
   rmSync(dir, { recursive: true, force: true })
   rmSync(`${dir}.backup`, { recursive: true, force: true })
+  rmSync(`${dir}.recovered`, { recursive: true, force: true })
 }
 
 test('V6：备份覆盖整个 dataRoot（sqlite + 普通文件），恢复后数据回来', () => {
@@ -37,13 +39,15 @@ test('V6：备份覆盖整个 dataRoot（sqlite + 普通文件），恢复后数
     writeFileSync(join(dir, 'note.txt'), 'changed')
     store.close()
 
-    const r = rb.restore(0)
+    assert.equal(rb.restore(0).ok,false)
+    assert.equal(rb.restore(0,dir).ok,false)
+    const r = rb.restore(0,dir+'.recovered')
     assert.equal(r.ok, true)
-
-    const store2 = openStore(dir)
+    assert.equal(readFileSync(join(dir,'note.txt'),'utf8'),'changed')
+    const store2 = openStore(dir+'.recovered')
     const v = store2.prepare("SELECT value FROM meta WHERE key = 'k'").get().value
     assert.equal(v, 'v1', 'sqlite 数据回到备份那一刻')
-    assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', '普通文件回到备份那一刻')
+    assert.equal(readFileSync(join(dir+'.recovered', 'note.txt'), 'utf8'), 'hello', '普通文件回到备份那一刻')
     store2.close()
   } finally { cleanup(dir) }
 })
@@ -131,11 +135,44 @@ test('V10：三格快照一致——三个槽位各自能独立恢复，且内�
 
     // 分别从三个槽位恢复，读到同一个 note.txt
     for (let i = 0; i < 3; i++) {
-      const r = rb.restore(i)
+      const dest=dir+'.recovered'
+      const r = rb.restore(i,dest)
       assert.equal(r.ok, true, `slot-${i} 能恢复`)
-      assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', `slot-${i} 的 note.txt 一致`)
+      assert.equal(readFileSync(join(dest, 'note.txt'), 'utf8'), 'hello', `slot-${i} 的 note.txt 一致`)
+      rmSync(dest,{recursive:true})
     }
   } finally { cleanup(dir) }
+})
+
+test('轮换时旧槽已移开，仍可按原回执读取；未提交的新目录不能冒充旧槽',()=>{
+  const {dir,store}=makeRoot()
+  try {
+    const rb=createRollingBackup({dataRoot:dir,store,slots:1})
+    const {file,at}=rb.backup()
+    const temp=join(rb.backupRoot(),'.writing-sample')
+    mkdirSync(temp)
+    renameSync(file,join(temp,'previous'))
+    assert.equal(rb.list()[0].valid,true)
+    assert.equal(rb.list()[0].at,at)
+    assert.equal(rb.list()[0].dir,join(temp,'previous'))
+    mkdirSync(file)
+    assert.equal(rb.list()[0].dir,join(temp,'previous'))
+    assert.equal(rb.backup().file,file)
+    assert.equal(rb.list()[0].dir,file)
+  } finally {store.close();cleanup(dir)}
+})
+
+test('恢复在两次改名之间中断时，拒绝将缺失的实例当新库启动',()=>{
+  const {dir,store}=makeRoot()
+  store.close()
+  const broken=dir+'.broken.20261226-010000'
+  renameSync(dir,broken)
+  try {
+    assert.throws(()=>boot({dataRoot:dir}),/恢复/)
+    assert.throws(()=>openStore(dir),/恢复/)
+    assert.equal(existsSync(dir),false)
+    assert.equal(readFileSync(join(broken,'note.txt'),'utf8'),'hello')
+  } finally {cleanup(dir);cleanup(broken)}
 })
 
 test('原子写：备份到一半崩溃（.tmp 残留）不算数，正式槽位不坏', () => {

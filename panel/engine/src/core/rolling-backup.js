@@ -9,7 +9,7 @@
 // SQLite 用 VACUUM INTO 取一致快照；文件复制不能碰正在持锁的数据库与锁文件。
 
 import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync,
-  chmodSync, mkdtempSync, closeSync, constants, lstatSync, openSync, readSync } from 'node:fs'
+  chmodSync, mkdtempSync, closeSync, constants, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 
@@ -77,8 +77,9 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     if (typeof checkpoint === 'function') checkpoint()
     const rows = list()
     const ordered = rows.slice(cursor).concat(rows.slice(0,cursor))
-    const {slot:i,dir:target} = ordered.find(row=>!row.ok) || ordered.find(row=>!row.valid) ||
+    const {slot:i} = ordered.find(row=>!row.ok) || ordered.find(row=>!row.valid) ||
       ordered.sort((a,b)=>a.at-b.at)[0]
+    const target = slotDir(i)
     const temp = mkdtempSync(join(backupRoot,'.writing-'))
     const next = join(temp,'next'), previous = join(temp,'previous'), meta = join(temp,'meta')
     let done = false
@@ -132,23 +133,37 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     const slotCount = resolveSlots()
     const root = lstatSync(backupRoot, { throwIfNoEntry: false })
     const out = []
+    let pending
     for (let i = 0; i < slotCount; i++) {
-      out.push(root?.isDirectory() ? inspectBackupSlot(slotDir(i), metaFile(i), i)
-        : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)})
+      let entry=root?.isDirectory() ? inspectBackupSlot(slotDir(i),metaFile(i),i)
+        : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)}
+      // 轮换中断时仅承认与正式外部回执匹配的上一份，从不采用未提交的 next。
+      if (!entry.valid && root?.isDirectory() && existsSync(metaFile(i))) {
+        pending ??= readdirSync(backupRoot,{withFileTypes:true}).filter(e=>
+          e.isDirectory() && /^\.writing-[a-zA-Z0-9]{6}$/.test(e.name))
+        for (const e of pending) {
+          const old=inspectBackupSlot(join(backupRoot,e.name,'previous'),metaFile(i),i)
+          if (old.valid) {entry=old;break}
+        }
+      }
+      out.push(entry)
     }
     return out
   }
 
-  /**
-   * 从某个槽位恢复整个 dataRoot（破坏性：覆盖当前 dataRoot）。
-   * @returns {{ ok: boolean, reason?: string, from: number }}
-   */
-  function restore(slot) {
+  // 独立调用只能还原到显式指定的新目录。切换已有目录必须经过停机校验。
+  function restore(slot, destination) {
     const i = Number(slot)
     if (!Number.isInteger(i) || i < 0 || i >= resolveSlots()) return { ok: false, reason: 'bad_slot' }
-    if (!existsSync(slotDir(i))) return { ok: false, reason: 'missing_slot' }
-    rmSync(dataRoot, { recursive: true, force: true })
-    cpSync(slotDir(i), dataRoot, { recursive: true })
+    if (!destination || resolve(destination)===dataRoot || existsSync(destination)) {
+      return {ok:false,reason:'new_directory_required'}
+    }
+    const source=list()[i]
+    if (!source.valid) return {ok:false,reason:'invalid_slot'}
+    mkdirSync(destination,{mode:0o700})
+    for (const name of readdirSync(source.dir)) {
+      cpSync(join(source.dir,name),join(destination,name),{recursive:true,force:false,errorOnExist:true})
+    }
     return { ok: true, from: i }
   }
 

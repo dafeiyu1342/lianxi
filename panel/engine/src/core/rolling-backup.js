@@ -8,8 +8,38 @@
 // 槽位放在 dataRoot 外面（`<dataRoot>.backup/`），避免复制时把自己套进去。
 // 零依赖：用 node:fs 的 cpSync 递归复制；sqlite 走 WAL，备份前先 checkpoint 让 db 落盘完整。
 
-import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync,
+  closeSync, constants, lstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
+
+// 轻量巡检不打开 SQLite，不创建目录、WAL 或临时文件。完整性与审计另由离线 CLI 核验。
+function inspectSlot(dir, outer, slot) {
+  const result = { slot, at: null, ok: false, valid: false, dir }
+  function metadata(path) {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return null
+    const value = JSON.parse(readFileSync(path, 'utf8'))
+    return value?.slot === slot && Number.isSafeInteger(value.slots) && value.slots > slot &&
+      Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= 8.64e15 ? value : null
+  }
+  try {
+    result.ok = lstatSync(dir).isDirectory()
+    if (!result.ok) return result
+    const meta = metadata(outer)
+    if (!meta) return result
+    result.at = meta.at
+    const inner = metadata(join(dir, '.backup-meta.json'))
+    if (inner?.at !== meta.at || inner.slots !== meta.slots) return result
+    const file = join(dir, 'state.db'), stat = lstatSync(file)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 100) return result
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const header = Buffer.alloc(16)
+      result.valid = readSync(fd, header, 0, 16, 0) === 16 && header.toString() === 'SQLite format 3\0'
+    } finally { closeSync(fd) }
+  } catch { /* 单个文件丢失或损坏不妨碍列出其他槽位。 */ }
+  return result
+}
 
 export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, now = Date.now } = {}) {
   const backupRoot = `${dataRoot}.backup`
@@ -61,22 +91,16 @@ export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, no
     return { slot: i, at, file: target }
   }
 
-  /** 三个槽位的状态（没有的槽位标 missing）。 */
+  /** ok 表示存在槽位目录，valid 表示元数据与数据库文件初检通过。 */
   function list() {
-    mkdirSync(backupRoot, { recursive: true })
     const slotCount = resolveSlots()
+    const root = lstatSync(backupRoot, { throwIfNoEntry: false })
     const out = []
     for (let i = 0; i < slotCount; i++) {
-      const meta = readMeta(i)
-      out.push({ slot: i, at: meta ? meta.at : null, ok: existsSync(slotDir(i)), dir: slotDir(i) })
+      out.push(root?.isDirectory() ? inspectSlot(slotDir(i), metaFile(i), i)
+        : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)})
     }
     return out
-  }
-
-  function readMeta(i) {
-    const f = metaFile(i)
-    if (!existsSync(f)) return null
-    try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return null }
   }
 
   /**

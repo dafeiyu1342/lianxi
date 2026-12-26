@@ -403,6 +403,7 @@ function statusForPeer(status, peer) {
   delete out.memoryTiers
   delete out.affairs
   delete out.studio
+  delete out.opsHealth
   if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
@@ -539,6 +540,19 @@ export async function apply(ctx, config) {
     kind:'exact',path:API_BASE+'/painting',auth:'required',
     resource:paintingResource(engine,owner),
   }),'lianxi-panel: 私有画作')
+
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact', path:API_BASE+'/ops', auth:'required',
+    handler(req,res,peer) {
+      if (!owner(peer) || !sameOrigin(req)) return sendJson(res,403,{ok:false,reason:'forbidden'})
+      if (req.method!=='GET') return sendJson(res,405,{ok:false,reason:'method-not-allowed'})
+      if (typeof engine.brain?.ops!=='function') return sendJson(res,503,{ok:false,reason:'unsupported'})
+      let health
+      try { health=engine.brain.ops() }
+      catch { return sendJson(res,500,{ok:false,reason:'verification-failed'}) }
+      return sendJson(res,200,{ok:true,...health})
+    },
+  }),'lianxi-panel: 所有者审计与备份检查')
 
   // 状态路由：只读。给面板首屏用，也给 SSE 断线时兜底用。
   ctx.effect(() => ctx.webServer.register({

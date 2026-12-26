@@ -241,6 +241,12 @@ function publicStatus(status) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return status
   // 新增的内部字段不自动进入 /status 和 SSE。面板没有可用于绑定联系人的会话身份。
   const out = { config: statusConfig(status.config) }
+  const health=status.opsHealth?.audit
+  if (health && typeof health.ok==='boolean' && Number.isSafeInteger(health.checked) &&
+      Number.isSafeInteger(health.checkedAt) && (health.firstBadId===null || Number.isSafeInteger(health.firstBadId))) {
+    const {ok,checked,checkedAt,firstBadId}=health
+    out.opsHealth={audit:{ok,checked,checkedAt,firstBadId}}
+  }
   for (const key of ['revision', 'sleeping', 'neurochem', 'clock', 'memory', 'retention', 'recall',
     'reviewPending', 'auditCount', 'llm', 'lastDeepTidy']) {
     if (Object.hasOwn(status, key)) out[key] = status[key]

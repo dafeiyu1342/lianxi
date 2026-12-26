@@ -62,6 +62,26 @@ test('三格滚动：备份超过 3 次，最旧的被覆盖，始终只有 3 �
   } finally { cleanup(dir) }
 })
 
+test('巡检只读，槽位随配置变化，缺失、元数据不符或异常库头不能报有效', () => {
+  const {dir,store}=makeRoot()
+  let slots=1
+  const rb=createRollingBackup({dataRoot:dir,slots:()=>slots,checkpoint:()=>cp(store)})
+  try {
+    assert.equal(rb.list()[0].valid,false)
+    assert.equal(existsSync(rb.backupRoot()),false)
+    const {file}=rb.backup()
+    slots=4
+    assert.deepEqual(rb.list().map(s=>s.valid),[true,false,false,false])
+    const inner=join(file,'.backup-meta.json'), text=readFileSync(inner,'utf8')
+    writeFileSync(inner,JSON.stringify({...JSON.parse(text),slot:1}))
+    assert.equal(rb.list()[0].ok,true)
+    assert.equal(rb.list()[0].valid,false)
+    writeFileSync(inner,text)
+    writeFileSync(join(file,'state.db'),Buffer.alloc(4096))
+    assert.equal(rb.list()[0].valid,false)
+  } finally { store.close(); cleanup(dir) }
+})
+
 test('V10：三格快照一致——三个槽位各自能独立恢复，且内容相同', () => {
   const { dir, store } = makeRoot()
   const rb = createRollingBackup({ dataRoot: dir, checkpoint: () => cp(store) })

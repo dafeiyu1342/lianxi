@@ -133,9 +133,11 @@ export function createAudit(db, secret, { now = Date.now, isEnabled = () => true
 
   function verify() {
     const total = count()
-    const fail = (brokenAt, reason) => ({ ok: false, brokenAt, count: total, reason })
+    let checked = 0
+    const fail = (brokenAt, reason) => ({ ok: false, brokenAt, count: total, checked, reason })
     let first, prior, compacted = null
     for (const row of all.iterate()) {
+      checked++
       first ??= row
       if (prior && (row.prev_hash !== prior.record_hash || row.version < prior.version)) {
         return fail(row.id, 'invalid_predecessor')

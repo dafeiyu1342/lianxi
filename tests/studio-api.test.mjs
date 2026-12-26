@@ -85,6 +85,24 @@ async function host(t,{withDraft=false,withOriginal=false}={}) {
   return {post,call,read,tools,sample,remote,imported,orphan,routes,dataRoot}
 }
 
+test('巡检发现异常记录，仅向所有者返回序号和检查时间，不透露正文和目录',async t=>{
+  const {call,dataRoot}=await host(t,{withDraft:true})
+  const db=openStore(dataRoot)
+  const {id}=db.prepare('SELECT id FROM audit_log ORDER BY id LIMIT 1').get()
+  db.prepare('UPDATE audit_log SET payload=? WHERE id=?').run('private-ops-sentinel',id)
+  db.close()
+  for (const peer of forbiddenPeers) assert.equal((await call('ops',{},peer)).status,403)
+  assert.equal((await call('ops',{headers:{origin:'https://other.invalid'}})).status,403)
+  const report=await call('ops')
+  assert.equal(report.status,200)
+  assert.equal(report.body.audit.ok,false)
+  assert.equal(report.body.audit.firstBadId,id)
+  assert.ok(!JSON.stringify(report.body).includes(dataRoot))
+  assert.doesNotMatch(JSON.stringify(report.body),/private-ops-sentinel|payload|record_hash/)
+  assert.deepEqual((await call('status')).body.status.opsHealth.audit,report.body.audit)
+  assert.ok(!Object.hasOwn((await call('status',{},member)).body.status,'opsHealth'))
+})
+
 test('目录和本地图鉴权独立于状态页。正文不从状态泄露，旧链接绝不转交浏览器',async t=>{
   const {post,read,call,remote,sample,imported,orphan}=await host(t)
   assert.equal((await call('status')).body.status.studio,true)

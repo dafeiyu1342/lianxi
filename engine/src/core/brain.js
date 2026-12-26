@@ -153,6 +153,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const modelUse = { rules: 0, judge: 0, related: 0, meaning: 0, retell: 0, reframe: 0 }
   const voice = createVoice()                                  // 量用户说话的样子（亲近度在 psyche 里，不重复算）
   const clock = createClock({ timezone: () => config.timezone, now })
+  // 启动和维护时校验整条审计链。心跳推送只读上一次结果，不传播日志内容。
+  function inspectAudit() {
+    const result=audit.verify()
+    return {ok:result.ok,checked:result.ok ? result.count : result.checked,
+      firstBadId:Number.isSafeInteger(result.brokenAt) ? result.brokenAt : null,checkedAt:now()}
+  }
+  let auditHealth=inspectAudit()
+  let auditDay=clock.hourOf()>=config.deepTidyHour ? dayKey(now(),config.timezone) : null
+  function ops() {
+    auditHealth=inspectAudit()
+    const slots=rollingBackup.list().map(({slot,at,valid})=>({slot,at,valid}))
+    return {audit:{...auditHealth},backup:{enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots}}
+  }
   const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
   const loop = createLoop({ now, timezone: () => config.timezone, regulation })
   // 自我模型（能动感/利害/知不知道）+ 扣带回的“不对劲”：感受和精神网通过回调接上
@@ -1050,6 +1063,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     maybeForesee(nowMs)   // 有信号才下新的判断（节流），不是每拍都预料
     maybeSleep()        // 困了撑不住就睡（主要驱动）
     maybeDeepTidy()     // 一整天都没睡成，按闹钟兜底整理一次
+    if (clock.hourOf()>=config.deepTidyHour) {
+      const day=dayKey(nowMs,config.timezone)
+      if (day!==auditDay) {
+        auditHealth=inspectAudit()
+        auditDay=day
+      }
+    }
     // 三格滚动全量备份（规格 v1.3 Q4）：12h 一次，覆盖整个 dataRoot（连 sqlite 一起带走）
     if (config.backupEnabled && nowMs - lastBackupAt >= (config.backupIntervalHours ?? 12) * 3600e3) {
       try { rollingBackup.backup(); lastBackupAt = nowMs } catch (cause) { console.error('[backup] 全量备份失败（不阻断心跳）：', cause) }
@@ -1858,6 +1878,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       cause: cause.snapshot(),
       reviewPending: review.count(),
       auditCount: audit.count(),
+      opsHealth: {audit:{...auditHealth}},
       llm: llm.usage(),
       lastDeepTidy,
     }
@@ -1902,7 +1923,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, drawOwn,
+    studio, jotIdea, drawOwn, ops,
     beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,

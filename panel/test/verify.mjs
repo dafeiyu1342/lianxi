@@ -97,7 +97,7 @@ instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
 const endpoints = ['status','events','portrait','interact','sleep','evolution','memory-vault','config','model-connect',
-  'models','model-models','model-test','embed-test','secret','studio','painting']
+  'models','model-models','model-test','embed-test','secret','studio','painting','ops']
 check('只注册固定操作路由、动画模块和已审核短片', routes.size === endpoints.length + animationFiles.length + Object.keys(CLIPS).length)
 check('不注册旧图片上传入口',!routes.has('/api/lianxi/painting-import'))
 check('注册了 /events', routes.has('/api/lianxi/events'))
@@ -338,6 +338,16 @@ const route = '/api/lianxi/evolution'
 const ownerWrite = body => ({ method:'POST', headers:{'content-type':'application/json','x-role':'owner'}, body:JSON.stringify(body) })
 const member = { principal:{kind:'member'}, signal:new AbortController().signal }
 const memberSnapshot = (await call('/api/lianxi/status',{},member)).body.status
+const opsPath='/api/lianxi/ops'
+check('运维状态只开放给同源所有者',!('opsHealth' in memberSnapshot) &&
+  (await call(opsPath,{},member)).status===403 &&
+  (await call(opsPath,{headers:{'sec-fetch-site':'cross-site'}},ownerPeer)).status===403 &&
+  (await call(opsPath,{method:'POST'},ownerPeer)).status===405)
+const ops=await call(opsPath,{},ownerPeer)
+check('运维只读摘要不披露目录或审计明细',ops.status===200 && ops.body.audit.ok &&
+  Array.isArray(ops.body.backup.slots) && !JSON.stringify(ops.body).includes(dataRoot) &&
+  !/payload|record_hash|prev_hash/.test(JSON.stringify(ops.body)) &&
+  (await call('/api/lianxi/status',{},ownerPeer)).body.status.opsHealth.audit.checkedAt===ops.body.audit.checkedAt)
 check('普通账号不读取原窗事项和分层统计', memberSnapshot && !('affairs' in memberSnapshot) && !('memoryTiers' in memberSnapshot))
 const modelPath = '/api/lianxi/model-connect'
 const configRoute = '/api/lianxi/config'

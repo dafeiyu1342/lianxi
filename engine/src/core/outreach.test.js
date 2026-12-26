@@ -67,6 +67,38 @@ function enqueueRequest(brain, result, windowId = 'web:outreach') {
   })
 }
 
+for (const reason of ['超时', '绑定窗口拒绝后重新允许', '工作期间拒绝后重新允许', '原窗新消息', '工作模式', '发送后']) {
+  test('主动消息发出前复核原件和窗口：' + reason, async t => {
+    const room = 'onebot-private-123'
+    const { brain, advance } = fixture(t, { privateSessionGroups: [[room, 'web:paired']] })
+    const request = await receive(brain, room, '请提醒我浇花')
+    const { id } = enqueueRequest(brain, request, room)
+    assert.equal(brain.beginSpeak(brain.speakIntent().intent), true)
+    assert.equal(brain.admitSpeak(id, room), true)
+    const allowed = () => brain.canTransmitSpeak(id, room, request.revision)
+    assert.equal(allowed(), false)
+    assert.equal(brain.reportSpeak(id, room, 'output'), true)
+    assert.equal(allowed(), true)
+    assert.equal(brain.canTransmitSpeak(id, 'web:paired', request.revision), false)
+    assert.equal(brain.canTransmitSpeak(null, room, request.revision), false)
+    await receive(brain, 'web:unrelated', '我来了')
+    assert.equal(allowed(), true)
+    if (reason === '超时') advance(30 * 60e3)
+    if (reason.endsWith('拒绝后重新允许')) {
+      brain.config.workModeEnabled = reason.startsWith('工作期间')
+      await receive(brain, 'web:paired', '以后别主动找我了')
+      assert.equal(allowed(), false)
+      await receive(brain, 'web:paired', '以后可以主动找我了')
+      brain.config.workModeEnabled = false
+      assert.equal(brain.canSpeak(room), true)
+    }
+    if (reason === '原窗新消息') await receive(brain, room, '花已经浇完了')
+    if (reason === '工作模式') brain.config.workModeEnabled = true
+    if (reason === '发送后') assert.equal(brain.reportSpeak(id, room, 'sent'), true)
+    assert.equal(allowed(), false)
+  })
+}
+
 test('“记得/下周”普通叙述不建立主动联系约定', async (t) => {
   const { brain, requestCount } = fixture(t)
   await receive(brain, 'web:outreach', '我记得下周要去看牙')

@@ -1,0 +1,126 @@
+// 与 panel/test/nerve-dsh.mjs 共用临时脑、AgentLoop 和固定答复。绝不调用连接的 start()。
+import assert from 'node:assert/strict'
+import { setImmediate } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+
+export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture, advance }) {
+  const load = name => import(pathToFileURL(resolve(root, 'lib', name + '.js')))
+  const { ChatBridge } = await load('bridge')
+  const { OneBotConnection, OneBotNotConnectedError, contactFrame } = await load('connection')
+  assert.equal(typeof contactFrame, 'symbol', '请提供只用于测试的已接线副本')
+  const windowId = 'onebot-private-123-fixture', chatId = 'private:123'
+  const log = () => {}
+  const connection = new OneBotConnection({ callTimeoutMs: 50, log })
+  const config = { botQQ:'888', mediaDir:dataRoot, interimMessages:true, deferredTimeoutMs:500,
+    sensitivePatterns:[], textImageThreshold:1, maxImageBytes:1024, chatTailsEnabled:false, sendErrorNotice:true }
+  const bridge = new ChatBridge({ ctx, connection, config, dshHome:dataRoot, log, agents:ctx.agents,
+    media:{async cleanupExpired(){}}, sessions:{flush:async()=>{}}, policy:{adminUsers:['123'],dmPolicy:'allowlist',allowFrom:['123']} })
+  const frames = [], states = {}
+  let mode
+  connection.socket = { readyState:1, send(raw) {
+    const frame = JSON.parse(raw)
+    if (frame.action === 'set_input_status') {
+      queueMicrotask(() => connection.onFrame(Buffer.from(JSON.stringify({echo:frame.echo,status:'ok',retcode:0,data:{}}))))
+      return
+    }
+    frames.push(frame)
+    if (mode === 'timeout') return
+    if (mode === 'disconnect') {
+      connection.setConnected(false)
+      connection.failAllPending(new OneBotNotConnectedError())
+      return
+    }
+    const response = { echo:frame.echo, status:'ok', retcode:0, data:{message_id:frames.length} }
+    if (mode === 'rejected') Object.assign(response,{status:'failed',retcode:100,data:null})
+    if (mode === 'conflict') response.retcode = 100
+    if (mode === 'noId') response.data = {}
+    if (mode === 'intercepted') response.data.message_id = -1
+    if (mode === 'tooLarge') response.data.message_id = '99999999999999999999'
+    if (mode === 'negative') response.data.message_id = -42
+    if (mode === 'wrongEcho') response.echo += '-other'
+    queueMicrotask(() => connection.onFrame(Buffer.from(JSON.stringify(response))))
+  } }
+  const idle = async () => {
+    await handle.agent.whenIdle()
+    await setImmediate()
+    await bridge.outbound.chainTail(chatId)
+    await setImmediate()
+  }
+  const handle = await ctx.agents.create({ sessionId:windowId, agentOptions:{provider:'in-memory',model:'fixed'},
+    setup: c => bridge.installChannelScope(c,chatId) })
+  bridge.start()
+  try {
+    await bridge.registry.mappingLoaded
+    bridge.bySession.set(windowId,chatId)
+    bridge.chats.set(chatId,bridge.registry.createChatAgent(chatId,handle,'Fixture'))
+    connection.setConnected(true)
+    const requestDraft = async name => {
+      advance(86400e3)
+      const request = await brain.receive({ source:'human', windowId, payload:'请提醒我浇花', eventId:name })
+      return brain.enqueueSpeak('合成草稿',{ kind:'spontaneous', reason:'promised',
+        windowId, requestId:request.memoryId, revision:request.revision })
+    }
+    const expected = { ok:'sent', negative:'sent', tooLarge:'unknown', rejected:'failed', timeout:'unknown', disconnect:'unknown',
+      conflict:'unknown', noId:'unknown', intercepted:'unknown', wrongEcho:'unknown', sameTool:'sent', otherTool:'sent' }
+    for (const [name, state] of Object.entries(expected)) {
+      mode = name
+      if (mode === 'sameTool') fixture.tool = chatId
+      if (mode === 'otherTool') fixture.tool = 'private:456'
+      const { id } = await requestDraft(name)
+      const before = frames.length
+      await nerve.drainSpeak()
+      await idle()
+      connection.setConnected(true)
+      await nerve.drainSpeak()
+      await idle()
+      assert.equal(fixture.tool, null)
+      assert.equal(frames.length - before, 1, name)
+      assert.equal(frames.at(-1).action, 'send_msg')
+      assert.deepEqual(frames.at(-1).params, { user_id:123, message:[{ type:'text', data:{ text:'synthetic-output' } }] })
+      const result = brain.speakStatus(id,windowId)
+      assert.equal(result.state, state, name)
+      assert.equal(result.sentAt !== null, state === 'sent')
+      assert.equal(result.deliveredAt, null)
+      states[name] = result.state
+    }
+    // 普通私聊必须抢在旧稿前面。两种上游策略都只回复新件，旧编号重放不撤销有效草稿。
+    mode = 'ok'
+    config.textImageThreshold = 0
+    const incoming = mid => bridge.handleInbound({ post_type:'message', message_type:'private',
+      user_id:123, message_id:mid, time:1767272400, sender:{nickname:'Fixture'},
+      message:[{ type:'text', data:{ text:'到家啦' } }] })
+    let mid = 80
+    const races = {}
+    for (const policy of ['queue', 'steer', 'replay']) {
+      config.newMessagePolicy = policy === 'queue' ? 'queue' : 'steer'
+      const { id } = await requestDraft(policy)
+      const before = frames.length
+      fixture.beforeReply = () => incoming(policy === 'replay' ? mid : ++mid)
+      await nerve.drainSpeak()
+      await idle()
+      assert.equal(fixture.beforeReply, null)
+      assert.equal(frames.length - before, 1, policy)
+      assert.equal(handle.agent.inbox.hasPending, false)
+      races[policy] = brain.speakStatus(id,windowId).state
+      assert.equal(races[policy], policy === 'replay' ? 'sent' : 'failed')
+    }
+    // 尚未移交就断线。拒绝发生在恢复之前，不得留下可重连补发的文本。
+    connection.setConnected(false)
+    const { id } = await requestDraft('offline')
+    const before = frames.length
+    await nerve.drainSpeak()
+    assert.equal(brain.speakStatus(id,windowId).state, 'generated')
+    await brain.receive({ source:'human', windowId, payload:'别主动找我了', eventId:'refused' })
+    connection.setConnected(true)
+    await nerve.drainSpeak()
+    await idle()
+    assert.equal(brain.speakStatus(id,windowId).state, 'cancelled')
+    assert.equal(bridge.outbound.pendingSends.size, 0)
+    assert.equal(frames.length, before)
+    return { states, races, frames:frames.length, reconnectAfterRefusal:frames.length - before }
+  } finally {
+    await bridge.stop()
+    await bridge.outbound.auditChain
+  }
+}

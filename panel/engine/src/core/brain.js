@@ -1610,6 +1610,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return outreach.delivery.move(id, windowId, 'processing')
   }
 
+  // 真正写入通道之前再核对一次。生成期间同一人已经发来新消息时，旧稿不再适用。
+  function canTransmitSpeak(id, windowId, revision) {
+    if (typeof id !== 'string' || !Number.isSafeInteger(revision) || !canSpeak(windowId)) return false
+    const row = outreach.delivery.status(id, windowId)
+    if (row?.state !== 'output' || row.generatedAt == null) return false
+    const age = now() - row.generatedAt
+    if (age < 0 || age >= SPEAK_TTL) return false
+    // 真实交谈才有联系日期。工作模式下的真人输入和工具结果都标 work，后者没有日期。
+    const newer = store.prepare('SELECT 1 FROM experiences WHERE session_hash=? AND day IS NOT NULL AND revision>? LIMIT 1')
+    return !visibleSessions(config, windowId).some(session => newer.get(sessionKey(session), revision))
+  }
+
   // 仅供可信宿主适配器直接调用。消息正文、普通工具结果和后来的真人消息都不是传输回执。
   function reportSpeak(id, windowId, state) {
     if (!contactWindow(windowId) || !['queued', 'output', 'sent', 'delivered', 'failed', 'unknown'].includes(state)) return false
@@ -1955,7 +1967,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   const brain = {
     studio, jotIdea, drawOwn, ops,
-    beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
+    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }

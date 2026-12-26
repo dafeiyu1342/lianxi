@@ -38,6 +38,8 @@ import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
 export { SECTION_NAME }
+export { registerOneBotTransport } from './nerve-delivery.js'
+export { oneBotInput } from './onebot.js'
 
 // 神经接线需要 agents（传出路由 + followup）；webServer 面板已经在用，这里一并显式声明。
 export const inject = ['agents', 'webServer', 'llm', 'systemPrompt']

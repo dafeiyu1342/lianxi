@@ -8,7 +8,7 @@
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
 import { oneBotInput } from './onebot.js'
 import { randomUUID } from 'node:crypto'
-import { createDeliveryObserver, handoff } from './nerve-delivery.js'
+import { createDeliveryObserver, handoff, canHandoff } from './nerve-delivery.js'
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
@@ -69,25 +69,65 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     return turn
   }
 
-  async function receive(windowId, msg, input, signal) {
+  // 记忆写入早于宿主启动模型步骤。中断时退回的同一原件仍需处理，已答完的网页原件不再重答。
+  function replayState(session, msg, mid) {
+    if (!msg.id || typeof session?.snapshotEvents !== 'function') return
+    let insertions = 0, entered = false, matched = false, output = false
+    for (const { type, data } of session.snapshotEvents()) {
+      if (type === 'agent/inbox/spliced' && data.inserted.some(m => m.id === msg.id)) insertions++
+      if (type === 'turn/start') matched = output = false
+      if (type === 'user/message') {
+        if (mid && data.source?.kind === 'plugin:dsh-onebot' && inputFor(session.id, data)?.eventId === mid) return
+        if (data.id !== msg.id) continue
+        entered = true
+        matched = ['user', 'user-rpc'].includes(msg.source?.kind) && msg.source.kind === data.source?.kind &&
+          textOf(msg) === textOf(data)
+      }
+      if (matched && type === 'assistant/message') {
+        const reply = data.message
+        output = !data.interrupted && reply?.source?.kind === 'model' && Array.isArray(reply.content) &&
+          !!textOf(reply).trim() && !reply.content.some(block => block.type === 'tool-call')
+      }
+      if (type === 'turn/end' && matched && output && data.reason?.kind === 'completed') return 'answered'
+    }
+    if (!entered && insertions > 1) return 'returned'
+  }
+
+  async function receive(windowId, msg, input, signal, session) {
     if (!windowId || signal?.aborted || !enabled()) return
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
     const key = eventId == null ? null : JSON.stringify([windowId, eventId])
-    if (handled.get(msg) === windowId || (key && delivered.has(key))) return
+    // QQ 用可信信封的 mid，网页还要核对宿主的完整答复。没有编号时不能按正文合并。
+    const hasMid = msg.source?.kind === 'plugin:dsh-onebot' && input.eventId != null
+    const cached = handled.get(msg) === windowId || (key && delivered.has(key))
+    const replay = () => replayState(session, msg, hasMid && eventId)
+    if (cached) {
+      const state = replay()
+      if (state !== 'returned') return state === 'answered' || (hasMid && delivered.get(key) === true)
+    }
     // 没有 turn/start 和预检钩子的旧宿主将每条真人消息作为新回合。
     const current=active.get(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       turnSignal:turn.lifetime.signal })
     // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
-    if (turn !== active.get(windowId) || result?.disabled || signal?.aborted || !enabled()) return
+    if (turn !== active.get(windowId) || result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return
     handled.set(msg, windowId)
+    const committedMid = hasMid && result?.ok === true
     if (key) {
-      delivered.set(key, true)
+      delivered.set(key, committedMid)
       if (delivered.size > 1024) delivered.delete(delivered.keys().next().value)
     }
-    if (result?.duplicate) return
+    if (result?.duplicate) {
+      if (!cached) {
+        const state = replay()
+        if (state !== 'returned') return state === 'answered' || committedMid
+      }
+      // 只等同一原件被宿主实际接手，不重放感受、预取或本轮工具许可。
+      if (result.ok === true) turn.returnedId = msg.id
+      return
+    }
     turn.received = true
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
@@ -112,13 +152,22 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return decision
     managed.add(windowId)
     if (managed.size > 256) managed.delete(managed.values().next().value)
-    try {
-      for (const message of decision.messages ?? []) {
-        const input = inputFor(windowId, message)
-        if (input) await receive(windowId, message, input, signal)
-      }
-    } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
-    return decision
+    const messages = decision.messages ?? []
+    const keep = []
+    const acceptedMids = new Set()
+    for (const message of messages) {
+      try {
+        const parsed = inputFor(windowId, message)
+        const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
+        if (mid && acceptedMids.has(mid)) continue
+        if (parsed && await receive(windowId, message, parsed, signal, agent.session)) continue
+        if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)
+      } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
+      keep.push(message)
+    }
+    if (keep.length === messages.length) return decision
+    // DSH 会给首步追加运行上下文。纯重放时清空输入，仍让宿主决定是否继续工具步骤。
+    return { ...decision, messages: keep.every(m => m.source?.kind === 'runtime-context') ? [] : keep }
   }
 
   async function handleEvent(subject, event) {
@@ -149,21 +198,30 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           return
         }
         if (!managed.has(windowId)) await receive(windowId, msg, input)
+        const turn = active.get(windowId)
+        if (msg.id && turn?.returnedId === msg.id) turn.returnedSeen = true
+        // DSH 正在同步追加 user/message，此时 followup 再写 inbox 会触发重入拒绝。
+        await Promise.resolve()
         await drainSpeak()
         return
       }
       // 没有人发起的任务、定时通知以及自身回声不能被当作与人的互动。
       const turn = active.get(windowId)
-      if (!turn?.received) return
+      if (!turn?.received && !turn?.returnedSeen) return
       if (type === 'assistant/message') {
         if (event.data?.interrupted) return
         const msg = event.data?.message
         const text = textOf(msg).trim()
         if (text && (!msg?.source || msg.source.kind === 'model')) {
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
-          brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
+          if (turn.received) {
+            brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
+          } else if (!intermediate && msg.source?.kind === 'model' && msg.id) {
+            // 上一轮权限已撤销。只记模型回复编号，不写正文，也不把输出当成传输回执。
+            brain.experience.acceptReply(windowId, msg.id)
+          }
         }
-      } else if (type === 'tool/call' || type === 'tool/result') {
+      } else if (turn.received && (type === 'tool/call' || type === 'tool/result')) {
         workNote?.onEvent(event, windowId)
       }
     } catch { log?.warn?.('[nerve] 会话事件处理失败') }
@@ -200,7 +258,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           const agents = ctx.agents?.list?.() ?? []
           const eligible = agents.filter((a) => intent.windowId && sessionId(a) === intent.windowId)
           target = route.pickOutgoing(eligible)
-          if (!target || brain.canSpeak?.(intent.windowId) === false) {
+          if (!target || !canHandoff(intent.windowId, target.session) || brain.canSpeak?.(intent.windowId) === false) {
             held.push(intent)
             continue
           }

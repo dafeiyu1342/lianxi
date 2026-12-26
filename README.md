@@ -155,12 +155,12 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 - 网页和 QQ 要接入同一引擎实例才能共用情绪。不同机器和不同数据目录不会自动同步。匿名事件没有可靠 ID 时，无法保证跨重启去重。
 - 聊天模型可以独立配置。感受判断在无模型、超时或输出无效时回到本地规则。语义检索还需要可选依赖和本地权重。没有这些条件也可使用字面检索。
 - 只有可信的 DSH 管理员应访问面板。绑定私聊的配置只从数据目录读取。请勿把面板当成按聊天对象隔离的公共服务。
-- 主动联系分别记录宿主接手、会话输出和传输回执。DSH 原生接线能确认入队和会话输出。只有可信传输适配器能确认发送或送达。结果不明时不会自动重发，已经对外发送的消息无法撤回。
+- 主动联系分别记录宿主接手、会话输出和传输回执。DSH 原生接线能确认入队和会话输出。普通 QQ 收发沿用原桥，QQ 主动联系需要[独立的回执接线](integrations/onebot/README.md)。网关确认发送后仍无法判断手机是否收到。结果不明时不会自动重发。
 - [历史缺口清单](docs/ARCHITECTURE-GAPS.md)记录早期设计问题。当前已验证范围与未验证项见[重构清单](docs/design/REFACTOR-v2.md)。
 
 ## 设计与来源
 
-- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
+- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [路线图与验收条件](docs/design/ROADMAP-PROMPTS.md)。
 - [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**

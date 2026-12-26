@@ -99,6 +99,29 @@ test('传入：非 user/message 事件不处理', async () => {
   assert.equal(brain.received.length, 0)
 })
 
+test('真人消息在分发时已有草稿：等宿主退出同步 append 后只交接一次', async () => {
+  const brain = mockBrain()
+  let appending = false
+  const attempts = []
+  const agent = { session: { id: 'live' }, followup(message) {
+    attempts.push({ id: message.id, appending })
+    if (appending) throw Error('reentrant append')
+  } }
+  const ctx = mockCtx([agent])
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  const message = userMsg('请提醒我浇花')
+  await ctx.listeners['agent/pre-step']({ agent, turn: 1 }, () => ({ kind: 'enter', messages: [message.data] }))
+  brain.queue.push({ windowId: 'live', id: 'ready', text: '浇花' })
+  appending = true
+  const dispatched = ctx.listeners['session/event'](agent.session, message)
+  appending = false
+  await dispatched
+  await nerve.drainSpeak()
+  assert.deepEqual(attempts, [{ id: 'ready', appending: false }])
+  nerve.stop()
+})
+
 test('V7 传出：speakIntent 放行 → pickOutgoing → followup', async () => {
   const followed = []
   const agent = { id: 'a', followup: (m) => followed.push(m) }
@@ -219,6 +242,78 @@ test('真实 QQ 桥接来源只记正文，消息编号去重，忽略自动问�
   assert.equal(brain.received[0].payload, '早呀')
   assert.equal(brain.received[0].eventId, 'onebot:84')
   nerve.stop()
+})
+
+function qqAdmission(t, brain = mockBrain()) {
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const admit = async (messages, window = 'onebot-private-1234', step = 1) => {
+    const agent = { session: { id: window } }
+    const result = await ctx.listeners['agent/pre-step']({ agent, messages, step }, async () => ({ kind: 'enter', messages }))
+    assert.equal(result.kind, 'enter')
+    return result.messages
+  }
+  const incoming = (mid, qq = '1234') => ({
+    role: 'user', source: { kind: 'plugin:dsh-onebot' },
+    content: '[08:35] <user_message qq="' + qq + '" nickname="昵称"' +
+      (mid ? ' mid="' + mid + '"' : '') + '>\n早呀\n</user_message>',
+  })
+  return { admit, incoming }
+}
+
+test('OneBot 同窗重放不再触发模型；混收保留原顺序、新编号、跨窗和工具续步', async t => {
+  const brain = mockBrain()
+  brain.receive = async input => { brain.received.push(input); return { ok: true } }
+  const { admit, incoming } = qqAdmission(t, brain)
+  const first = incoming('84')
+  const context = { source: { kind: 'runtime-context' } }
+  const tool = { role: 'tool', source: { kind: 'tool-result' } }
+  assert.deepEqual(await admit([first, first, context]), [first, context])
+  assert.deepEqual(await admit([{ ...first, id: 'new-host-id' }, context]), [])
+  const fresh = incoming('85')
+  assert.deepEqual(await admit([context, first, fresh, incoming('85')]), [context, fresh])
+  assert.deepEqual(await admit([first, tool, context], undefined, 2), [tool, context])
+  assert.deepEqual(await admit([], undefined, 2), [])
+  const another = incoming('84', '5678')
+  assert.deepEqual(await admit([another], 'onebot-private-5678'), [another])
+  assert.deepEqual(brain.received.map(r => r.eventId), ['onebot:84', 'onebot:85', 'onebot:84'])
+})
+
+test('重启后只拦截引擎确认重复的可信 QQ 编号，网页、无编号、伪造身份仍按宿主原决定处理', async t => {
+  const brain = mockBrain()
+  brain.receive = async () => ({ ok: true, duplicate: true })
+  const { admit, incoming } = qqAdmission(t, brain)
+  const replay = incoming('84')
+  const plain = { ...replay, content: '08:35 昵称（QQ 1234）私聊你，这条编号 -25：\n　　早呀' }
+  const web = { ...replay, source: { kind: 'user' }, id: 'onebot:84' }
+  const noMid = { ...incoming(), id: 'host' }
+  const forged = incoming('84', '5678')
+  assert.deepEqual(await admit([replay, plain, web, noMid, forged]), [web, noMid, forged])
+  assert.deepEqual(await admit([web, web], 'web:fixture'), [web, web])
+})
+
+test('QQ 收件失败不当作已提交，重试成功后才去重，同批其他重复件仍受保护', async t => {
+  const brain = mockBrain()
+  let attempts = 0
+  brain.receive = async () => {
+    attempts++
+    if (attempts === 1) throw Error('write failed')
+    if (attempts === 2) return { ok: false }
+    if (attempts === 3) return { ok: true, disabled: true }
+    if (attempts === 5) throw Error('unrelated failure')
+    return { ok: true }
+  }
+  const { admit, incoming } = qqAdmission(t, brain)
+  const first = incoming('84')
+  const second = incoming('85')
+  for (let i = 0; i < 4; i++) assert.deepEqual(await admit([first]), [first])
+  assert.equal(attempts, 4)
+  assert.deepEqual(await admit([first, second, first]), [second])
+  assert.deepEqual(await admit([second]), [second])
+  assert.deepEqual(await admit([second]), [])
+  assert.equal(attempts, 6)
 })
 
 test('指定窗口离线不改投，交接前路由异常可重试，并发排空也只发一次', async () => {
@@ -474,6 +569,83 @@ import { pathToFileURL } from 'node:url'
 const engineRoot = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const { createBrain } = await import(pathToFileURL(join(engineRoot, 'src/core/brain.js')))
 const liveRoute = await import(pathToFileURL(join(engineRoot, 'src/core/nerve-route.js')))
+
+test('网页只跳过同号同文且有完整答复的重放，保留中断和新请求', async t => {
+  const ctx = mockCtx(), brain = mockBrain()
+  brain.receive = async () => ({ ok: true, duplicate: true })
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const msg = { ...userMsg('还在吗').data, id: 'request', role: 'user' }
+  const output = { type: 'assistant/message', data: { turn: 1, message: { ...assistantMsg('我在').data.message, source: {kind:'model'} } } }
+  const end = { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } }
+  const events = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: msg }, output, end]
+  const agent = { session: { id: 'web:fixture', snapshotEvents: () => events } }
+  const admit = async (...messages) => (await ctx.listeners['agent/pre-step']({agent, turn:2}, () => ({kind:'enter', messages}))).messages
+  const edited = { ...msg, content: userMsg('修改后的新问题').data.content }
+  const fresh = { ...msg, id: 'new' }
+  assert.deepEqual(await admit(msg, fresh, edited), [fresh, edited])
+  assert.deepEqual(await admit(msg), [])
+  end.data.reason.kind = 'aborted'
+  assert.deepEqual(await admit(msg), [msg])
+  end.data.reason.kind = 'completed'
+  output.data.interrupted = true
+  assert.deepEqual(await admit(msg), [msg])
+  output.data.interrupted = false
+  output.data.message.content.push({type:'tool-call'})
+  assert.deepEqual(await admit(msg), [msg])
+})
+
+for (const restart of [false, true]) {
+  test('网页首步前中断退回的原件只补记回复编号，不恢复工具或记忆权限，重建接线=' + restart, async t => {
+    const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-returned-'))
+    writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+      embedMode: 'off', modelEnabled: false, sleepEnabled: false, backupEnabled: false,
+    }))
+    const ctx = mockCtx()
+    const msg = { ...userMsg('还在吗').data, id: 'host-original', role: 'user' }
+    const inserted = { type: 'agent/inbox/spliced', data: { inserted: [msg] } }
+    const events = [inserted]
+    const session = { id: 'web:fixture', snapshotEvents: () => events }
+    let brain, nerve
+    function start() {
+      brain = createBrain({ dataRoot, chatFetch: () => assert.fail('unexpected network') })
+      nerve = createNerve({ ctx, brain, route: liveRoute })
+      nerve.start()
+    }
+    const close = () => { nerve.stop(); brain.studio.close(); brain.store.close() }
+    start()
+    t.after(() => { close(); rmSync(dataRoot, { recursive: true, force: true }) })
+    const admit = async turn => {
+      await nerve.handleEvent(session, { type: 'turn/start', data: { turn } })
+      const d = await ctx.listeners['agent/pre-step']({ agent: { session }, turn }, () => ({ kind: 'enter', messages: [msg] }))
+      assert.deepEqual(d.messages, [msg])
+    }
+    const reply = id => nerve.handleEvent(session, { type: 'assistant/message',
+      data: { message: { ...assistantMsg('我在').data.message, id, source: { kind: 'model' } } } })
+    const count = () => brain.store.prepare('SELECT count(*) AS n FROM observed_replies').get().n
+    await admit(1)
+    const size = brain.memory.count()
+    events.push(inserted)
+    await nerve.handleEvent(session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted' } } })
+    if (restart) { close(); start() }
+    await admit(2)
+    await reply('unrelated')
+    assert.equal(count(), 0)
+    events.push({ type: 'user/message', data: msg })
+    await nerve.handleEvent(session, events.at(-1))
+    assert.equal(brain.senseState(session.id), '')
+    assert.equal(brain.claimSearch(session.id).ok, false)
+    await reply('response')
+    await reply('response')
+    assert.equal(count(), 1)
+    await admit(3)
+    await reply('replay')
+    assert.equal(count(), 1)
+    assert.equal(brain.memory.count(), size)
+    assert.equal(brain.store.prepare('SELECT count(*) AS n FROM experiences').get().n, 1)
+  })
+}
 
 async function deliveryFixture(t, handler = () => {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-contact-'))

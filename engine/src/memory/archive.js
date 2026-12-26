@@ -148,8 +148,11 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     return ids
   }
 
-  const count = db.prepare(`SELECT layer,count(*) AS n FROM nodes WHERE layer='archive' OR silenced=0
-    OR id IN (SELECT id FROM memory_settled) GROUP BY layer`)
+  // 只计未撤回且同窗的档案占位。统计不读取冷档正文。
+  const count = db.prepare(`SELECT layer,count(*) AS n FROM nodes n WHERE
+    (layer='archive' AND silenced=1 AND EXISTS (SELECT 1 FROM memory_archive a
+      WHERE a.id=n.id AND a.session IS n.session AND a.withdrawn=0))
+    OR (layer!='archive' AND (silenced=0 OR id IN (SELECT id FROM memory_settled))) GROUP BY layer`)
   function tiers() {
     const rows = new Map(count.all().map(r => [r.layer,r.n]))
     return Object.fromEntries(MEMORY_TIERS.map(([name,layers]) => [name, layers.reduce((n,k) => n + (rows.get(k) || 0),0)]))

@@ -108,6 +108,7 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
               items: list.items,
             })
           }
+          if (params.has('preview')) return fail(400,'invalid-query')
           const state = params.get('state') ?? 'all'
           if (!AFFAIR_FILTER_STATES.has(state)) return fail(400, 'invalid-query')
           const list = vault.listAffairs({

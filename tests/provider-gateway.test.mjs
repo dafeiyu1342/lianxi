@@ -113,6 +113,54 @@ test('宿主兼容仅给出完整文本块的流，重复增量不双计，错�
   assert.equal((await run()).errorCode,'auth')
 })
 
+const hostStream = usage => ({async *stream() {
+  yield {type:'text-delta',text:'合成回复'}
+  yield {type:'usage',usage}
+  yield {type:'finish',reason:{kind:'stop'}}
+}})
+const hostReply = usage => generateText({...args,provider:'host',hostProvider:'fixture',hostLlm:hostStream(usage)})
+
+test('DSH 互斥输入计数合并读缓存和写缓存，输出和可选总数不重复计算',async()=>{
+  for (const usage of [
+    {inputTokens:3,cacheReadTokens:7,outputTokens:2,totalTokens:12},
+    {inputTokens:6,cacheWriteTokens:4,outputTokens:2,totalTokens:12},
+    {inputTokens:0,cacheReadTokens:10,cacheWriteTokens:0,outputTokens:2},
+    {inputTokens:2,cacheReadTokens:5,cacheWriteTokens:3,outputTokens:2,totalTokens:12,reasoningTokens:1},
+  ]) {
+    assert.deepEqual(await hostReply(usage),{ok:true,text:'合成回复',usage:{input:10,output:2},finishReason:'stop'})
+  }
+})
+
+test('DSH 拒绝坏缓存计数、输入溢出、漏算缓存或重复加推理的总数',async()=>{
+  for (const fields of [
+    {cacheReadTokens:-1}, {cacheWriteTokens:1.5}, {cacheReadTokens:'7'}, {cacheWriteTokens:null},
+    {cacheReadTokens:Number.MAX_SAFE_INTEGER}, {cacheReadTokens:7,totalTokens:5},
+    {cacheReadTokens:7,totalTokens:0}, {cacheWriteTokens:7,reasoningTokens:1,totalTokens:13},
+  ]) {
+    const result=await hostReply({inputTokens:3,outputTokens:2,...fields})
+    assert.deepEqual(result,{ok:false,errorCode:'bad_response'})
+  }
+})
+
+test('DSH 带缓存的连接探针和后续调用保留字符串 provider 与预算契约',async()=>{
+  const llm=createLLM()
+  const hostLlm=hostStream({inputTokens:0,cacheReadTokens:8,cacheWriteTokens:2,outputTokens:2,totalTokens:12})
+  const model=createModel({llm,hostLlm,getConfig:()=>({...config(),chatChannel:'host',chatHostProvider:'fixture'})})
+  assert.equal(await model.connect(),true)
+  assert.equal(llm.usage().used,0)
+  assert.deepEqual(await llm.call('合成输入',{purpose:'judge'}),{ok:true,text:'合成回复',purpose:'judge',gate:'daily'})
+  assert.equal(llm.usage().used,1)
+})
+
+test('OpenAI 兼容接口的输入总计已含缓存，不能把明细再加一次',async()=>{
+  const run=total=>generateText({...args,fetchFn:async()=>response('合成回复',{usage:{
+    prompt_tokens:10,completion_tokens:2,total_tokens:total,
+    prompt_cache_hit_tokens:7,prompt_cache_miss_tokens:3,prompt_tokens_details:{cached_tokens:7},
+  }})})
+  assert.deepEqual((await run(12)).usage,{input:10,output:2})
+  assert.deepEqual(await run(19),{ok:false,errorCode:'bad_response'})
+})
+
 test('默认 HTTP 头不误拦，短认证值回显拒绝，不把回显检查交给下游请求', async () => {
   const cfg={...config(),chatHeaders:{'x-api-key':'abc','X-Revision':'1'}}
   let answer='接口 1 支持 application/json'

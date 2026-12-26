@@ -136,7 +136,16 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
       if (reason === 'error') return failure(chunk.reason.failure)
     }
   }
-  return answer(text || complete, usage?.inputTokens, usage?.outputTokens, reason, usage?.totalTokens)
+  // DSH TokenUsage 的 inputTokens 仅计未缓存输入；HTTP 的 prompt_tokens 已含缓存。
+  let input = usage?.inputTokens
+  for (const cached of [usage?.cacheReadTokens, usage?.cacheWriteTokens]) {
+    if (cached === undefined) continue
+    if (tokens(input) === null || tokens(cached) === null || !Number.isSafeInteger(input + cached)) {
+      return failed('bad_response')
+    }
+    input += cached
+  }
+  return answer(text || complete, input, usage?.outputTokens, reason, usage?.totalTokens)
 }
 
 export function generateText(options) {

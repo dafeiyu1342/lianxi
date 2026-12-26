@@ -1285,6 +1285,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rejectDone': '已拒绝建议。',
       'settings.evolution.rollbackDone': '已回退修改。',
       'settings.skills.title': '技能草案',
+      'settings.skills.raw': '查看 SKILL.md 原文',
+      'settings.skills.readable': '返回阅读视图',
+      'settings.skills.pass': '通过',
+      'settings.skills.miss': '未通过',
       'settings.skills.scope': '同一私聊中三次明确纠正后，才会列出候选。采纳只把草案导出到本机，不会安装或执行。',
       'settings.skills.disabled': '请先开启持续进化、审批裁决和审计链。',
       'settings.skills.refresh': '查看草案',
@@ -2100,6 +2104,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rejectDone': 'Suggestion rejected.',
       'settings.evolution.rollbackDone': 'Change rolled back.',
       'settings.skills.title': 'Skill drafts',
+      'settings.skills.raw': 'View SKILL.md source',
+      'settings.skills.readable': 'Show formatted draft',
+      'settings.skills.pass': 'Pass',
+      'settings.skills.miss': 'Fail',
       'settings.skills.scope': 'Three verified corrections in one private chat can produce a candidate. Approval only exports a local draft. It never installs or runs it.',
       'settings.skills.disabled': 'Enable self evolution, review and the audit log first.',
       'settings.skills.refresh': 'View drafts',
@@ -2804,6 +2812,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-skill-preview{margin:6px 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:var(--lx-soft);font:inherit;line-height:1.6}
 .lx-skill-item{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding-top:12px;border-top:1px solid var(--lx-line)}
 .lx-skill-item .lx-evolution-actions{justify-content:flex-end}
+.lx-skill-item summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:11px 0}
+.lx-skill-item .lx-skill-source{justify-self:start}
+.lx-skill-preview>div+div{margin-top:10px}
+.lx-skill-preview h4{margin:0 0 2px}
+.lx-skill-checks{list-style:none;padding:0;margin:6px 0}
+.lx-skill-checks li{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0}
+.lx-skill-checks li+li{border-top:1px solid var(--lx-line)}
+.lx-skill-checks span{font-size:12px;font-weight:600;color:var(--lx-ink)}
 @media(prefers-reduced-motion:no-preference){.lx-skill-item{animation:lx-skill-enter .18s ease-out}.lx-skill-item button{transition:transform .15s}.lx-skill-item button:active:not(:disabled){transform:scale(.97)}}
 @keyframes lx-skill-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .lx-evolution-propose{display:flex;flex-wrap:wrap;gap:9px}
@@ -7222,6 +7238,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 仅打开所有者治理页并主动读取时才请求草稿。角色或开关改变时丢弃迟到的响应。
     function SkillPanel({t,config,active}) {
+      const [source,setSource]=useState(null)
       const [items,setItems]=useState(null)
       const [busy,setBusy]=useState(false)
       const [failure,setFailure]=useState(false)
@@ -7230,6 +7247,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tr=(name,args)=>t('settings.skills.'+name,args)
       const enabled=active && config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
       useEffect(()=>{
+        setSource(null)
         setItems(null)
         setConfirm(null)
         setBusy(false)
@@ -7261,6 +7279,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (request.current===controller) {request.current=null;setBusy(false)}
         }
       }
+      function preview({id,markdown}) {
+        // 只排版固定模板的二级标题。其余内容始终作为文本节点，不解析 HTML 或外部链接。
+        const sections=markdown.split(/^## /mu).slice(1)
+        if (!sections.length) return h('pre',{className:'lx-skill-preview'},markdown)
+        const raw=source===id
+        return h('div',null,
+          raw ? h('pre',{className:'lx-skill-preview'},markdown)
+            : h('div',{className:'lx-skill-preview'},sections.map((part,i)=>{
+              const [title,...body]=part.trim().split('\n')
+              return h('div',{key:i},h('h4',null,title),body.join('\n'))
+            })),
+          h('button',{type:'button',className:'lx-light-act lx-skill-source','aria-pressed':raw,
+            onClick:()=>setSource(raw?null:id)},tr(raw?'readable':'raw')))
+      }
       function item(row) {
         const {id,revision,state,category}=row
         const total=row.checks?.length
@@ -7273,11 +7305,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return h('li',{key:id,className:'lx-skill-item'},
           h('strong',null,tr(category)+' · '+tr(state)),
           h('span',{className:'lx-sub'},tr('count',{n:row.evidenceCount})),
-          row.markdown && h('pre',{className:'lx-skill-preview'},row.markdown),
+          row.markdown && preview(row),
           total>0 && h('details',null,
             h('summary',null,tr('scores',{before:row.currentScore+'/'+total,after:row.draftScore+'/'+total})),
             h('p',{className:'lx-sub'},tr('explain')),
-            h('ul',null,row.checks.map(c=>h('li',{key:c.name},c.name+' · '+Number(c.current)+' → '+Number(c.draft))))),
+            h('ul',{className:'lx-skill-checks'},row.checks.map(c=>h('li',{key:c.name},c.name,
+              h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss')))))),
           state==='approved' && h('code',null,'skill-drafts/'+row.slug+'/SKILL.md'),
           h('div',{className:'lx-evolution-actions'},
             ['candidate','drafted','evaluated'].includes(state) && button('reject',true),

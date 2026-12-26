@@ -162,3 +162,19 @@ test('作者权限只接受该实例的 Symbol，不能从用户名、相同描�
   assert.equal(copy.read(page.id).kind,'draft')
   assert.equal(copy.read(thought.id).source,'legacy')
 })
+
+test('鲢汐署名随笔与画稿都只可整理，旧作者与主人自己的内容不受影响',()=>{
+  const artistKey=Symbol()
+  const nb=createNotebook({artistKey})
+  const own=nb.write('人的原文')
+  assert.equal(nb.edit(own.id,'人的新内容').text,'人的新内容')
+  const idea=nb.write('我想收起雾里的光。',{source:'lianxi',kind:'note'},artistKey)
+  for(const patch of [{text:'替换内容'},{title:'手改标题'},{book:'换本子'},{favorite:true,text:'替写'}]){
+    assert.equal(nb.update(idea.id,patch,1).code,'read-only')
+    assert.deepEqual(nb.read(idea.id),idea)
+  }
+  const marked=nb.update(idea.id,{pinned:true,favorite:true},1)
+  assert.equal(marked.text,idea.text)
+  assert.equal(marked.source,'lianxi')
+  assert.equal(nb.remove(idea.id,marked.version),true)
+})

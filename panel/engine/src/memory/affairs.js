@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
+import { contactPhrase } from '../core/outreach.js'
 import { archiveDays } from './archive.js'
 
 const DAY = 86400_000
@@ -67,12 +68,15 @@ function clean(text) {
 // 只从整句抽取一个主题。保留地名和修饰词，例如“去杭州的车票”不能缩成“车票”。
 function topic(text, allowLabel = false) {
   const body = text.replace(when,'').replace(/^(?:我们|我)?(?:帮你|帮我|把|将)/u,'')
-    .replace(/^去(?=参加|接|面试|复查|复诊|体检|.{1,16}(?:复查|复诊|体检|面试|补材料)$)/u,'')
+    .replace(/^去(?=购?买|参加|接|面试|复查|复诊|体检|.{1,16}(?:复查|复诊|体检|面试|补材料)$)/u,'')
     .replace(/([门站馆厅口桥店])见$/u,'$1见面').trim()
   if (body.length > 80 || /[，,、：:；;。!?]|以及|或者|并且|同时|还有|还要|顺便|然后|和.{2}|与.{2}/u.test(body)) return null
   // 保留收件人、接人地点等限定，不能用一句“明信片寄了”关闭有具体收件人的事。
-  const delivery = /^给(.{1,18}?)(寄出|寄|发送|送)(.{1,40})$/u.exec(body)
-  if (delivery && !generic.test(delivery[3])) return {object:'给' + delivery[1] + '的' + delivery[3], verb:delivery[2] === '寄出' ? '寄' : delivery[2]}
+  const delivery = /^给(.{1,18}?)(寄出|寄|发送|送|购买|买)(.{1,40})$/u.exec(body)
+  if (delivery && !generic.test(delivery[3])) {
+    const verb = ({寄出:'寄',购买:'买'})[delivery[2]] || delivery[2]
+    return {object:'给' + delivery[1] + '的' + delivery[3], verb}
+  }
   if (/^去.{2,16}接.{2,16}$/u.test(body)) return { object:body, verb:'接' }
   if (standalone.test(body)) return {object:body === '开发票' ? '开票' : body,verb:''}
   const first = actionFirst.exec(body)
@@ -101,13 +105,21 @@ function intent(item) {
   const negTarget = reminderLead ? afterWhen.slice(reminderLead.length) : text
   if (text.length > 160 || uncertain.test(text) || question.test(text) || habit.test(text)
       || negative.test(negTarget) || /已经|已办|已完成|取消|撤销|重开|重新打开|办好|办完|完成了|搞定|了$/u.test(negTarget)) return null
-  const lead = text.replace(/^(?:好的?|说定了),\s*/u,'').replace(when,'')
+  let lead = text.replace(/^(?:好的?|说定了),\s*/u,'').replace(when,'')
     .replace(/^(我们|咱们|我)(.+)$/u, (_, who, rest) => who + rest.replace(when,''))
+  if (item.kind === 'human') {
+    const request = lead.replace(/^(?:请你?(?:帮我)?|帮我)/u,'').replace(when,'')
+    if (/^(?:提醒我|通知我)/u.test(request)) {
+      // 共用联系请求的句式判定，但只索引所托事项，不在这里登记或发送提醒。
+      if (!contactPhrase(text)) return null
+      lead = request
+    }
+  }
   if (result.test(lead)) return null
   const label = /^(?:我的)?(?:待办事项|待办|任务|约定)\s*:\s*/u
   if (item.kind === 'human' && label.test(lead)) return withMeetingTime(topic(lead.replace(label,''),true), text)
   const start = item.kind === 'human'
-    ? /^(?:(?:我们|咱们|我)(?:必须|还?要|得|需要|计划|打算|约好|约定|说好|准备)|约好|约定|说好|请(?:帮我|你)?|帮我|麻烦(?:你|帮我)?|要记得|记得|别忘了?|不要忘(?:记|了)?|提醒我)/u
+    ? /^(?:(?:我们|咱们|我)(?:必须|还?要|得|需要|计划|打算|约好|约定|说好|准备)|约好|约定|说好|请(?:帮我|你)?|帮我|麻烦(?:你|帮我)?|要记得|记得|别忘了?|不要忘(?:记|了)?|(?:提醒我|通知我)(?:一下)?)/u
     : /^(?:我(?:答应你?|承诺|保证|会|来|负责)|我们(?:约好|约定|说好))/u
   const match = start.exec(lead)
   if (!match && appointment.test(lead) && /(?:[一二两三四五六七八九十\d]+点|\d{1,2}:\d\d)/u.test(text)) {

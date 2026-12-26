@@ -184,6 +184,22 @@ test('取消与晚到结果不入画册，网络失败不暗中重发',async t=>
   assert.equal(calls.length,1)
 })
 
+test('任一实例更换密钥后又换回，其他实例也不能沿用原确认',async t=>{
+  const {brain,ticket,act,dataRoot,calls}=setup(t)
+  const old=await ticket()
+  const other=createBrain({dataRoot})
+  try {
+    other.saveSecret('image','test-rotated-key')
+    other.saveSecret('image','test-creative-fixture')
+    assert.equal(act('paint.start',old).reason,'config-changed')
+    assert.equal(calls.length,0)
+    const q=act('drafts.get',{id:old.draftId})
+    assert.equal(q.ready,true)
+    assert.notEqual(q.configToken,old.configToken)
+    assert.equal(brain.studio.counts().drafts,1)
+  } finally {other.studio.close();other.store.close()}
+})
+
 test('另一个实例不会把在途画稿当成中断任务，也不能重复出图或删除该稿',async t=>{
   let release
   const fix=setup(t,()=>new Promise(resolve=>{release=resolve}))

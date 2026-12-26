@@ -1,6 +1,8 @@
 // 只持久化请求凭据和简短状态。提示与正文各自留在画册和本子，不在请求表多存一份。
+import { META_SCHEMA } from './store.js'
+
 export function ensureStudioSchema(db) {
-  db.exec(`
+  db.exec(META_SCHEMA + `
     CREATE TABLE IF NOT EXISTS studio_requests(
       request_id TEXT PRIMARY KEY,
       kind TEXT NOT NULL CHECK(kind IN ('note','paint')),

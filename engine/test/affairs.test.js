@@ -1,4 +1,4 @@
-// 只使用独立 SQLite 和合成语句。不连接提醒系统、模型或用户数据。
+// 只使用独立 SQLite、合成语句与模拟回执。不会联系外部服务或真实账号。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -389,6 +389,196 @@ test('事项表建表不依赖 nodes，只存证据索引，一次性回填不�
   assert.equal(db.prepare('SELECT count(*) AS n FROM memory_affairs').get().n,2)
   assert.equal(second.count(),5)
   assert.ok(db.prepare('SELECT * FROM memory_affairs').all().every(row=>!JSON.stringify(row).includes('杭州')))
+})
+
+function contactFixture(t) {
+  const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-affairs-contact-'))
+  let time=T+14*3600_000, seq=0, brain
+  function boot() {
+    brain=createBrain({dataRoot,now:()=>time,chatFetch:()=>assert.fail('不调用外部模型')})
+    Object.assign(brain.config,{timezone:'UTC',embedMode:'off',modelEnabled:false,museEnabled:false,
+      sleepEnabled:false,backupEnabled:false,retentionEnabled:false,speakEnabled:true,
+      speakStart:'12:00',speakEnd:'19:00',quietStart:'22:00',quietEnd:'07:00',privateSessionGroups:[['a','b']]})
+  }
+  boot()
+  t.after(()=>{brain.store.close();rmSync(dataRoot,{recursive:true,force:true})})
+  return {
+    get brain(){return brain},
+    async say(payload,windowId='a') {
+      const r=await brain.receive({payload,windowId,source:'human',eventId:'contact-'+ ++seq})
+      return r.memoryId
+    },
+    state:id=>brain.memory.affairs.status(id)?.state,
+    pending:()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id),
+    advance:ms=>{time+=ms},
+    restart() {brain.store.close();boot();brain.recoverExperiences()},
+  }
+}
+
+test('普通待办和久未确认的事项只进清单，群聊、问句、第三人和转述不获联系权',async t=>{
+  const f=contactFixture(t)
+  const ids=[]
+  for (const text of ['明天要买去杭州的车票','别忘了还书','要记得拿快递','我要给小雨回电话',
+    '提醒我下个月缴费','下个月提醒我续借图书']) {
+    const id=await f.say(text)
+    assert.equal(f.state(id),'open',text)
+    ids.push(id)
+    assert.deepEqual(f.pending(),[],text)
+  }
+  await f.say('明天提醒我去取书','onebot-group-fixture')
+  for (const text of ['提醒我妈买药','明天提醒我朋友寄书','通知我爸来接我','明天提醒我去取书吗',
+    '提醒我是不是要买票','提醒我买票这几个字是什么意思','提醒我去取书是一个例子','她说“提醒我喝水”','明天提醒我去取书？']) {
+    const id=await f.say(text)
+    assert.deepEqual(f.pending(),[],text)
+    assert.equal(f.state(id),undefined,text)
+  }
+  f.advance(31*DAY)
+  f.restart()
+  for (const id of ids) assert.equal(f.state(id),'stale')
+  assert.deepEqual(f.pending(),[])
+  assert.equal(f.brain.loop.status().promised,0)
+  assert.equal(f.brain.pendingSpeak(),0)
+  assert.equal(f.brain.speakStatus(null,'a'),null)
+})
+
+test('只有同一私聊的原事项确认结案才停止对应提醒，独立约定不受影响',async t=>{
+  const f=contactFixture(t)
+  const book=await f.say('请提醒我明天去买票')
+  const trip=await f.say('请明天提醒我买去杭州的车票')
+  const family=await f.say('明天提醒我给妈妈买药')
+  const independent=await f.say('明天通知我')
+  assert.deepEqual(f.pending(),[book,trip,family,independent])
+  assert.equal(f.state(trip),'open')
+  assert.equal(f.state(book),'open')
+  assert.equal(f.state(family),'open')
+  await f.say('去杭州的车票已经买好了','b')
+  await f.say('去杭州的车票买好了吗？')
+  await f.say('去杭州的车票还没买好')
+  assert.deepEqual(f.pending(),[book,trip,family,independent])
+  await f.say('去杭州的车票已经买好了')
+  assert.equal(f.state(trip),'done')
+  assert.deepEqual(f.pending(),[book,family,independent])
+  await f.say('重新打开：去杭州的车票')
+  assert.equal(f.state(trip),'open')
+  await f.say('买票取消了')
+  assert.equal(f.state(book),'cancelled')
+  f.restart()
+  assert.deepEqual(f.pending(),[family,independent])
+  await f.say('给妈妈的药已经买好了')
+  assert.equal(f.state(family),'done')
+  assert.deepEqual(f.pending(),[independent])
+  assert.equal(f.brain.loop.status().promised,1)
+})
+
+test('两窗同名事项独立，关闭一件不影响另一窗，重复投递不会重新登记', async t=>{
+  const f=contactFixture(t)
+  const text='明天提醒我交电费'
+  const a=await f.say(text,'a')
+  const b=await f.say(text,'b')
+  await f.say('电费交完了','a')
+  assert.equal(f.state(a),'done')
+  assert.equal(f.state(b),'open')
+  assert.deepEqual(f.pending(),[b])
+  const repeat=await f.brain.receive({windowId:'a',payload:text,eventId:'contact-1',source:'human'})
+  assert.equal(repeat.duplicate,true)
+  assert.deepEqual(f.pending(),[b])
+  await f.say('以后别主动联系我了','a')
+  assert.deepEqual(f.pending(),[])
+  await f.say('恢复主动联系','a')
+  assert.deepEqual(f.pending(),[])
+  assert.equal(f.state(b),'open')
+})
+
+test('所有者按原件结案只撤销对应的未发提醒，立即重开与重启均不恢复',async t=>{
+  const f=contactFixture(t)
+  const a=await f.say('明天提醒我交电费','a')
+  const b=await f.say('明天提醒我交电费','b')
+  const {store,memory,loop}=f.brain
+  const set=memory.vault.setAffairState
+  assert.equal(set('unknown','done').ok,false)
+  assert.equal(set(a,'open').changed,false)
+  store.exec("CREATE TEMP TRIGGER held BEFORE DELETE ON contact_requests BEGIN SELECT RAISE(ABORT,'contact blocked'); END")
+  assert.throws(()=>set(a,'done'),/contact blocked/)
+  assert.equal(f.state(a),'open')
+  assert.deepEqual(f.pending(),[a,b])
+  assert.equal(loop.status().promised,1)
+  store.exec('DROP TRIGGER held')
+  assert.equal(set(a,'done').changed,true)
+  assert.deepEqual(f.pending(),[b])
+  assert.equal(set(a,'open').changed,true)
+  assert.deepEqual(f.pending(),[b])
+  assert.equal(set(b,'cancelled').changed,true)
+  assert.deepEqual(f.pending(),[])
+  assert.equal(loop.status().promised,0)
+  f.restart()
+  assert.equal(f.state(a),'open')
+  assert.equal(f.state(b),'cancelled')
+  assert.deepEqual(f.pending(),[])
+})
+
+test('工作、静默、睡眠和过期均阻断草稿，不把原任务算作办妥', async t=>{
+  const f=contactFixture(t)
+  const requestId=await f.say('提醒我还书')
+  const b=f.brain
+  const msg=b.enqueueSpeak('合成提醒',{kind:'spontaneous',reason:'promised',windowId:'a',requestId})
+  b.config.workModeEnabled=true
+  assert.equal(b.beginSpeak(msg),false)
+  b.config.workModeEnabled=false
+  b.config.quietStart='13:00'
+  b.config.quietEnd='15:00'
+  assert.equal(b.beginSpeak(msg),false)
+  b.config.quietStart='22:00'
+  b.config.quietEnd='07:00'
+  b.forceAsleep()
+  assert.equal(b.beginSpeak(msg),false)
+  await b.wakeUp()
+  assert.equal(b.canSpeak('a'),true)
+  f.advance(30*60_000)
+  assert.equal(b.speakIntent().ok,false)
+  assert.equal(b.speakStatus(msg.id,'a').state,'cancelled')
+  assert.deepEqual(f.pending(),[requestId])
+  assert.equal(f.state(requestId),'open')
+})
+
+test('结案被回滚时保留原提醒；提交成功后只取消同源尚未移交的提醒',async t=>{
+  const f=contactFixture(t)
+  const id=await f.say('明天提醒我买去杭州的车票')
+  f.brain.store.exec("CREATE TEMP TRIGGER no_commit BEFORE INSERT ON experiences BEGIN SELECT RAISE(ABORT,'test rollback'); END")
+  await assert.rejects(f.say('去杭州的车票已经买好了'),/test rollback/)
+  assert.equal(f.state(id),'open')
+  assert.deepEqual(f.pending(),[id])
+  assert.equal(f.brain.loop.status().promised,1)
+  f.brain.store.exec('DROP TRIGGER no_commit')
+  await f.say('去杭州的车票已经买好了')
+  assert.equal(f.state(id),'done')
+  assert.deepEqual(f.pending(),[])
+  assert.equal(f.brain.loop.status().promised,0)
+  f.restart()
+  assert.deepEqual(f.pending(),[])
+})
+
+test('合成提醒移交、宿主输出和传输回执均不替人结案，重启不重发',async t=>{
+  const f=contactFixture(t)
+  const requestId=await f.say('请提醒我买去杭州的车票')
+  const b=f.brain
+  const msg=b.enqueueSpeak('合成提醒',{kind:'spontaneous',reason:'promised',windowId:'a',requestId})
+  assert.equal(f.state(requestId),'open')
+  assert.equal(b.beginSpeak(b.speakIntent().intent),true)
+  assert.equal(b.acceptSpeak(msg),true)
+  assert.equal(b.admitSpeak(msg.id,'a'),true)
+  assert.equal(b.reportSpeak(msg.id,'b','delivered'),false)
+  for (const phase of ['output','sent','delivered']) {
+    assert.equal(b.reportSpeak(msg.id,'a',phase),true)
+    assert.equal(f.state(requestId),'open',phase)
+  }
+  f.restart()
+  assert.deepEqual(f.pending(),[])
+  assert.equal(f.brain.loop.status().promised,0)
+  assert.equal(f.brain.admitSpeak(msg.id,'a'),false)
+  await f.say('收到提醒了')
+  assert.equal(f.state(requestId),'open')
+  await f.say('去杭州的车票已经买好了')
+  assert.equal(f.state(requestId),'done')
 })
 
 test('扩展动宾、提醒前缀、动补完成态与强烈否认均遵守保守闸门', t => {

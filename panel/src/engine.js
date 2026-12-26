@@ -612,6 +612,8 @@ export class EngineHost {
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
+          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
+            .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
           publish(receipt)
           changed = true
           replaceConfig(live, next)
@@ -626,8 +628,6 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
-      if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
-        .some(key=>live[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
       this.configRevision++
       return publicConfig(live)
     } catch {

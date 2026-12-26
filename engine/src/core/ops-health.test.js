@@ -5,6 +5,37 @@ import {join} from 'node:path'
 import test from 'node:test'
 import {createBrain} from './brain.js'
 
+test('短周期重启不会重置备份倒计时，损坏的审计不能自动覆盖健康槽位',async t=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-ops-clock-'))
+  writeFileSync(join(dataRoot,'config.json'),JSON.stringify({
+    backupEnabled:true,backupSlots:1,backupIntervalHours:12,timezone:'UTC',
+    sleepEnabled:false,museEnabled:false,modelEnabled:false,embedMode:'off',
+  }))
+  let at=Date.UTC(2026,1,1)
+  const open=()=>createBrain({dataRoot,now:()=>at})
+  let brain=open()
+  const close=()=>{brain.studio.close();brain.store.close()}
+  t.after(()=>{close();rmSync(dataRoot,{recursive:true,force:true});rmSync(dataRoot+'.backup',{recursive:true,force:true})})
+  brain.audit.record('write',{payload:{test:true}})
+  const advance=async hours=>{at+=hours*3600e3;await brain.tickAll()}
+  await advance(8)
+  assert.equal(brain.rollingBackup.list()[0].ok,false)
+  close()
+  brain=open()
+  await advance(4)
+  const saved=brain.rollingBackup.list()[0]
+  assert.equal(saved.valid,true)
+  assert.equal(saved.at,at)
+  close()
+  brain=open()
+  await advance(11)
+  assert.equal(brain.rollingBackup.list()[0].at,saved.at)
+  brain.store.exec("UPDATE audit_log SET payload='{}' WHERE id=1")
+  await advance(1)
+  assert.equal(brain.view().opsHealth.audit.firstBadId,1)
+  assert.equal(brain.rollingBackup.list()[0].at,saved.at)
+})
+
 test('启动与维护时检查审计，普通刷新不遍历日志，手动检查不返回正文或目录',async t=>{
   const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-ops-'))
   writeFileSync(join(dataRoot,'config.json'),JSON.stringify({timezone:'UTC',deepTidyHour:4,backupEnabled:false,

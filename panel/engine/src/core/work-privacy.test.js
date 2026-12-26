@@ -70,6 +70,27 @@ test('排队、判读或回复期间切出工作模式，不放宽本轮原话�
   await verify()
 })
 
+test('同一宿主回合中的普通追加消息不会放宽工作回复权限或重置工具配额',async t=>{
+  const brain=fresh(t).open()
+  const windowId='work-private-A',alias='work-private-B'
+  const turn=new AbortController()
+  const send=payload=>brain.receive({windowId,payload,turnSignal:turn.signal})
+  await send('西港合同编号是芦花雪影。')
+  for (let i=0;i<3;i++) assert.equal(brain.claimSearch(windowId).ok,true)
+  brain.config.workModeEnabled=false
+  const more=await send('还有一件事，明天见。')
+  assert.equal(brain.claimSearch(windowId).reason,'limit')
+  brain.noteReply('我记得，西港合同编号是芦花雪影。',{windowId,excludeId:more.memoryId,eventId:'echo'})
+  brain.endTurn(windowId)
+  const read=async id=>JSON.stringify(await brain.cognition.recall({windowId:id,message:'西港合同编号'}))
+  assert.doesNotMatch(await read(alias),/芦花雪影/)
+  assert.match(await read(windowId),/芦花雪影/)
+  const pending=send('一条尚未完成的输入。')
+  turn.abort()
+  assert.equal((await pending).disabled,true)
+  assert.equal(brain.claimSearch(windowId).reason,'unavailable')
+})
+
 test('睡眠整理把工作记录排除在泛化、沉淀、复述和重评之外，不占正常记录预算', async (t) => {
   const env = fresh(t)
   const brain = env.open()

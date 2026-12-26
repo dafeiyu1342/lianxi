@@ -44,15 +44,27 @@ function numberOf(s) {
   return a < 0 || b < 0 ? -1 : a * 10 + b
 }
 
-function contactTime(text) {
+// 先辨认说话对象和句式。能登记具体事项，不表示能算出主动联系的时间。
+export function contactPhrase(text) {
   const s = String(text).trim()
-  if (s.length > 240 || /[？?]|(?:不用|不要|取消|不必|别再|不需要)/u.test(s)) return null
+  if (s.length > 240 || /[？?]|[吗么嘛呢][。！!…]*$|不用|不要|取消|不必|别再|不需要/u.test(s)) return null
+  if (/这句话|这几个字|什么意思|怎么(?:说|理解|翻译)|是(?:一?个)?例子/u.test(s)) return null
   const action = ACTION.exec(s)
   if (!action) return null
-  const after = s.slice(action.index + action[0].length).replace(/^(?:一下)?[，,：:\s]*/u, '')
-  if (/^(?:的|了|过|吗|么|嘛|这句话|这几个字)/u.test(after)) return null
-  // “明天提醒我取书”和“提醒我明天取书”都尊重时间。动作前后各有时间时，取明确修饰动作的前者。
+  const tail = s.slice(action.index + action[0].length)
+  // “提醒我妈”中的“我”是所属关系；“提醒我给妈妈买药”才是请求提醒本人。
+  if (/^\s*(?:们|妈|爸|父亲|母亲|家人|家里人|爱人|丈夫|妻子|老婆|老公|对象|孩子|儿子|女儿|爷爷|奶奶|哥哥?|姐姐?|弟弟?|妹妹?|朋友|同事|同学|老师|老板|领导)/u.test(tail)) return null
+  const after = tail.replace(/^(?:一下)?[，,：:\s]*/u, '')
+  if (/^(?:的|了|过|吗|么|嘛|是不是|是否|有没有|能不能|可不可以)/u.test(after)) return null
   const before = s.slice(0, action.index).replace(/请|帮我|你|记得|答应我|说好了?|别忘了?|[，,\s]/gu, '')
+  return { before, after }
+}
+
+function contactTime(text) {
+  const phrase = contactPhrase(text)
+  if (!phrase) return null
+  // “明天提醒我取书”和“提醒我明天取书”都尊重时间。动作前后各有时间时，取明确修饰动作的前者。
+  const { before, after } = phrase
   const timing = (before || after).replace(/^([今明后])晚/u, '$1天晚上').replace(/^([今明后])早/u, '$1天早上')
   const later = timing.match(/^(?:稍后|待会儿?)/u)
   if (later && (!before || timing === later[0])) return { delay: 30 * 60e3 }
@@ -91,7 +103,7 @@ export function contactDue(text, created, at, zone = null) {
   return elapsed > days || (elapsed === days && minuteIn(at, tz) >= rule.hour * 60 + rule.minute)
 }
 
-export function createOutreach({ store, config, experience, loop, now }) {
+export function createOutreach({ store, config, experience, loop, now, affairStatus }) {
   const delivery = createDelivery({ store, now })
   store.exec('CREATE TABLE IF NOT EXISTS contact_requests(memory_id TEXT PRIMARY KEY)')
   const read = store.prepare(`SELECT n.id, n.session AS windowId, n.content, n.created_at AS created
@@ -101,6 +113,24 @@ export function createOutreach({ store, config, experience, loop, now }) {
   const remove = store.prepare('DELETE FROM contact_requests WHERE memory_id = ?')
   const cancel = store.prepare('DELETE FROM contact_requests WHERE memory_id IN (SELECT id FROM nodes WHERE session = ?)')
   const insert = store.prepare('INSERT OR IGNORE INTO contact_requests(memory_id) VALUES (?)')
+  const requests = store.prepare(`SELECT r.memory_id AS id FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
+    WHERE ? IS NULL OR n.session=?`)
+
+  // 事项索引已核对原件与同窗结案依据。只按同一原件撤销，绝不按关键词匹配其他承诺。
+  function closedBy(id) {
+    const item = affairStatus(id)
+    if (item?.state === 'done' || item?.state === 'cancelled') return item.closedBy
+  }
+  function retireClosed(windowId = null, evidenceId = null) {
+    let changed = false
+    for (const {id} of requests.all(windowId, windowId)) {
+      const proof = closedBy(id)
+      if (!proof || proof === id || (evidenceId && proof !== evidenceId)) continue
+      if (remove.run(id).changes !== 1) throw new Error('无法撤销已结事项的提醒')
+      changed = true
+    }
+    return changed
+  }
 
   function next(id = null, includeFuture = false) {
     for (const row of read.all()) {
@@ -108,14 +138,17 @@ export function createOutreach({ store, config, experience, loop, now }) {
       const prefix = '[' + row.windowId + '] '
       if (!row.content.startsWith(prefix) || !contactWindow(row.windowId)) continue
       const text = row.content.slice(prefix.length)
-      if (experience.quiet(row.windowId)) continue
+      if (experience.quiet(row.windowId) || closedBy(row.id)) continue
       if (includeFuture ? !isContactRequest(text) : !contactDue(text, row.created, now(), config.timezone)) continue
       return { id: row.id, windowId: row.windowId, text }
     }
     return null
   }
 
-  function reconcile() { loop.setPromised(!!next(null, true)) }
+  function reconcile() {
+    retireClosed()
+    loop.setPromised(!!next(null, true))
+  }
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
   function observe(windowId, memoryId, text, declined) {
@@ -186,7 +219,7 @@ export function createOutreach({ store, config, experience, loop, now }) {
     }
   }
 
-  return { observe, next, reconcile, delivery, begin, cooling, report,
+  return { observe, next, reconcile, retireClosed, delivery, begin, cooling, report,
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

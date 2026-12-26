@@ -7,7 +7,7 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
-import { openStore } from './store.js'
+import { getMeta, openStore, setMeta } from './store.js'
 import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState, syncSecretEncryption } from './credentials.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
@@ -100,10 +100,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 三格滚动全量备份（规格 v1.3 Q4）：整个 dataRoot 每 12h 备份一次，三个槽位滚动。
   const rollingBackup = createRollingBackup({
     dataRoot: root,
+    store, now,
     slots: () => config.backupSlots,
-    checkpoint: () => { try { store.exec('PRAGMA wal_checkpoint(TRUNCATE)') } catch { /* 不阻断备份 */ } },
   })
-  let lastBackupAt = now()   // 上次全量备份的时刻（ms）；初始 = 启动时刻，第一次备份在 12h 后
+  const backupMark = 'rolling_backup_at'
+  const savedAt = getMeta(store,backupMark)
+  let lastBackupAt = savedAt===null ? now() : Number(savedAt)
+  if (!Number.isSafeInteger(lastBackupAt) || lastBackupAt>now()) lastBackupAt=now()
+  if (savedAt===null && config.backupEnabled) setMeta(store,backupMark,lastBackupAt)
+  let retryBackupAt = 0
 
   // 说话意图队列（规格 v1.3 §3.2）：脑想说的话排进这里，神经层通过 speakIntent 取出、经否决闸后 followup。
   const speakQueue = []
@@ -114,6 +119,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const expressionStyle = createExpressionStyle({ store, config, now })
   const memory = createMemory(store, {
     now, config, audit, holds:id => outreach.holds(id),
+    retireContact: (session, proof) => outreach.retireClosed(session, proof) ? outreach.reconcile : null,
     onDetach(ids) {
       tunnel.detachMemories(ids)
       embedSlots.local.embedder?.forget(ids)
@@ -241,7 +247,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
 
   // 学习/整理/嵌入/因果：之前只写了模块没接进大脑，这里全接上
-  const outreach = createOutreach({ store, config, experience, loop, now })
+  const outreach = createOutreach({ store, config, experience, loop, now, affairStatus: memory.affairs.status })
   const sleep = createSleep({ memory, audit, config, tunnel, desire: loop.desire, emotion, holds: memory.held, now })
   // 双槽位并存：local（默认 1024 维）与 cloud（OpenAI 兼容 /embeddings）各持一份状态，按 embedMode 热切换。
   // 向量覆盖【全库】，召回才限制条数——这里只负责存/取，不设条数上限。
@@ -721,8 +727,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   async function receiveHuman(input) {
-    const { windowId, payload, signal, eventId, judged, meaning } = input
-    if (config.engineEnabled === false || signal?.aborted) return { ok: true, disabled: true }
+    const { windowId, payload, signal, turnSignal, eventId, judged, meaning } = input
+    if (config.engineEnabled === false || signal?.aborted || turnSignal?.aborted) return { ok: true, disabled: true }
     const key = eventKey(windowId, eventId)
     const first = experience.seen(key)
     if (first) return { ok: true, source: 'human', routed: 'human', revision: first.revision, memoryId: first.memoryId, duplicate: true }
@@ -733,7 +739,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         judged ?? readFeeling(payload, windowId, signal, input.work),
         meaning ?? semanticCues(payload),
       ])
-      if (config.engineEnabled === false || signal?.aborted || store.isOpen === false) return { ok: true, disabled: true }
+      if (config.engineEnabled === false || signal?.aborted || turnSignal?.aborted || store.isOpen === false) return { ok: true, disabled: true }
       return commitHuman(input, key, assessment, semantic)
     } finally {
       experience.setProcessing(false)
@@ -810,7 +816,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const { windowId, payload, receivedAt: at, vetoFeel, userFeels, type = 'window:message' } = input
     // 关掉工作模式不能放宽已排队或判读中的输入，也不能放宽随后才到的回复。
     const work = input.work || config.workModeEnabled === true
-    const workLocal = workInstruction(payload, work)
+    // 同一宿主回合可能连续收到多条真人消息，共用原有工具额度与最严格的回写范围。
+    const previous=activeTurns.get(windowId)
+    const sameTurn=input.turnSignal && previous?.turnSignal===input.turnSignal
+    const workLocal = (sameTurn && previous.localReply) || workInstruction(payload, work)
     const source = work ? 'work' : 'human'
     const before = coreState()
     const will = willpower.snapshot()
@@ -836,7 +845,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
             ...(correction?.bound && correction.bareDate ? ['bound-ellipsis'] : []),
             ...(correction ? ['corrects:' + correction.key, ...correction.targets.map(m => 'replaces:' + m.id)] : [])] }).id
         if (correction) markReplaced(memory, correction, memoryId)
-        memory.affairs.observe({ id:memoryId },afterCommit)
+        if (memory.affairs.observe({ id:memoryId },afterCommit) && outreach.retireClosed(windowId,memoryId)) {
+          // 结案与撤销未发提醒一同提交，提交后才更新内循环。
+          afterCommit.push(outreach.reconcile)
+        }
         audit.record('write', { nodeId: memoryId, payload: { layer: 'contextual', verdict } })
         if (!containsExpressionCue(payload)) retained = learn.retain(payload, { windowId, at, sourceId: memoryId, workLocal })
       }
@@ -900,7 +912,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     for (const apply of afterCommit) apply()
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
-    activeTurns.set(windowId,{id:memoryId,blocked:lookingBack,searches:0,localReply:work || workLocal})
+    activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
+      id:memoryId,blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
@@ -1063,16 +1076,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     maybeForesee(nowMs)   // 有信号才下新的判断（节流），不是每拍都预料
     maybeSleep()        // 困了撑不住就睡（主要驱动）
     maybeDeepTidy()     // 一整天都没睡成，按闹钟兜底整理一次
-    if (clock.hourOf()>=config.deepTidyHour) {
-      const day=dayKey(nowMs,config.timezone)
-      if (day!==auditDay) {
-        auditHealth=inspectAudit()
-        auditDay=day
-      }
+    const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
+    const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
+      nowMs-lastBackupAt>=config.backupIntervalHours*3600e3
+    if (backupDue || (maintenanceDay && maintenanceDay!==auditDay)) {
+      auditHealth=inspectAudit()
+      if (maintenanceDay) auditDay=maintenanceDay
     }
-    // 三格滚动全量备份（规格 v1.3 Q4）：12h 一次，覆盖整个 dataRoot（连 sqlite 一起带走）
-    if (config.backupEnabled && nowMs - lastBackupAt >= (config.backupIntervalHours ?? 12) * 3600e3) {
-      try { rollingBackup.backup(); lastBackupAt = nowMs } catch (cause) { console.error('[backup] 全量备份失败（不阻断心跳）：', cause) }
+    // 不用有审计异常的数据轮换健康快照。失败时也不在下一秒反复复制整库。
+    if (backupDue) {
+      retryBackupAt=nowMs+5*60000
+      if (auditHealth.ok) {
+        try {
+          rollingBackup.backup()
+          lastBackupAt=nowMs
+          setMeta(store,backupMark,lastBackupAt)
+          retryBackupAt=0
+        } catch { console.error('[backup] 全量备份失败，五分钟后再试') }
+      }
     }
     return null     // 心跳不需要状态快照（面板自己按变化取 view()）
   }
@@ -1743,9 +1764,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   /** 密钥状态：只回「配没配」和掩码，绝不回显明文。 */
   function secretState(name) { return readSecretState(store, name, { dataRoot: root }) }
   function saveSecret(name, value) {
-    const result=setSecret(store, name, value, { encrypt: config.encryptionEnabled === true, dataRoot: root })
-    if (name==='image') studio.invalidateQuotes()
-    return result
+    const save=()=>setSecret(store,name,value,{encrypt:config.encryptionEnabled===true,dataRoot:root})
+    if (name!=='image') return save()
+    store.exec('SAVEPOINT image_secret')
+    try {
+      const result=save()
+      studio.invalidateQuotes()
+      store.exec('RELEASE image_secret')
+      return result
+    } catch (error) {
+      store.exec('ROLLBACK TO image_secret; RELEASE image_secret')
+      throw error
+    }
   }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */

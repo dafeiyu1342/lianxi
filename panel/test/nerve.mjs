@@ -52,6 +52,25 @@ function mockCtx(agents = []) {
 const userMsg = (text) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
 const schedMsg = (text) => ({ type: 'user/message', data: { source: { kind: 'schedule' }, content: [{ type: 'text', text }] } })
 
+test('同轮追加真人消息共用作用域，结束时撤销，下一轮重新领取',async()=>{
+  const brain=mockBrain()
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  const emit=event=>nerve.handleEvent('river',event)
+  await emit({type:'turn/start'})
+  await emit(userMsg('第一条'))
+  await emit(userMsg('还有一件事'))
+  const key=brain.received[0].turnSignal
+  assert.equal(brain.received[1].turnSignal,key)
+  assert.equal(key.aborted,false)
+  await emit({type:'turn/end'})
+  assert.equal(key.aborted,true)
+  await emit({type:'turn/start'})
+  await emit(userMsg('新的回合'))
+  assert.notEqual(brain.received[2].turnSignal,key)
+  nerve.stop()
+  assert.equal(brain.received[2].turnSignal.aborted,true)
+})
+
 test('G5 传入：user 消息 → brain.receive', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()

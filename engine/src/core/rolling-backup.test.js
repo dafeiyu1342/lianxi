@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createRollingBackup } from './rolling-backup.js'
 import { openStore } from './store.js'
 
@@ -80,6 +81,40 @@ test('巡检只读，槽位随配置变化，缺失、元数据不符或异常�
     writeFileSync(join(file,'state.db'),Buffer.alloc(4096))
     assert.equal(rb.list()[0].valid,false)
   } finally { store.close(); cleanup(dir) }
+})
+
+test('根目录末尾斜杠不嵌套备份，重启后优先空槽再换最旧的槽', () => {
+  const {dir,store}=makeRoot()
+  let clock=10
+  const start=()=>createRollingBackup({dataRoot:dir+'/',store,now:()=>clock++})
+  try {
+    assert.equal(start().restore,undefined)
+    assert.equal(start().backupRoot(),dir+'.backup')
+    for (const i of [0,1,2,0,1]) assert.equal(start().backup().slot,i)
+    assert.deepEqual(start().list().map(r=>r.at),[13,14,12])
+    assert.equal(existsSync(join(dir,'.backup')),false)
+  } finally {store.close(); cleanup(dir)}
+})
+
+test('快照包含 WAL 中已提交的值，写入失败或新槽有残余 WAL 时上一份仍可读', () => {
+  const {dir,store}=makeRoot()
+  const rb=createRollingBackup({dataRoot:dir,store,slots:1})
+  try {
+    const {file}=rb.backup()
+    assert.equal(existsSync(join(file,'state.db-wal')),false)
+    store.exec("BEGIN; UPDATE meta SET value='uncommitted' WHERE key='k'")
+    assert.throws(()=>rb.backup())
+    store.exec('ROLLBACK')
+    const partial={prepare:sql=>({run(dest) {
+      store.prepare(sql).run(dest)
+      writeFileSync(dest+'-wal','interrupted')
+    }})}
+    assert.throws(()=>createRollingBackup({dataRoot:dir,store:partial,slots:1}).backup(),/初检失败/)
+    assert.equal(rb.list()[0].valid,true)
+    const old=new DatabaseSync(join(file,'state.db'),{readOnly:true})
+    try {assert.equal(old.prepare("SELECT value FROM meta WHERE key='k'").get().value,'v1')}
+    finally {old.close()}
+  } finally {store.close(); cleanup(dir)}
 })
 
 test('V10：三格快照一致——三个槽位各自能独立恢复，且内容相同', () => {

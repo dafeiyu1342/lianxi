@@ -9,7 +9,7 @@ import { canIndexArchive, createColdStore, ensureArchiveSchema, MEMORY_TIERS, so
 import { createAffairs } from './affairs.js'
 import { randomUUID } from 'node:crypto'
 
-export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, audit } = {}) {
+export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, retireContact, audit } = {}) {
   db.exec(SCHEMA_SQL)
   ensureArchiveSchema(db)
   // 同一问题在新的经历或撤回之后应重新检索。此计数只使内存缓存失效，不承担持久化语义。
@@ -359,24 +359,26 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       return { ok: true, ...affairs.listAll({ states, q, limit }) }
     },
     setAffairState(id, state) {
-      const r = affairs.setState(id, state, { audit })
+      const removed = new Set()
+      let afterCommit
+      const r = transaction(() => {
+        const result = affairs.setState(id, state, { audit })
+        if (!result.ok || !result.changed) return result
+        // 只有受控状态变更签发的结案凭据可以撤销同源提醒，失败时连同审计和状态一并回退。
+        if (result.entry.id === id && result.entry.closedBy) {
+          afterCommit = retireContact?.(get(id).session, result.entry.closedBy)
+        }
+        const olds = db.prepare(`SELECT n.id FROM memory_affairs a JOIN nodes n ON n.id = a.evidence_id
+          WHERE a.item_id = ? AND a.evidence_id != a.item_id`).all(id)
+        for (const old of olds) {
+          if (index.obsoleteEvidence(old.id)) for (const k of cold.invalidate(old.id)) removed.add(k)
+        }
+        return result
+      })
       if (r.ok && r.changed) {
-        let removed
-        transaction(() => {
-          const olds = db.prepare(`SELECT n.id FROM memory_affairs a JOIN nodes n ON n.id = a.evidence_id
-            WHERE a.item_id = ? AND a.evidence_id != a.item_id`).all(id)
-          for (const old of olds) {
-            if (index.obsoleteEvidence(old.id)) {
-              const ids = cold.invalidate(old.id)
-              if (ids.size) {
-                removed ??= new Set()
-                for (const k of ids) removed.add(k)
-              }
-            }
-          }
-          bump()
-        })
-        if (removed?.size) onDetach(removed)
+        bump()
+        if (removed.size) onDetach(removed)
+        afterCommit?.()
       }
       return r
     },

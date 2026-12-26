@@ -722,7 +722,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
     const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
-      receivedAt, work:config.workModeEnabled === true }
+      receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     return serial.run(() => receiveHuman(input))
   }
 

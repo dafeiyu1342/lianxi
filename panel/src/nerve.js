@@ -51,6 +51,19 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     return route.routeIncoming(kind) === 'receive' ? { text, eventId: msg.id } : null
   }
 
+  function markWork(windowId, messages) {
+    if (!enabled() || !windowId || brain.config?.workModeEnabled !== true) return
+    for (const m of messages) {
+      if (inputFor(windowId, m)) brain.experience?.setQueuedWork?.(windowId, m.id, true)
+    }
+  }
+
+  function releaseWork(windowId, message) {
+    if (brain.experience?.queuedWork?.(windowId, message.id)) {
+      brain.experience.setQueuedWork(windowId, message.id, false)
+    }
+  }
+
   function finishInput(windowId) {
     active.get(windowId)?.lifetime.abort()
     active.delete(windowId)
@@ -110,6 +123,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const current=active.get(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
+      workAtEnqueue:brain.experience?.queuedWork?.(windowId, msg.id),
       turnSignal:turn.lifetime.signal })
     // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
     if (turn !== active.get(windowId) || result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return
@@ -146,9 +160,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   // 先让后续中间件完成准入检查。被拒绝的输入不会在记忆里凭空出现。
   async function beforeStep(input, next) {
     const { agent, signal } = input
-    const decision = delivery.admit(input, await next())
-    if (decision?.kind !== 'enter' || signal?.aborted || !enabled()) return decision
     const windowId = sessionId(agent)
+    markWork(windowId, input.messages ?? [])
+    const decision = delivery.admit(input, await next())
+    if (signal?.aborted) return decision
+    if (decision?.kind !== 'enter' || !enabled()) {
+      for (const message of input.messages ?? []) releaseWork(windowId, message)
+      return decision
+    }
     if (!windowId) return decision
     managed.add(windowId)
     if (managed.size > 256) managed.delete(managed.values().next().value)
@@ -165,6 +184,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
       keep.push(message)
     }
+    // 中断后宿主可能退回原件，保留它的限制直到重新取件或明确丢弃。
+    if (!signal?.aborted) for (const message of input.messages ?? messages) releaseWork(windowId, message)
     if (keep.length === messages.length) return decision
     // DSH 会给首步追加运行上下文。纯重放时清空输入，仍让宿主决定是否继续工具步骤。
     return { ...decision, messages: keep.every(m => m.source?.kind === 'runtime-context') ? [] : keep }
@@ -175,6 +196,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return
     try {
       const type = event?.type
+      if (type === 'agent/inbox/spliced') markWork(windowId, event.data.inserted)
       const reset = type === 'turn/start' || type === 'turn/end' || !enabled()
       try { delivery.observe(windowId, event) }
       finally {
@@ -197,7 +219,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           }
           return
         }
-        if (!managed.has(windowId)) await receive(windowId, msg, input)
+        if (!managed.has(windowId)) {
+          await receive(windowId, msg, input)
+          releaseWork(windowId, msg)
+        }
         const turn = active.get(windowId)
         if (msg.id && turn?.returnedId === msg.id) turn.returnedSeen = true
         // DSH 正在同步追加 user/message，此时 followup 再写 inbox 会触发重入拒绝。
@@ -302,7 +327,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     off = ctx.on('session/event', handleEvent) ?? (() => {})
     try { offStep = ctx.on('agent/pre-step', beforeStep) }
     catch { log?.warn?.('[nerve] 宿主没有请求前钩子，改用会话事件') }
-    try { offDiscard = ctx.on('agent/inbox/discarded', delivery.discarded) }
+    try {
+      offDiscard = ctx.on('agent/inbox/discarded', item => {
+        delivery.discarded(item)
+        releaseWork(sessionId(item.agent), item.message)
+      })
+    }
     catch { /* 老版宿主不能确认丢弃时，仍以未知结果处理 */ }
     if (drainTimer === null) {
       drainTimer = setInterval(() => {

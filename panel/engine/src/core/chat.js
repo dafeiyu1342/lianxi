@@ -95,7 +95,7 @@ export function isModelReady({ config = {}, apiKey = null } = {}) {
 }
 
 // 保持字符串调用接口。系统提示及用户文本由业务方提供，原样交给协议层。
-export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose } = {}) {
+export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose, responseFormat } = {}) {
   const c = normalizeModelConfig(cfg)
   if (c.chatChannel !== 'host' && !endpointOk(c.chatApiEndpoint)) {
     return { ok:false, errorCode:'bad_response', reason:'端点必须是合法的 http(s) 地址' }
@@ -107,7 +107,7 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
   const result = await generateText({
     provider: c.chatChannel === 'host' ? 'host' : 'openai-compatible', hostLlm, hostProvider: c.chatHostProvider,
     endpoint: c.chatApiEndpoint || DEFAULT_CHAT_ENDPOINT, apiKey: cfg.apiKey, model: c.chatModel, messages,
-    maxTokens: c.modelMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose,
+    maxTokens: c.modelMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose, responseFormat,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(c.modelTimeoutMs, timeoutMs) : c.modelTimeoutMs,
   })
   return result.ok ? { ok:true, text:result.text } : { ...result, reason:providerReason(result) }
@@ -127,8 +127,8 @@ export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch
   const cfg = normalizeModelConfig(config)
   const base = { ...cfg, apiKey }
   return async function provider(prompt, opts = {}) {
-    const { system, purpose, signal, timeoutMs } = opts
-    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs })
+    const { system, purpose, signal, timeoutMs, responseFormat } = opts
+    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs, responseFormat })
     if (!r.ok) throw new ProviderError(r)
     return r.text
   }

@@ -149,6 +149,7 @@ export function generateText(options) {
     // 面板在最底层合并自定义头。只接收检查函数，不把凭据写进响应对象。
     let checkFinalHeaders
     const res = await jsonRequest(options, url, { model, messages, max_tokens:maxTokens,
+      ...(options.responseFormat && {response_format:options.responseFormat}),
       ...(Number.isFinite(temperature) ? { temperature } : {}) }, signal, check => { checkFinalHeaders = check })
     if (!res.ok) return res
     if (!res.data || typeof res.data !== 'object') return failed('bad_response')

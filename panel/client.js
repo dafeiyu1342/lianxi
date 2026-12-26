@@ -7185,6 +7185,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [settingsSearch, setSettingsSearch] = useState('')
       const configRevisionRef = useRef(null)
       const configLoad = useRef(0)
+      const checkingReset = useRef(null)
       const lastOwner = useRef(null)
       const settingsRoot = useRef(null)
       const prefCopy = {
@@ -7193,17 +7194,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
       const prefIcon = (name, size = 16) => h(Glyph, { name, size })
 
-      const load = useCallback(async () => {
+      const load = useCallback(async (resetFrame = null) => {
         const revision = ++configLoad.current
         const previous = configRevisionRef.current
+        checkingReset.current = resetFrame
         const result = await getJson('/config')
         if (revision !== configLoad.current) return
+        checkingReset.current = null
         if (result.ok === true) {
           if (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current) {
             // 首帧可能在初次 GET 途中到达，此时还没有其他读取接替它。
             if (previous !== configRevisionRef.current) return load()
-            return
+            if (resetFrame === null) return
           }
+          if (Number.isSafeInteger(result.configRevision)) configRevisionRef.current = result.configRevision
           setConfig(result.config === undefined ? null : result.config)
           setSecret(result.secret === undefined ? null : result.secret)
           setSecrets(result.secrets === undefined || result.secrets === null ? {} : result.secrets)
@@ -7223,19 +7227,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         (status) => {
           if (status === null || status === undefined) return
           setPortrait(previous => portraitMood(status, previous))
-          if (status.model !== undefined) setModelStatus(status.model)
           const ownerFrame = status.studio === true || !!status.memoryTiers
           const roleChanged = lastOwner.current !== null && lastOwner.current !== ownerFrame
           lastOwner.current = ownerFrame
           if (roleChanged && !ownerFrame) {
+            setModelStatus(null)
             setSecret(null)
             setSecrets({})
             setConfirming(null)
             setSubTab('core')
-            setConfig(status.config)
+            setConfig(status.config === undefined ? null : status.config)
           }
-          const changed = status.configRevision !== undefined && configRevisionRef.current !== null && configRevisionRef.current !== status.configRevision
-          if (status.configRevision !== undefined) configRevisionRef.current = status.configRevision
+          // 同一版本也可能撤权。先收回权限，再区分迟到的旧帧和宿主重启后重置的版本号。
+          const versioned = Number.isSafeInteger(status.configRevision)
+          if (versioned && status.configRevision < configRevisionRef.current) {
+            if (roleChanged || checkingReset.current !== status.configRevision) load(status.configRevision)
+            return
+          }
+          const changed = versioned && configRevisionRef.current !== null &&
+            (configRevisionRef.current !== status.configRevision || checkingReset.current !== null)
+          if (status.model !== undefined) setModelStatus(status.model)
+          if (versioned) configRevisionRef.current = status.configRevision
           if (changed || roleChanged) load()
           if (status.config === undefined) return
           setConfig((previous) => {
@@ -7267,25 +7279,31 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const apply = useCallback(async (patch, inline = false) => {
         const sequence = ++configLoad.current
         const previous = configRevisionRef.current
+        checkingReset.current = null
         setPending(true)
         setNotice(null)
         const result = await postJson('/config', { patch })
         setPending(false)
         // SSE 触发的新读取优先。旧宿主没有版本号时也按请求先后判断。
-        if (sequence !== configLoad.current || previous !== configRevisionRef.current ||
-            (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current)) {
+        if (sequence !== configLoad.current || previous !== configRevisionRef.current) {
           if (!inline && result.ok && Number.isSafeInteger(result.configRevision) &&
               result.configRevision === configRevisionRef.current) setNotice({kind:'ok',text:t('settings.saved')})
           return result.ok === true
         }
         if (result.ok === true) {
+          // 宿主重启后，保存回执也可能早于第一条新推送。
+          if (Number.isSafeInteger(result.configRevision) && result.configRevision < previous) {
+            await load(result.configRevision)
+            return true
+          }
+          if (Number.isSafeInteger(result.configRevision)) configRevisionRef.current = result.configRevision
           setConfig(result.config === undefined ? null : result.config)
           if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })
         } else if (!inline) {
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
         }
         return result.ok === true
-      }, [t])
+      }, [t,load])
 
       const toggle = useCallback((key, next) => {
         const guarded = (DANGER_GUARDS.indexOf(key) >= 0 && next === true)

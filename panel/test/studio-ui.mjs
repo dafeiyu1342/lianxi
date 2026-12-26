@@ -369,6 +369,104 @@ for (const versioned of [false,true]) test('配置保存回执晚到时保留最
   assert.equal((await image())['aria-checked'],true)
 })
 
+const imageToggle=async f=>flatten(await f.settings()).find(n=>n.props['aria-label']==='Enable an external image service')?.props
+
+test('成功保存后到达的旧推送不能让开关回跳，重复旧帧共用一次核对',async t=>{
+  const gate=Promise.withResolvers()
+  let revision=1,reads=0
+  const f=fixture(t,{locale:'en',configReply:async(req,config)=>{
+    if(req.method==='POST') revision++
+    else if(++reads===2) await gate.promise
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:revision})
+  }})
+  const old=()=>f.status({configRevision:1,config:{imageEnabled:true}})
+  old()
+  const first=await imageToggle(f)
+  first.onClick();await settle()
+  assert.equal(f.config.imageEnabled,false)
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+  old();old()
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+  assert.equal(reads,2)
+  gate.resolve();await settle()
+  f.status({configRevision:2,config:{imageEnabled:false}})
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+})
+
+test('新读取先于推送。当前帧到达后，晚到的低版本核对不能覆盖新版',async t=>{
+  const gate=Promise.withResolvers()
+  let reads=0
+  const f=fixture(t,{locale:'en',configReply:async(_req,config)=>{
+    if(++reads===2){
+      await gate.promise
+      return Response.json({ok:true,config:{...config,imageEnabled:true},secret:{configured:false},configRevision:3})
+    }
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:4})
+  }})
+  f.config.imageEnabled=false
+  const old=()=>f.status({configRevision:3,config:{imageEnabled:true}})
+  old()
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+  old()
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+  assert.equal(reads,2)
+  f.status({configRevision:4,config:{imageEnabled:false}})
+  gate.resolve();await settle()
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+})
+
+test('宿主重启后以新读取确认修订号归零，后续推送仍正常生效',async t=>{
+  const gate=Promise.withResolvers()
+  let revision=8
+  const f=fixture(t,{locale:'en',configReply:async(_req,config)=>{
+    if(revision===0) await gate.promise
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:revision})
+  }})
+  const push=()=>f.status({configRevision:revision,config:{imageEnabled:f.config.imageEnabled}})
+  push()
+  assert.equal((await imageToggle(f))['aria-checked'],true)
+  revision=0;f.config.imageEnabled=false;push()
+  assert.equal((await imageToggle(f))['aria-checked'],true)
+  gate.resolve();await settle()
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+  revision=1;f.config.imageEnabled=true;push()
+  assert.equal((await imageToggle(f))['aria-checked'],true)
+})
+
+test('宿主重启后先收到低版本保存回执时主动核对，不等下一条推送',async t=>{
+  let revision=8,reads=0
+  const f=fixture(t,{locale:'en',configReply:(req,config)=>{
+    if(req.method==='POST') revision=1
+    else reads++
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:revision})
+  }})
+  f.status({configRevision:8})
+  const toggle=await imageToggle(f)
+  toggle.onClick();await settle()
+  assert.equal(reads,2)
+  assert.equal((await imageToggle(f))['aria-checked'],false)
+})
+
+for(const version of [5,0]) test('撤权立即生效，迟到的所有者配置不能恢复私有控件，修订号 '+version,async t=>{
+  const gate=Promise.withResolvers()
+  let reads=0
+  const f=fixture(t,{locale:'en',configReply:async(_req,config)=>{
+    const read=++reads
+    if(read===2) await gate.promise
+    if(read>=3) return Response.json({ok:true,config:{imageEnabled:false},configRevision:version})
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:read+3})
+  }})
+  f.status({configRevision:4})
+  assert.ok(await imageToggle(f))
+  f.status({configRevision:5})
+  await settle()
+  assert.equal(reads,2)
+  f.status({studio:undefined,configRevision:version,config:{imageEnabled:false}})
+  assert.equal(await imageToggle(f),undefined)
+  gate.resolve();await settle()
+  assert.equal(await imageToggle(f),undefined)
+})
+
 test('绘图服务关闭即撤销确认。恢复后只接受重新核对过的画稿',async t=>{
   const f=fixture(t), draft=f.jot()
   await f.page('vault');await f.tab('draw');await f.select(draft.id)

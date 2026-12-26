@@ -36,6 +36,10 @@ test('明确错误、部分失败和矛盾的用量不能当成成功，兼容�
   const choice = { message:{content:'不完整'} }
   for (const extra of [
     { error:{message:'错误详情'} },
+    { status:'failed' },
+    { choices:[{...choice,status:'error'}] },
+    { usage:{prompt_tokens:3,input_tokens:30,completion_tokens:2,output_tokens:20,total_tokens:5} },
+    { usage:{prompt_tokens:3,completion_tokens:2,output_tokens:20} },
     { finish_reason:'error' },
     { choices:[{...choice, finish_reason:'stop'}], stop_reason:'error' },
     { choices:[{...choice, finish_reason:'error'}] },
@@ -120,6 +124,11 @@ test('默认 HTTP 头不误拦，短认证值回显拒绝，不把回显检查�
   assert.equal((await invoke()).text,answer)
   answer='误回显 abc'
   assert.equal((await invoke()).errorCode,'bad_response')
+  for(const name of ['X-Pass','X-Opaque']) {
+    cfg.chatHeaders={[name]:'qZ123'}
+    answer='正文里夹有 qZ123 也要拦截'
+    assert.equal((await invoke()).errorCode,'bad_response')
+  }
 })
 
 test('配置在探针等待期间变化时，迟到的响应不能激活旧通道',async()=>{

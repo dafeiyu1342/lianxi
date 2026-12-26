@@ -93,8 +93,9 @@ export function echoedSecret(text, { apiKey, headers }) {
     if (typeof value !== 'string' || /^(content-type|accept)$/i.test(name)) return false
     const key = value.replace(/^(?:Bearer|Basic|Token)\s+/i, '').trim()
     if (!key || !text.includes(key)) return false
-    // 自定义网关凭据的头名不一定包含 key。普通短配置（如版本号）只拦整值回显。
-    return text.trim() === key || /auth|key|token|secret|cookie|credential/i.test(name) || key.length >= 8
+    // 非标准名称也可能承载凭据。只豁免短版本号作为正文子串的情况。
+    const version = /^(?:x-)?(?:api-)?(?:revision|version)$/i.test(name) && /^v?[0-9.]{1,7}$/i.test(key)
+    return !version || text.trim() === key
   })
 }
 
@@ -153,7 +154,14 @@ export function generateText(options) {
     if (!res.data || typeof res.data !== 'object') return failed('bad_response')
     const { choices, usage, content, stop_reason, finish_reason } = res.data
     const choice = Array.isArray(choices) ? choices[0] : null
-    if (choice?.error != null || failedEnding(stop_reason) || failedEnding(finish_reason)) return failed('bad_response')
+    if (choice?.error != null || [stop_reason,finish_reason,res.data.status,choice?.status].some(failedEnding)) {
+      return failed('bad_response')
+    }
+    // 同一份用量不能因字段顺序而出现两份互相矛盾的账单。
+    if ((usage?.prompt_tokens != null && usage.input_tokens != null && usage.prompt_tokens !== usage.input_tokens) ||
+        (usage?.completion_tokens != null && usage.output_tokens != null && usage.completion_tokens !== usage.output_tokens)) {
+      return failed('bad_response')
+    }
     const text = choice?.message?.content ?? choice?.text ??
       (Array.isArray(content) ? content.find(b => b?.type === 'text' || b?.type == null)?.text : null)
     if (echoedSecret(text, options) || checkFinalHeaders?.(text)) return failed('bad_response')

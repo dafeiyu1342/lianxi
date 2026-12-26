@@ -338,10 +338,27 @@ export function createEmbedder({
   // 关键：这里**不收候选参数**。向量覆盖全库（index 建全库），召回才限制条数。
   // 之前 near(items, text) 拿 items 当候选池，等于把「建库范围」和「召回范围」绑在一起，
   // 结果向量永远只有最近 200 条。现在分离：index 建全库，near 从全库召回 top N。
+  let recentQuery
+  function clearQuery() {
+    if (recentQuery) clearTimeout(recentQuery.timer)
+    recentQuery=undefined
+  }
+  function queryVector(input) {
+    if (activeMode==='cloud') return embed([input])
+    // 收件联想和回复预取紧挨着查询同一句。只短暂复用本地计算，不缓存候选或可见性。
+    const key=createHash('sha256').update(input).digest('hex')
+    if (recentQuery?.key===key) return recentQuery.promise
+    clearQuery()
+    const promise=embed([input])
+    recentQuery={key,promise,timer:setTimeout(clearQuery,2000).unref()}
+    const invalidate=()=>{if (recentQuery?.promise===promise) clearQuery()}
+    promise.then(result=>{if (!result) invalidate()},invalidate)
+    return promise
+  }
   async function near(text, { limit = MEANING.top, eligible } = {}) {
     const q = String(text || '').trim()
     if (!q) return null
-    const got = await embed([MEANING.query + q.slice(0, MEANING.chars)])
+    const got = await queryVector(MEANING.query + q.slice(0, MEANING.chars))
     if (!got) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
@@ -375,6 +392,7 @@ export function createEmbedder({
     for (const id of Object.keys(store.vectors)) {
       if (!valid.has(id)) { delete store.vectors[id]; removed++ }
     }
+    if (removed) clearQuery()
     return removed
   }
 
@@ -391,6 +409,7 @@ export function createEmbedder({
   }
 
   function forget(ids) {
+    clearQuery()
     for (const id of ids) delete store.vectors[id]
   }
   return { ready, index, near, embed, prune, forget, status }

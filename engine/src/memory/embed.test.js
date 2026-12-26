@@ -6,6 +6,28 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { createEmbedder, quantize, fromRow, toRow, hashOf, MEANING, modelEnv } from './embed.js'
 
+test('联想和回复共用同一句的本地编码，当前筛选、撤回与重试仍独立',async()=>{
+  let calls=0
+  const emb=createEmbedder({load:async()=>async texts=>{
+    if (texts[0]==='选点音乐') calls++
+    if (texts[0]==='失败样本') throw Error('fixture')
+    return {tolist:()=>texts.map(()=>[1,0])}
+  }})
+  await emb.index([{id:'a',content:'慢歌'},{id:'b',content:'钢琴曲'}])
+  const [first,second]=await Promise.all(['a','b'].map(allowed=>
+    emb.near('选点音乐',{eligible:id=>id===allowed})))
+  assert.deepEqual([...first.keys()],['a'])
+  assert.deepEqual([...second.keys()],['b'])
+  assert.equal((await emb.near('选点音乐',{eligible:()=>false})).size,0)
+  assert.equal(calls,1)
+  emb.forget(['b'])
+  assert.deepEqual([...(await emb.near('选点音乐')).keys()],['a'])
+  assert.equal(calls,2)
+  await assert.rejects(emb.near('失败样本'),/fixture/)
+  await emb.near('选点音乐')
+  assert.equal(calls,3)
+})
+
 test('embed：int8 量化往返不丢信息', () => {
   const arr = [0.1, -0.5, 0.9, 0.0, -0.3]
   const { q, s } = quantize(arr)

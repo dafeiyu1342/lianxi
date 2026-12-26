@@ -233,6 +233,25 @@ test('即使持续进化默认关闭，格式 7 槽位缺少技能正文列也�
   assert.equal(digest(root),before)
 })
 
+test('格式 9 的档案签名或必要列有变动时，恢复预演和写入均拒绝',async t=>{
+  const {root,slot,engine,call}=await fixture(t)
+  engine.stop()
+  const db=new DatabaseSync(join(slot,'state.db'))
+  try {
+    db.prepare('INSERT INTO profile_entries(id,scope,kind,payload,seal) VALUES(?,?,?,?,?)')
+      .run('invalid-entry','local','user','{}','invalid')
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+  } finally {db.close()}
+  const before=digest(root)
+  for(const flag of ['--dry-run','--confirm']) assert.equal(call('--slot','0',flag).status,1)
+  assert.equal(digest(root),before)
+  const copy=new DatabaseSync(join(slot,'state.db'))
+  try {copy.exec('DELETE FROM profile_entries; ALTER TABLE profile_entries RENAME COLUMN seal TO missing_seal')}
+  finally {copy.close()}
+  for(const flag of ['--dry-run','--confirm']) assert.equal(call('--slot','0',flag).status,1)
+  assert.equal(digest(root),before)
+})
+
 test('库文件完整但事件列被改名时，列表、预演和确认都应拒绝且不触碰原件',async t=>{
   const {root,slot,engine,call}=await fixture(t)
   engine.stop()

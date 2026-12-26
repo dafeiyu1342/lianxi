@@ -13,6 +13,7 @@ test('只给原话中明确的一项建议，称呼和姓名分开，不反转�
     ['我叫做星洲','姓名','星洲'],['我希望以后你叫我云舟','称呼','云舟'],['我想让你叫我晓晴','称呼','晓晴'],
     ['我喜欢桂花茶','喜欢','桂花茶'],['我喜欢弹吉他。','喜欢','弹吉他'],
     ['我更喜欢简短回答','偏好','简短回答'],['我的偏好是先听我说','偏好','先听我说'],
+    ['我不喜欢梨了','不喜欢','梨'],['我已经不喜欢梨了','不喜欢','梨'],['我不再喜欢梨了','不喜欢','梨'],
     ['我不喜欢吵闹','不喜欢','吵闹'],['我习惯晚上读书','习惯','晚上读书'],
     ['我喜欢的是青茶','喜欢','青茶'],['以后不用情绪语音','边界','不用情绪语音'],
     ['我的边界是不用情绪语音','边界','不用情绪语音'],
@@ -23,10 +24,12 @@ test('只给原话中明确的一项建议，称呼和姓名分开，不反转�
   }
 })
 
-test('更正依赖已有的本人姓名主题，不推断生日、住处、工作和约定',()=>{
+test('明确更正本人的姓名无需猜测旧主题，短更正仍需同窗依据',()=>{
+  assert.deepEqual(suggestProfile('更正，我叫Éloi'),user('姓名','Éloi'))
+  assert.deepEqual(suggestProfile('更正，我叫乙'),user('姓名','乙'))
   for(const input of ['更正一下，我叫云帆。','我说错了，我的名字是云帆才对。','不对，我叫云帆']){
     assert.deepEqual(suggestProfile(input,{correction:'name'}),user('姓名','云帆'))
-    assert.equal(suggestProfile(input),null)
+    assert.deepEqual(suggestProfile(input),user('姓名','云帆'))
     assert.equal(suggestProfile(input,{correction:'name',work:true}),null)
   }
   for (const correction of ['birthday','residence','meeting','workplace','other']) {
@@ -131,6 +134,16 @@ test('日常提及、提醒、否定、代查和私下转发都不打开档案',
     assert.equal(profileQuery(input),null,input)
   }
   assert.equal(normalize.mock.callCount(),0)
+})
+
+test('项目名和字段含空格时保留完整名字，含糊、未闭合和带命令的查询拒绝',()=>{
+  assert.deepEqual(profileQuery('查项目档案：「Star Team」 「Open Tasks」'),
+    {kind:'project',project:'Star Team',field:'Open Tasks'})
+  assert.deepEqual(profileQuery('查我的档案：「Reading Style」'),{kind:'user',project:null,field:'Reading Style'})
+  for (const text of ['查项目档案：「Star Team','查项目档案：Star Team」','查项目档案：「Star 发送」',
+    '查项目档案：「Star」 甲 乙','查我的档案：「告诉 朋友」','查项目档案：「 Star Team」']) {
+    assert.equal(profileQuery(text),null,text)
+  }
 })
 
 test('长度按 Unicode 码点核对，不截断项目名、字段或值',()=>{

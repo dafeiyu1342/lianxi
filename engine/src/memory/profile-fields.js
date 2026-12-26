@@ -35,7 +35,7 @@ const personal=[
   ['习惯',/^我(?:(?:平时|一直|通常)?习惯|的习惯(?:是|为|[:：]))\s*(.+)$/u],
   ['喜欢',/^我(?:一直|平时|特别|最|很)?喜欢(?:的是)?\s*(.+)$/u],
   ['偏好',/^我(?:(?:更|比较)喜欢|偏爱|偏好|的偏好(?:是|为|[:：]))\s*(.+)$/u],
-  ['不喜欢',/^我(?:不喜欢|讨厌)\s*(.+)$/u],
+  ['不喜欢',/^我(?:已经)?(?:不(?:再)?喜欢|讨厌)\s*(.+?)(?:了)?$/u],
   ['边界',/^我(?:的边界(?:是|为|[:：])\s*(.+)|(不希望.+|不接受.+|不能接受.+))$/u],
   ['边界',/^(?:以后|今后)((?:不用|不要|别|不许).+)$/u],
 ]
@@ -46,7 +46,7 @@ function single(value) {
     !mixed.test(value) && !instruction.test(value) && safeProfileText(value)
 }
 function named(field,value) {
-  if (!/^(?:[\p{Script=Han}·]{1,8}|[A-Za-z][A-Za-z0-9 _-]{0,23})$/u.test(value) ||
+  if (!/^(?:[\p{Script=Han}·]{1,8}|\p{Script=Latin}[\p{Script=Latin}\p{M}0-9 _-]{0,23})$/u.test(value) ||
       !safeProfileText(value) || temporary.test(value) || /我|你|它|自己|一下|外卖|网约车|帮忙|去|来|负责|处理|做饭|打电话|的名字|^(?:人|个|一位|一个)/u.test(value)) return null
   return {kind:'user',project:null,field,value}
 }
@@ -55,9 +55,13 @@ export function suggestProfile(text,{work=false,correction=null}={}) {
   if (!safeProfileText(text) || [...text].length>120) return null
   let body=text.trim().replace(/[。！!.]$/u,'').trim()
   if (thirdParty.test(body) || ambiguous.test(body) || instruction.test(body)) return null
-  if (correction!==null) {
-    if (work || correction!=='name') return null
-    body=body.replace(/^(?:不对|更正一下|纠正一下|更正|纠正|改一下|刚才说错了|我说错了|说错了|记错了)[，,:：、\s]*/u,'').replace(/才对$/u,'')
+  const marker=/^(?:不对|更正一下|纠正一下|更正|纠正|改一下|刚才说错了|我说错了|说错了|记错了)[，,:：、\s]*/u
+  if (correction!==null && (work || correction!=='name')) return null
+  // 手填的姓名可能没有对应的旧消息，只在改口时重新点明本人姓名才接受。
+  if (correction==='name' || marker.test(body)) {
+    const updated=body.replace(marker,'').replace(/才对$/u,'')
+    if (work || !name.test(updated)) return null
+    body=updated
   }
   const identity=name.exec(body)
   if (identity && !work) return named('姓名',identity[1])
@@ -81,15 +85,23 @@ export function suggestProfile(text,{work=false,correction=null}={}) {
   return null
 }
 
-// 私聊查询只支持不含空格的自定义名称。项目名后空格只分隔一个字段，不猜测或拆查多个字段。
+// 项目和字段用空格分开，名称本身含空格时必须用「」明确范围。
+function lookupLabel(text,max) {
+  if (!text) return null
+  const name=text.startsWith('「') ? text.slice(1,-1) : text
+  if (name!==name.trim() || [...name].length>max || !validLabel(name.replace(/ +/gu,''),max)) return null
+  return name
+}
 export function profileQuery(text) {
   if (typeof text!=='string' || text.length>480 || !/^\s*请?查(?:看)?(?:我的档案|项目档案)/u.test(text)) return null
   if (!safeProfileText(text) || /(?:不要|不必|不许|不用|别|禁止|拒绝|停止|取消|不再|请勿)(?:再)?(?:查|翻|看|说|提|读|找|给)|代查|提醒我/u.test(text)) return null
-  const query=/^请?查(?:看)?(我的档案|项目档案)(?:\s*[:：]\s*(\S+)(?: +(\S+))?)?$/u.exec(text.trim().replace(/[。！!]$/u,''))
+  const query=/^请?查(?:看)?(我的档案|项目档案)(?:\s*[:：]\s*(「[^「」]+」|[^\s「」]+)(?: +(「[^「」]+」|[^\s「」]+))?)?$/u.exec(text.trim().replace(/[。！!]$/u,''))
   if (!query) return null
   const user=query[1]==='我的档案'
-  if (user ? query[3] : !query[2] || !validLabel(query[2],36)) return null
-  const field=user?query[2]:query[3]
-  if (field && !validLabel(field,24)) return null
-  return {kind:user?'user':'project',project:user?null:query[2],field:field===undefined?null:field}
+  const project=user?null:lookupLabel(query[2],36)
+  if (user ? query[3] : !project) return null
+  const key=user?query[2]:query[3]
+  const field=lookupLabel(key,24)
+  if (key && !field) return null
+  return {kind:user?'user':'project',project,field}
 }

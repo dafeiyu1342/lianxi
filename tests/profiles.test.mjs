@@ -350,10 +350,11 @@ test('同秒改口和连续改口使旧许可失效，最新内容不可用也�
     await f.brain.endTurn(a)
     return r
   }
-  await change('我叫冬青')
+  await change('更正，我叫冬青')
   assert.equal(ask(),'')
   await change('更正，我叫Éloi')
   assert.equal(ask(),'')
+  assert.ok(f.view(scope).items.some(r=>r.state==='pending' && r.value==='Éloi'))
   assert.equal(f.act(allowed,'edit',{id,...note('姓名','独木')}).reason,'stale')
   await change('我叫小帆')
   assert.equal(ask(),'')
@@ -378,7 +379,7 @@ test('明确否定相同喜好影响旧值，不干扰不同对象，处置需�
   }
   await say('我不喜欢海带')
   assert.match(ask(),/梨/u)
-  await say('我不喜欢梨')
+  await say('我不喜欢梨了')
   assert.equal(ask(),'')
   const view=f.view(scope)
   assert.notEqual(view.version,allow.version)
@@ -429,4 +430,29 @@ test('跨过近期面板的查询数量后，未决的纠正还有依据，重�
   assert.equal(active(ignored)[0].cite,false)
   assert.equal(f.act(ignored,'cite',{...confirmed(id),enabled:true}).ok,true)
   assert.match(f.brain.profiles.reference(a,'查我的档案：称呼'),/小帆/u)
+})
+
+test('已绑定窗口更正原件会收回档案许可，解绑只恢复原件可见性，不恢复引用',async t=>{
+  const f=fixture(t)
+  f.input(a,'我叫云舟')
+  const scope=f.scopes()[0].id
+  const suggested=f.view(scope)
+  const ok=f.act(suggested,'accept',{id:suggested.items[0].id})
+  const id=active(ok)[0].id
+  const allowed=f.act(ok,'cite',{...confirmed(id),enabled:true})
+  const ask=windowId=>f.brain.profiles.reference(windowId,'查我的档案：姓名')
+  assert.match(ask(a),/云舟/u)
+  await f.brain.receive({windowId:b,eventId:randomUUID(),payload:'更正，我叫冬青'})
+  await f.brain.endTurn(b)
+  assert.equal(ask(a),'')
+  assert.equal(ask(b),'')
+  f.brain.config.privateSessionGroups=[]
+  assert.equal(ask(a),'')
+  const current=f.view(scope)
+  assert.equal(active(current)[0].value,'云舟')
+  assert.equal(active(current)[0].cite,false)
+  assert.equal(f.act(allowed,'cite',{id,enabled:false}).reason,'stale')
+  assert.ok(f.act(current,'cite',{...confirmed(id),enabled:true}).ok)
+  assert.match(ask(a),/云舟/u)
+  assert.equal(ask(b),'')
 })

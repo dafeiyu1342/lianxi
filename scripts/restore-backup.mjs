@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG } from '../engine/src/core/config.js'
 import { getSecret, SECRET_NAMES } from '../engine/src/core/credentials.js'
 import { createRollingBackup, inspectBackupSlot } from '../engine/src/core/rolling-backup.js'
 import { getMeta } from '../engine/src/core/store.js'
+import { validProfileEntries } from '../engine/src/memory/profile-store.js'
 import { SCHEMA_VERSION } from '../engine/src/core/version.js'
 import { createAudit } from '../engine/src/governance/audit.js'
 
@@ -182,7 +183,6 @@ function verify(dir, expected) {
       db.prepare('SELECT proposal_id,details FROM skill_versions LIMIT 0')
       db.prepare('SELECT proposal_id,reply_key,offered_at,corrected FROM skill_usage LIMIT 0')
     }
-    if (schema >= 9) db.prepare('SELECT id,scope,kind,payload,seal FROM profile_entries LIMIT 0')
     const source = origin(db,schema)
     requireSafe(sameOrigin(source,expected),'different-root')
     const env = process.env.LIANXI_AUDIT_SECRET
@@ -190,6 +190,7 @@ function verify(dir, expected) {
     requireSafe(key,'audit-key-missing')
     const audit = createAudit(db,key).verify()
     requireSafe(audit.ok, 'audit-failed')
+    if (schema >= 9) requireSafe(validProfileEntries(db,key),'profile-integrity')
     for (const name of SECRET_NAMES) {
       if (getMeta(db,'secret:'+name)) requireSafe(getSecret(db,name,{dataRoot:dir}), 'credential-unavailable')
     }

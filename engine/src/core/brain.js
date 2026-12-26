@@ -922,6 +922,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
             ...(correction ? ['corrects:' + correction.key, ...correction.targets.map(m => 'replaces:' + m.id)] : [])] }).id
         if (correction) {
           markReplaced(memory, correction, memoryId)
+          if (correction.bound) profiles.revokeCorrected(correction.targets)
           afterCommit.push(()=>skills.sourcesChanged(new Set(correction.targets.map(m=>m.id))))
         }
         if (memory.affairs.observe({ id:memoryId },afterCommit) && outreach.retireClosed(windowId,memoryId)) {

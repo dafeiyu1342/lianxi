@@ -15,8 +15,19 @@ export function ensureProfileSchema(db) {
   `)
 }
 
+const digest=(secret,parts)=>createHmac('sha256',secret).update(JSON.stringify(parts)).digest('hex')
+const stamp=(secret,id,scope,kind,payload)=>digest(secret,['profile-entry',id,scope,kind,payload])
+
+export function validProfileEntries(db,secret) {
+  for (const {id,scope,kind,payload,seal} of db.prepare('SELECT id,scope,kind,payload,seal FROM profile_entries').iterate()) {
+    if (stamp(secret,id,scope,kind,payload)!==seal) return false
+  }
+  return true
+}
+
 export function createProfileStore(db,audit) {
-  const sign=parts=>createHmac('sha256',getOrCreateAuditSecret(db)).update(JSON.stringify(parts)).digest('hex')
+  const secret=getOrCreateAuditSecret(db)
+  const sign=parts=>digest(secret,parts)
   const selected=db.prepare('SELECT * FROM profile_entries WHERE scope=? AND kind=? ORDER BY id')
   const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND json_extract(payload,'$.state')!='removed'")
   const watched=db.prepare(`SELECT * FROM profile_entries WHERE scope=? AND kind=?
@@ -26,10 +37,9 @@ export function createProfileStore(db,audit) {
     ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,seal=excluded.seal
     WHERE scope=excluded.scope AND kind=excluded.kind`)
   const erase=db.prepare('DELETE FROM profile_entries WHERE scope=? AND kind=? AND id=?')
-  const stamp=(id,scope,kind,payload)=>sign(['profile-entry',id,scope,kind,payload])
 
   function verify({scope,kind,id,payload,seal}) {
-    if (stamp(id,scope,kind,payload)!==seal) throw Error('profile-integrity')
+    if (stamp(secret,id,scope,kind,payload)!==seal) throw Error('profile-integrity')
     return {...JSON.parse(payload),id}
   }
   const read=(scope,kind)=>selected.all(scope,kind).map(verify)
@@ -42,7 +52,7 @@ export function createProfileStore(db,audit) {
   function write(scope,kind,action,{id,...entry}) {
     const remove=entry.state==='removed' && !entry.proof
     const payload=JSON.stringify(entry)
-    const seal=stamp(id,scope,kind,payload)
+    const seal=stamp(secret,id,scope,kind,payload)
     const result=remove ? erase.run(scope,kind,id) : put.run(id,scope,kind,payload,seal)
     if (result.changes!==1) throw Error('profile-integrity')
     const actor=action==='pause'?'engine':'owner'

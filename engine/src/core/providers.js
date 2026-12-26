@@ -64,7 +64,7 @@ function httpFailure(status) {
   return failed('network', status)
 }
 
-async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, signal) {
+async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, signal, protect) {
   if (typeof url !== 'string' || !/^https?:\/\/[^\s]+$/i.test(url) || !URL.canParse(url)) return failed('bad_response')
   const target = new URL(url)
   if (!target.hostname || target.username || target.password || target.search || target.hash) return failed('bad_response')
@@ -73,33 +73,43 @@ async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, sign
     headers: { ...(body ? { 'content-type': 'application/json' } : { accept: 'application/json' }),
       ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}), ...headers },
     ...(body ? {body: JSON.stringify(body)} : {}),
-  })
+  }, protect)
   if (!res?.ok) {
     void res?.body?.cancel?.().catch(() => {})
     return httpFailure(res?.status)
   }
   const raw = await res.text()
-  try { return { ok: true, data: JSON.parse(raw) } }
+  let data
+  try { data = JSON.parse(raw) }
   catch { return failed('bad_response') }
+  return data?.error != null ? failed('bad_response') : { ok:true, data }
 }
 
 // 只检查将要交给调用者的字段，服务把认证值回显为普通文本也不能穿过边界。
-function echoedSecret(text, { apiKey, headers }) {
+export function echoedSecret(text, { apiKey, headers }) {
   if (typeof text !== 'string') return false
   if (apiKey && text.includes(apiKey)) return true
   return Object.entries(headers ?? {}).some(([name, value]) => {
-    if (!/authorization|api-key|token|secret/i.test(name) || typeof value !== 'string') return false
-    const key = value.replace(/^Bearer\s+/i, '').trim()
-    return key.length > 0 && text.includes(key)
+    if (typeof value !== 'string' || /^(content-type|accept)$/i.test(name)) return false
+    const key = value.replace(/^(?:Bearer|Basic|Token)\s+/i, '').trim()
+    if (!key || !text.includes(key)) return false
+    // 自定义网关凭据的头名不一定包含 key。普通短配置（如版本号）只拦整值回显。
+    return text.trim() === key || /auth|key|token|secret|cookie|credential/i.test(name) || key.length >= 8
   })
 }
 
 const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null
 const endings = new Set(['stop','length','max-tokens','content_filter','end_turn','max_tokens','stop_sequence'])
 
-function answer(text, input, output, reason) {
-  if (typeof text !== 'string' || !text.trim()) return failed('bad_response')
-  return { ok:true, text:text.trim(), usage:{ input: tokens(input), output: tokens(output) },
+const failedEnding = reason => typeof reason === 'string' &&
+  /^(?:error|failed|failure|aborted|cancelled|canceled)$/i.test(reason.trim())
+
+function answer(text, input, output, reason, total) {
+  if (typeof text !== 'string' || !text.trim() || failedEnding(reason)) return failed('bad_response')
+  const usage = { input:tokens(input), output:tokens(output) }
+  if (total != null && (tokens(total) == null ||
+      (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
+  return { ok:true, text:text.trim(), usage,
     finishReason: endings.has(reason) ? reason : null }
 }
 
@@ -113,10 +123,11 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
   const stream = hostLlm.stream({ provider: hostProvider, model, messages: turns, signal,
     ...(system ? { system } : {}), ...(maxTokens != null ? { maxTokens } : {}),
     ...(Number.isFinite(temperature) ? { temperature } : {}) })
-  let text = '', usage, reason
+  let text = '', complete = '', usage, reason
   for await (const chunk of stream) {
     if (signal.aborted) return failed('aborted')
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+    if (chunk.type === 'block-end' && chunk.block?.type === 'text' && typeof chunk.block.text === 'string') complete += chunk.block.text
     if (chunk.type === 'usage') usage = chunk.usage
     if (chunk.type === 'finish') {
       reason = chunk.reason?.kind
@@ -124,7 +135,7 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
       if (reason === 'error') return failure(chunk.reason.failure)
     }
   }
-  return answer(text, usage?.inputTokens, usage?.outputTokens, reason)
+  return answer(text || complete, usage?.inputTokens, usage?.outputTokens, reason, usage?.totalTokens)
 }
 
 export function generateText(options) {
@@ -134,17 +145,20 @@ export function generateText(options) {
     if (provider === 'host') return hostText(options, signal)
     if (provider !== 'openai-compatible' || typeof options.endpoint !== 'string') return failed('bad_response')
     const url = options.endpoint.replace(/\/+$/, '').replace(/\/(models|chat\/completions)$/i, '') + '/chat/completions'
+    // 面板在最底层合并自定义头。只接收检查函数，不把凭据写进响应对象。
+    let checkFinalHeaders
     const res = await jsonRequest(options, url, { model, messages, max_tokens:maxTokens,
-      ...(Number.isFinite(temperature) ? { temperature } : {}) }, signal)
+      ...(Number.isFinite(temperature) ? { temperature } : {}) }, signal, check => { checkFinalHeaders = check })
     if (!res.ok) return res
     if (!res.data || typeof res.data !== 'object') return failed('bad_response')
-    const { choices, usage, content, stop_reason } = res.data
+    const { choices, usage, content, stop_reason, finish_reason } = res.data
     const choice = Array.isArray(choices) ? choices[0] : null
+    if (choice?.error != null || failedEnding(stop_reason) || failedEnding(finish_reason)) return failed('bad_response')
     const text = choice?.message?.content ?? choice?.text ??
       (Array.isArray(content) ? content.find(b => b?.type === 'text' || b?.type == null)?.text : null)
-    if (echoedSecret(text, options)) return failed('bad_response')
+    if (echoedSecret(text, options) || checkFinalHeaders?.(text)) return failed('bad_response')
     return answer(text, usage?.prompt_tokens ?? usage?.input_tokens, usage?.completion_tokens ?? usage?.output_tokens,
-      choice?.finish_reason ?? stop_reason)
+      choice?.finish_reason ?? finish_reason ?? stop_reason, usage?.total_tokens)
   })
 }
 

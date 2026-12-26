@@ -503,7 +503,7 @@ export class EngineHost {
       }
       const bootOpts = {
         ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
-        chatFetch: (reqUrl, init) => this.chatFetch(reqUrl, init),
+        chatFetch: this.chatFetch.bind(this),
         hostLlm: this.hostLlm,
         ...(this.fetchFn ? { embedFetch:this.fetchFn } : {}),
       }
@@ -680,7 +680,7 @@ export class EngineHost {
   }
 
   // 新引擎直接使用 hostLlm。旧版引擎仍可经过此兼容入口调用宿主，宿主失联时不得外发。
-  async chatFetch(rawUrl, init = {}) {
+  async chatFetch(rawUrl, init = {}, protect) {
     const cfg = this.brain?.config || {}
     if (cfg.chatChannel === 'host') {
       let body
@@ -698,7 +698,13 @@ export class EngineHost {
       if (key.toLowerCase() === 'authorization' && value === 'Bearer ' + NO_KEY_PLACEHOLDER) delete base[key]
     }
     const doFetch = this.fetchFn || globalThis.fetch
-    return doFetch(rawUrl, { ...init, redirect:'error', headers:mergeHttpHeaders(base, cfg.chatHeaders) })
+    const headers = mergeHttpHeaders(base, cfg.chatHeaders)
+    if (protect) {
+      const { echoedSecret } = await protocols()
+      protect(text => echoedSecret(text, {headers}))
+    }
+    init.signal?.throwIfAborted()
+    return doFetch(rawUrl, { ...init, redirect:'error', headers })
   }
 
   // 模型探测和真实调用使用相同协议。只有自定义渠道才需要读取自定义凭据。

@@ -9,7 +9,7 @@
 // 体积是 float32 的 1/4，余弦相似度差不到千分之几。
 
 import { createHash } from 'node:crypto'
-import { withTimeout } from '../core/web.js'
+import { embed as requestEmbeddings, ProviderError } from '../core/providers.js'
 
 export const MEANING = {
   model: 'Xenova/bge-large-zh-v1.5',
@@ -86,41 +86,17 @@ export function normalizeVector(vec) {
  * 调用 OpenAI 兼容 /embeddings 接口。
  * @returns {Promise<number[][]>} 已按 index 排序并 L2 归一化的向量列表
  */
-export async function cloudEmbed(texts, { endpoint, model, apiKey, dimensions = null, fetchFn = fetch, timeoutMs = MEANING.cloudTimeoutMs } = {}) {
+export async function cloudEmbed(texts, { endpoint, model, apiKey, dimensions = null, fetchFn = fetch, timeoutMs = MEANING.cloudTimeoutMs, signal } = {}) {
   if (!validCloudEndpoint(endpoint)) throw new Error('云端嵌入 API 地址必须是有效的 http(s):// 地址')
   const modelName = String(model || '').trim()
   if (!modelName) throw new Error('未填写云端嵌入模型名')
   const key = String(apiKey || '').trim()
   if (!key) throw new Error('未配置云端嵌入密钥')
-  const body = {
-    model: modelName,
-    input: texts,
+  const result = await requestEmbeddings({ endpoint, input: texts, model: modelName, apiKey: key, fetchFn, timeoutMs, signal,
     ...(Number.isInteger(dimensions) && dimensions >= 64 && dimensions <= 4096 ? { dimensions } : {}),
-  }
-  const res = await withTimeout(fetchFn, embedUrl(endpoint), {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${key}`,
-    },
-    body: JSON.stringify(body),
-  }, timeoutMs)
-  let raw = ''
-  try { raw = await res.text() } catch { raw = '' }
-  let payload = null
-  try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
-  if (!res.ok) {
-    const detail = payload?.error?.message ?? payload?.message ?? payload?.error
-    const msg = typeof detail === 'string' && detail.trim() ? `：${detail.trim().slice(0, 160)}` : ''
-    throw new Error(`云端嵌入接口错误（${res.status}）${msg}`)
-  }
-  if (!Array.isArray(payload?.data) || payload.data.length !== texts.length) {
-    throw new Error('云端嵌入响应格式无效（data 长度不匹配）')
-  }
-  const sorted = payload.data
-    .map((item, idx) => ({ idx: Number.isInteger(item?.index) ? item.index : idx, embedding: item?.embedding }))
-    .sort((a, b) => a.idx - b.idx)
-  return sorted.map((item) => normalizeVector(item.embedding))
+  })
+  if (!result.ok) throw new ProviderError(result)
+  return result.vectors.map(normalizeVector)
 }
 
 const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16)
@@ -255,8 +231,8 @@ export function createEmbedder({
             extractor = await lib.pipeline('feature-extraction', localModel, { dtype: 'int8' })
           }
           return extractor
-        } catch (err) {
-          broken = err
+        } catch {
+          broken = new Error('本地嵌入模型不可用')
           return null
         }
       })()
@@ -264,38 +240,34 @@ export function createEmbedder({
     return loading
   }
 
-  async function embed(texts) {
-    if (activeMode === 'cloud') {
-      if (!(await ready())) return null
-      try {
-        const vecs = await cloudEmbed(texts, {
-          endpoint: cloudEndpoint,
-          model: cloudModel,
-          apiKey: readKey(),
-          dimensions: validDim,
-          fetchFn,
-          timeoutMs,
-        })
-        cloudReady = true
-        broken = null
-        if (vecs[0]?.length) dim = vecs[0].length
-        return vecs
-      } catch (err) {
-        broken = err
-        return null
-      }
-    }
+  async function encodeLocal(texts, signal) {
     const fe = await ready()
-    if (!fe) return null
-    const out = await fe(texts, { pooling: 'cls', normalize: true })
-    const vecs = out.tolist()
-    if (vecs[0]?.length) dim = vecs[0].length
-    return vecs
+    if (!fe || signal.aborted) return null
+    const out = await fe(texts, { pooling:'cls', normalize:true })
+    return out.tolist()
+  }
+
+  async function embed(texts, { signal } = {}) {
+    if (signal?.aborted) return null
+    if (activeMode === 'cloud' && !(await ready())) return null
+    const result = await requestEmbeddings({
+      input: texts, signal, timeoutMs,
+      ...(activeMode === 'local' ? { provider:'local', encode:encodeLocal }
+        : { endpoint:cloudEndpoint, model:cloudModel, apiKey:readKey(), dimensions:validDim, fetchFn }),
+    })
+    if (!result.ok) {
+      if (result.errorCode !== 'aborted') broken = new ProviderError(result)
+      return null
+    }
+    if (activeMode === 'cloud') cloudReady = true
+    broken = null
+    dim = result.vectors[0].length
+    return activeMode === 'cloud' ? result.vectors.map(normalizeVector) : result.vectors
   }
 
   // 给一批记忆建向量（内容变了会重算）
-  async function index(items) {
-    if (!(await ready())) return 0
+  async function index(items, { signal } = {}) {
+    if (signal?.aborted) return 0
     const todo = items
       .map((x) => ({ id: x.id, text: String(x.content || '').slice(0, MEANING.chars), h: hashOf(String(x.content || '')) }))
       .filter((x) => (!store.vectors[x.id] || store.vectors[x.id].h !== x.h)
@@ -303,8 +275,8 @@ export function createEmbedder({
     let saved = 0
     for (let i = 0; i < todo.length; i += MEANING.batch) {
       const part = todo.slice(i, i + MEANING.batch)
-      const vecs = await embed(part.map((x) => x.text))
-      if (!vecs) break
+      const vecs = await embed(part.map((x) => x.text), { signal })
+      if (!vecs || signal?.aborted) break
       for (let k = 0; k < part.length; k++) {
         const x = part[k]
         // 编码是异步的，排队期间可能发生撤回、归档或改写。
@@ -343,23 +315,23 @@ export function createEmbedder({
     if (recentQuery) clearTimeout(recentQuery.timer)
     recentQuery=undefined
   }
-  function queryVector(input) {
-    if (activeMode==='cloud') return embed([input])
+  function queryVector(input, signal) {
+    if (activeMode==='cloud') return embed([input], { signal })
     // 收件联想和回复预取紧挨着查询同一句。只短暂复用本地计算，不缓存候选或可见性。
     const key=createHash('sha256').update(input).digest('hex')
     if (recentQuery?.key===key) return recentQuery.promise
     clearQuery()
-    const promise=embed([input])
+    const promise=embed([input], { signal })
     recentQuery={key,promise,timer:setTimeout(clearQuery,2000).unref()}
     const invalidate=()=>{if (recentQuery?.promise===promise) clearQuery()}
     promise.then(result=>{if (!result) invalidate()},invalidate)
     return promise
   }
-  async function near(text, { limit = MEANING.top, eligible } = {}) {
+  async function near(text, { limit = MEANING.top, eligible, signal } = {}) {
     const q = String(text || '').trim()
-    if (!q) return null
-    const got = await queryVector(MEANING.query + q.slice(0, MEANING.chars))
-    if (!got) return null
+    if (!q || signal?.aborted) return null
+    const got = await queryVector(MEANING.query + q.slice(0, MEANING.chars), signal)
+    if (!got || signal?.aborted) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
     const threshold = cut()
@@ -402,7 +374,8 @@ export function createEmbedder({
       model: activeModel,
       ready: activeMode === 'cloud' ? cloudReady : !!extractor,
       configured: activeMode === 'cloud' ? isCloudConfigured() : true,
-      broken: broken ? String(broken.message || broken).slice(0, 200) : null,
+      broken: broken ? broken.message : null,
+      errorCode: broken ? (broken.errorCode ?? 'bad_response') : null,
       vectors: Object.keys(store.vectors).length,
       dim,
     }

@@ -1,6 +1,6 @@
 {
   "name": "lianxi-workspace",
-  "version": "1.4.0-preview.3",
+  "version": "1.4.0-preview.5",
   "private": true,
   "description": "Lianxi (鲢汐) companion engine and interactive panel for DeepSeek Harness.",
   "type": "module",

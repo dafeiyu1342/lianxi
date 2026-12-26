@@ -389,7 +389,13 @@ let reviewState = {
 }
 let evolutionError = null, reads = 0
 const proposals = []
+const skills=[]
+const fixtureSkill={id:'fixture',state:'candidate',revision:0,category:'concise-reply',evidenceCount:3}
 globalThis.fetch = async (url, init = {}) => {
+  if (String(url)==='/api/lianxi/skill-evolution') {
+    if (init.method==='POST') skills.push(JSON.parse(init.body))
+    return {ok:true,json:async()=>({ok:true,state:{enabled:true,items:[structuredClone(fixtureSkill)]}})}
+  }
   if (String(url) !== '/api/lianxi/evolution') return online(url, init)
   if (init.method === 'POST') proposals.push(JSON.parse(init.body))
   else reads++
@@ -418,6 +424,28 @@ await getTree()
 check('未进入治理页不请求审批数据', reads===0)
 await openReview()
 check('进入治理页仅拉取一次独立审批数据', reads===1 && (await getHtml()).includes('当前最多引用 5 条记忆'))
+const skillCard=async()=>findNode(await getTree(),n=>n.props?.['data-lianxi-group']==='skill-evolution')
+const clickSkill=async action=>{
+  const btn=findNode(await skillCard(),n=>n.props?.['data-lianxi-skill-action']===action)
+  if (btn) {btn.props.onClick();await flush()}
+  return !!btn
+}
+check('治理页可主动查看技能候选',await clickSkill('refresh'))
+Object.assign(fixtureSkill,{revision:1,state:'drafted',markdown:'---\nname: example\n---\n合成草案'})
+check('从候选起草且按纯文本显示',await clickSkill('draft') && (await getHtml()).includes('合成草案'))
+Object.assign(fixtureSkill,{revision:2,state:'evaluated',currentScore:1,draftScore:2,checks:[
+  {name:'简明',current:false,draft:true},{name:'边界',current:true,draft:true},
+]})
+check('回测显示同题成绩',await clickSkill('evaluate') && (await getHtml()).includes('2/2'))
+check('采纳先确认，不提前导出',await clickSkill('approve') && skills.length===2)
+const acceptSkill=findNode(await skillCard(),n=>n.props?.['data-lianxi-confirm']==='accept')
+Object.assign(fixtureSkill,{state:'approved',revision:3,slug:'fixture'})
+if (acceptSkill) {acceptSkill.props.onClick();await flush()}
+check('采纳仅传动作、标识、修订号和确认',skills.at(-1)?.confirmed===true &&
+  skills.at(-1)?.action==='approve' && skills.at(-1).revision===2 && Object.keys(skills.at(-1)).length===4)
+check('仅导出草案且显示可撤回入口', (await getHtml()).includes('skill-drafts/fixture/SKILL.md') && await clickSkill('rollback'))
+const cancelSkill=findNode(await skillCard(),n=>n.props?.['data-lianxi-confirm']==='cancel')
+if (cancelSkill) {cancelSkill.props.onClick();await flush()}
 for (const bad of ['', '0', '6', '3.5', '5']) {
   await typeNumber(bad)
   await propose()

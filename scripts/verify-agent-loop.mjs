@@ -2,6 +2,7 @@
 // Real DSH AgentLoop + Lianxi wiring, with an in-process echo model only.
 // No DSH session persistence, account, provider, or network is used.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -127,6 +128,82 @@ async function makeFixture(sessionId) {
   const h = await ctx.agents.create({sessionId,agentOptions:{provider:'fixture',model:'echo'}})
   handles.push(h)
   return h
+}
+
+// Exercise DSH's real Web prompt admission without starting HTTP or connecting an account.
+// Only the unrelated gateway, upload, workspace and session-list capabilities are fixtures.
+async function verifyWebReplay() {
+  const { SessionController } = await loadDsh('@deepseek-ai/dsh-api-session-controller')
+  const noop = () => {}
+  const services = {
+    agentDefaultModel: {}, remoteAccess: {}, typertGateway: {},
+    workspaceRegistry: { archivedSessionIds: [] },
+    attachments: { imageLimits: {}, admitPromptContent: async content => content },
+    fileUploads: {
+      registerAgentResolver: () => noop,
+      bindPrompt: () => ({ commit: noop, [Symbol.dispose]: noop }),
+    },
+    typert: { resources:{ register:noop }, lookups:{ configure:noop }, contexts:{ configureHost:noop } },
+    sessionQuery: { getListMetadata: () => ({ blank:false }) },
+  }
+  for (const [name, methods] of Object.entries(services)) {
+    await ctx.plugin(class extends cordis.Service {
+      constructor(context) { super(context, name); Object.assign(this, methods) }
+    })
+  }
+  await ctx.plugin(SessionController)
+  const { agent } = await makeFixture('web:controller-replay')
+  const { session } = agent
+  const [old, a, b, race] = Array.from({ length:4 }, () => randomUUID())
+  const text = '同一句合成消息'
+  const submit = requestId => ctx.sessionController.prompt({
+    sessionId: session.id, requestId, mode:'queue', content:[{ type:'text', text }],
+  }, new AbortController().signal)
+  async function batch(ids, expected) {
+    const start = calls.length, received = receives.length, offset = session.seq
+    const receipts = await Promise.all(ids.map(submit))
+    await agent.whenIdle()
+    assert.ok(receipts.every(r => r.accepted === true))
+    const events = session.snapshotEvents(offset)
+    const inserted = events.filter(e => e.type === 'agent/inbox/spliced').flatMap(e => e.data.inserted)
+    const entered = events.filter(e => e.type === 'user/message' && e.data.source.kind === 'user').map(e => e.data)
+    assert.deepEqual(inserted.map(m => m.source.rpcId), expected)
+    assert.deepEqual(entered.map(m => m.source.rpcId), expected)
+    assert.deepEqual(entered.map(m => m.id), inserted.map(m => m.id))
+    assert.ok(entered.every(m => m.id && m.id !== m.source.rpcId))
+    assert.deepEqual(receives.slice(received).map(r => r.input.eventId), entered.map(m => m.id))
+    assert.equal(calls.length - start, expected.length)
+    assert.equal(agent.inbox.nextTurn.length + agent.inbox.nextStep.length, 0)
+    return entered
+  }
+  const [first] = await batch([old], [old])
+  const mixed = await batch([old, a, old, b], [a, b])
+  const repeats = await batch([old, old], [])
+  const concurrent = await batch([race, race], [race])
+
+  // Direct callers bypass SessionController and resend host message IDs, not Web RPCs.
+  const webPending = agent.inbox.nextTurn.length + agent.inbox.nextStep.length
+  const [nextA, nextB] = ['甲', '乙'].map(label => ({
+    id:randomUUID(), role:'user', source:{kind:'user'}, content:[{type:'text', text:label}],
+  }))
+  const start = calls.length
+  for (const m of [first, nextA, first, nextB]) agent.followup(structuredClone(m))
+  await agent.whenIdle()
+  const pending = agent.inbox.nextTurn.map(m => m.id)
+  const requests = calls.length - start
+  if (!requestOnly && pending.length) {
+    assert.deepEqual(pending, [nextA.id, first.id, nextB.id])
+    assert.equal(requests, 0)
+  } else {
+    assert.deepEqual(pending, [])
+    assert.equal(requests, 2)
+    const users = session.deriveMessages().filter(m => m.source?.kind === 'user')
+    assert.deepEqual(users.slice(-2).map(m => m.id), [nextA.id, nextB.id])
+  }
+  return {
+    sessionPrompt: { repeated:repeats.length, simultaneous:concurrent.length, mixed:mixed.length, pending:webPending },
+    directFollowup: { requests, pending:pending.length },
+  }
 }
 
 // Different host IDs, same trusted OneBot mid. Inspect actual model requests and the durable inbox.
@@ -867,6 +944,7 @@ try {
   const jot = await verifyJot({send, qq, archived, lookup})
   const draw = await verifyDraw({send, qq, archived, lookup})
   const oneBotReplay = await verifyOneBotReplay(section)
+  const webReplay = await verifyWebReplay()
   assert.deepEqual(network, {chat:0, embeddings:0, paint:0, fetch:0})
   await unregisterDraw()
   await unregisterJot()
@@ -884,7 +962,7 @@ try {
     surfaceRefs: surface.filter(isBrief).length,
     summaryRefs: summary.messages.filter(isBrief).length,
     intermediateReplies: replies.filter(r => r.intermediate).length,
-    search, jot, draw, oneBotReplay, network,
+    search, jot, draw, oneBotReplay, webReplay, network,
     state: {
       initialMoodChars: mood.length,
       toolReads: readings.length, ordinaryTurns: smallTalk.length,
@@ -896,7 +974,7 @@ try {
       log: contains(cold.snapshotEvents()), summary: contains(coldSummary.messages),
       postCompaction: contains(after.messages), originalDialogueMessages: expected.length,
     },
-    scenarios: ['old snapshot with sibling', 'stable-ID redelivery', 'work mode', 'OneBot mid and no-mid',
+    scenarios: ['old snapshot with sibling', 'stable-ID redelivery', 'Web RPC and direct inbox replay', 'work mode', 'OneBot mid and no-mid',
       'web/QQ isolation', 'live mood', 'offline search and quota', 'native tool pairs', 'compaction', 'retry', 'local notes and signed drafts',
       'private pages', 'original local PNGs', 'reject URLs, uploads and external drawing commands'],
   }, null, 2))

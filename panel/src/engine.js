@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 /** 引擎入口文件的相对路径。 */
 const ENGINE_ENTRY = 'src/index.js'
+const protocols = () => import('../engine/src/core/providers.js')
 
 /** 本面板包的目录（src/ 的上一层）。 */
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -27,8 +28,8 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
 const AUDIT_FIELDS = [
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
-  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'stateInjectEnabled',
-  'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
+  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
+  'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
   'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider', 'imageProtocol',
@@ -42,8 +43,8 @@ const AUDIT_FIELDS = [
 
 function governanceValues(config, patch) {
   const result = {}
-  for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled',
+  for (const key of ['selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled',
     'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
@@ -65,6 +66,7 @@ function governanceValues(config, patch) {
   }
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
+  if (Object.hasOwn(patch, 'skillDailyLimit') && budget(config.skillDailyLimit) && config.skillDailyLimit <= 300) result.skillDailyLimit = config.skillDailyLimit
   if (Object.hasOwn(patch, 'willpowerLimit') && Number.isSafeInteger(config.willpowerLimit)
     && config.willpowerLimit >= 0 && config.willpowerLimit <= 100) result.willpowerLimit = config.willpowerLimit
   if (Object.hasOwn(patch, 'backupIntervalHours') && Number.isSafeInteger(config.backupIntervalHours)
@@ -156,12 +158,12 @@ function statusConfig(config) {
   // strings, endpoints, private bindings, and future ad hoc config stay on /config.
   const safe = {}
   for (const key of [
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
-    'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'skillAutoAdoptEnabled', 'autoEssayEnabled', 'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
-    'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
+    'deepTidyHour', 'dailyLimit', 'skillDailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
     'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
@@ -502,7 +504,9 @@ export class EngineHost {
       }
       const bootOpts = {
         ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
-        chatFetch: (reqUrl, init) => this.chatFetch(reqUrl, init),
+        chatFetch: this.chatFetch.bind(this),
+        hostLlm: this.hostLlm,
+        ...(this.fetchFn ? { embedFetch:this.fetchFn } : {}),
       }
       const instance = boot(bootOpts)
       this.brain = instance.brain
@@ -617,8 +621,7 @@ export class EngineHost {
           publish(receipt)
           changed = true
           replaceConfig(live, next)
-          if (MODEL_SETTINGS.some(k => Object.hasOwn(patch, k)) &&
-              (next.modelEnabled === false || model?.connected?.())) model?.disconnect?.()
+          if (MODEL_SETTINGS.some(k => Object.hasOwn(patch, k))) model?.disconnect?.()
           store.exec('COMMIT')
           committed = true
         } catch (error) {
@@ -628,6 +631,10 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
+          (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
+          MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
+      if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       this.configRevision++
       return publicConfig(live)
     } catch {
@@ -667,262 +674,55 @@ export class EngineHost {
    * @param {{ provider: string, model: string, messages?: Array<any>, system?: string, maxTokens?: number, temperature?: number|null, signal?: AbortSignal }} opts
    * @returns {Promise<{ ok: true, text: string } | { ok: false, reason: string }>}
    */
-  async callHostLlm({ provider, model, messages = [], system, maxTokens = 800, temperature = null, signal } = {}) {
-    if (!this.hostLlm || typeof this.hostLlm.stream !== 'function') {
-      return { ok: false, reason: '宿主 LLM 服务不可用，请改用自定义渠道填写 API 地址与密钥' }
-    }
-    if (!provider || !model) {
-      return { ok: false, reason: '未指定宿主渠道或模型名称' }
-    }
-    try {
-      const userMessages = []
-      let sysText = typeof system === 'string' && system.trim() ? system.trim() : undefined
-      for (const m of messages) {
-        if (!m || typeof m !== 'object') continue
-        const text = typeof m.content === 'string' ? m.content : ''
-        if (m.role === 'system') {
-          sysText = sysText ? `${sysText}\n${text}` : text
-        } else if (m.role === 'user') {
-          userMessages.push({ role: 'user', content: [{ type: 'text', text }] })
-        }
-      }
-      if (userMessages.length === 0) {
-        userMessages.push({ role: 'user', content: [{ type: 'text', text: '在吗？回一个字就行。' }] })
-      }
-      const streamOpts = {
-        provider: String(provider),
-        model: String(model),
-        messages: userMessages,
-        ...(sysText ? { system: sysText } : {}),
-        ...(Number.isInteger(maxTokens) && maxTokens > 0 ? { maxTokens } : {}),
-        ...(typeof temperature === 'number' && Number.isFinite(temperature) ? { temperature } : {}),
-        ...(signal ? { signal } : {}),
-      }
-      const stream = this.hostLlm.stream(streamOpts)
-      let out = ''
-      let reasoning = ''
-      for await (const chunk of stream) {
-        if (!chunk || typeof chunk !== 'object') continue
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
-          out += chunk.text
-        } else if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
-          reasoning += chunk.text
-        } else if (chunk.type === 'finish') {
-          const r = chunk.reason
-          if (r && (r.kind === 'error' || r.kind === 'aborted')) {
-            const msg = r.failure?.message || r.failure?.code || '宿主模型调用失败'
-            return { ok: false, reason: String(msg).slice(0, 200) }
-          }
-        }
-      }
-      const finalReply = out.trim() || reasoning.trim()
-      if (!finalReply) return { ok: false, reason: '宿主模型返回了空内容' }
-      return { ok: true, text: finalReply }
-    } catch (cause) {
-      return { ok: false, reason: String(cause?.message ?? cause).slice(0, 200) }
-    }
+  async callHostLlm({ provider, model, messages = [], system, maxTokens = 800, temperature = null, signal, timeoutMs } = {}) {
+    const { generateText, providerReason } = await protocols()
+    const result = await generateText({
+      provider:'host', hostLlm:this.hostLlm, hostProvider:provider, model, maxTokens, temperature, signal, timeoutMs,
+      messages: system ? [{ role:'system', content:system }, ...messages] : messages,
+    })
+    return result.ok ? { ok:true, text:result.text } : { ...result, reason:providerReason(result) }
   }
 
-  /**
-   * 注入给引擎 createBrain({ chatFetch }) 的底层网络适配器：
-   *   1. 若当前渠道模式为宿主渠道（chatChannel === 'host' 且配置了 chatHostProvider 且宿主 ctx.llm 可用），
-   *      直接桥接宿主 ctx.llm.stream 并包装成标准 OpenAI /chat/completions JSON 响应；
-   *   2. 若为自定义渠道 / HTTP 直连，自动将 config.chatHeaders（自定义请求头）合并进每次请求，
-   *      并对端点后缀（如误写双层 /chat/completions 或漏写 /v1）做容错与思考模型（reasoning_content）兜底。
-   */
-  async chatFetch(rawUrl, init = {}) {
+  // 新引擎直接使用 hostLlm。旧版引擎仍可经过此兼容入口调用宿主，宿主失联时不得外发。
+  async chatFetch(rawUrl, init = {}, protect) {
     const cfg = this.brain?.config || {}
-    const channel = cfg.chatChannel || 'custom'
-    const hostProvider = typeof cfg.chatHostProvider === 'string' ? cfg.chatHostProvider.trim() : ''
-
-    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.stream === 'function') {
-      let bodyObj = {}
-      try {
-        bodyObj = typeof init.body === 'string' ? JSON.parse(init.body) : {}
-      } catch {
-        bodyObj = {}
-      }
+    if (cfg.chatChannel === 'host') {
+      let body
+      try { body = JSON.parse(init.body) }
+      catch { return Response.json({error:{code:'bad_response'}}, {status:400}) }
       const r = await this.callHostLlm({
-        provider: hostProvider,
-        model: bodyObj.model || cfg.chatModel,
-        messages: Array.isArray(bodyObj.messages) ? bodyObj.messages : [],
-        maxTokens: bodyObj.max_tokens ?? cfg.modelMaxTokens,
-        temperature: bodyObj.temperature ?? cfg.modelTemperature,
-        signal: init.signal,
+        provider:cfg.chatHostProvider, model:body.model, messages:body.messages,
+        maxTokens:body.max_tokens, temperature:body.temperature, signal:init.signal, timeoutMs:cfg.modelTimeoutMs,
       })
-      if (!r.ok) {
-        const errPayload = JSON.stringify({ error: { message: r.reason } })
-        return {
-          ok: false,
-          status: 502,
-          headers: { get: () => 'application/json' },
-          text: async () => errPayload,
-          json: async () => JSON.parse(errPayload),
-        }
-      }
-      const okPayload = JSON.stringify({ choices: [{ message: { role: 'assistant', content: r.text } }] })
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: () => 'application/json' },
-        text: async () => okPayload,
-        json: async () => JSON.parse(okPayload),
-      }
+      if (!r.ok) return Response.json({error:{code:r.errorCode}}, {status:r.status ?? 502})
+      return Response.json({choices:[{ message:{ role:'assistant', content:r.text } }]})
     }
-
+    const base = { ...init.headers }
+    for (const [key, value] of Object.entries(base)) {
+      if (key.toLowerCase() === 'authorization' && value === 'Bearer ' + NO_KEY_PLACEHOLDER) delete base[key]
+    }
     const doFetch = this.fetchFn || globalThis.fetch
-    let url = String(rawUrl || '')
-      .replace(/\/chat\/completions\/chat\/completions$/i, '/chat/completions')
-      .replace(/\/models\/chat\/completions$/i, '/chat/completions')
-
-    const baseHeaders = { ...(init.headers || {}) }
-    // 如果是免密占位符，不向外部服务器发送假 Bearer 头
-    for (const [hk, hv] of Object.entries(baseHeaders)) {
-      if (hk.toLowerCase() === 'authorization' && String(hv).trim() === `Bearer ${NO_KEY_PLACEHOLDER}`) {
-        delete baseHeaders[hk]
-      }
+    const headers = mergeHttpHeaders(base, cfg.chatHeaders)
+    if (protect) {
+      const { echoedSecret } = await protocols()
+      protect(text => echoedSecret(text, {headers}))
     }
-    const mergedHeaders = mergeHttpHeaders(baseHeaders, cfg.chatHeaders)
-    const reqInit = { ...init, headers: mergedHeaders }
-
-    let res = await doFetch(url, reqInit)
-    // 容错：若用户填了 https://host.example（漏了 /v1）导致 /chat/completions 404，自动补 /v1/chat/completions 重试一次
-    if (res && res.status === 404 && !/\/v\d+\/chat\/completions$/i.test(url) && /\/chat\/completions$/i.test(url)) {
-      const retryUrl = url.replace(/\/chat\/completions$/i, '/v1/chat/completions')
-      try {
-        const retryRes = await doFetch(retryUrl, reqInit)
-        if (retryRes && (retryRes.ok || retryRes.status !== 404)) res = retryRes
-      } catch { /* 保留原响应 */ }
-    }
-
-    if (!res || typeof res.text !== 'function') return res
-    const origTextFn = res.text.bind(res)
-    return {
-      ok: res.ok,
-      status: res.status,
-      headers: res.headers,
-      text: async () => {
-        const raw = await origTextFn()
-        if (!res.ok || !raw) return raw
-        try {
-          const parsed = JSON.parse(raw)
-          // 兼容推理模型（如 Qwen3 / DeepSeek-R1 在极短 max_tokens 下只回 reasoning_content）或 Anthropic content 数组
-          if (Array.isArray(parsed?.choices) && parsed.choices.length > 0) {
-            const msg = parsed.choices[0]?.message
-            if (msg && (!msg.content || String(msg.content).trim() === '')) {
-              const fallback = msg.reasoning_content || msg.reasoning || parsed.choices[0]?.text || ''
-              if (typeof fallback === 'string' && fallback.trim()) {
-                msg.content = fallback.trim()
-                return JSON.stringify(parsed)
-              }
-            }
-          } else if (Array.isArray(parsed?.content) && parsed.content.length > 0) {
-            const textBlock = parsed.content.find((b) => typeof b?.text === 'string' && b.text.trim())
-            if (textBlock) {
-              return JSON.stringify({ choices: [{ message: { content: textBlock.text.trim() } }] })
-            }
-          }
-        } catch { /* 原样返回 */ }
-        return raw
-      },
-    }
+    init.signal?.throwIfAborted()
+    return doFetch(rawUrl, { ...init, redirect:'error', headers })
   }
 
-  /**
-   * 从目标 API 端点实时获取模型列表（GET {endpoint}/models，支持自定义请求头与自动补 /v1 容错）。
-   * @param {{ channel?: string, hostProvider?: string, endpoint?: string, apiKey?: string, headers?: Record<string, string>, timeoutMs?: number }} [opts]
-   * @returns {Promise<{ ok: true, models: Array<{ id: string, name: string }>, endpoint: string } | { ok: false, reason: string }>}
-   */
-  async fetchModelsFromEndpoint({ channel = 'custom', hostProvider = '', endpoint = '', apiKey = '', headers = {}, timeoutMs = 15000 } = {}) {
-    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.listModels === 'function') {
-      try {
-        const list = (await this.hostLlm.listModels(hostProvider)) ?? []
-        const models = list
-          .map((m) => ({ id: String(m?.id ?? '').trim(), name: String(m?.name ?? m?.id ?? '').trim() }))
-          .filter((m) => m.id.length > 0)
-        if (models.length > 0) {
-          return { ok: true, models, endpoint: endpoint || `host:${hostProvider}` }
-        }
-      } catch (cause) {
-        if (!endpoint) {
-          return { ok: false, reason: `从宿主渠道 (${hostProvider}) 获取模型失败：${String(cause?.message ?? cause).slice(0, 160)}` }
-        }
-      }
-    }
-
-    const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
-    if (rawEp !== '' && (!/^https?:\/\/[^\s]+$/i.test(rawEp) || rawEp.length > 300)) {
-      return { ok: false, reason: '端点必须是 http(s):// 开头、不含空白的地址' }
-    }
-    const base = normalizeEndpointBase(rawEp)
-    const savedKey = this.readNamedSecret('main')
-    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
-      ? apiKey.trim()
-      : (savedKey && savedKey !== NO_KEY_PLACEHOLDER ? savedKey : '')
-
-    const baseHeaders = { accept: 'application/json' }
-    if (effectiveKey) baseHeaders.authorization = `Bearer ${effectiveKey}`
-    const mergedHeaders = mergeHttpHeaders(baseHeaders, headers)
-
-    const doFetch = this.fetchFn || globalThis.fetch
-    const candidates = [`${base}/models`]
-    if (!/\/v\d+$/i.test(base)) candidates.push(`${base}/v1/models`)
-
-    let lastStatus = 0
-    let lastReason = '无法连接到模型端点'
-    for (const url of candidates) {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), Math.min(60000, Math.max(2000, Number(timeoutMs) || 15000)))
-      try {
-        const res = await doFetch(url, { method: 'GET', headers: mergedHeaders, signal: ctrl.signal })
-        clearTimeout(timer)
-        lastStatus = res?.status ?? 0
-        let raw = ''
-        try { raw = await res.text() } catch { raw = '' }
-        let payload = null
-        try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
-
-        if (!res.ok) {
-          const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
-          lastReason = typeof msg === 'string' && msg.trim()
-            ? `${res.status}：${msg.trim().slice(0, 180)}`
-            : `HTTP ${res.status}`
-          if (res.status === 404 && candidates.length > 1 && url === candidates[0]) continue
-          return { ok: false, reason: lastReason }
-        }
-        if (!payload || typeof payload !== 'object') {
-          return { ok: false, reason: `响应不是有效 JSON（${raw.slice(0, 80) || '空'}）` }
-        }
-        const rawList = Array.isArray(payload.data)
-          ? payload.data
-          : (Array.isArray(payload.models) ? payload.models : (Array.isArray(payload) ? payload : []))
-        const seen = new Set()
-        const models = []
-        for (const item of rawList) {
-          const id = typeof item === 'string'
-            ? item.trim()
-            : String(item?.id ?? item?.name ?? item?.model ?? '').trim()
-          if (!id || seen.has(id)) continue
-          seen.add(id)
-          // Gemini /models 常返回 "models/gemini-..."，同时保留原 id 与可读 name
-          const name = typeof item === 'object' && item !== null
-            ? String(item.display_name ?? item.displayName ?? item.name ?? id).trim()
-            : id
-          models.push({ id, name: name || id })
-        }
-        if (models.length === 0) {
-          return { ok: false, reason: '接口返回成功，但模型列表为空' }
-        }
-        const resolvedBase = url.replace(/\/models$/i, '')
-        return { ok: true, models, endpoint: resolvedBase }
-      } catch (cause) {
-        clearTimeout(timer)
-        lastReason = cause?.name === 'AbortError'
-          ? '获取模型超时，请检查端点地址或网络'
-          : String(cause?.message ?? cause).slice(0, 180)
-      }
-    }
-    return { ok: false, reason: lastStatus ? `HTTP ${lastStatus}：${lastReason}` : lastReason }
+  // 模型探测和真实调用使用相同协议。只有自定义渠道才需要读取自定义凭据。
+  async fetchModelsFromEndpoint({ channel = 'custom', hostProvider = '', endpoint = '', apiKey = '', headers = {}, timeoutMs = 15000, signal } = {}) {
+    const { listModels, providerReason } = await protocols()
+    const host = channel === 'host'
+    const saved = host ? null : this.readNamedSecret('main')
+    const key = apiKey.trim() || (saved === NO_KEY_PLACEHOLDER ? null : saved)
+    const result = await listModels({
+      provider:host ? 'host' : 'openai-compatible', hostProvider, hostLlm:this.hostLlm,
+      endpoint:normalizeEndpointBase(endpoint), timeoutMs, signal, fetchFn:this.fetchFn || globalThis.fetch,
+      headers:host ? undefined : mergeHttpHeaders(key ? {authorization:'Bearer '+key} : {}, headers),
+    })
+    return result.ok ? result : { ...result, reason:providerReason(result) }
   }
 
   /**
@@ -938,6 +738,7 @@ export class EngineHost {
     apiKey = '',
     headers = {},
     timeoutMs = 30000,
+    signal,
     maxTokens = 64,
     temperature = null,
     prompt = '在吗？请简短回复“连接正常”四个字。',
@@ -951,16 +752,16 @@ export class EngineHost {
       return { ok: false, reason: '模型名最长 100 个字符，不能换行', latencyMs: 0 }
     }
 
-    if (channel === 'host' && hostProvider && this.hostLlm && typeof this.hostLlm.stream === 'function') {
+    if (channel === 'host') {
       const r = await this.callHostLlm({
         provider: hostProvider,
         model: cleanModel,
         messages: [{ role: 'user', content: prompt }],
         maxTokens: Math.min(256, Math.max(16, Number(maxTokens) || 64)),
-        temperature,
+        temperature, timeoutMs, signal,
       })
       const latencyMs = Math.max(1, Date.now() - t0)
-      if (!r.ok) return { ok: false, reason: r.reason, latencyMs }
+      if (!r.ok) return { ...r, latencyMs }
       return { ok: true, reply: r.text, latencyMs, model: cleanModel, endpoint: endpoint || `host:${hostProvider}` }
     }
 
@@ -981,76 +782,16 @@ export class EngineHost {
       return { ok: false, reason: '未填写 API 密钥（也可在自定义请求头中配置鉴权头）', latencyMs: 0 }
     }
 
-    const baseHeaders = { 'content-type': 'application/json' }
-    if (effectiveKey) baseHeaders.authorization = `Bearer ${effectiveKey}`
-    const mergedHeaders = mergeHttpHeaders(baseHeaders, customHdrs)
-
-    const reqBody = JSON.stringify({
-      model: cleanModel,
-      messages: [{ role: 'user', content: String(prompt || '在吗？回一个字就行。') }],
-      max_tokens: Math.min(1024, Math.max(16, Number(maxTokens) || 64)),
-      ...(typeof temperature === 'number' && Number.isFinite(temperature) ? { temperature } : {}),
+    const { generateText, providerReason } = await protocols()
+    const result = await generateText({
+      endpoint:base, model:cleanModel, messages:[{ role:'user', content:prompt }],
+      maxTokens:Math.min(1024, Math.max(16, Number(maxTokens) || 64)),
+      temperature, timeoutMs, signal, fetchFn:this.fetchFn || globalThis.fetch,
+      headers:mergeHttpHeaders(effectiveKey ? { authorization:'Bearer '+effectiveKey } : {}, customHdrs),
     })
-
-    const doFetch = this.fetchFn || globalThis.fetch
-    const candidates = [`${base}/chat/completions`]
-    if (!/\/v\d+$/i.test(base)) candidates.push(`${base}/v1/chat/completions`)
-
-    let lastReason = '无法连接到模型端点'
-    for (const url of candidates) {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), Math.min(120000, Math.max(2000, Number(timeoutMs) || 30000)))
-      try {
-        const res = await doFetch(url, {
-          method: 'POST',
-          headers: mergedHeaders,
-          body: reqBody,
-          signal: ctrl.signal,
-        })
-        clearTimeout(timer)
-        let raw = ''
-        try { raw = await res.text() } catch { raw = '' }
-        let payload = null
-        try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
-
-        if (!res.ok) {
-          const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
-          lastReason = typeof msg === 'string' && msg.trim()
-            ? `${res.status}：${msg.trim().slice(0, 200)}`
-            : `HTTP ${res.status}`
-          if (res.status === 404 && candidates.length > 1 && url === candidates[0]) continue
-          return { ok: false, reason: lastReason, latencyMs: Math.max(1, Date.now() - t0) }
-        }
-        if (!payload || typeof payload !== 'object') {
-          return { ok: false, reason: `响应不是 JSON（${raw.slice(0, 80) || '空'}）`, latencyMs: Math.max(1, Date.now() - t0) }
-        }
-        let text = ''
-        if (Array.isArray(payload.choices) && payload.choices.length > 0) {
-          const msg = payload.choices[0]?.message
-          text = msg?.content || msg?.reasoning_content || msg?.reasoning || payload.choices[0]?.text || ''
-        } else if (Array.isArray(payload.content) && payload.content.length > 0) {
-          const block = payload.content.find((b) => typeof b?.text === 'string' && b.text.trim())
-          text = block?.text || ''
-        }
-        if (typeof text !== 'string' || text.trim().length === 0) {
-          return { ok: false, reason: '模型已响应但返回了空内容', latencyMs: Math.max(1, Date.now() - t0) }
-        }
-        const resolvedBase = url.replace(/\/chat\/completions$/i, '')
-        return {
-          ok: true,
-          reply: text.trim().slice(0, 200),
-          latencyMs: Math.max(1, Date.now() - t0),
-          model: cleanModel,
-          endpoint: resolvedBase,
-        }
-      } catch (cause) {
-        clearTimeout(timer)
-        lastReason = cause?.name === 'AbortError'
-          ? '测试调用超时，请检查端点地址或调大超时时间'
-          : String(cause?.message ?? cause).slice(0, 200)
-      }
-    }
-    return { ok: false, reason: lastReason, latencyMs: Math.max(1, Date.now() - t0) }
+    const latencyMs = Math.max(1, Date.now() - t0)
+    if (!result.ok) return { ...result, reason:providerReason(result), latencyMs }
+    return { ok:true, reply:result.text.slice(0, 200), latencyMs, model:cleanModel, endpoint:base }
   }
 
   /**
@@ -1058,7 +799,7 @@ export class EngineHost {
    * @param {{ endpoint?: string, model?: string, apiKey?: string, dimensions?: number|null, timeoutMs?: number }} [opts]
    * @returns {Promise<{ ok: true, dim: number, latencyMs: number, model: string, endpoint: string } | { ok: false, reason: string, latencyMs: number }>}
    */
-  async testEmbedCall({ endpoint = '', model = '', apiKey = '', dimensions = null, timeoutMs = 15000 } = {}) {
+  async testEmbedCall({ endpoint = '', model = '', apiKey = '', dimensions = null, timeoutMs = 15000, signal } = {}) {
     const t0 = Date.now()
     const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
     if (!rawEp || rawEp.length > 300 || !/^https?:\/\/[^\s]+$/i.test(rawEp)) {
@@ -1091,52 +832,12 @@ export class EngineHost {
     }
     const base = rawEp.replace(/\/+$/, '')
     const url = /\/embeddings$/i.test(base) ? base : `${base}/embeddings`
-    const reqBody = JSON.stringify({
-      model: cleanModel,
-      input: ['ping'],
-      ...(validDim !== null ? { dimensions: validDim } : {}),
-    })
-    const doFetch = this.fetchFn || globalThis.fetch
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), Math.min(60000, Math.max(2000, Number(timeoutMs) || 15000)))
-    try {
-      const res = await doFetch(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${effectiveKey}`,
-        },
-        body: reqBody,
-        signal: ctrl.signal,
-      })
-      clearTimeout(timer)
-      let raw = ''
-      try { raw = await res.text() } catch { raw = '' }
-      let payload = null
-      try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
-      if (!res.ok) {
-        const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
-        const detail = typeof msg === 'string' && msg.trim() ? `${res.status}：${msg.trim().slice(0, 160)}` : `HTTP ${res.status}`
-        return { ok: false, reason: detail, latencyMs: Math.max(1, Date.now() - t0) }
-      }
-      const vec = Array.isArray(payload?.data) ? payload.data[0]?.embedding : null
-      if (!Array.isArray(vec) || vec.length === 0 || !vec.every((v) => Number.isFinite(Number(v)))) {
-        return { ok: false, reason: '云端嵌入响应格式无效', latencyMs: Math.max(1, Date.now() - t0) }
-      }
-      return {
-        ok: true,
-        dim: vec.length,
-        latencyMs: Math.max(1, Date.now() - t0),
-        model: cleanModel,
-        endpoint: url,
-      }
-    } catch (cause) {
-      clearTimeout(timer)
-      const reason = cause?.name === 'AbortError'
-        ? '测试云端嵌入超时'
-        : String(cause?.message ?? cause).slice(0, 180)
-      return { ok: false, reason, latencyMs: Math.max(1, Date.now() - t0) }
-    }
+    const { embed, providerReason } = await protocols()
+    const result = await embed({ endpoint:base, model:cleanModel, apiKey:effectiveKey, dimensions:validDim,
+      input:['ping'], signal, timeoutMs, fetchFn:this.fetchFn || globalThis.fetch })
+    const latencyMs = Math.max(1, Date.now() - t0)
+    if (!result.ok) return { ...result, reason:providerReason(result), latencyMs }
+    return { ok:true, dim:result.vectors[0].length, latencyMs, model:cleanModel, endpoint:url }
   }
 
   /**

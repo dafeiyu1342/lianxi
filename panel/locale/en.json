@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Lianxi panel",
-    "description": "Lianxi is a companion for DeepSeek Harness. She remembers corrections, adapts to feedback, and changes mood with conversation and rest. Explore interactive scenes, check her energy and sleep, or pause proactive messages in Work mode. The bundled engine keeps local memories scoped to each chat. The 1.4 preview adds local painting and owner approval for each external drawing.",
+    "description": "Lianxi is a companion for DeepSeek Harness. Her mood follows conversation and rest. The 1.4 preview adds ten video scenes, original journal entries and optional reply rules you can withdraw. Each external drawing requires owner approval.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -7,13 +7,13 @@
 // 三条规矩（和 tools.js 里画图 / 搜索一致）：
 //   1. **不连网地失败**：配不齐（开关关 / 没密钥 / 没模型名）就返回 null，上层退回哑巴实现，
 //      绝不「假装接了模型」——`status().model.connected` 是拿真实调用数说话，不是拿配置说话。
-//   2. **超时必须真的断开**：用 withTimeout（AbortSignal + race 兜底），不靠供应商自己守时。
+//   2. **超时必须真的断开**：从发出请求到读完响应都受时限约束，不靠供应商自己守时。
 //   3. **不流式**：流式在中间链路上会被掐（会话里那次 50 万 token 的 idle timeout 就是这么断的）。
 //      这里一次要一小段文本，等完整响应更稳。
 //
 // 密钥只从凭据库来（secret:main），不进 config.json、不进日志、不进状态帧。
 
-import { withTimeout } from './web.js'
+import { generateText, ProviderError, providerReason } from './providers.js'
 
 /** 默认端点：留空时用它。换供应商改配置，不改代码。 */
 export const DEFAULT_CHAT_ENDPOINT = 'https://api.modelgo.ai/v1'
@@ -59,6 +59,8 @@ export function normalizeModelConfig(raw = {}) {
   return {
     modelEnabled: boolOr(src.modelEnabled, true),
     chatApiEndpoint: endpoint,
+    chatChannel: src.chatChannel === 'host' ? 'host' : 'custom',
+    chatHostProvider: typeof src.chatHostProvider === 'string' ? src.chatHostProvider.trim() : '',
     chatModel: model,
     modelTimeoutMs: intIn(src.modelTimeoutMs, MODEL_BOUNDS.timeoutMs),
     modelMaxTokens: intIn(src.modelMaxTokens, MODEL_BOUNDS.maxTokens),
@@ -87,108 +89,47 @@ export function isModelReady({ config = {}, apiKey = null } = {}) {
   const c = normalizeModelConfig(config)
   if (!c.modelEnabled) return false
   if (!c.chatModel) return false
+  if (c.chatChannel === 'host') return !!c.chatHostProvider
   if (!endpointOk(c.chatApiEndpoint)) return false
   return typeof apiKey === 'string' && apiKey.length > 0
 }
 
-/** 从响应体里尽量掏出「为什么失败」——供应商的报错格式各不相同。 */
-function whyFailed(payload, status) {
-  const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
-  if (typeof msg === 'string' && msg.trim()) return `${status}：${msg.trim().slice(0, 200)}`
-  return `${status}`
-}
-
-/**
- * 调一次模型，拿一段文本回来。
- *
- * @param {object} cfg - { enabled, chatApiEndpoint, chatModel, modelTimeoutMs, modelMaxTokens, modelTemperature, system, apiKey }
- * @param {string} prompt - 用户这一句
- * @param {{ fetchFn?: Function, sleep?: Function, timeoutMs?: number }} [opts]
- * @returns {Promise<{ ok: true, text: string } | { ok: false, reason: string }>}
- */
-export async function chatComplete(cfg, prompt, { fetchFn = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = null } = {}) {
+// 保持字符串调用接口。系统提示及用户文本由业务方提供，原样交给协议层。
+export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose } = {}) {
   const c = normalizeModelConfig(cfg)
-  if (!endpointOk(c.chatApiEndpoint)) return { ok: false, reason: '端点必须是 http(s):// 开头、不含空白的地址' }
-  if (!c.chatModel) return { ok: false, reason: '没填模型名' }
-  const url = chatUrl(c.chatApiEndpoint)
-  const ms = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : c.modelTimeoutMs
+  if (c.chatChannel !== 'host' && !endpointOk(c.chatApiEndpoint)) {
+    return { ok:false, errorCode:'bad_response', reason:'端点必须是合法的 http(s) 地址' }
+  }
+  if (!c.chatModel) return { ok:false, errorCode:'bad_response', reason:'没填模型名' }
   const messages = []
-  if (typeof cfg?.system === 'string' && cfg.system.trim()) messages.push({ role: 'system', content: cfg.system.trim() })
-  messages.push({ role: 'user', content: String(prompt ?? '') })
-
-  const body = JSON.stringify({
-    model: c.chatModel,
-    messages,
-    max_tokens: c.modelMaxTokens,
-    // temperature 为 null = 不放进请求体（新模型如 claude-sonnet-5.5 弃用了它，发了会 400）
-    ...(c.modelTemperature === null ? {} : { temperature: c.modelTemperature }),
+  if (typeof cfg.system === 'string' && cfg.system.trim()) messages.push({role:'system', content:cfg.system})
+  messages.push({role:'user', content:String(prompt)})
+  const result = await generateText({
+    provider: c.chatChannel === 'host' ? 'host' : 'openai-compatible', hostLlm, hostProvider: c.chatHostProvider,
+    endpoint: c.chatApiEndpoint || DEFAULT_CHAT_ENDPOINT, apiKey: cfg.apiKey, model: c.chatModel, messages,
+    maxTokens: c.modelMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(c.modelTimeoutMs, timeoutMs) : c.modelTimeoutMs,
   })
-  const init = {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${String(cfg?.apiKey ?? '')}`,
-    },
-    body,
-  }
-
-  let res
-  try {
-    res = await withTimeout(fetchFn, url, init, ms)
-  } catch (cause) {
-    // 连不上 / 超时 / DNS 失败：都是「这次没成」，说得出原因，不往上抛
-    return { ok: false, reason: String(cause?.message ?? cause).slice(0, 200) }
-  }
-
-  // 先读文本再解析：网关故障时回的是 HTML，直接 .json() 会抛一个看不出所以然的错误
-  let raw = ''
-  try {
-    raw = await res.text()
-  } catch {
-    raw = ''
-  }
-  let payload = null
-  try {
-    payload = raw ? JSON.parse(raw) : null
-  } catch {
-    payload = null
-  }
-
-  if (!res.ok) {
-    return { ok: false, reason: whyFailed(payload, res.status) }
-  }
-  if (payload === null) {
-    return { ok: false, reason: `响应不是 JSON（${raw.slice(0, 80) || '空'}）` }
-  }
-  const choices = payload.choices
-  if (!Array.isArray(choices) || choices.length === 0) {
-    return { ok: false, reason: '响应里没有 choices' }
-  }
-  const text = choices[0]?.message?.content ?? choices[0]?.text ?? ''
-  if (typeof text !== 'string' || text.trim().length === 0) {
-    return { ok: false, reason: '模型返回了空内容' }
-  }
-  return { ok: true, text: text.trim() }
+  return result.ok ? { ok:true, text:result.text } : { ...result, reason:providerReason(result) }
 }
 
 /**
  * 造一个 provider 交给 createLLM().useProvider()。
  * 没配好返回 null（调用方据此**不挂**，保持哑巴实现——不假装接了模型）。
  *
- * provider 调不通时**抛错**：llm.call 的 catch 会把它变成 { ok:false, reason }，
- * 这样预算闸照样记账、失败原因照样能显示，而不是被吞成一段空文本。
+ * provider 调不通时抛出仅含短码和 HTTP 状态的异常，供 llm.call 转换。
  *
- * @param {{ config?: object, apiKey?: string|null, fetchFn?: Function, sleep?: Function }} input
+ * @param {{ config?: object, apiKey?: string|null, fetchFn?: Function, hostLlm?: object }} input
  * @returns {null | ((prompt: string, opts?: object) => Promise<string>)}
  */
-export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, sleep } = {}) {
+export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, hostLlm } = {}) {
   if (!isModelReady({ config, apiKey })) return null
   const cfg = normalizeModelConfig(config)
   const base = { ...cfg, apiKey }
   return async function provider(prompt, opts = {}) {
-    const system = typeof opts.system === 'string' ? opts.system : undefined
-    const r = await chatComplete({ ...base, system }, prompt, sleep === undefined ? { fetchFn } : { fetchFn, sleep })
-    if (!r.ok) throw new Error(r.reason)
+    const { system, purpose, signal, timeoutMs } = opts
+    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs })
+    if (!r.ok) throw new ProviderError(r)
     return r.text
   }
 }

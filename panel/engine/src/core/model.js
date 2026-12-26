@@ -11,6 +11,7 @@
 // 密钥只从凭据库来（`secret:main`）：不进 config.json、不进状态帧、不进日志。
 
 import { createChatProvider, isModelReady, normalizeModelConfig } from './chat.js'
+import { ProviderError, runProvider } from './providers.js'
 
 /** 接通时探针发的那句话（很短，省额度，也让它答得出来）。 */
 const PROBE_PROMPT = '在吗？回一个字就行。'
@@ -21,15 +22,14 @@ const PROBE_PROMPT = '在吗？回一个字就行。'
  * @param {() => string|null} input.getApiKey - 读密钥明文（只在这里用，绝不出这个模块）
  * @param {any} input.llm - createLLM() 的实例（有 useProvider / call / usage）
  * @param {Function} [input.fetchFn] - 测试注入的假网络
- * @param {Function} [input.wait] - 测试注入的假等待（别叫 sleep：下面那个 sleepCycle 的 llm 参数不是它）
+ * @param {object} [input.hostLlm] - 宿主的流式模型接口
  */
-export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait = undefined } = {}) {
+export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLlm } = {}) {
   /** 最近一次接通的尝试：成功与否、原因、什么时候。 */
   let last = { ok: null, reason: null, at: null }
-  /** 探针的结果（真调通过一次之后才为 true）。 */
-  let probed = false
-  /** 当前挂着的 provider（没接就是 null）。名字不叫 provider：会遮住 createChatProvider 那个概念，也容易和参数撞。 */
+  // 只有原配置的探针成功后才能挂载，切换过程中停用旧通道。
   let active = null
+  let probe = null
 
   function cfg() {
     try {
@@ -50,90 +50,86 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
 
   /** 配置层面够不够：开关、端点、模型名、密钥。 */
   function configured() {
-    return isModelReady({ config: cfg(), apiKey: apiKey() })
+    const config = cfg()
+    return isModelReady({ config, apiKey: config.chatChannel === 'host' ? null : apiKey() })
   }
 
-  /** 真的接上了吗：本模块挂上了 provider，并且它真调通过一次。 */
-  function connected() {
-    return active !== null && probed
+  function current(attempt) {
+    if (!attempt || attempt.controller.signal.aborted) return false
+    const live = cfg()
+    return Object.keys(live).every(key => live[key] === attempt.config[key]) &&
+      (live.chatChannel === 'host' || attempt.key === apiKey())
   }
 
-  /** 接通失败后的重试间隔：密钥错了 / 线路抖了，别每条消息都真调一次探针。 */
+  function connected() { return current(active) }
+
   const RETRY_MS = 30_000
 
-  /** 造 provider；配不齐返回 null。 */
-  function createProvider() {
-    const base = { config: cfg(), apiKey: apiKey() }
-    return createChatProvider(wait === undefined ? { ...base, fetchFn } : { ...base, fetchFn, sleep: wait })
-  }
-
-  /**
-   * 试接通：造 provider → 真调一次探针 → 通了才挂上。
-   * 永不抛错；失败时把 provider 摘掉（宁可不接，也不留一个每句都掉 catch 的假连接）。
-   * @returns {Promise<boolean>}
-   */
-  async function connect() {
-    if (!configured()) {
-      active = null
-      probed = false
-      llm.useProvider(null)
-      last = { ok: false, reason: !cfg().modelEnabled ? '模型开关关着' : (!apiKey() ? '没有密钥' : (!cfg().chatModel ? '没填模型名' : '端点不合法')), at: Date.now() }
+  async function probeChannel(attempt, { signal, timeoutMs }) {
+    const { config, key, controller } = attempt
+    const p = createChatProvider({ config, apiKey:key, hostLlm, fetchFn })
+    if (!p) {
+      const reason = !config.modelEnabled ? '模型开关关着' : !config.chatModel ? '没填模型名'
+        : config.chatChannel === 'host' ? '未指定宿主渠道' : !key ? '没有密钥' : '端点不合法'
+      last = { ok:false, reason, at:Date.now() }
       return false
     }
-    const p = createProvider()
-    if (p === null) {
-      active = null
-      probed = false
-      llm.useProvider(null)
-      last = { ok: false, reason: '构造 provider 失败', at: Date.now() }
-      return false
-    }
-    // 探针走 provider 本身（直连），不走 llm.call —— 这样它不会计进任何一本账，
-    // 也不会把「接通」这件事记成一次对话。
-    let text = null
+    // 探针不占业务预算。旧配置、取消或迟到的探针都不能改变现行状态。
+    const pending = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
     try {
-      text = await p(PROBE_PROMPT)
-    } catch (cause) {
-      active = null
-      probed = false
-      llm.useProvider(null)
-      last = { ok: false, reason: String(cause?.message ?? cause).slice(0, 200), at: Date.now() }
+      await p(PROBE_PROMPT, { timeoutMs, signal:pending })
+    } catch (error) {
+      if (!pending.aborted && current(attempt)) {
+        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', at:Date.now() }
+      }
       return false
     }
-    if (typeof text !== 'string' || text.trim().length === 0) {
-      active = null
-      probed = false
-      llm.useProvider(null)
-      last = { ok: false, reason: '模型连上了但回了空话', at: Date.now() }
-      return false
-    }
-    active = p
-    probed = true
-    llm.useProvider(p)
-    last = { ok: true, reason: null, at: Date.now() }
+    if (pending.aborted || !current(attempt)) return false
+    active = attempt
+    llm.useProvider((prompt, options = {}) => {
+      if (!current(attempt)) throw new ProviderError({errorCode:'aborted'})
+      const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+      return p(prompt, { ...options, signal })
+    })
+    last = {ok:true, reason:null, at:Date.now()}
     return true
   }
 
-  /** 摘掉（回到规则版）。返回「原来是不是接着的」。 */
+  async function connect(options = {}) {
+    disconnect()
+    if (options.signal?.aborted) return false
+    const config = cfg()
+    const attempt = { config, key:config.chatChannel === 'host' ? null : apiKey(), controller:new AbortController() }
+    probe = attempt
+    try {
+      attempt.promise = probeChannel(attempt, options)
+      return await attempt.promise
+    } finally {
+      if (probe === attempt) probe = null
+    }
+  }
+
   function disconnect() {
     const was = active !== null
-    active = null
-    probed = false
+    probe?.controller.abort()
+    active?.controller.abort()
+    active = probe = null
     llm.useProvider(null)
-    last = { ok: null, reason: null, at: Date.now() }
+    last = {ok:null, reason:null, at:Date.now()}
     return was
   }
 
-  /**
-   * 惰性接通：已经通了就直接 true；没通就试一次，但失败后 RETRY_MS 内不再试。
-   * 这是真实运行时的入口——配好模型后，第一条消息进来由这里自动接通，不用谁手动调 connect()。
-   * @returns {Promise<boolean>}
-   */
-  async function ensureConnected() {
+  async function ensureConnected(options = {}) {
+    if (options.signal?.aborted) return false
     if (connected()) return true
+    if (probe?.promise && current(probe)) {
+      const task = probe.promise
+      const result = await runProvider(options, async () => ({ ok:await task }))
+      return result.ok
+    }
     if (!configured()) return false
     if (last.ok === false && last.at !== null && Date.now() - last.at < RETRY_MS) return false
-    return connect()
+    return connect(options)
   }
 
   /** 面板看的：配置够不够、真接上没有、为什么没接上。**不含密钥**。 */

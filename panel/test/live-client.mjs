@@ -433,7 +433,7 @@ check('点击图库后画廊打开', findNode(portraitTree, (node) => node.props
   const thumbs = () => findNode(gallery(), n => n.props?.className === 'lx-thumbs')?.children || []
   const thumb = id => thumbs().find(n => n.props?.['data-art'] === id)
   check('相册十张缩略图按原编号排序，图片地址与按钮一一对应', thumbs().length === ids.length &&
-    thumbs().every((n, i) => n.props['data-art'] === ids[i] && n.children[0]?.props.src.endsWith('/portrait?id=' + ids[i])))
+    thumbs().every((n, i) => n.props['data-art'] === ids[i] && n.children[0]?.props.src.endsWith('/portrait?id=' + ids[i] + '&poster=first')))
   check('相册无 04，新增两张原画有独立名称', !thumb('04') &&
     thumb('10')?.props.title === '花庭鲸影' && thumb('11')?.props.title === '晨光初醒')
   const select = id => {

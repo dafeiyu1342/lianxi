@@ -96,7 +96,7 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-const endpoints = ['status','events','portrait','interact','sleep','evolution','memory-vault','config','model-connect',
+const endpoints = ['status','events','portrait','interact','sleep','evolution','skill-evolution','memory-vault','config','model-connect',
   'models','model-models','model-test','embed-test','secret','studio','painting','ops']
 check('只注册固定操作路由、动画模块和已审核短片', routes.size === endpoints.length + animationFiles.length + Object.keys(CLIPS).length)
 check('不注册旧图片上传入口',!routes.has('/api/lianxi/painting-import'))
@@ -286,7 +286,7 @@ check('午夜、23:59 与相等边界可保存', sameHours.status===200 && sameH
 check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvolutionEnabled:'true'}})).status===400)
 
 // 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
-const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
+const switches = ['perspectiveHintEnabled','engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
   'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
   'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled','creativeNotesEnabled','localDrawingEnabled']
 const invalidFields = {

@@ -106,10 +106,10 @@ check('工厂返回 inject', Array.isArray(exports.inject))
 check('inject 含 slots', exports.inject.includes('slots'))
 check('inject 含 sidebarRightTabs', exports.inject.includes('sidebarRightTabs'))
 check('inject 含 locale', exports.inject.includes('locale'))
-check('主导航依赖的 layout 已注入', exports.inject.includes('layout'))
+check('页内切换不依赖宿主 layout', !exports.inject.includes('layout'))
 
 // ---------- 3. 注册到假 ctx ----------
-console.log('\n[3] 注册两个侧边栏入口')
+console.log('\n[3] 单一状态入口与旧页兼容')
 const registeredTabs = []
 const registeredSlots = []
 const registeredLocales = []
@@ -158,32 +158,28 @@ check('注册了 2 个 tab 类型（状态 / 设置）', registeredTabs.length =
 const kinds = registeredTabs.map((t) => t.kind).sort()
 check('kind 是 status + settings',
   kinds.join(',') === 'lianxi-settings,lianxi-status', kinds.join(','))
-check('几个入口平级（各自一个 guide 条目）',
-  registeredTabs.every((t) => Array.isArray(t.guide) && t.guide.length === 1))
+check('只在侧栏引导中列出状态入口', registeredTabs.flatMap(tab => tab.guide || []).map(g => g.id).join(',') === 'status')
 check('几个入口用 extension 档',
   registeredTabs.every((t) => t.priority === 'extension'))
-// 右侧栏正文 2 个 + 左侧导航行 3 个 + 主区页面 3 个 = 8（工作/状态/设置）
+// 右侧栏正文、左侧导航行、主区页面与完成回合的记忆条。
 const rightSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.right.pane.tab')
 const navSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.panellist')
 const mainSlots = registeredSlots.filter((s) => s.options.name === 'main')
-check('注册了 8 个正文（右侧 2 + 左侧导航 3 + 主区 3）', registeredSlots.length === 8, `实际 ${registeredSlots.length}`)
-check('slot 名只有这三种（右侧 2 / 导航 3 / 主区 3）',
-  rightSlots.length === 2 && navSlots.length === 3 && mainSlots.length === 3, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
+check('两个右栏正文、一个导航和主区、一个逐轮记忆条', registeredSlots.length === 5 &&
+  registeredSlots.filter(s=>s.options.name==='conversation.chat.turnTail').length===1)
+check('保留右栏旧页，主区只注册一个入口',
+  rightSlots.length === 2 && navSlots.length === 1 && mainSlots.length === 1, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
 check('右侧正文 key 各自对应 tab id',
   rightSlots.some((s) => s.options.key.endsWith('#status'))
   && rightSlots.some((s) => s.options.key.endsWith('#settings')))
 // 左侧导航：契约是 { id, order, label }，点它框架会 selectPanel(id)
-check('左侧导航有 3 行（工作 / 状态 / 设置）', navSlots.length === 3)
+check('左侧只有状态入口', navSlots.length === 1 && navSlots[0].options.id.endsWith('#nav-status'))
 check('左侧导航每行都有 id / order / label',
   navSlots.every((s) => typeof s.options.id === 'string' && s.options.id.length > 0 && Number.isFinite(s.options.order) && typeof s.options.label === 'function'))
 check('左侧导航的 id 和主区页面的 key 一一对应（对不上点进去会报 not registered）',
   navSlots.every((s) => mainSlots.some((m) => m.options.key === s.options.id)))
 check('左侧导航的 label 是中文', navSlots.every((s) => /鲢汐/.test(s.options.label())))
 check('左侧导航排在插件市场之后（order 40~43）', navSlots.every((s) => s.options.order >= 40 && s.options.order <= 43))
-check('工作和设置保留跟随主题色的功能图标', navSlots.filter(s => !s.options.id.endsWith('#nav-status')).every((s) => {
-  const tree = MiniReact.renderToTree(s.component, { size: 18 })
-  return tree !== null && tree.type === 'svg' && tree.props?.stroke === 'currentColor'
-}))
 const avatar = navSlots.find(s => s.options.id.endsWith('#nav-status'))?.component
 const guideIcon = registeredTabs.find(tab => tab.kind === 'lianxi-status')?.guide[0].icon
 check('状态入口和右栏引导共用鲢汐头像', typeof avatar === 'function' && typeof guideIcon === 'function'

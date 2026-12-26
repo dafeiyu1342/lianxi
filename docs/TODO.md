@@ -2,7 +2,7 @@
 
 > 本文档是仓库级路线图索引；每项待办对应 [ROADMAP-PROMPTS.md](design/ROADMAP-PROMPTS.md) 中的结构化执行提示词（Prompt Spec）。
 > 优先级：**P0**（收口阻塞 / 影响真实使用）→ **P1**（重要质量、运维与认知闭环）→ **P2**（引擎本体稳定后的长期演进）。
-> 状态说明：只标记已实证完成的事项；未跑真实通道或真实外部模型的项保持 `[ ]`。
+> 状态按每项的验收范围标记。必须使用真实通道、外部费用或人工确认而尚未完成的项目保持 `[ ]`。
 
 ## P0（收口阻塞）
 
@@ -20,22 +20,25 @@
 - [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
   - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
-  - 已完成[离线模板检查与压力演练](design/EVAL-AND-SOAK-REPORT.md)，但真实付费模型下的 `judge` / `sleep-llm` 质量与费用、跨天大记忆量 soak 稳定性以及 `tunnel.js` 中 `scars` / `detours` 阈值校准尚待实证。
-- [ ] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
-  - 已实现默认关闭的独立短句，测试确认不改写记忆和心境段。八题用例见[换位提示](design/PROMPT-ARCHITECTURE.md#210-可选的换位提示)，真实回复质量待盲评。
+  - 已加入[本机模型采样与限额保护](design/LOCAL-PROMPT-REVIEW.md)，并保留[历史压力数据](design/EVAL-AND-SOAK-REPORT.md)。未调用外部付费渠道，真实费用、跨天实机运行和常数校准仍待验证。
+- [x] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
+  - 默认关闭，所有者可在「设置 → 日常节律」切换。[八题对照和代理盲审](design/LOCAL-PROMPT-REVIEW.md)已完成，切题表现有波动，不能保证某个模型的回复质量。
 - [ ] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
-  - 文档、版本和分支归属已核对。保留原分支与工作区，清理另需所有者逐项确认。
+  - 已核对版本、67 个配置字段和[分支归属](design/BRANCH-STATUS.md)。保留全部旧分支和工作区，实际清理仍需所有者逐项确认。
 
 ## P2（长期演进）
 
-- [ ] **P2-12：LLM Provider 抽象层** — [设计提示词](design/ROADMAP-PROMPTS.md#12-p2-12llm-provider-抽象层)
-  - 方向：借鉴 `xsai` 极简统一 chat 接口按配置分发，不搬整包（保留现有 `chatChannel: host` 与双通道嵌入能力）。
-- [ ] **P2-13：技能自进化** — [设计提示词](design/ROADMAP-PROMPTS.md#13-p2-13技能自进化)
-  - 方向：对话复盘 → 发现纠正 / 可复用流程 → 起草技能 → 回测打分 → **必须人工采纳**；`selfEvolutionEnabled` 默认关闭，沿用 DSH `SKILL.md` 体系。
-- [ ] **P2-14：逐轮记忆条** — [设计提示词](design/ROADMAP-PROMPTS.md#14-p2-14逐轮记忆条)
-  - 方向：引擎侧收集本轮读/写/归档的受控节点 ID 随消息带出，面板侧在回复下方渲染可点击记忆条并跳转记忆详情。
+- [x] **P2-12：LLM Provider 抽象层** — [设计提示词](design/ROADMAP-PROMPTS.md#12-p2-12llm-provider-抽象层)
+  - 已接入[统一协议层](design/PROVIDERS.md)，覆盖宿主、兼容聊天和本地／云端向量。取消或错误停止等待，不盲目重试。
+- [x] **P2-13：技能自进化** — [设计提示词](design/ROADMAP-PROMPTS.md#13-p2-13技能自进化)
+  - [技能进化](design/SKILL-EVOLUTION.md)按原私聊的三次独立纠正生成候选。支持手动审核和单独授权的自主采纳，仅适用两类内置表达规则，默认每日 30 次。
+- [x] **P2-14：逐轮记忆条** — [设计提示词](design/ROADMAP-PROMPTS.md#14-p2-14逐轮记忆条)
+  - [逐轮记忆条](design/TURN-MEMORY.md)绑定原会话与完整回复，支持所有者按需查看、撤权失效和关闭清空。
 
 ## 已完成里程碑
+
+- [x] **1.4.0-preview.5 候选版**　统一面板入口、十景首帧、鲢汐自主随笔与可撤回的技能进化。仍使用数据库格式 7。
+- [x] **1.4.0-preview.4**：协议适配、技能审批、逐轮记忆条、工作范围与换位提示。数据库格式 7。
 
 - [x] **1.4.0-preview.3**：合并综合改进、画稿与本地画师，数据库格式 6。
 - [x] **1.4.0-preview.2**：本子即时落库与单次请求凭据，数据库格式 5。

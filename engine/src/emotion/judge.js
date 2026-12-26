@@ -141,7 +141,7 @@ export function parseJudgeReply(raw) {
 export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_MS } = {}) {
   let last = null
 
-  return async function judge(text, { context = [], closeness = 0, lingering = null, scope = null, valid = () => true } = {}) {
+  return async function judge(text, { context = [], closeness = 0, lingering = null, scope = null, signal, timeoutMs, valid = () => true } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function' || !valid()) return null
@@ -152,7 +152,7 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     if (last && last.scope === scope && last.prompt === prompt && at >= last.at && at - last.at < throttleMs) return last.judged
     let reply
     try {
-      reply = await ask(prompt)
+      reply = await ask(prompt, { signal, timeoutMs })
     } catch {
       return null      // 超时 / 断线 / 闸满：都退回规则版，不往上抛
     }

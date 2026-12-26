@@ -142,6 +142,19 @@ export function createExperience({ store, config }) {
     return key ? find.get(key) : null
   }
 
+  // 宿主可能在工作模式关闭甚至重启后才取件。只保留原窗与宿主编号的摘要，绝不存正文。
+  const mark = store.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES (?,'1')")
+  const marked = store.prepare('SELECT 1 FROM meta WHERE key=?')
+  const release = store.prepare('DELETE FROM meta WHERE key=?')
+  function queuedWork(windowId, id) {
+    const key = eventKey(windowId, id, 'inbox')
+    return !!key && !!marked.get('inbox-work:' + key)
+  }
+  function setQueuedWork(windowId, id, pending) {
+    const key = eventKey(windowId, id, 'inbox')
+    if (key) (pending ? mark : release).run('inbox-work:' + key)
+  }
+
   function lastInteractionAt() {
     return store.prepare("SELECT at FROM experiences WHERE source = 'interaction' ORDER BY revision DESC LIMIT 1").get()?.at ?? null
   }
@@ -371,6 +384,6 @@ export function createExperience({ store, config }) {
     return rows.length
   }
 
-  return { seen, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, clearLingering, saveRecall, snapshot, state, loadState, view, recover,
+  return { seen, queuedWork, setQueuedWork, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, clearLingering, saveRecall, snapshot, state, loadState, view, recover,
     setProcessing(value) { processing = !!value } }
 }

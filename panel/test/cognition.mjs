@@ -12,7 +12,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSection, SECTION_NAME, SECTION_ORDER, RULES_NAME, renderPerspectiveHint } from '../src/cognition.js'
 
-test('换位提示仅显式开启时注册，工作模式可切换且不改动规则、引文或心境',async()=>{
+test('换位提示仅显式开启时输出，工作模式可切换且不改动规则、引文或心境',async()=>{
   const config={engineEnabled:true,workModeEnabled:false}
   const cognition={briefRules:'Rules',renderBrief:()=>'Evidence',renderMood:()=>'Soft'}
   const ctx=mockCtx()

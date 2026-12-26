@@ -1,5 +1,6 @@
 // 目录、详情和图片只在所有者主动访问时读取，不并入状态帧。
 const statuses = new Map([
+  ['not-connected',409],['budget',429],['bad_response',502],['failed',502],['cancelled',409],['duplicate',409],
   ['invalid',400],['not-found',404],['conflict',409],['capacity',409],['busy',409],
   ['disabled',409],['config-changed',409],['not-configured',409],['storage',503],
   ['already-drawn',409],['draft-changed',409],['not-artist',403],['read-only',409],
@@ -12,12 +13,21 @@ const privateHeaders = {
 const types = {png:'image/png',jpg:'image/jpeg',webp:'image/webp',gif:'image/gif'}
 
 export function studioAction(engine,sendJson) {
-  return (_,res,peer,body) => {
+  return async (_,res,peer,body) => {
     const studio=engine.brain?.studio
     if (!studio) return sendJson(res,503,{ok:false,reason:'unsupported'})
+    // 旧手记仍可整理。新随笔的正文和署名都只能由引擎产生。
+    const compose=body.action==='notes.compose'
+    if (body.action==='notes.create' || (compose && (body.confirmed!==true ||
+        typeof body.requestId!=='string' || !/^[A-Za-z0-9_-]{16,80}$/u.test(body.requestId) || Object.keys(body).length!==3))) {
+      return sendJson(res,400,{ok:false,reason:'invalid'})
+    }
+    if (compose && typeof engine.brain.writeEssay!=='function') return sendJson(res,503,{ok:false,reason:'unsupported'})
     let result
-    try { result=studio.run(body) }
-    catch { result=null }
+    try {
+      result=compose ? await engine.brain.writeEssay(body.requestId,peer.signal) : studio.run(body)
+    } catch { return sendJson(res,503,{ok:false,reason:'storage'}) }
+    if (peer.signal?.aborted || peer.principal?.kind!=='owner') return sendJson(res,403,{ok:false,reason:'forbidden'})
     if (result?.ok) return sendJson(res,200,result)
     const reason=statuses.has(result?.reason)?result.reason:'storage'
     return sendJson(res,statuses.get(reason),{ok:false,reason})

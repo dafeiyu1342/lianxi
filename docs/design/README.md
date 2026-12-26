@@ -4,6 +4,9 @@
 - [提示词架构与回归清单](PROMPT-ARCHITECTURE.md)列出运行时提示词与工具全景表、防注入/隐私契约与回归验证项。
 - [路线图方向设计提示词](ROADMAP-PROMPTS.md)为 [docs/TODO.md](../TODO.md) 中的 11 项工作列出设计、执行步骤与验收条件。
 - [随笔与画作](STUDIO.md)说明谁可以写、本地画师 18 笔触、HMAC 原创署名账本、外部确认防重复与验收边界。
+- [协议适配](PROVIDERS.md)说明请求取消、业务预算与错误短码。
+- [技能草案](SKILL-EVOLUTION.md)说明反馈来源、确认采纳和撤回。
+- [逐轮记忆条](TURN-MEMORY.md)说明完成回执、详情权限与失效规则。
 - [状态和五层记忆](MEMORY-TIERS.md)说明本地感受、按需自省、事项判断和查档权限。
 - [网页与 QQ 验收清单](LIVE-ACCEPTANCE-CHECKLIST.md)区分宿主受理、模型输出与传输回执。
 - [离线提示词与压力验收](EVAL-AND-SOAK-REPORT.md)列出 7 日模拟和 2,080 条合成样本的测量方法、召回结果和资源开销。

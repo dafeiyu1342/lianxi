@@ -12,8 +12,8 @@ export const RULES_NAME = 'lianxi:cognition-rules'
 export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
   if (enabled!==true) return ''
   return workMode
-    ? '先理清目标、约束和验收条件，优先解决阻碍进展的问题。有关键歧义再简短确认。'
-    : '先体会对方的处境，分清此刻需要直接答案还是倾听。回应明确说出的需要，不猜测动机，不说教。'
+    ? '先说结论。没验证是否能用、完成或恢复时，第一句必须是“还不能确认”，再给一步核实办法。回退先核对备份。'
+    : '只回应对方说出的处境。想倾诉时先听，未经请求不急着给建议。明确提问时直接回答，不替人揣测动机。'
 }
 
 /**
@@ -21,8 +21,9 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object|null} options.cognition - 引擎侧的 createCognition()；没有就整块不注册
  * @param {object} [options.logger]
  * @param {object} [options.config]
+ * @param {(windowId:string)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
@@ -70,10 +71,14 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
         const moodText = typeof cognition.renderMood === 'function' ? cognition.renderMood({ windowId }) : ''
         const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
         const mood = typeof moodText === 'string' ? moodText.trim() : ''
-        if (mem && mood) return 'Memory\n' + mem + '\n\nMood\n' + mood
-        if (mem) return 'Memory\n' + mem
-        if (mood) return 'Mood\n' + mood
-        return ''
+        const sections=[]
+        if (mem) sections.push('Memory\n' + mem)
+        if (mood) sections.push('Mood\n' + mood)
+        if (!archive && config?.skillAutoAdoptEnabled===true && skillHint) {
+          const hint=skillHint(windowId)
+          if (hint) sections.push('Reply style (only while present in the latest context)\n' + hint)
+        }
+        return sections.join('\n\n')
       }
       // 保持对尚无短摘要接口的旧引擎的兼容。
       return cognition.render({ windowId, message, excludeId })
@@ -105,7 +110,8 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
     }) : null
     let hint
     try {
-      if (brief && hasSection && config?.perspectiveHintEnabled===true) {
+      // DSH 只发送非空段。读取实时配置，关闭时不输出文字，开关不必重建宿主。
+      if (brief && hasSection && typeof config?.perspectiveHintEnabled==='boolean') {
         hint=service.section({
           name:'lianxi:perspective', order:SECTION_ORDER - 2, interpolate:false,
           text:()=>renderPerspectiveHint({
@@ -131,7 +137,10 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try { slot.accept(sid, text) }
-            catch { logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入') }
+            catch {
+              cognition.forgetEvidence?.(sid)
+              logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入')
+            }
             return ''
           }
           return text

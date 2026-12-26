@@ -46,7 +46,7 @@ await test('Cordis resolves defaults and overrides in a fresh profile', async ()
   }
 })
 
-await test('DSH client selects all three registered main panels through layout', async () => {
+await test('DSH client exposes one Lianxi entry with an internal view switcher', async () => {
   let registration
   const window = { __ModuleLoader__: { load: entry => { registration = entry } } }
   new Function('window', 'document', readFileSync(join(panel, 'client.js'), 'utf8'))(window, undefined)
@@ -58,14 +58,13 @@ await test('DSH client selects all three registered main panels through layout',
   })
   const main = new Map()
   const nav = new Set()
-  const selected = []
+  const guides = []
   const ctx = new Context()
   // A sibling plugin is essential. Services provided on the root itself may be
   // readable by descendants even when their own inject declaration is missing.
   const services = ctx.plugin(scope => {
-    scope.provide('layout', { selectPanel: id => { selected.push(id) } })
     scope.provide('locale', { bind: () => key => key, register() {} })
-    scope.provide('sidebarRightTabs', { register() {} })
+    scope.provide('sidebarRightTabs', { register({ guide }) { if (guide) guides.push(...guide) } })
     scope.provide('slots', {
       inject: (_name, register) => register(),
       register({ name, id, key }, component) {
@@ -79,20 +78,13 @@ await test('DSH client selects all three registered main panels through layout',
     await services
     client = ctx.plugin(plugin)
     await client
-    const views = ['status', 'work', 'settings']
-    const keyOf = view => packageId + '#nav-' + view
-    for (const [index, view] of views.entries()) {
-      const id = keyOf(view)
-      assert.ok(nav.has(id) && main.has(id), 'missing sidebar or main slot for ' + id)
-      const frame = main.get(id)({})
-      assert.equal(frame.props['data-lianxi-main'], id)
-      const shell = frame.children[0]
-      assert.equal(shell.props.initialView, view)
-      const next = views[(index + 1) % views.length]
-      shell.props.navigate(next)
-      assert.equal(selected.at(-1), keyOf(next))
-    }
-    assert.equal(selected.length, views.length)
+    const id = packageId + '#nav-status'
+    assert.deepEqual([...nav], [id])
+    assert.deepEqual([...main.keys()], [id])
+    assert.deepEqual(guides.map(g => g.id), ['status'])
+    const frame = main.get(id)({})
+    assert.equal(frame.props['data-lianxi-main'], id)
+    assert.equal(typeof frame.children[0].type, 'function')
   } finally {
     await client?.dispose()
     await services.dispose()

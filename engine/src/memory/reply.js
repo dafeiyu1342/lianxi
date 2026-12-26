@@ -1,6 +1,6 @@
 // 对外回复只从当前会话获准的原始记录取材。内部联想只传递有限的候选 ID，不携带文本或私聊画像。
 import { localWork, memoryMetadata, shareable } from './memory.js'
-import { cutWords } from './tokens.js'
+import { cutWords, withoutCounters } from './tokens.js'
 import { specificity, literalEvidence } from './evidence.js'
 import { correctionInfo, correctionTags, cuesFor, currentFact, isAppointment } from './corrections.js'
 import { ymdIn } from '../core/tz.js'
@@ -42,6 +42,20 @@ export function validSource(m, memory, sessions = [m.session]) {
 }
 
 export const responseTerms = q => [...cutWords(q)].filter(t => t.length >= 2 && !stop.has(t)).slice(0, 32)
+
+// 问法和数量可以辅助排序，但单独重合时不足以给模型提供原话。
+// 「买了什么」允许按动作找；「买了哪种钢笔」还须指向问到的物品。
+function subjectTerms(query) {
+  const multiple = /[，,。!?！？；;、]\s*\p{L}/u.test(query)
+  const object = !multiple && /(?<!是)(?:哪一?[种类部本款]|什么样的)([一-鿿]{2,8})[？?。]*$/u.exec(query)
+  const text = withoutCounters(object ? object[1] : query)
+    .replace(/(?:[我你他她咱]们?)?(?:上次|上回|之前|以前|刚才|当时|那天|那次|昨天|最近|后来|当初|现在|今年)/gu,' ')
+    .replace(/(?:[我你他她咱]们?)?(?:说过|说的|聊过|提过|提到|讨论过?|告诉我)的?|[我你他她]给[你我他她]的|我想(?:问)?|[那这]件|有什么|什么|怎么样?|是哪|哪里|哪些|哪种|叫什么/gu,' ')
+    .replace(/([你我他她])的/gu,'$1 ')
+  // 多段追问只用完整的时间短语辅助，不让「我上」命中「我上班」。
+  const references = multiple ? query.match(/[我你他她](?:上次|上回|当时|那天)/gu) : null
+  return { subjects:new Set(responseTerms(text)), narrow:!!object, references }
+}
 
 // 只有明确询问“那天说过什么”才用发言日排序。正文里的活动日期仍按普通词条检索。
 function askedOn(query, zone) {
@@ -111,10 +125,12 @@ export async function replyRecall({ memory, embedder, now }, q, {
   }
   if (allowText && /^(?:你好呀?|嗨|早安|晚安|在吗|还在吗|好的?|明白了|谢谢你?|嗯+|哈+|继续|hello|hi|ok)[!?。！？.～~]*$/u.test(query)) return []
   const terms = responseTerms(query)
+  const { subjects, narrow, references } = subjectTerms(query)
   const asksMeeting = /^(?:咱们|我们|咱俩|你和我)?(?:之前|刚才)?约(?:好|定)?的?(?:是|在)?(?:什么时候|时间|几点)(?:见面|见|碰头|来着|呀|呢)?[？?。!！]*$/u.test(query)
   const asksTime = /^(?:是|约在)?几点(?:钟)?(?:来着|见|见面|碰头|呢)[？?。!！]*$/u.test(query)
   const hinted = new Set(hints.slice(0, 8))
   const fields = groupSession(workSession) || isOutward(query) ? [] : personalRequest(query)
+  const asksIdentity = fields.length === 1 && /^我(?:叫(?:什么(?:名字)?|啥|谁)|(?:的)?(?:名字|姓名|本名|全名|年龄|几岁|多少岁|今年多大)(?:是?什么|是多少|叫什么)?)了?[？?。]*$/u.test(query)
   const accessible = m => {
     if (!m || m.silenced || !allowed.has(m.session) || m.id === excludeId || m.layer === 'rejected') return false
     const meta = memoryMetadata(m)
@@ -197,10 +213,11 @@ export async function replyRecall({ memory, embedder, now }, q, {
     })
     let earliest, restriction
     for (const row of rows) {
-      let evidence = 0, hits = 0, topic = 0
+      let evidence = 0, hits = 0, topic = 0, relevant = false
       for (let i = 0; i < terms.length; i++) {
         if (!matches(row, terms[i])) continue
         hits++
+        if (subjects.has(terms[i])) relevant = true
         evidence += weights[i]
         if (toOthers && !boilerplate.has(terms[i])) topic += weights[i]
       }
@@ -210,7 +227,12 @@ export async function replyRecall({ memory, embedder, now }, q, {
       const appointment = (asksMeeting || (asksTime && row.meta.at != null && at - row.meta.at < DAY))
         && row.meta.recordType === 'speech' && isAppointment(row.body)
       const literal = Math.max(exact ? 2 : appointment ? 1.25 : phrase ? 1 : 0, row.facts ? 1.4+.3*row.facts : 0)
-      if (!literal && !row.semantic && (hits === 0 || (hits < 2 && evidence < .3))) {
+      if (!relevant && hits >= 2 && !narrow) {
+        relevant = references?.some(t => row.body.includes(t)) || [...row.body.matchAll(/《([^《》]{3,30})》/gu)].some(m => query.includes(m[1]))
+      }
+      const weakOnly = !relevant && !appointment && !row.facts && !exact && !submittedOn(row.meta.at)
+      if ((asksIdentity && !row.facts) || (weakOnly && (narrow || !row.semantic)) ||
+          (!literal && !row.semantic && (hits === 0 || (hits < 2 && evidence < .3)))) {
         row.score = 0
         continue
       }

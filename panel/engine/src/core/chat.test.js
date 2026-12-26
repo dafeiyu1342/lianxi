@@ -103,11 +103,12 @@ test('模型：连不上（fetch 抛错）→ ok:false，不把异常抛给调�
   const f = router([[/\/chat\/completions$/, () => new Error('other side closed')]])
   const r = await chatComplete({ ...CFG, apiKey: KEY }, 'x', { fetchFn: f, sleep: noSleep })
   assert.equal(r.ok, false)
-  assert.match(r.reason, /other side closed/)
+  assert.equal(r.errorCode, 'network')
+  assert.doesNotMatch(r.reason, /other side closed/)
 })
 
 test('模型：超时 → ok:false（reason 说超时），不会一直挂着', async () => {
-  // 永不返回的 fetch：靠 withTimeout 的 race 兜底
+  // 永不返回的 fetch：传输层必须如期结束等待
   const hanging = async () => new Promise(() => {})
   const r = await chatComplete({ ...CFG, apiKey: KEY }, 'x', { fetchFn: hanging, sleep: noSleep, timeoutMs: 30 })
   assert.equal(r.ok, false)

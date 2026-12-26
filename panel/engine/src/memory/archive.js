@@ -1,7 +1,7 @@
 // 五层按使用目的划分。写入审核仍按 schema.js 中的 tier，身份锚点和自我反思不互相授权。
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
-import { cutWords } from './tokens.js'
+import { cutWords, withoutCounters } from './tokens.js'
 import { personalEvidence } from './personal-facts.js'
 
 export const MEMORY_TIERS = Object.freeze([
@@ -48,6 +48,7 @@ const unsafe = /(?:不要|不用|不许|不必|别|禁止|取消|拒绝|假如|�
 const noise = new Set(['一下','那天','当年','当时','上次','原文','原话','那次','事情','说的','相关','关于','以前','之前','去年','前年','档案','历史','聊天','记录','关键词','过去','查找','找回','怎么','那里','内容','你说','我说','提到','说过','里面','哪些','告诉','今天','对话','全部','所有','当初','当晚','那条','我的','你的','最近','记忆'])
 const shareOrBrowse = /转给|告诉|发到|发出|发群|发一下|分享|给.{1,15}(?:看|说|发|写|听)|(?:说|读|讲|写|传|念|寄)给|群发|旁听|直播|列出全部|全部|所有|随便|任意|随机|照着|复述这|这句话|怎么(?:用|查|翻)|帮.{0,5}发|[“”「」『』"'‘’]/u
 const credentials = /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|\b(?:password|secret|token|bearer|api[ _-]?key)\b|\bsk-[\w-]{16,})/iu
+export const containsCredential = text => credentials.test(text)
 const filler = /(?:请问|找一下|搜一下|查一下|帮我|看看|查找|找回|想想|记得|你我|我们|以前|之前|从前|去年|前年|上次|那次|那件事|那天|当时|那条|有关|关于|关键词|历史|档案|内容|聊天|消息|说过|提过|提起|提到|聊过|提了|聊了|说了|哪些|什么|如何|怎么|有没有|里面|原话|原文|记录|记忆|所有|最近|事情|我都|你都|的)/gu
 function words(text) {
   return [...cutWords(text)].filter(k => k.length > 1 && k.length <= 64 && !noise.has(k))
@@ -64,7 +65,7 @@ export function archiveRequest(message, windowId) {
   const topic = q.slice(match[0].length).trim().replace(/^(?:中|里|里的|中有关|有关于|有关|关于|的|我说的|我提到的|那条|那次|一下|，|：|\s)+/u, '')
     .replace(/(?:的原文|的原话|那件事|原话|原文|是什么|说了什么|怎么说的|[。.!！?？\s])+$/u, '')
   // 先分离套话再切词，防止「看看以前说过什么」靠跨词边界的字对命中私人原文。
-  const terms = words(topic.replace(filler,' ')).slice(0,16)
+  const terms = words(withoutCounters(topic).replace(filler,' ')).slice(0,16)
   return terms.length ? { topic, terms } : null
 }
 
@@ -279,6 +280,17 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     verification_basis=?, condition_space=?, non_applicable_conditions=? WHERE id=?`)
   const removeArchive = db.prepare('DELETE FROM memory_archive WHERE id=?')
 
+  // 仅重读原会话已经获准引用的单条档案。撤回或恢复后不再提供旧副本。
+  function archivedItem(id, session) {
+    const row = archivedById.get(id)
+    if (!row || row.session !== session) return null
+    let source
+    try { source = JSON.parse(row.payload) } catch { return null }
+    if (!source || source.id !== id || source.session !== session) return null
+    const m = hydrate(source)
+    return searchable(m) ? m : null
+  }
+
   function listArchived({ limit = 25, offset = 0, q = '' } = {}) {
     const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25
     const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
@@ -349,7 +361,7 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     return { ok: true, id }
   }
 
-  return { track, invalidate, tiers, days, sweep, find, archivedForReply, decision, listArchived, restore, withdrawArchived }
+  return { track, invalidate, tiers, days, sweep, find, archivedForReply, archivedItem, decision, listArchived, restore, withdrawArchived }
 }
 
 export function canIndexArchive(m, metadata) {

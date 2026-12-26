@@ -4,7 +4,9 @@
 
 ## 提示词离线复验
 
-在源码根目录运行 `node scripts/eval-prompts.mjs`。此脚本只接受无参数离线运行。测试使用 `scripts/fixtures/prompt-eval-synthetic.json`，不会加载用户目录或发送网络请求。
+新候选已增加[本地模型采样和换位提示盲评](LOCAL-PROMPT-REVIEW.md)。以下压力记录对应当时的旧版本，本轮未重跑记忆压力评测。
+
+在源码根目录运行 `node scripts/eval-prompts.mjs`。不传参数时仅做离线模板检查。测试使用 `scripts/fixtures/prompt-eval-synthetic.json`，不会加载用户目录或发送网络请求。
 
 | 范围 | 检查内容 |
 |---|---|

@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.3<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.5<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -16,12 +16,16 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
-## 鲢汐的画册
+## 鲢汐自己的本子和画册
+
+在「此刻 → 记忆 → 本子」点「让鲢汐写一篇」。确认后，她用接通的对话模型写一页自己的随想。你可以读、置顶、标星和导出，不能替她填写正文。旧手记保留原署名。
+
+也可以在「设置 → 模型与工具 → 本子与画图」开启「空闲时自己写随笔」。这项默认关闭。她会在空闲走神时动笔，每 24 小时最多尝试一次，沿用日常模型额度和走神份额。只向模型提供固定写作要求、时段和心情，不发送聊天、旧笔记或档案。
 
 在「此刻 → 记忆」打开画册，看看鲢汐画了什么。她可以在私聊中挑选配色和笔触，也会趁空闲自己画一幅。内置画笔在设备上生成 PNG，不需要绘图密钥。
 
 <p align="center">
-  <img src="panel/docs/images/note-pinned.png" width="31%" alt="在本子中编辑、置顶和导出笔记">
+  <img src="panel/docs/images/note-pinned.png" width="31%" alt="鲢汐署名的随笔，可置顶、标星与导出">
   <img src="panel/docs/images/artist-draft.png" width="31%" alt="查看鲢汐拟好的原稿与服务信息">
   <img src="panel/docs/images/artist-gallery.png" width="31%" alt="鲢汐用本地画笔绘制的作品">
 </p>
@@ -36,7 +40,21 @@
 
 ## 1.4 整合预览
 
-本版把记忆管理、情绪、工具和创作放在同一套引擎里。
+### 看看这一轮参考了什么
+
+在网页私聊里，宿主所有者可以点开回复下方的[逐轮记忆条](docs/design/TURN-MEMORY.md)。查看哪些原话进了本轮参考、这次写下了什么、有没有按要求翻档。只显示已完成的回复，点开才取正文。切换会话、权限变化或记录撤回时会重新核对。
+
+![合成会话的逐轮记忆条，显示本轮读取和写入的近期经历](panel/docs/images/turn-details.png)
+
+### 让鲢汐学习可复用的做法
+
+在「设置 → 日常节律」开启持续进化，保留审批裁决和审计链。到「设置 → 记忆维护 → 技能进化」，可以自行审核，也可以单独开启「允许鲢汐自主采纳」。同一私聊中三次独立纠正后，她会起草「结论前置」或「精简可选示例」。八项固定回测全部通过且优于原答后，才在原私聊中使用这条表达建议。
+
+整理、起草、回测、采纳各算一次，**默认每天共用 30 次**，可调为 0–300 次。设为 0 暂停推进。查看、拒绝和撤回不扣次数，不消耗本子的模型额度。自动采纳不会安装文件、执行代码或更改回复参数。见[采纳与撤回规则](docs/design/SKILL-EVOLUTION.md)。
+
+[查看审批界面](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
+
+### 日常陪伴与工具
 
 - **潜台词判读与实时心境锚**：复用对话模型读取反话、吃醋、委屈与跨轮余韵（区分诚恳哄好与敷衍），并按 `vivid` / `natural` / `restrained` 三档输出 `<= 160` 字受控语气锚；无模型或超时自动退回本地规则。
 - **按需公开联网检索（`lianxi_search`）**：单回合限 3 次，支持 Tavily → 必应 → 360 降级；结果按不可信外部摘要清洗截断且禁传私密信息。
@@ -60,7 +78,7 @@
 
 ## 十景视频预览
 
-在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
+在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。睡着时临时切到 09，醒来恢复原先选择。静态模式和加载期间使用同一段成片的首帧，面板不绘制眼皮或改动五官。手机拦截播放时可点「重试视频」。
 
 请使用独立配置和数据目录试用。插件市场仍指向已发布的 1.3.0。
 
@@ -72,7 +90,7 @@
 
 **到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有十个场景，可以随状态自动切换。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
 
-![手机视图。从左至右是专注工作、设置与偏好、夜间睡眠。](panel/docs/images/mobile.jpg)
+![手机睡眠页。顶部是此刻、工作和设置，闭眼画面来自第 09 段视频。](panel/docs/images/mobile.jpg)
 
 *以上界面取自本版面板的离线演示，使用合成数据。*
 
@@ -80,11 +98,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[整合预览源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆主分支。
+1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-roadmap.zip)，或按说明克隆 `feat/lianxi-roadmap`。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
-3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
+3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 6（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 7，新增技能草案与反馈表。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -99,7 +117,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 6 (schema 5 adds notebook/studio requests; schema 6 adds the local artist signing ledger). Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 7. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -108,7 +126,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 目录 | 是什么 | 运行要求 |
 |---|---|---|
 | [`engine/`](engine/) | 核心用 `node:sqlite`，本地向量检索可选装 `@huggingface/transformers` | Node ≥ 22.13，本地验收使用 22.13.0 和 24.24.0 |
-| [`panel/`](panel/) | DSH 侧边栏保留状态、设置两个入口；面板内有「此刻 / 工作 / 设置」导航、实时状态与安全互动；内嵌引擎在 `panel/engine/`，可安装本地 bundle | 一个能装 bundle 的 DSH |
+| [`panel/`](panel/) | DSH 侧栏只显示「鲢汐 · 状态」。面板内有「此刻 / 工作 / 设置」导航、实时状态与互动。内嵌引擎在 `panel/engine/`，可安装本地 bundle | 一个能装 bundle 的 DSH |
 | [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
 | `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
 
@@ -129,7 +147,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
-| 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
+| 模型、画图和搜索 | 使用本地模型做合成样本试验，以模拟服务核对外部通道的错误处理。未调用付费服务 |
 | 时间演化 | [7 个虚拟日与 2,080 条合成记忆](docs/design/EVAL-AND-SOAK-REPORT.md)。长期实机运行仍待验证 |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
@@ -148,7 +166,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 6。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 7。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 

@@ -30,7 +30,7 @@ export function ensureNotebookSchema(db) {
 }
 
 const mutable = new Set(['book','title','text','pinned','favorite'])
-const artistDraft = p => p.source === 'lianxi' && p.kind === 'draft'
+const authored = p => p.source === 'lianxi'
 const validVersion = n => Number.isSafeInteger(n) && n > 0
 const seq = id => typeof id === 'string' && /^n[1-9]\d{0,15}$/u.test(id) && Number(id.slice(1)) < Number.MAX_SAFE_INTEGER
   ? Number(id.slice(1)) : 0
@@ -66,6 +66,7 @@ function volatilePages() {
   return {
     atomic: fn => fn(),
     all: () => Array.from(pages.values(), p => ({...p})),
+    usage: () => ({pieces:pages.size, used:chars([...pages.values()])}),
     get: id => pages.has(id) ? {...pages.get(id)} : null,
     save: p => pages.set(p.id,{...p}),
     drop: id => pages.delete(id),
@@ -83,14 +84,17 @@ function storedPages(store) {
     OR EXISTS(SELECT 1 FROM notebook_entries) AS ready`)
   const advance = store.prepare(`INSERT INTO notebook_meta(singleton,next_id) VALUES(1,?)
     ON CONFLICT(singleton) DO UPDATE SET next_id=max(notebook_meta.next_id,excluded.next_id)`)
+  // SQLite length() 按码点计，浏览器 maxlength 按 UTF-16 计。只返回配额数字。
+  store.function('notebook_units',{ deterministic:true, directOnly:true }, text => text.length)
+  const usage = store.prepare('SELECT count(*) pieces, coalesce(sum(notebook_units(text)),0) used FROM notebook_entries')
   const all = store.prepare('SELECT * FROM notebook_entries ORDER BY seq')
   const get = store.prepare('SELECT * FROM notebook_entries WHERE seq=?')
   const insert = store.prepare(`INSERT INTO notebook_entries
     (book,title,text,touched,pinned,favorite,seq,at,version,source,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
   const edit = store.prepare(`UPDATE notebook_entries SET book=?,title=?,text=?,touched=?,pinned=?,favorite=?,
-    version=version+1 WHERE seq=? AND version=? AND NOT (source='lianxi' AND kind='draft')`)
+    version=version+1 WHERE seq=? AND version=? AND source!='lianxi'`)
   const mark = store.prepare(`UPDATE notebook_entries SET touched=?,pinned=?,favorite=?,version=version+1
-    WHERE seq=? AND version=? AND source='lianxi' AND kind='draft'`)
+    WHERE seq=? AND version=? AND source='lianxi'`)
   const drop = store.prepare('DELETE FROM notebook_entries WHERE seq=? AND version=?')
   const decode = row => {
     if (!row) return null
@@ -116,9 +120,10 @@ function storedPages(store) {
     next: () => cursor.get().next,
     advance: n => advance.run(n),
     all: () => all.all().map(decode),
+    usage: () => usage.get(),
     get: id => decode(get.get(seq(id))),
     save(p, oldVersion) {
-      if (oldVersion !== undefined && artistDraft(p)) {
+      if (oldVersion !== undefined && authored(p)) {
         return mark.run(p.touched,+p.pinned,+p.favorite,seq(p.id),oldVersion).changes === 1
       }
       const data = [p.book,p.title,p.text,p.touched,+p.pinned,+p.favorite,seq(p.id)]
@@ -155,6 +160,13 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
       books:[...new Set(rows.map(p => p.book))], limits:LIMIT }
   }
 
+  // 只把剩余额度交给写作模块，不暴露已有页面。
+  function remaining() {
+    if (pendingImport) return 0
+    const {pieces,used} = pages.usage()
+    return pieces >= LIMIT.pieces ? 0 : Math.max(0,LIMIT.totalChars-used)
+  }
+
   function change(fn) {
     // 工作室写入还有外层回执事务，不能在其中重试首次导入。只由恢复或快照流程单独重试。
     if (pendingImport) throw new Error('本子旧快照尚未导入')
@@ -171,9 +183,9 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
     const data = fields({...options,text})
     if (data.error) return data
     return change(() => {
-      const rows = pages.all()
-      if (rows.length >= LIMIT.pieces) return capacity('本子写满了')
-      if (chars(rows)+data.text.length > LIMIT.totalChars) return capacity('本子字数到上限了')
+      const {pieces,used} = pages.usage()
+      if (pieces >= LIMIT.pieces) return capacity('本子写满了')
+      if (used+data.text.length > LIMIT.totalChars) return capacity('本子字数到上限了')
       const next = pages.next()
       if (!validVersion(next+1)) return capacity('本子编号已达上限')
       const at = Math.trunc(now())
@@ -193,10 +205,10 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
       const old = read(id)
       if (!old) return null
       if (expectedVersion !== undefined && expectedVersion !== old.version) return conflict()
-      if (artistDraft(old)) {
-        // 只调整展示属性，不重整原画稿的书名、标题和正文。混合操作也整体拒绝。
+      if (authored(old)) {
+        // 只调整展示属性，不重整鲢汐署名页的书名、标题和正文。混合操作也整体拒绝。
         if (Object.keys(patch).some(k => k !== 'pinned' && k !== 'favorite')) {
-          return { code:'read-only', error:'鲢汐画稿的内容不可修改' }
+          return { code:'read-only', error:'鲢汐署名的内容不可修改' }
         }
         const {pinned=old.pinned, favorite=old.favorite} = patch
         if (typeof pinned !== 'boolean' || typeof favorite !== 'boolean') return invalid('置顶和收藏必须为布尔值')
@@ -281,5 +293,5 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
     return finishImport()
   }
 
-  return { write, read, edit, update, remove, list, snapshot, state, loadState, count }
+  return { write, read, edit, update, remove, list, snapshot, state, loadState, count, remaining }
 }

@@ -210,8 +210,8 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.3.tgz
    node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --slot 0 --dry-run
    ```
 
-3. 仅当确认可以回退到所选时刻后，才运行 `node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --slot 0 --confirm`。恢复前检查写锁和绘图锁，在同盘副本验证 SQLite 完整性、审计来源与链条、凭据可读性，切换后再次校验。旧目录保留为 `<dataRoot>.broken.<时间戳>`。恢复旧格式后，使用对应版本的程序，或先在独立副本演练升级。
-4. 退出码 2 表示锁冲突，1 表示参数或校验失败。遇到非空 WAL、未完成配置事务或无法辨认的原库时，不要删除日志或清空原库来强行恢复。两次目录改名之间若断电且原路径不存在，保持停机，先核对并接回保留的原目录，不要用空目录启动。
+3. 仅当确认可以回退到所选时刻后，才运行 `node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --slot 0 --confirm`。恢复前检查写锁和绘图锁，在同盘副本验证 SQLite 完整性、审计来源与链条、凭据可读性，在另一隔离副本试启动并取得明确回执，切换后再次校验。旧目录保留为 `<dataRoot>.broken.<时间戳>`。恢复旧格式后，使用对应版本的程序，或先在独立副本演练升级。
+4. 退出码 2 表示锁冲突，1 表示参数或校验失败。旧库若仅使用环境审计密钥且没有共同的可核对记录，工具会拒绝自动恢复。遇到非空 WAL、未完成配置事务或无法辨认的原库时，不要删除日志或清空原库来强行恢复。两次目录改名之间若断电且原路径不存在，保持停机，先核对并接回保留的原目录，不要用空目录启动。
 
 ## 7. 卸载
 

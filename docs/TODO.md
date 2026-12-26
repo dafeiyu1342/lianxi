@@ -15,12 +15,12 @@
 
 ## P1（近期推进）
 
-- [x] **P1-4：灾难恢复 停机恢复命令 与 `audit.verify()` 生产运维入口与巡检告警** — [设计提示词](design/ROADMAP-PROMPTS.md#4-p1-4灾难恢复与审计校验生产运维入口与巡检告警)
+- [x] **P1-4：停机恢复命令与审计巡检告警** — [设计提示词](design/ROADMAP-PROMPTS.md#4-p1-4灾难恢复与审计校验生产运维入口与巡检告警)
   - 可查看同源所有者审计告警并停机预演恢复。旧版格式 3、4、5 的合成槽均已在两个 Node 版本完成恢复，详见[恢复说明](INSTALL.md#审计检查和停机恢复)。
 - [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
   - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
-  - 现状：时间演化已做离线模拟，但真实付费模型下的 `judge` / `sleep-llm` 质量与费用、跨天大记忆量 soak 稳定性以及 `tunnel.js` 中 `scars` / `detours` 阈值校准尚待实证。
+  - 已完成[离线模板检查与压力演练](design/EVAL-AND-SOAK-REPORT.md)，但真实付费模型下的 `judge` / `sleep-llm` 质量与费用、跨天大记忆量 soak 稳定性以及 `tunnel.js` 中 `scars` / `detours` 阈值校准尚待实证。
 - [ ] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
   - 已实现默认关闭的独立短句，测试确认不改写记忆和心境段。八题用例见[换位提示](design/PROMPT-ARCHITECTURE.md#210-可选的换位提示)，真实回复质量待盲评。
 - [ ] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)

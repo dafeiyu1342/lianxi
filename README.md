@@ -130,7 +130,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
-| 时间演化 | 已模拟 7 天。长期实机运行仍待验证 |
+| 时间演化 | [7 个虚拟日与 2,080 条合成记忆](docs/design/EVAL-AND-SOAK-REPORT.md)。长期实机运行仍待验证 |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
 

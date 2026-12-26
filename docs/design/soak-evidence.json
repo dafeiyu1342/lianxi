@@ -1,0 +1,1547 @@
+{
+  "format": 1,
+  "node": "v24.24.0",
+  "sqlite": "3.54.1",
+  "networkNamespace": true,
+  "nice": 15,
+  "source": "98f4652",
+  "virtual7": {
+    "complete": true,
+    "seed": 1,
+    "inputHash": "8dc738a22e89c0bb4f11c01399f6f371541274fce2cfc4bb990f67c70b824f31",
+    "received": 411,
+    "realSeconds": 336.4,
+    "errors": 0,
+    "emotion": {
+      "moodLowDays": 0,
+      "stuckHighDims": [],
+      "stuckHighDays": 0,
+      "neverMovedDims": [],
+      "moodRange": [
+        -0.41,
+        0.05
+      ]
+    },
+    "sleeps": {
+      "total": 7,
+      "daysWithNone": 1,
+      "maxDebtH": 6.7,
+      "maxPressure": 1.5
+    },
+    "restore": {
+      "ok": true,
+      "ms": 75.5,
+      "skipped": 0,
+      "sameNodes": true,
+      "sameContacts": true,
+      "sameHabits": true
+    },
+    "graph": {
+      "sampleTime": "2026-12-16T16:00:00.000Z",
+      "scars": 0,
+      "detourPairs": 345,
+      "detourHits": 420,
+      "detourOnes": 270,
+      "detourTwos": 75
+    },
+    "dbBytes": 880640,
+    "walBytes": 4194192,
+    "peakDayEndRssMiB": 282,
+    "days": 7,
+    "first": {
+      "day": 1,
+      "nodes": 87,
+      "tunnels": 72,
+      "contacts": 43,
+      "tickMs": {
+        "avg": 4.45,
+        "p99": 37.2,
+        "max": 353.51
+      },
+      "rssMiB": 163,
+      "dbAndWalMiB": 4.316,
+      "dataMiB": 5.143,
+      "snapshotsMiB": 0.795
+    },
+    "last": {
+      "day": 7,
+      "nodes": 514,
+      "tunnels": 302,
+      "contacts": 441,
+      "tickMs": {
+        "avg": 9.15,
+        "p99": 77.45,
+        "max": 905.33
+      },
+      "rssMiB": 282,
+      "dbAndWalMiB": 4.84,
+      "dataMiB": 11.94,
+      "snapshotsMiB": 7.069
+    }
+  },
+  "comparisonWith377a642": {
+    "sameInput": true,
+    "fieldsCompared": [
+      "msgs",
+      "nodes",
+      "silent",
+      "shells",
+      "tunnels",
+      "dormant",
+      "contacts",
+      "cares",
+      "desires",
+      "habits",
+      "lessons",
+      "notes",
+      "speakQueue",
+      "asleepH",
+      "sleepAt",
+      "wakeAt",
+      "sleeps",
+      "pressure",
+      "blockedMin",
+      "debtH",
+      "mood",
+      "emo",
+      "stuckHigh",
+      "stuckZero"
+    ],
+    "differingDaysByField": {}
+  },
+  "synthetic": {
+    "format": 1,
+    "runtime": "v24.24.0",
+    "workload": "receive + endTurn, 7 virtual days of timestamps, no heartbeat",
+    "embedding": "off",
+    "feelEnabled": true,
+    "fetches": 0,
+    "count": 2048,
+    "controls": 16,
+    "total": 2080,
+    "inputMs": 403302.609,
+    "writeMs": {
+      "samples": 2080,
+      "p50": 126.33,
+      "p95": 574.176,
+      "p99": 933.2,
+      "max": 1706.227
+    },
+    "before": {
+      "nodes": 2080,
+      "tunnels": 48,
+      "contacts": 2072,
+      "silent": 0,
+      "shells": 0,
+      "dbNodes": 2080,
+      "scars": 0,
+      "detourPairs": 1813,
+      "detourHits": 2082,
+      "detourOnes": 1544,
+      "detourTwos": 269
+    },
+    "initial": {
+      "recallMs": {
+        "samples": 256,
+        "p50": 68.205,
+        "p95": 212.632,
+        "p99": 388.983,
+        "max": 529.205
+      },
+      "correct": 256,
+      "other": 0,
+      "sameKeyChecks": 48,
+      "privateHits": 48,
+      "unexpected": 0,
+      "emptyChecks": 16,
+      "empty": 16
+    },
+    "after": {
+      "nodes": 2080,
+      "tunnels": 48,
+      "contacts": 2072,
+      "silent": 0,
+      "shells": 0,
+      "dbNodes": 2080,
+      "scars": 0,
+      "detourPairs": 1813,
+      "detourHits": 2082,
+      "detourOnes": 1544,
+      "detourTwos": 269
+    },
+    "repeat": {
+      "recallMs": {
+        "samples": 256,
+        "p50": 36.734,
+        "p95": 205.883,
+        "p99": 273.034,
+        "max": 288.222
+      },
+      "correct": 256,
+      "other": 0,
+      "sameKeyChecks": 48,
+      "privateHits": 48,
+      "unexpected": 0,
+      "emptyChecks": 16,
+      "empty": 16
+    },
+    "restore": {
+      "ok": true,
+      "skipped": 0,
+      "ms": 3792.693,
+      "quickCheck": "ok",
+      "audit": true
+    },
+    "bytes": {
+      "snapshotBytes": 80053053,
+      "beforeTruncate": {
+        "db": 2318336,
+        "wal": 4194192,
+        "tree": 86598416,
+        "rss": 533897216,
+        "heap": 179919312,
+        "maxRss": 1093771264
+      },
+      "afterTruncate": {
+        "db": 2318336,
+        "wal": 0,
+        "tree": 82404224,
+        "rss": 533897216,
+        "heap": 179915288,
+        "maxRss": 1093771264
+      },
+      "afterRestart": {
+        "db": 2318336,
+        "wal": 0,
+        "tree": 82404224,
+        "rss": 546754560,
+        "heap": 197577096,
+        "maxRss": 1093771264
+      }
+    },
+    "passiveMs": {
+      "samples": 17,
+      "p50": 11.606,
+      "p95": 74.607,
+      "p99": 74.607,
+      "max": 74.607
+    },
+    "truncate": {
+      "mode": "TRUNCATE",
+      "ms": 1.902,
+      "log": 0,
+      "checkpointed": 0
+    },
+    "trace": [
+      {
+        "writes": 128,
+        "state": {
+          "nodes": 128,
+          "tunnels": 25,
+          "contacts": 120,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 128,
+          "scars": 0,
+          "detourPairs": 92,
+          "detourHits": 101,
+          "detourOnes": 83,
+          "detourTwos": 9
+        },
+        "memory": {
+          "db": 393216,
+          "wal": 4124152,
+          "tree": 4550203,
+          "rss": 114319360,
+          "heap": 14305864,
+          "maxRss": 117325824
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 11.606,
+          "log": 934,
+          "checkpointed": 934
+        }
+      },
+      {
+        "writes": 256,
+        "state": {
+          "nodes": 256,
+          "tunnels": 27,
+          "contacts": 248,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 256,
+          "scars": 0,
+          "detourPairs": 263,
+          "detourHits": 311,
+          "detourOnes": 215,
+          "detourTwos": 48
+        },
+        "memory": {
+          "db": 528384,
+          "wal": 4128272,
+          "tree": 4689491,
+          "rss": 114302976,
+          "heap": 15873464,
+          "maxRss": 117862400
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 11.12,
+          "log": 813,
+          "checkpointed": 813
+        }
+      },
+      {
+        "writes": 384,
+        "state": {
+          "nodes": 384,
+          "tunnels": 28,
+          "contacts": 376,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 384,
+          "scars": 0,
+          "detourPairs": 449,
+          "detourHits": 548,
+          "detourOnes": 350,
+          "detourTwos": 99
+        },
+        "memory": {
+          "db": 655360,
+          "wal": 4132392,
+          "tree": 4820587,
+          "rss": 134508544,
+          "heap": 18057072,
+          "maxRss": 135933952
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 10.877,
+          "log": 838,
+          "checkpointed": 838
+        }
+      },
+      {
+        "writes": 512,
+        "state": {
+          "nodes": 512,
+          "tunnels": 30,
+          "contacts": 504,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 512,
+          "scars": 0,
+          "detourPairs": 612,
+          "detourHits": 757,
+          "detourOnes": 467,
+          "detourTwos": 145
+        },
+        "memory": {
+          "db": 765952,
+          "wal": 4157112,
+          "tree": 4955899,
+          "rss": 172314624,
+          "heap": 21151416,
+          "maxRss": 173101056
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 9.697,
+          "log": 860,
+          "checkpointed": 860
+        }
+      },
+      {
+        "writes": 640,
+        "state": {
+          "nodes": 640,
+          "tunnels": 36,
+          "contacts": 632,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 640,
+          "scars": 0,
+          "detourPairs": 742,
+          "detourHits": 922,
+          "detourOnes": 562,
+          "detourTwos": 180
+        },
+        "memory": {
+          "db": 888832,
+          "wal": 4190072,
+          "tree": 5111739,
+          "rss": 176402432,
+          "heap": 24654192,
+          "maxRss": 178438144
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 14.41,
+          "log": 861,
+          "checkpointed": 861
+        }
+      },
+      {
+        "writes": 768,
+        "state": {
+          "nodes": 768,
+          "tunnels": 38,
+          "contacts": 760,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 768,
+          "scars": 0,
+          "detourPairs": 891,
+          "detourHits": 1090,
+          "detourOnes": 692,
+          "detourTwos": 199
+        },
+        "memory": {
+          "db": 1007616,
+          "wal": 4190072,
+          "tree": 5230523,
+          "rss": 180035584,
+          "heap": 28482936,
+          "maxRss": 183062528
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 7.768,
+          "log": 910,
+          "checkpointed": 910
+        }
+      },
+      {
+        "writes": 896,
+        "state": {
+          "nodes": 896,
+          "tunnels": 39,
+          "contacts": 888,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 896,
+          "scars": 0,
+          "detourPairs": 1054,
+          "detourHits": 1280,
+          "detourOnes": 828,
+          "detourTwos": 226
+        },
+        "memory": {
+          "db": 1130496,
+          "wal": 4190072,
+          "tree": 5353403,
+          "rss": 256950272,
+          "heap": 32971152,
+          "maxRss": 257261568
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 7.873,
+          "log": 878,
+          "checkpointed": 878
+        }
+      },
+      {
+        "writes": 1024,
+        "state": {
+          "nodes": 1024,
+          "tunnels": 42,
+          "contacts": 1016,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1024,
+          "scars": 0,
+          "detourPairs": 1157,
+          "detourHits": 1394,
+          "detourOnes": 920,
+          "detourTwos": 237
+        },
+        "memory": {
+          "db": 1249280,
+          "wal": 4190072,
+          "tree": 5472187,
+          "rss": 258203648,
+          "heap": 38007872,
+          "maxRss": 258797568
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 4.981,
+          "log": 842,
+          "checkpointed": 842
+        }
+      },
+      {
+        "writes": 1152,
+        "state": {
+          "nodes": 1152,
+          "tunnels": 44,
+          "contacts": 1144,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1152,
+          "scars": 0,
+          "detourPairs": 1246,
+          "detourHits": 1490,
+          "detourOnes": 1002,
+          "detourTwos": 244
+        },
+        "memory": {
+          "db": 1368064,
+          "wal": 4194192,
+          "tree": 5595091,
+          "rss": 263970816,
+          "heap": 43635976,
+          "maxRss": 263970816
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 4.832,
+          "log": 892,
+          "checkpointed": 892
+        }
+      },
+      {
+        "writes": 1280,
+        "state": {
+          "nodes": 1280,
+          "tunnels": 46,
+          "contacts": 1272,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1280,
+          "scars": 0,
+          "detourPairs": 1327,
+          "detourHits": 1578,
+          "detourOnes": 1076,
+          "detourTwos": 251
+        },
+        "memory": {
+          "db": 1490944,
+          "wal": 4194192,
+          "tree": 5717971,
+          "rss": 270598144,
+          "heap": 49909152,
+          "maxRss": 271441920
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 74.607,
+          "log": 908,
+          "checkpointed": 908
+        }
+      },
+      {
+        "writes": 1408,
+        "state": {
+          "nodes": 1408,
+          "tunnels": 47,
+          "contacts": 1400,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1408,
+          "scars": 0,
+          "detourPairs": 1413,
+          "detourHits": 1670,
+          "detourOnes": 1156,
+          "detourTwos": 257
+        },
+        "memory": {
+          "db": 1613824,
+          "wal": 4194192,
+          "tree": 5840851,
+          "rss": 277168128,
+          "heap": 56316712,
+          "maxRss": 277803008
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 10.219,
+          "log": 908,
+          "checkpointed": 908
+        }
+      },
+      {
+        "writes": 1536,
+        "state": {
+          "nodes": 1536,
+          "tunnels": 48,
+          "contacts": 1528,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1536,
+          "scars": 0,
+          "detourPairs": 1487,
+          "detourHits": 1750,
+          "detourOnes": 1224,
+          "detourTwos": 263
+        },
+        "memory": {
+          "db": 1740800,
+          "wal": 4194192,
+          "tree": 5967827,
+          "rss": 283590656,
+          "heap": 62798432,
+          "maxRss": 283590656
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 74.555,
+          "log": 856,
+          "checkpointed": 856
+        }
+      },
+      {
+        "writes": 1664,
+        "state": {
+          "nodes": 1664,
+          "tunnels": 48,
+          "contacts": 1656,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1664,
+          "scars": 0,
+          "detourPairs": 1564,
+          "detourHits": 1830,
+          "detourOnes": 1298,
+          "detourTwos": 266
+        },
+        "memory": {
+          "db": 1855488,
+          "wal": 4194192,
+          "tree": 6082515,
+          "rss": 291426304,
+          "heap": 70589808,
+          "maxRss": 292737024
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 28.166,
+          "log": 909,
+          "checkpointed": 909
+        }
+      },
+      {
+        "writes": 1792,
+        "state": {
+          "nodes": 1792,
+          "tunnels": 48,
+          "contacts": 1784,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1792,
+          "scars": 0,
+          "detourPairs": 1646,
+          "detourHits": 1912,
+          "detourOnes": 1380,
+          "detourTwos": 266
+        },
+        "memory": {
+          "db": 1986560,
+          "wal": 4194192,
+          "tree": 6213587,
+          "rss": 300240896,
+          "heap": 78149872,
+          "maxRss": 303255552
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 37.576,
+          "log": 859,
+          "checkpointed": 859
+        }
+      },
+      {
+        "writes": 1920,
+        "state": {
+          "nodes": 1920,
+          "tunnels": 48,
+          "contacts": 1912,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1920,
+          "scars": 0,
+          "detourPairs": 1716,
+          "detourHits": 1984,
+          "detourOnes": 1448,
+          "detourTwos": 268
+        },
+        "memory": {
+          "db": 2097152,
+          "wal": 4194192,
+          "tree": 6324179,
+          "rss": 308236288,
+          "heap": 86038672,
+          "maxRss": 308236288
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 11.766,
+          "log": 906,
+          "checkpointed": 906
+        }
+      },
+      {
+        "writes": 2048,
+        "state": {
+          "nodes": 2048,
+          "tunnels": 48,
+          "contacts": 2040,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 2048,
+          "scars": 0,
+          "detourPairs": 1807,
+          "detourHits": 2076,
+          "detourOnes": 1538,
+          "detourTwos": 269
+        },
+        "memory": {
+          "db": 2215936,
+          "wal": 4194192,
+          "tree": 6442963,
+          "rss": 318885888,
+          "heap": 96276488,
+          "maxRss": 320950272
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 17.192,
+          "log": 893,
+          "checkpointed": 893
+        }
+      },
+      {
+        "writes": 2080,
+        "state": {
+          "nodes": 2080,
+          "tunnels": 48,
+          "contacts": 2072,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 2080,
+          "scars": 0,
+          "detourPairs": 1813,
+          "detourHits": 2082,
+          "detourOnes": 1544,
+          "detourTwos": 269
+        },
+        "memory": {
+          "db": 2289664,
+          "wal": 4194192,
+          "tree": 6516691,
+          "rss": 320851968,
+          "heap": 98273280,
+          "maxRss": 320950272
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 16.477,
+          "log": 533,
+          "checkpointed": 533
+        }
+      }
+    ],
+    "elapsedByCompletedBlock": {
+      "512": 26.197,
+      "1024": 86.4,
+      "1280": 143.702,
+      "1408": 187.86,
+      "1536": 232.749,
+      "1792": 311.251,
+      "1920": 350.47,
+      "2048": 391.504,
+      "2080": 403.303
+    },
+    "snapshotCompete": 288586
+  },
+  "independentProcess": {
+    "nodes": 2080,
+    "dbNodes": 2080,
+    "audit": true,
+    "restartMs": 1844.013,
+    "skipped": 0,
+    "sameKeyScoped": 48,
+    "empty": 16,
+    "misrouted": 0
+  },
+  "offlineWithoutInboundAssociation14f1f7c": {
+    "format": 1,
+    "runtime": "v24.24.0",
+    "workload": "receive + endTurn, 7 virtual days of timestamps, no heartbeat",
+    "embedding": "off",
+    "feelEnabled": false,
+    "fetches": 0,
+    "count": 2048,
+    "controls": 16,
+    "total": 2080,
+    "inputMs": 68353.348,
+    "writeMs": {
+      "samples": 2080,
+      "p50": 27.115,
+      "p95": 74.21,
+      "p99": 108.783,
+      "max": 169.824
+    },
+    "before": {
+      "nodes": 2080,
+      "tunnels": 25,
+      "contacts": 2072,
+      "silent": 0,
+      "shells": 0,
+      "dbNodes": 2080,
+      "scars": 0,
+      "detourPairs": 0,
+      "detourHits": 0,
+      "detourOnes": 0,
+      "detourTwos": 0
+    },
+    "initial": {
+      "recallMs": {
+        "samples": 256,
+        "p50": 70.86,
+        "p95": 205.852,
+        "p99": 276.663,
+        "max": 344.524
+      },
+      "correct": 256,
+      "other": 0,
+      "sameKeyChecks": 48,
+      "privateHits": 48,
+      "unexpected": 0,
+      "emptyChecks": 16,
+      "empty": 16
+    },
+    "after": {
+      "nodes": 2080,
+      "tunnels": 25,
+      "contacts": 2072,
+      "silent": 0,
+      "shells": 0,
+      "dbNodes": 2080,
+      "scars": 0,
+      "detourPairs": 0,
+      "detourHits": 0,
+      "detourOnes": 0,
+      "detourTwos": 0
+    },
+    "repeat": {
+      "recallMs": {
+        "samples": 256,
+        "p50": 58.701,
+        "p95": 215.378,
+        "p99": 312.168,
+        "max": 504.766
+      },
+      "correct": 256,
+      "other": 0,
+      "sameKeyChecks": 48,
+      "privateHits": 48,
+      "unexpected": 0,
+      "emptyChecks": 16,
+      "empty": 16
+    },
+    "restore": {
+      "ok": true,
+      "skipped": 0,
+      "ms": 490.629,
+      "quickCheck": "ok",
+      "audit": true
+    },
+    "bytes": {
+      "snapshotBytes": 1113708,
+      "beforeTruncate": {
+        "db": 2318336,
+        "wal": 4177712,
+        "tree": 7642611,
+        "rss": 175005696,
+        "heap": 18640232,
+        "maxRss": 181309440
+      },
+      "afterTruncate": {
+        "db": 2318336,
+        "wal": 0,
+        "tree": 3464899,
+        "rss": 174665728,
+        "heap": 18633096,
+        "maxRss": 181309440
+      },
+      "afterRestart": {
+        "db": 2318336,
+        "wal": 0,
+        "tree": 3464899,
+        "rss": 246681600,
+        "heap": 16505648,
+        "maxRss": 246681600
+      }
+    },
+    "passiveMs": {
+      "samples": 17,
+      "p50": 7.274,
+      "p95": 13.763,
+      "p99": 13.763,
+      "max": 13.763
+    },
+    "truncate": {
+      "mode": "TRUNCATE",
+      "ms": 14.47,
+      "log": 0,
+      "checkpointed": 0
+    },
+    "trace": [
+      {
+        "writes": 128,
+        "state": {
+          "nodes": 128,
+          "tunnels": 25,
+          "contacts": 120,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 128,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 393216,
+          "wal": 4124152,
+          "tree": 4550223,
+          "rss": 107233280,
+          "heap": 12980912,
+          "maxRss": 107233280
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 3.472,
+          "log": 934,
+          "checkpointed": 934
+        }
+      },
+      {
+        "writes": 256,
+        "state": {
+          "nodes": 256,
+          "tunnels": 25,
+          "contacts": 248,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 256,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 528384,
+          "wal": 4128272,
+          "tree": 4689511,
+          "rss": 109846528,
+          "heap": 13265472,
+          "maxRss": 110116864
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 11.571,
+          "log": 813,
+          "checkpointed": 813
+        }
+      },
+      {
+        "writes": 384,
+        "state": {
+          "nodes": 384,
+          "tunnels": 25,
+          "contacts": 376,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 384,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 655360,
+          "wal": 4144752,
+          "tree": 4832967,
+          "rss": 110239744,
+          "heap": 13521240,
+          "maxRss": 110239744
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 5.11,
+          "log": 838,
+          "checkpointed": 838
+        }
+      },
+      {
+        "writes": 512,
+        "state": {
+          "nodes": 512,
+          "tunnels": 25,
+          "contacts": 504,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 512,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 765952,
+          "wal": 4144752,
+          "tree": 4943559,
+          "rss": 110661632,
+          "heap": 13855872,
+          "maxRss": 111157248
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 12.928,
+          "log": 859,
+          "checkpointed": 859
+        }
+      },
+      {
+        "writes": 640,
+        "state": {
+          "nodes": 640,
+          "tunnels": 25,
+          "contacts": 632,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 640,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 880640,
+          "wal": 4144752,
+          "tree": 5058247,
+          "rss": 110862336,
+          "heap": 14069976,
+          "maxRss": 114810880
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 6.826,
+          "log": 889,
+          "checkpointed": 889
+        }
+      },
+      {
+        "writes": 768,
+        "state": {
+          "nodes": 768,
+          "tunnels": 25,
+          "contacts": 760,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 768,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1011712,
+          "wal": 4144752,
+          "tree": 5189319,
+          "rss": 111779840,
+          "heap": 14208256,
+          "maxRss": 114810880
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 13.763,
+          "log": 878,
+          "checkpointed": 878
+        }
+      },
+      {
+        "writes": 896,
+        "state": {
+          "nodes": 896,
+          "tunnels": 25,
+          "contacts": 888,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 896,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1130496,
+          "wal": 4157112,
+          "tree": 5320463,
+          "rss": 128819200,
+          "heap": 14355832,
+          "maxRss": 128819200
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 7.274,
+          "log": 893,
+          "checkpointed": 893
+        }
+      },
+      {
+        "writes": 1024,
+        "state": {
+          "nodes": 1024,
+          "tunnels": 25,
+          "contacts": 1016,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1024,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1249280,
+          "wal": 4157112,
+          "tree": 5439247,
+          "rss": 128389120,
+          "heap": 14500280,
+          "maxRss": 129212416
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 8.587,
+          "log": 853,
+          "checkpointed": 853
+        }
+      },
+      {
+        "writes": 1152,
+        "state": {
+          "nodes": 1152,
+          "tunnels": 25,
+          "contacts": 1144,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1152,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1368064,
+          "wal": 4173592,
+          "tree": 5574511,
+          "rss": 128913408,
+          "heap": 14750104,
+          "maxRss": 129212416
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 4.718,
+          "log": 889,
+          "checkpointed": 889
+        }
+      },
+      {
+        "writes": 1280,
+        "state": {
+          "nodes": 1280,
+          "tunnels": 25,
+          "contacts": 1272,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1280,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1490944,
+          "wal": 4173592,
+          "tree": 5697391,
+          "rss": 129306624,
+          "heap": 14934584,
+          "maxRss": 129306624
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 5.601,
+          "log": 920,
+          "checkpointed": 920
+        }
+      },
+      {
+        "writes": 1408,
+        "state": {
+          "nodes": 1408,
+          "tunnels": 25,
+          "contacts": 1400,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1408,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1613824,
+          "wal": 4173592,
+          "tree": 5820271,
+          "rss": 163647488,
+          "heap": 15096760,
+          "maxRss": 163647488
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 12.019,
+          "log": 897,
+          "checkpointed": 897
+        }
+      },
+      {
+        "writes": 1536,
+        "state": {
+          "nodes": 1536,
+          "tunnels": 25,
+          "contacts": 1528,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1536,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1736704,
+          "wal": 4173592,
+          "tree": 5943151,
+          "rss": 164171776,
+          "heap": 15236168,
+          "maxRss": 164171776
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 12.205,
+          "log": 882,
+          "checkpointed": 882
+        }
+      },
+      {
+        "writes": 1664,
+        "state": {
+          "nodes": 1664,
+          "tunnels": 25,
+          "contacts": 1656,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1664,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1855488,
+          "wal": 4177712,
+          "tree": 6066055,
+          "rss": 164958208,
+          "heap": 15380864,
+          "maxRss": 164958208
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 8.841,
+          "log": 930,
+          "checkpointed": 930
+        }
+      },
+      {
+        "writes": 1792,
+        "state": {
+          "nodes": 1792,
+          "tunnels": 25,
+          "contacts": 1784,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1792,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 1986560,
+          "wal": 4177712,
+          "tree": 6197127,
+          "rss": 164950016,
+          "heap": 15526848,
+          "maxRss": 165613568
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 6.45,
+          "log": 867,
+          "checkpointed": 867
+        }
+      },
+      {
+        "writes": 1920,
+        "state": {
+          "nodes": 1920,
+          "tunnels": 25,
+          "contacts": 1912,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 1920,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 2097152,
+          "wal": 4177712,
+          "tree": 6307719,
+          "rss": 165212160,
+          "heap": 15669584,
+          "maxRss": 165613568
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 5.537,
+          "log": 875,
+          "checkpointed": 875
+        }
+      },
+      {
+        "writes": 2048,
+        "state": {
+          "nodes": 2048,
+          "tunnels": 25,
+          "contacts": 2040,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 2048,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 2215936,
+          "wal": 4177712,
+          "tree": 6426503,
+          "rss": 165474304,
+          "heap": 15832792,
+          "maxRss": 165613568
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 9.122,
+          "log": 889,
+          "checkpointed": 889
+        }
+      },
+      {
+        "writes": 2080,
+        "state": {
+          "nodes": 2080,
+          "tunnels": 25,
+          "contacts": 2072,
+          "silent": 0,
+          "shells": 0,
+          "dbNodes": 2080,
+          "scars": 0,
+          "detourPairs": 0,
+          "detourHits": 0,
+          "detourOnes": 0,
+          "detourTwos": 0
+        },
+        "memory": {
+          "db": 2293760,
+          "wal": 4177712,
+          "tree": 6504327,
+          "rss": 165736448,
+          "heap": 16071464,
+          "maxRss": 165736448
+        },
+        "wal": {
+          "mode": "PASSIVE",
+          "ms": 5.919,
+          "log": 513,
+          "checkpointed": 513
+        }
+      }
+    ],
+    "elapsedByCompletedBlock": {
+      "512": 7.658,
+      "1024": 22.063,
+      "1280": 30.627,
+      "1408": 35.383,
+      "1536": 40.896,
+      "1792": 50.664,
+      "1920": 57.879,
+      "2048": 65.949,
+      "2080": 68.353
+    }
+  },
+  "profiles": {
+    "377a642": {
+      "from": 929,
+      "to": 960,
+      "elapsedMs": 38461.825,
+      "writeMs": {
+        "samples": 32,
+        "p50": 789.563,
+        "p95": 5222.705,
+        "p99": 6025.306,
+        "max": 6025.306
+      },
+      "samples": 8188,
+      "graph": {
+        "nodes": 960,
+        "tunnels": 41,
+        "contacts": 952,
+        "silent": 0,
+        "shells": 0,
+        "dbNodes": 960,
+        "scars": 0,
+        "detourPairs": 1107,
+        "detourHits": 1338,
+        "detourOnes": 876,
+        "detourTwos": 231
+      },
+      "positions": [
+        {
+          "position": "memory/recall.js:226 inhibit",
+          "samples": 6600,
+          "percentage": 80.6
+        },
+        {
+          "position": "memory/recall.js:331 resolve",
+          "samples": 779,
+          "percentage": 9.5
+        },
+        {
+          "position": "memory/recall.js:193 rivals",
+          "samples": 139,
+          "percentage": 1.7
+        },
+        {
+          "position": "memory/recall.js:238 inhibit",
+          "samples": 96,
+          "percentage": 1.2
+        }
+      ],
+      "inhibitSelfShare": 83.5
+    },
+    "98f4652": {
+      "from": 929,
+      "to": 960,
+      "elapsedMs": 6500.646,
+      "writeMs": {
+        "samples": 32,
+        "p50": 127.107,
+        "p95": 506.097,
+        "p99": 678.197,
+        "max": 678.197
+      },
+      "samples": 783,
+      "graph": {
+        "nodes": 960,
+        "tunnels": 41,
+        "contacts": 952,
+        "silent": 0,
+        "shells": 0,
+        "dbNodes": 960,
+        "scars": 0,
+        "detourPairs": 1107,
+        "detourHits": 1338,
+        "detourOnes": 876,
+        "detourTwos": 231
+      },
+      "positions": [
+        {
+          "position": "memory/recall.js:252 inhibit",
+          "samples": 125,
+          "percentage": 16
+        },
+        {
+          "position": "memory/recall.js:350 resolve",
+          "samples": 64,
+          "percentage": 8.2
+        },
+        {
+          "position": "memory/recall.js:201 inhibit",
+          "samples": 38,
+          "percentage": 4.9
+        },
+        {
+          "position": "memory/recall.js:149 seedFromText",
+          "samples": 31,
+          "percentage": 4
+        }
+      ],
+      "inhibitSelfShare": 28.5
+    },
+    "sameGraph": true
+  },
+  "partialDefaultIngestionB6b027b": {
+    "dbRowsAtStop": 1456,
+    "elapsedByCompletedBlock": {
+      "512": 31.871,
+      "1024": 171.586,
+      "1280": 442.64,
+      "1408": 974.572
+    },
+    "partial": true,
+    "reason": "Optimized replacement verified; baseline stopped deliberately",
+    "elapsedSeconds": 1260.65,
+    "rssBytesAtStop": 274399232
+  },
+  "partialVirtual30De06b98": {
+    "intendedDays": 30,
+    "completedDays": 19,
+    "atLastCompletedDay": {
+      "nodes": 1532,
+      "tunnels": 1066,
+      "contacts": 1452,
+      "rssMiB": 321,
+      "dataMiB": 23.529
+    },
+    "restoreTest": "not reached",
+    "partial": true,
+    "reason": "Optimized replacement verified; baseline stopped deliberately",
+    "elapsedSeconds": 1404.36,
+    "rssBytesAtStop": 473583616
+  }
+}

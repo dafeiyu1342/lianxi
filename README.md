@@ -26,7 +26,7 @@
   <img src="panel/docs/images/imported-art.png" width="31%" alt="标有导入来源的画册详情">
 </p>
 
-**每次绘制由你确认。** 鲢汐的聊天工具只能在当前私聊追加本地想法或画稿。你在画室核对服务、模型、画幅和提示词后，选择「发送并绘制 1 张」才会联系服务商。也可以复制提示词，在手机上完成创作，再导入画册。上图用的是随包原画 03，展示导入后的效果。
+**每次绘制由你确认。** 鲢汐的 `lianxi_jot` 工具只能在当前私聊追加本地想法或画稿。你在画室核对服务、模型、画幅和提示词后，选择「发送并绘制 1 张」才会联系服务商。也可以复制提示词，在手机上完成创作，再导入画册。上图用的是随包原画 03，展示导入后的效果。本分支同时在制本地离线画师（`engine/src/artist/` 18 种笔触、`lianxi_draw` 与 `art-ledger.js` 原创署名账本，零外部 API）；`brain.drawOwn` 挂载与内嵌引擎同步收尾进展见 [随笔与画作设计](docs/design/STUDIO.md)。
 
 ## 鲢汐怎么知道自己累了？
 
@@ -68,7 +68,7 @@
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 5。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 6（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -83,7 +83,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 5. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 6 (schema 5 adds notebook/studio requests; schema 6 adds the local artist signing ledger). Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -132,7 +132,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 5。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 6。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 
@@ -144,6 +144,7 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 
 ## 设计与来源
 
+- [现行总体设计方案 v1.4（画室分支）](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
 - [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**

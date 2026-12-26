@@ -9,7 +9,7 @@
 - [ ] **P0-1：`feat/lianxi-1.4-improvements` 合入 `main` 与 1.3→1.4 升级收口** — [设计提示词](design/ROADMAP-PROMPTS.md#1-p0-1featlianxi-14-improvements-合入-main-与-1314-升级收口)
   - 现状：`feat/lianxi-1.4-improvements`（`1.4.0-preview.1`，数据库格式 4）已整合治理开关、配置热更新、`lianxi_search`、Owner 五层记忆管理、入睡清空醒着时长、破 200 条检索上限 + 本地/云端嵌入双通道、实时心境锚/细分情绪/跨轮余韵/潜台词判读，待全量回归评审后合入 `main`；线上升级前须停机全量备份 `<dataRoot>` 并隔离演练格式 3→4 升级与回退。
 - [ ] **P0-2：`feat/lianxi-notes-studio`（本子/画室/本地画师）收尾、内嵌同步与合入** — [设计提示词](design/ROADMAP-PROMPTS.md#2-p0-2featlianxi-notes-studio-收尾内嵌同步与合入)
-  - 现状：本分支（数据库格式 6）处于半完成未提交状态；实证存在两处收尾断点——`engine/src/` 尚未将 `drawOwn` 挂接到 `brain`，以及 `panel/engine/src/` 尚未同步 `engine/src/artist/`、`engine/src/core/art-ledger.js` 与在制修改文件（导致 `panel/test/studio-ui.mjs` 找不到内嵌 `artist/render.js`）。
+  - 现状：本分支（数据库格式 6）已推送至远端，但仍存在三处收尾断点——`engine/src/` 尚未将 `drawOwn` 挂接到 `brain`，`panel/engine/src/` 尚未同步 `engine/src/artist/`、`engine/src/core/art-ledger.js` 与 11 个在制修改文件（导致 `panel/test/studio-ui.mjs` 找不到内嵌 `artist/render.js`），以及 `engine/test/studio.test.js` 既有 7 项待收尾失败。
 - [ ] **P0-3：授权测试账号网页 / QQ 真实入站与主动联系送达回执闭环验收** — [设计提示词](design/ROADMAP-PROMPTS.md#3-p0-3授权测试账号网页--qq-真实入站与主动联系送达回执闭环验收)
   - 现状：既有 OneBot 与 DSH 传输验证均为离线回放或合成注入；真实账号入站、断线重连、主动联系送达回执与措辞分寸尚待人工闭环验收。
 

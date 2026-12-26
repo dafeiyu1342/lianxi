@@ -3,9 +3,11 @@
 | 文档 | 内容 |
 |---|---|
 | [../AGENTS.md](../AGENTS.md) | 编程 Agent 与贡献者协作规范、提示词地图与同步铁律 |
+| [design/ARCHITECTURE-v1.4.md](design/ARCHITECTURE-v1.4.md) | **现行总体设计方案 v1.4（画室分支）**（含本地画师与署名账本） |
+| [design/STUDIO.md](design/STUDIO.md) | 随笔本、画室、画册、本地画师 `artist/`、`art-ledger.js` 与在制断点 |
 | [TODO.md](TODO.md) | P0/P1/P2 待办清单与里程碑索引 |
 | [提示词与工具架构](design/PROMPT-ARCHITECTURE.md) | 运行时提示词/创作工具全景表、优化原则与回归清单 |
-| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 全部 14 项待办的结构化执行提示词（Prompt Spec） |
+| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 全部 14 项待办的 7 节施工蓝图与开工指令 |
 | [INSTALL.md](INSTALL.md) | 源码和插件包安装、私聊授权、旧库升级与回滚 |
 | [状态与五层记忆](design/MEMORY-TIERS.md) | 感受工具、记忆沉淀、事项状态、原窗查档 |
 | [预览验收记录](design/MEMORY-ACCEPTANCE.md) | 宿主状态工具、714 题离线检索、输入用量 |

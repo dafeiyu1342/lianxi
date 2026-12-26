@@ -169,8 +169,13 @@ function verify(dir, expected) {
     if (schema >= 4) tables.push('memory_archive','memory_affairs')
     if (schema >= 5) tables.push('notebook_entries','studio_requests','studio_imports')
     if (schema >= 6) tables.push('art_signing_key','art_drafts','art_intents')
+    if (schema >= 7) tables.push('skill_proposals','skill_feedback')
     const present = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
     requireSafe(tables.every(t => present.get(t)), 'incomplete-schema')
+    if (schema >= 7) {
+      db.prepare('SELECT id,slug,category,owner_hash,state,draft_markdown,evidence_count,current_score,draft_score,redaction_ok,created_at,decided_at,decided_by,revision,seal FROM skill_proposals LIMIT 0')
+      db.prepare('SELECT revision,prior_revision,reply_key,owner_hash,category,proposal_id FROM skill_feedback LIMIT 0')
+    }
     const source = origin(db,schema)
     requireSafe(sameOrigin(source,expected),'different-root')
     const env = process.env.LIANXI_AUDIT_SECRET

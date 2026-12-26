@@ -1,0 +1,30 @@
+// 独立的所有者通道。请求不能提交草稿正文、文件路径、样本或分数。
+const codes = new Map([
+  ['forbidden',403],['invalid',400],['disabled',409],['stale',409],['bad-state',409],
+  ['withdrawn',409],['regression',409],['unsafe-draft',409],['integrity',409],['verification-failed',409],
+])
+
+export function registerSkillEvolution(ctx,{engine,apiBase,owner,sameOrigin,jsonAction,readJsonBody,sendJson}) {
+  return ctx.webServer.register({
+    kind:'exact',path:apiBase+'/skill-evolution',auth:'required',
+    handler:async (req,res,peer)=>{
+      const fail=(code,reason)=>sendJson(res,code,{ok:false,reason})
+      if (!owner(peer) || !sameOrigin(req)) return fail(403,'forbidden')
+      if (!['GET','POST'].includes(req.method)) return fail(405,'method-not-allowed')
+      const api=engine.brain?.skillEvolution
+      if (!api) return fail(503,'unsupported')
+      let body
+      if (req.method==='POST') {
+        if (!jsonAction(req)) return fail(415,'json-required')
+        try { body=await readJsonBody(req,1024) }
+        catch (error) {return error.message==='too-large' ? fail(413,'too-large') : fail(400,'invalid')}
+        if (!owner(peer) || !sameOrigin(req)) return fail(403,'forbidden')
+      }
+      try {
+        const result=req.method==='GET' ? api.overview(peer) : api.act(body,peer)
+        if (result.ok) return sendJson(res,200,result)
+        return codes.has(result.reason) ? fail(codes.get(result.reason),result.reason) : fail(500,'verification-failed')
+      } catch { return fail(500,'verification-failed') }
+    },
+  })
+}

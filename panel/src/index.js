@@ -20,6 +20,7 @@
 //   GET  /api/lianxi/config   → 公开配置；只有所有者可见渠道详情和密钥掩码
 //   POST /api/lianxi/config   → 精确字段合并写配置
 //   GET/POST /api/lianxi/evolution → 仅宿主所有者可读写回复参数审批
+//   GET/POST /api/lianxi/skill-evolution → 仅同源所有者可审阅技能草案
 //   POST /api/lianxi/secret   → 写密钥明文（响应只回掩码）；body 可带 name：main（默认）| image | search
 
 import { readFile } from 'node:fs/promises'
@@ -31,6 +32,7 @@ import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
 import { registerWebSearch } from './web-search.js'
 import { registerMemoryVault } from './memory-vault.js'
+import { registerSkillEvolution } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { studioAction, paintingResource } from './studio.js'
@@ -727,6 +729,10 @@ export async function apply(ctx, config) {
       } catch { return fail(500, 'verification-failed') }
     },
   }), 'lianxi-panel: 回复参数审批')
+
+  ctx.effect(() => registerSkillEvolution(ctx, {
+    engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson,
+  }), 'lianxi-panel: 技能草案审批')
 
   ctx.effect(() => registerMemoryVault(ctx, {
     engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,

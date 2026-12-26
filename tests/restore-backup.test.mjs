@@ -220,6 +220,19 @@ test('试启动子进程静默退出 0 但没有成功回执时，绝不替换�
   assert.equal(digest(root),before)
 })
 
+test('即使持续进化默认关闭，格式 7 槽位缺少技能正文列也不能恢复',async t=>{
+  const {root,slot,engine,call}=await fixture(t)
+  engine.stop()
+  const before=digest(root)
+  const db=new DatabaseSync(join(slot,'state.db'))
+  try {
+    db.exec('ALTER TABLE skill_proposals RENAME COLUMN draft_markdown TO missing_markdown')
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+  } finally {db.close()}
+  for (const flag of ['--dry-run','--confirm']) assert.equal(call('--slot','0',flag).status,1)
+  assert.equal(digest(root),before)
+})
+
 test('库文件完整但事件列被改名时，列表、预演和确认都应拒绝且不触碰原件',async t=>{
   const {root,slot,engine,call}=await fixture(t)
   engine.stop()

@@ -36,6 +36,7 @@ import { createConsequence } from '../memory/consequence.js'
 import { createAudit } from '../governance/audit.js'
 import { createReview } from '../governance/review.js'
 import { createEvolution } from './evolution.js'
+import { createSkillEvolution } from './skill-evolution.js'
 import { checkWrite, effectiveWriteGate } from '../governance/write-gate.js'
 import { createEmotion, AROUSAL, AFFECT, RUMINATE, BODY, HOLD, MAX_DELTA, REEVOKE_BRAKE } from '../emotion/emotion.js'
 import { createSelf, FORESEE } from '../self/self.js'
@@ -143,6 +144,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const tuningKey = Symbol()
   const review = createReview(store, audit, tuningKey)
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
+  const skills = createSkillEvolution({ store, config, audit, dataRoot:root, now })
   const emotion = createEmotion({ now })
   const neurochem = createNeurochem()
   const psyche = createPsyche({ now, timezone: () => config.timezone })   // 聊天天数按配置时区分界
@@ -903,6 +905,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
+      skills.receive(windowId, next.head.revision, payload, at,
+        !!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined)
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)
@@ -918,7 +922,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
     activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
-      id:memoryId,blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal})
+      id:memoryId,skillRevision:key ? next.head.revision : null,
+      blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
@@ -1722,6 +1727,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (originals.some(m=>m.session!==windowId)) return result
         if (originals.some(localWork)) workLocal=true
       }
+      if (turn?.id && !workLocal && options.windowId===windowId) skills.reply(windowId,turn.skillRevision,eventId,text)
       const retained = !containsExpressionCue(text) && learn.retain(text,
         { origin:'self',windowId,at,workLocal,evidence:sources })
       rememberTurn(windowId,'我',text,retained?.id,workLocal,sources)
@@ -1971,7 +1977,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, drawOwn, ops,
+    studio, jotIdea, drawOwn, ops, skillEvolution:skills.api,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,

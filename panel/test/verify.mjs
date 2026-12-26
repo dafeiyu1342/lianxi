@@ -96,7 +96,7 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-const endpoints = ['status','events','portrait','interact','sleep','evolution','memory-vault','config','model-connect',
+const endpoints = ['status','events','portrait','interact','sleep','evolution','skill-evolution','memory-vault','config','model-connect',
   'models','model-models','model-test','embed-test','secret','studio','painting','ops']
 check('只注册固定操作路由、动画模块和已审核短片', routes.size === endpoints.length + animationFiles.length + Object.keys(CLIPS).length)
 check('不注册旧图片上传入口',!routes.has('/api/lianxi/painting-import'))

@@ -1200,7 +1200,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.sense': '按需感知状态',
       'settings.features.sense.hint': '平时不发送状态。问到鲢汐的感受时，模型可以读取当下心情、精力和睡意。',
       'settings.features.evolution': '持续进化',
-      'settings.features.evolution.hint': '仅允许提出限定范围的参数建议。须经人工审批，不会自动修改代码。',
+      'settings.features.evolution.hint': '允许提出回复参数建议，并从重复纠正中整理技能候选。需人工审批，不自动安装。',
       'settings.emotion.title': '情绪与脾气表现',
       'settings.emotion.liveMood': '实时心境注入',
       'settings.emotion.liveMood.hint': '每轮私聊在有情绪或困意时附带一段短心境指引（≤160字），工作模式与纯平稳状态不注入。',
@@ -1277,6 +1277,32 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.approveDone': '已批准并生效。',
       'settings.evolution.rejectDone': '已拒绝建议。',
       'settings.evolution.rollbackDone': '已回退修改。',
+      'settings.skills.title': '技能草案',
+      'settings.skills.scope': '同一私聊中三次明确纠正后，才会列出候选。采纳只把草案导出到本机，不会安装或执行。',
+      'settings.skills.disabled': '请先开启持续进化、审批裁决和审计链。',
+      'settings.skills.refresh': '查看草案',
+      'settings.skills.empty': '暂无符合条件的纠正。',
+      'settings.skills.concise-reply': '精简可选示例',
+      'settings.skills.answer-first': '结论前置',
+      'settings.skills.count': '已核实 {n} 次纠正',
+      'settings.skills.candidate': '候选',
+      'settings.skills.drafted': '待回测',
+      'settings.skills.evaluated': '待审阅',
+      'settings.skills.approved': '已采纳，未安装',
+      'settings.skills.rejected': '已拒绝',
+      'settings.skills.rolled_back': '已撤回',
+      'settings.skills.draft': '起草',
+      'settings.skills.evaluate': '同题回测',
+      'settings.skills.approve': '采纳并导出',
+      'settings.skills.reject': '拒绝',
+      'settings.skills.rollback': '撤回导出',
+      'settings.skills.approveTitle': '确认仅导出本机草案？',
+      'settings.skills.rejectTitle': '确认拒绝此项候选？',
+      'settings.skills.rollbackTitle': '移除本次导出的草案？',
+      'settings.skills.rollbackHint': '只收回未改动的导出文件。已自行安装的副本需要单独处理。',
+      'settings.skills.scores': '离线示例通过数 · 原答 {before} · 草案 {after}',
+      'settings.skills.explain': '比较固定示例的文字整理结果，不代表模型实测质量。',
+      'settings.skills.failed': '本次操作未确认。请刷新核对来源、审计和导出目录。',
       'settings.governance.title': '治理',
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
@@ -1580,7 +1606,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
       'settings.confirm.selfEvolutionEnabled.title': '开启持续进化？',
-      'settings.confirm.selfEvolutionEnabled.body': '鲢汐只能对指定参数提出调整建议。每条建议都须经人工审批后才能生效，不会自动修改代码。',
+      'settings.confirm.selfEvolutionEnabled.body': '允许鲢汐对指定参数提出建议，并记录明确纠正的类别。候选仅供人工审批，不会自动修改代码或安装技能。',
       'settings.confirm.reviewEnabled.title': '关闭审批裁决？',
       'settings.confirm.reviewEnabled.body': '关掉后，记忆写入不再经过复核，治理链会变弱。确认关闭？',
       'settings.confirm.auditEnabled.title': '关闭审计链？',
@@ -1982,7 +2008,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.sense': 'On-demand self-check',
       'settings.features.sense.hint': 'When asked, the model can check current mood, energy and sleepiness. No automatic status messages.',
       'settings.features.evolution': 'Self evolution',
-      'settings.features.evolution.hint': 'Only a limited set of parameter changes may be suggested. Human approval is required. Code never changes automatically.',
+      'settings.features.evolution.hint': 'Allow reply settings suggestions and skill proposals from repeated corrections. Human approval is required. Code never changes automatically.',
       'settings.emotion.title': 'Emotion & temperament',
       'settings.emotion.liveMood': 'Live mood anchor',
       'settings.emotion.liveMood.hint': 'Adds a compact mood guide (<=160 chars) to private chat turns when emotions or sleepiness are active. Silent when calm or in work mode.',
@@ -2059,6 +2085,32 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.approveDone': 'Change approved and applied.',
       'settings.evolution.rejectDone': 'Suggestion rejected.',
       'settings.evolution.rollbackDone': 'Change rolled back.',
+      'settings.skills.title': 'Skill drafts',
+      'settings.skills.scope': 'Three verified corrections in one private chat can produce a candidate. Approval only exports a local draft. It never installs or runs it.',
+      'settings.skills.disabled': 'Enable self evolution, review and the audit log first.',
+      'settings.skills.refresh': 'View drafts',
+      'settings.skills.empty': 'No eligible corrections yet.',
+      'settings.skills.concise-reply': 'Trim optional examples',
+      'settings.skills.answer-first': 'Lead with the answer',
+      'settings.skills.count': '{n} verified corrections',
+      'settings.skills.candidate': 'Candidate',
+      'settings.skills.drafted': 'Ready to test',
+      'settings.skills.evaluated': 'Ready for review',
+      'settings.skills.approved': 'Approved, awaiting manual installation',
+      'settings.skills.rejected': 'Rejected',
+      'settings.skills.rolled_back': 'Withdrawn',
+      'settings.skills.draft': 'Draft',
+      'settings.skills.evaluate': 'Compare offline',
+      'settings.skills.approve': 'Approve and export',
+      'settings.skills.reject': 'Reject',
+      'settings.skills.rollback': 'Withdraw export',
+      'settings.skills.approveTitle': 'Export a local draft only?',
+      'settings.skills.rejectTitle': 'Reject this candidate?',
+      'settings.skills.rollbackTitle': 'Remove the exported draft?',
+      'settings.skills.rollbackHint': 'Only an unchanged export can be removed. Remove any separately installed copies yourself.',
+      'settings.skills.scores': 'Offline checks passed · Original {before} · Draft {after}',
+      'settings.skills.explain': 'These checks measure text edits on fixed examples. They do not measure model quality.',
+      'settings.skills.failed': 'Could not confirm the result. Refresh and check the evidence, audit log and export folder.',
       'settings.governance.title': 'Governance',
       'settings.governance.review': 'Review & ruling',
       'settings.governance.audit': 'Audit chain',
@@ -2345,7 +2397,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
       'settings.confirm.selfEvolutionEnabled.title': 'Turn on self evolution?',
-      'settings.confirm.selfEvolutionEnabled.body': 'Lianxi can suggest changes to selected parameters only. Each suggestion requires human approval before it takes effect. Code never changes automatically.',
+      'settings.confirm.selfEvolutionEnabled.body': 'Allow Lianxi to suggest reply settings and record categories of clear corrections. You review each proposal. Code and installed skills never change automatically.',
       'settings.confirm.reviewEnabled.title': 'Turn off review & ruling?',
       'settings.confirm.reviewEnabled.body': 'Memory writes stop being checked by a reviewer, so the governance chain weakens. Turn it off?',
       'settings.confirm.auditEnabled.title': 'Turn off the audit chain?',
@@ -2720,6 +2772,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution-entry .lx-evolution-actions{margin-inline-start:auto}
 .lx-evolution .lx-light-act,.lx-evolution .lx-primary{padding:8px 12px;min-height:44px;border-radius:12px;font-size:13px}
 .lx-evolution button:disabled{cursor:default;opacity:.5;box-shadow:none;transform:none}
+.lx-skill-preview{margin:6px 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:var(--lx-soft);font:inherit;line-height:1.6}
+.lx-skill-item{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding-top:12px;border-top:1px solid var(--lx-line)}
+.lx-skill-item .lx-evolution-actions{justify-content:flex-end}
+@media(prefers-reduced-motion:no-preference){.lx-skill-item{animation:lx-skill-enter .18s ease-out}.lx-skill-item button{transition:transform .15s}.lx-skill-item button:active:not(:disabled){transform:scale(.97)}}
+@keyframes lx-skill-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .lx-evolution-propose{display:flex;flex-wrap:wrap;gap:9px}
 .lx-evolution-propose label{display:grid;flex:1 1 150px;gap:4px;color:var(--lx-muted);font-size:12px}
 .lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
@@ -7031,6 +7088,89 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             } })))
     }
 
+    // 仅打开所有者治理页并主动读取时才请求草稿。角色或开关改变时丢弃迟到的响应。
+    function SkillPanel({t,config,active}) {
+      const [items,setItems]=useState(null)
+      const [busy,setBusy]=useState(false)
+      const [failure,setFailure]=useState(false)
+      const [confirm,setConfirm]=useState(null)
+      const request=useRef(null)
+      const tr=(name,args)=>t('settings.skills.'+name,args)
+      const enabled=active && config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
+      useEffect(()=>{
+        setItems(null)
+        setConfirm(null)
+        setBusy(false)
+        setFailure(false)
+        return ()=>{ request.current?.abort(); request.current=null }
+      },[enabled])
+      if (!active) return null
+      async function send(body) {
+        if (!enabled || request.current) return
+        const controller=new AbortController()
+        request.current=controller
+        const timer=setTimeout(()=>controller.abort(),10000)
+        setConfirm(null)
+        setBusy(true)
+        setFailure(false)
+        try {
+          const result=await fetch(API_BASE+'/skill-evolution',{
+            method:body?'POST':'GET',signal:controller.signal,
+            ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}),
+          })
+          const data=await result.json()
+          if (request.current!==controller) return
+          if (result.ok===false || !data?.ok || !data.state?.enabled || !Array.isArray(data.state.items)) throw Error('unavailable')
+          setItems(data.state.items)
+        } catch {
+          if (request.current===controller) { setItems(null); setFailure(true) }
+        } finally {
+          clearTimeout(timer)
+          if (request.current===controller) {request.current=null;setBusy(false)}
+        }
+      }
+      function item(row) {
+        const {id,revision,state,category}=row
+        const total=row.checks?.length
+        const button=(action,decision=false,locked=false)=>{
+          const intent={action,id,revision}
+          return h('button',{type:'button',className:action==='approve'?'lx-primary':'lx-light-act',
+            disabled:busy||locked,'data-lianxi-skill-action':action,
+            onClick:()=>decision?setConfirm({intent,category}):send(intent)},tr(action))
+        }
+        return h('li',{key:id,className:'lx-skill-item'},
+          h('strong',null,tr(category)+' · '+tr(state)),
+          h('span',{className:'lx-sub'},tr('count',{n:row.evidenceCount})),
+          row.markdown && h('pre',{className:'lx-skill-preview'},row.markdown),
+          total>0 && h('details',null,
+            h('summary',null,tr('scores',{before:row.currentScore+'/'+total,after:row.draftScore+'/'+total})),
+            h('p',{className:'lx-sub'},tr('explain')),
+            h('ul',null,row.checks.map(c=>h('li',{key:c.name},c.name+' · '+Number(c.current)+' → '+Number(c.draft))))),
+          state==='approved' && h('code',null,'skill-drafts/'+row.slug+'/SKILL.md'),
+          h('div',{className:'lx-evolution-actions'},
+            ['candidate','drafted','evaluated'].includes(state) && button('reject',true),
+            state==='candidate' && button('draft'),
+            state==='drafted' && button('evaluate'),
+            state==='evaluated' && button('approve',true,!(row.draftScore>row.currentScore && row.draftScore===total)),
+            state==='approved' && button('rollback',true)))
+      }
+      return h('section',{className:'lx-section lx-evolution','data-lianxi-group':'skill-evolution'},
+        h('div',{className:'lx-evolution-title'},
+          h('h3',{className:'lx-section-title'},tr('title')),
+          h('button',{type:'button',className:'lx-light-act',disabled:!enabled||busy,
+            'data-lianxi-skill-action':'refresh',onClick:()=>send()},tr('refresh'))),
+        h('p',{className:'lx-sub'},tr('scope')),
+        !enabled && h('p',{className:'lx-sub'},tr('disabled')),
+        busy && h('p',{className:'lx-sub',role:'status'},t('settings.evolution.loading')),
+        failure && h('p',{className:'lx-notice',role:'alert'},tr('failed')),
+        enabled && items?.length===0 && h('p',{className:'lx-sub',role:'status'},tr('empty')),
+        enabled && items?.length>0 && h('ul',{className:'lx-list lx-evolution-content'},items.map(item)),
+        enabled && confirm && h(ConfirmDialog,{title:tr(confirm.intent.action+'Title'),
+          body:tr(confirm.category)+' · '+tr(confirm.intent.action==='rollback'?'rollbackHint':'scope'),
+          cancelLabel:t('settings.confirm.cancel'),confirmLabel:tr(confirm.intent.action),
+          onCancel:()=>setConfirm(null),onConfirm:()=>send({...confirm.intent,confirmed:true})}))
+    }
+
     function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel }) {
       // 在宿主窄栏或滚动后的长页中也要让确认框留在视口内，焦点由浏览器限制在弹窗中。
       const native = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function'
@@ -7353,6 +7493,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
+        { id: 'skill-evolution', pane: 'gov', title: t('settings.skills.title'), hints: 'skill draft 技能 草案 回测 采纳 撤回' },
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'review audit encryption governance approval 审批 审计 加密 治理' },
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
@@ -7804,6 +7945,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
+          h(SkillPanel, { t, config, active:subTab === 'gov' }),
 
           typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive' },
             h('h3', { className:'lx-section-title' }, t('settings.archive.title')),

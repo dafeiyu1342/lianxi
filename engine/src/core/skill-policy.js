@@ -100,6 +100,7 @@ export function policyMarkdown(plan,slug) {
 function plain(text) {
   if (typeof text!=='string' || !text.trim() || text.length>2000 || /~~~|\x60\x60\x60/u.test(text)) return ''
   return text.replace(/^\s*>.*$/gmu,' ')
+    .replace(/(?:他说|她说|他们说|别人说|老师说|朋友说|原话|转述|引用)[：:](?![“「『"‘'])[^。！？!?\n]*/gu,' ')
     .replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|'[^']*'|\x60[^\x60]*\x60/gu,' ')
     .replace(/(?:他说|她说|他们说|别人说|老师说|朋友说|你说过|你之前说|写的是|原话是|比如说|举例说|转述|摘录|引用)[^，,。！？!?\n]*/gu,' ')
     .replace(/(?:^|[，,。！？!?\n])[^，,。！？!?\n]*(?:这(?:个词|句话|种说法)|是个举例|只是举例|是什么意思)/gu,' ').trim()
@@ -110,9 +111,9 @@ const detail=/详细|详尽|展开讲|说细点|完整解释|仔细讲|多讲点
 const full=/所有步骤|全部步骤|每一步|全部流程|完整(?:的)?(?:流程|步骤|方案|计划|过程)|从头到尾|一次(?:全|讲完|说完)|别只(?:说|给|告诉)|不要只(?:说|给|告诉)/u
 const help=/建议|怎么办|怎么做|怎么处理|该怎么|给个方案|想个办法|出个主意/u
 const noAdvice=/(?:别|不想要?|不必|不要|不用|不需要)(?:你|再|急着|一直|给我|任何)?(?:分析|说教|讲道理|给我?建议|提建议|建议|给我?方案|教我|解决|出主意|听建议|告诉我怎么办)|只想(?:有人|有个人)?(?:听我|倾诉|说说|吐槽|被听见)/u
-const noCheck=/(?:别|不要|不用|不必|不需要|禁止)(?:再|去|你去|先)?(?:检查|核实|核对|验证|确认|查)/u
-const noAsk=/(?:别|不要|不用|不必|无需)(?:再|先)?(?:问|确认)|先别(?:改|动)|只讨论|只聊思路/u
-const noStep=/(?:别|不要|不用|不必|无需)(?:再|先)?(?:说|给我?|讲|告诉我|提)(?:下一步|第一步|步骤)|先让我自己想/u
+const noCheck=/(?:别|不要|不用|不必|不需要|禁止|先不|暂不|无需)(?:再|先|去|帮我|替我|你去|急着){0,2}(?:检查|核实|核对|验证|确认|查)/u
+const noAsk=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|跟我|和我|向我|帮我|替我|急着){0,2}(?:问|确认)|先别(?:改|动)|只讨论|只聊思路/u
+const noStep=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|急着)?(?:说|给我?|讲|告诉我|提)(?:下一步|第一步|步骤)|先让我自己想/u
 const urgent=/救命|急救|紧急情况|着火|火灾|自残|自杀|想死|伤害自己|流血不止|呼吸困难/u
 const code=/~~~|\x60\x60\x60/u
 
@@ -157,28 +158,35 @@ const priority=['listen-first','confirm-scope','verify-first','answer-first','on
 
 function context(text) {
   const onlyListen=noAdvice.test(text)
-  const step=/(?:下一步|第一步)(?:该|要|怎么|做什么|是|呢|[？?]|$)|(?:给我?|告诉我|只说|先说|只要)(?:第一步|下一步)|先做什么|先做哪|先干什么|从哪(?:里|儿)?开始|一次一步|一步一步|一次只(?:给|说|讲)|一件一件来/u.test(text)
-  const direct=/(?:先|直接)(?:说|给我?|讲|告诉我|回答)(?:个|一下)?(?:答案|结论|结果)|开门见山|直说|别绕弯子|再(?:回答|问|说)一次|再答一次|直接回答/u.test(text)
-  const seek=!onlyListen && (step || direct || /怎么办|怎么做|给我?(?:个|点|些)?建议|告诉我|再回答|再讲|再说|再给我/u.test(text))
+  const step=/(?:下一步|第一步)(?:该|要|怎么|做什么|是|呢|[？?]|$)|(?:给我?|告诉我|只说|先说|只要)(?:第一步|下一步|一步)|先做什么|先做哪|先干什么|从哪(?:里|儿)?开始|一次一步|一步一步|一次只(?:给|说|讲)|一件一件来/u.test(text)
+  const direct=/(?:先|直接|再)(?:说|给我?|讲|告诉我|回答)(?:个|一下)?(?:答案|结论|结果)|开门见山|直说|别绕弯子|再(?:回答|问|说)一次|再答一次|直接回答/u.test(text)
   const listen=/听我(?:讲|说)(?:完|一会儿|说|就好|吧|[，,。！!]|$)|听我倾诉|陪陪我|陪我(?:待|坐|聊|说|一会)|安慰我|想要?抱抱|抱抱我|我想倾诉/u.test(text)
   const feelings=/(?:^|[。！？，,!?；;\n])(?:我|今天|心里|现在|刚刚|觉得|真的|好|很|太|有点|有些|非常|特别|挺){0,5}(?:难过|难受|好累|累了|委屈|失落|伤心|焦虑|害怕|烦躁|孤独|失望|沮丧|压力很大|想哭|心情(?:不好|很差)|撑不住|不开心|心里堵)/u.test(text)
   const declining=/(?:别|不用|不必|不想|不要|不需要)(?:你)?(?:安慰|陪|哄|抱|听我说)/u.test(text)
-  const narrow=onlyListen || (!declining && (listen || feelings) && !seek)
   const detailed=detail.test(text) && !/(?:别|不用|不要)(?:详细|展开|举例)/u.test(text)
-  const check=/(?:^|请|先|帮我|你|再|需要|[，,。])(?:核实|核对|验证|查证)|确认过吗|有(?:没有)?(?:回执|凭据|凭证|证据)|(?:完成|通过|做好|处理好|做完|改完|成功|提交|上传|恢复|搞定|保存)了?[吗没嘛么]|(?:测试|验收)结果/u.test(text)
-  const scope=/先(?:和我|跟我|向我)?(?:问(?:我|清楚|问我)|确认(?:一下)?(?:范围|边界|对象|需求|再改|再动手|我想改|要改))|改之前先|动手前先|别擅自|不要擅自|先弄清楚范围/u.test(text)
+  const check=/(?:^|请|先|帮我|你|再|需要|然后|接着|[，,。])(?:核实|核对|验证(?!码)|查证)|确认过吗|有(?:没有)?(?:回执|凭据|凭证|证据)|(?:完成|通过|做好|处理好|做完|改完|成功|提交|上传|恢复|搞定|保存)了?[吗没嘛么]|(?:测试|验收)结果/u.test(text)
+  const progress=/进展如何|进度(?:怎么|怎样|如何|到哪)|到哪一步了|有(?:新)?进展吗|有结果了吗|最新情况/u.test(text)
+  const scope=/(?:先|再|然后|接着|请|[，,。])(?:和我|跟我|向我|帮我|替我)?(?:问(?:我|清楚|问我)|确认(?:一?下)?(?:范围|边界|对象|需求|再改|再动手|我想改|要改))|改之前先|动手前先|别擅自|不要擅自|先弄清楚范围/u.test(text)
   const imprecise=/(?:帮我|替我|麻烦你|请你).{0,14}(?:改|删|清理|整理|处理|调整|替换|换|优化)(?:一?下|改|掉|一改)|(?:这些|那些|这几个|那几个|这一块|那一块).{0,8}(?:整理|处理|修改|改掉|删掉)/u.test(text)
-  const later=/(?:别|不要|不用|不想|先不)(?:急着|先|直接)?(?:给我?|说|下|讲)?(?:结论|答案)|先(?:讲|说|给)(?:过程|理由|原因|依据)|最后(?:再)?(?:讲|说|给)结论/u.test(text)
+  const later=/(?:别|不要|不用|不想|先不)(?:急着|先|再|直接)?(?:给我?|说|下|讲)?(?:结论|答案)|先(?:讲|说|给)(?:过程|理由|原因|依据)|最后(?:再)?(?:讲|说|给)结论/u.test(text)
   const short=/简(?:短|洁|明|要|答)|精简|长话短说|(?:用|只要|就)一句话|一句话(?:告诉|回答|说|总结)|说重点|短一点|少说|别啰嗦|别展开|不用举例/u.test(text)
+  // “能不能先听我说”是在请求倾听，明确要求核实事实或确认范围时也不自动给建议。
+  const asking=listen ? text.replace(/[，,]?(?:可以吗|行不行|行吗)[?？。]?$/u,'') : text
+  const question=/(?:能不能|能否|是否|可不可以|是不是|要不要|该不该|行不行|可以吗|哪个方向)(?!(?:先|只|就)?(?:听我|陪我|安慰我|抱抱我))/u.test(asking)
+  const verify=(check || progress) && !noCheck.test(text)
+  const confirm=scope && !noAsk.test(text)
+  const giveStep=!noStep.test(text) && !full.test(text)
+  const further=giveStep && (step || /怎么办|怎么做|给我?(?:个|点|些)?建议|再回答|再给我/u.test(text))
+  const seek=verify || confirm || (!onlyListen && (further || (!later && (direct || question))))
+  const narrow=onlyListen || (!declining && (listen || feelings) && !seek)
   // 每行分别是一级适用、二级扩展、本轮禁用。禁用条件独立于当前是否已采纳联动规则。
   const modes={
-    'listen-first':[listen || onlyListen,feelings,declining],
+    'listen-first':[listen || (onlyListen && !seek),feelings,declining],
     'one-step':[step,/卡住了|无从下手|不知(?:道)?从哪|没(?:有)?头绪|接下来怎么办|该怎么做/u.test(text),
-      narrow || noStep.test(text) || full.test(text) || (detailed && !step)],
-    'verify-first':[check,/进展如何|进度(?:怎么|怎样|如何|到哪)|到哪一步了|有(?:新)?进展吗|有结果了吗|最新情况/u.test(text),
-      narrow || noCheck.test(text)],
-    'confirm-scope':[scope,imprecise,narrow || noAsk.test(text)],
-    'answer-first':[direct || /能不能|能否|是否|可不可以|是不是|要不要|该不该|行不行|可以吗|哪个方向/u.test(text),
+      narrow || !giveStep || (detailed && !step)],
+    'verify-first':[check,progress,noCheck.test(text)],
+    'confirm-scope':[scope,imprecise,noAsk.test(text) || (narrow && !confirm)],
+    'answer-first':[direct || question,
       /选哪|怎么选|哪(?:一)?个(?:更|好|合适)|来得及吗|行吗|靠谱吗|合适吗/u.test(text),narrow || later || (detailed && !direct)],
     'concise-reply':[short,/赶时间|没时间|来不及细看|快告诉我|我急用/u.test(text),
       detailed || /别简略|不必简短|不要简短|别只说重点|别省略/u.test(text)],

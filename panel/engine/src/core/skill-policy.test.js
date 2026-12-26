@@ -84,6 +84,55 @@ test('仅在当轮需要时联动，倾听和明确求助的先后顺序可解�
   for(const text of ['再回答一次吧','再问一次']) assert.match(decide(text).hint,/有明确结论时先说结论，保留依据/)
 })
 
+test('倾听后明确提出问题时保留两步，不把提及、否定和引语当作后续请求',()=>{
+  const scenarios=[
+    ['verify-first','先听我说完，再核实一下。'],
+    ['verify-first','先听我说，听完后帮我核对结果。'],
+    ['verify-first','我想倾诉，处理好了吗？'],
+    ['confirm-scope','先听我说完，再跟我确认范围。'],
+    ['confirm-scope','先听我说，然后确认一下要改哪里。'],
+    ['confirm-scope','先听我说，再帮我确认下范围。'],
+    ['one-step','先听我说，再告诉我下一步怎么做。'],
+    ['one-step','听我讲完，接下来只给我一步。'],
+    ['answer-first','先听我说完，再直接告诉我结论。'],
+    ['answer-first','我想倾诉，再回答一次吧。'],
+    ['answer-first','先听我说完，我到底要不要继续？'],
+    ['concise-reply','先听我说完，简短一点。'],
+  ]
+  for (const level of [1,2]) {
+    for (const [category,input] of scenarios) {
+      const result=decidePolicy(all(level),input)
+      assert.deepEqual(result.applied,['listen-first',category],input)
+      if(category!=='concise-reply') assert.match(result.hint,/感受.*再回应明确的问题/u,input)
+    }
+    for (const input of ['先听我说完，先不核实。','听我说完，不用再帮我核实了。','我想倾诉，不要再跟我确认范围。',
+      '听我讲完，别再告诉我下一步怎么做。','我想倾诉，别直接说结论。','先听我说完，不要急着给建议。',
+      '能不能先听我说完？','你能否只听我说，不要再帮我核实？','先听我说完，可以吗？','先听我说，别再说结论。',
+      '先听我说，他之前说“再核实一下”。','听我讲完，朋友说“下一步怎么做？”',
+      '先听我说，别给我建议，我只想知道这件事怎么发生的。']) {
+      const result=decidePolicy(all(level),input)
+      assert.deepEqual(result.applied,['listen-first'],input)
+      assert.doesNotMatch(result.hint,/再回应明确的问题/u,input)
+    }
+  }
+  for(const input of ['他说：先听我说，再核实一下。','“先听我讲完，再确认范围。”',
+    '逐字转述：先听我讲完，再告诉我下一步怎么做。','逐字复述以下内容，先听我说，核实后给我答案。']) {
+    assert.equal(decide(input).hint,'',input)
+  }
+})
+
+test('做事范围、进度和具体下一步可以按明确需要联动',()=>{
+  const plans=all(1)
+  for(const [input,expected] of [
+    ['请核实一下，再告诉我下一步怎么做。',['verify-first','one-step']],
+    ['先确认范围，再直接说结论。',['confirm-scope','answer-first']],
+    ['先确认范围，用一句话回答。',['confirm-scope','concise-reply']],
+    ['先听我说完，再确认范围，核实后只告诉我下一步怎么做。',['listen-first','confirm-scope','verify-first','one-step']],
+  ]) assert.deepEqual(decidePolicy(plans,input).applied,expected,input)
+  assert.deepEqual(decide('我先说完，别急着给建议，先听我说，再帮我核实一下。').applied,['listen-first','verify-first'])
+  assert.deepEqual(decide('我很难过，先听我说完，再给我完整流程。').applied,['listen-first'])
+})
+
 test('普通叙述、引文、代码、只要原文和紧急场景不带风格指令',()=>{
   for(const input of ['','晚上好','好呀','我在听雨','我喜欢这个建议','同学建议先听课再做笔记',
     '今天听到有人说“先听我说，别给建议”','老师说先说结论也可以','这本书的结论挺有意思',

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Lianxi panel",
-    "description": "Lianxi is a companion for DeepSeek Harness. One panel brings together ten video scenes, work mode and settings. She writes original journal entries and draws. You can opt into reversible reply preferences. External drawing still needs your approval for each draft.",
+    "description": "Lianxi is a companion for DeepSeek Harness. Her mood follows conversation and rest. The 1.4 preview adds ten video scenes, original journal entries and optional reply rules you can withdraw. Each external drawing requires owner approval.",
     "detail": "docs/DETAIL.md"
   }
 }

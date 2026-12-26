@@ -2,13 +2,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { createBrain } from '../src/core/brain.js'
 import { openStore, getMeta, setMeta } from '../src/core/store.js'
-import { migrate } from '../src/core/version.js'
+import { ensureStudioSchema } from '../src/core/studio-store.js'
+import { migrate, SCHEMA_VERSION } from '../src/core/version.js'
 import { createNotebook, ensureNotebookSchema, NOTEBOOK_LIMITS } from '../src/memory/notebook.js'
 
 function isolated(t) {
@@ -23,7 +25,7 @@ function isolated(t) {
   function brain() {
     const b = createBrain({dataRoot:root,now:()=>150,chatFetch:()=>assert.fail('禁止联网')})
     keep(b.store)
-    Object.assign(b.config,{modelEnabled:false,embedMode:'off',sleepEnabled:false,backupEnabled:false})
+    Object.assign(b.config,{modelEnabled:false,embedMode:'off',sleepEnabled:false,backupEnabled:false,creativeNotesEnabled:true})
     return b
   }
   return { root, close, brain, db:()=>keep(openStore(root)),
@@ -35,7 +37,7 @@ const legacy = { nextId:8, pieces:[
 ] }
 const rows = db => db.prepare('SELECT count(*) AS count FROM notebook_entries').get().count
 
-test('真实 v4 数据目录先备份，首次恢复旧快照，后续编辑和删空均不受旧快照影响', t => {
+test('真实 v4 数据目录先备份，首次恢复旧快照，后续编辑和删空均不受旧快照影响', async t => {
   const f = isolated(t)
   const old = f.db()
   setMeta(old,'SCHEMA_VERSION','4')
@@ -45,7 +47,7 @@ test('真实 v4 数据目录先备份，首次恢复旧快照，后续编辑和�
   const snapshot = join(f.root,'snapshots','snapshot-000000000000001-0000.json')
   writeFileSync(snapshot,JSON.stringify({at:100,notebook:legacy}))
   let b = f.brain()
-  assert.equal(getMeta(b.store,'SCHEMA_VERSION'),'5')
+  assert.equal(getMeta(b.store,'SCHEMA_VERSION'),String(SCHEMA_VERSION))
   assert.equal(getMeta(b.store,'other'),'保留相邻数据')
   const files = readdirSync(join(f.root,'backups')).filter(s=>/^state-v4-.*\.db$/u.test(s))
   assert.equal(files.length,1)
@@ -60,14 +62,21 @@ test('真实 v4 数据目录先备份，首次恢复旧快照，后续编辑和�
   const edited = b.notebook.update('n2',{book:'夏季',title:'晚风',text:'编辑后风铃响了',favorite:true},1)
   assert.equal(edited.touched,150)
   assert.equal(edited.source,'legacy')
-  assert.equal(b.notebook.write('鲢汐的私人画稿',{kind:'draft',source:'lianxi'}).id,'n8')
-  assert.equal(b.memory.count(),0,'本子不写入普通记忆')
+  const windowId = 'web:private-notebook'
+  assert.equal(b.notebook.write('假冒画稿',{kind:'draft',source:'lianxi'}).code,'invalid')
+  await b.receive({windowId,source:'human',eventId:'notebook-turn',payload:'今天河边的风很轻。'})
+  const before = b.memory.count()
+  assert.equal(b.jotIdea(windowId,{kind:'draft',text:'鲢汐的私人画稿'}),'saved')
+  b.endTurn(windowId)
+  assert.equal(b.notebook.read('n8').kind,'draft')
+  assert.equal(b.memory.count(),before,'本子不写入普通记忆')
   f.close(b.store)
   b = f.brain()
   assert.deepEqual(b.notebook.read('n2'),edited,'未新拍快照也应立即持久化')
   assert.equal(b.watchdog.restore().ok,true)
   assert.deepEqual(b.notebook.read('n2'),edited)
   assert.equal(b.notebook.read('n8').source,'lianxi')
+  assert.equal(b.notebook.edit('n8','改成另一幅画').code,'read-only')
   for (const p of b.notebook.list()) assert.equal(b.notebook.remove(p.id,p.version),true)
   f.close(b.store)
   b = f.brain()
@@ -101,7 +110,7 @@ test('两个连接交错保存，过期修改和删除返回冲突，删除最�
   let time = 50
   const a = createNotebook({store:f.db(),now:()=>time})
   const b = createNotebook({store:f.db(),now:()=>time})
-  const one = a.write('天光',{book:'画集',kind:'draft',source:'lianxi'})
+  const one = a.write('天光',{book:'画集'})
   const old = b.read(one.id)
   time = 60
   const two = a.update(one.id,{text:'天光渐亮',favorite:true,pinned:true},1)
@@ -114,14 +123,90 @@ test('两个连接交错保存，过期修改和删除返回冲突，删除最�
     assert.equal(b.remove(one.id,v).code,'invalid')
   }
   assert.deepEqual(b.read(one.id),two)
-  assert.equal(b.update(one.id,{source:'owner'},2).code,'invalid')
-  assert.equal(b.update(one.id,{kind:'note'},2).code,'invalid')
+  assert.equal(b.update(one.id,{source:'lianxi'},2).code,'invalid')
+  assert.equal(b.update(one.id,{kind:'draft'},2).code,'invalid')
   assert.equal(b.remove(one.id,2),true)
   assert.equal(a.read(one.id),null)
   assert.equal(a.update(one.id,{title:'改'},2),null)
   assert.equal(a.remove(one.id,2),false)
   assert.equal(b.write('下一篇').id,'n2')
   assert.equal(a.write('再下一篇').id,'n3')
+})
+
+test('已有画稿保留原作者，鲢汐画稿只改收藏置顶，旧用户稿不可换作者', t => {
+  const f = isolated(t)
+  const store = f.db()
+  ensureNotebookSchema(store)
+  // 老版本的作者字段仅表示历史来源。直接装入旧行，独立于新稿的作者证明。
+  const seed = store.prepare("INSERT INTO notebook_entries(seq,book,title,text,at,touched,pinned,favorite,version,source,kind) VALUES(?,'画稿','春山',?,10,12,0,0,2,?,'draft')")
+  seed.run(1,'  小舟和山影  ','lianxi')
+  seed.run(2,'用户的旧画稿','owner')
+  const nb = createNotebook({store,now:()=>15})
+  const old = nb.read('n1')
+  assert.equal(nb.write('用户新稿',{kind:'draft'}).code,'invalid')
+  assert.equal(nb.write('自行指定作者',{kind:'draft',source:'lianxi'},Symbol()).code,'invalid')
+  assert.equal(nb.count(),2)
+  for (const patch of [{book:'另一本'},{title:'改名'},{text:old.text},{text:'换画',favorite:true},{book:'画稿',pinned:true}]) {
+    assert.equal(nb.update(old.id,patch,2).code,'read-only')
+    assert.deepEqual(nb.read(old.id),old,'不可部分执行混合补丁')
+  }
+  assert.equal(nb.edit(old.id,'换一幅',{favorite:true}).code,'read-only')
+  assert.equal(nb.update(old.id,{pinned:'true'},2).code,'invalid')
+  store.exec(`CREATE TRIGGER forbid_draft_text BEFORE UPDATE OF book,title,text ON notebook_entries
+    WHEN OLD.source='lianxi' AND OLD.kind='draft' BEGIN SELECT RAISE(ABORT,'immutable'); END`)
+  const marked = nb.update(old.id,{favorite:true,pinned:true},2)
+  assert.deepEqual(marked,{...old,favorite:true,pinned:true,touched:15,version:3})
+  const another = createNotebook({store:f.db()})
+  assert.deepEqual(another.read(old.id),marked)
+  assert.equal(another.update(old.id,{favorite:false},2).code,'conflict')
+  assert.equal(another.remove(old.id,2).code,'conflict')
+  assert.equal(another.remove(old.id,3),true)
+  assert.equal(nb.read(old.id),null)
+  assert.equal(nb.update('n2',{source:'lianxi'},2).code,'invalid')
+  assert.equal(nb.update('n2',{text:'用户仍可处理旧稿'},2).source,'owner')
+  assert.equal(nb.read('n2').kind,'draft')
+  assert.equal(nb.write('新笔记').id,'n3')
+})
+
+test('v5 画稿升级只承接有匹配原始回执的作品，旧手改稿和用户稿仍可查阅', t => {
+  const f = isolated(t)
+  const db = f.db()
+  setMeta(db,'SCHEMA_VERSION','5')
+  ensureNotebookSchema(db)
+  ensureStudioSchema(db)
+  const add = db.prepare(`INSERT INTO notebook_entries(seq,book,title,text,at,touched,pinned,favorite,version,source,kind)
+    VALUES(?,'画稿',?,?,10,12,0,0,2,?,'draft')`)
+  const receipt = db.prepare(`INSERT INTO studio_requests(request_id,kind,fingerprint,state,result_id,created,updated)
+    VALUES(?,'note',?,'succeeded',?,10,10)`)
+  function oldPage(n,title,text,original,source='lianxi') {
+    add.run(n,title || text,text,source)
+    if (!original) return
+    // v5 按旧版传入的空标题和未传入的星标、置顶计算摘要。
+    const input = JSON.stringify([source,'draft','画稿',title,original,null,null])
+    receipt.run('legacy-receipt-000-'+n,createHash('sha256').update(input).digest('hex'),'n'+n)
+  }
+  oldPage(1,'','春山听雨','春山听雨')
+  oldPage(2,'手改稿','改过的文字','改之前的文字')
+  oldPage(3,'用户稿','小路','小路','owner')
+  oldPage(4,'无回执','花窗')
+  f.close(db)
+  let b = f.brain()
+  const pending = () => b.studio.run({action:'drafts.list'}).items.map(x=>x.id)
+  assert.equal(getMeta(b.store,'SCHEMA_VERSION'),String(SCHEMA_VERSION))
+  assert.equal(b.notebook.count(),4)
+  assert.deepEqual(pending(),['n1'])
+  assert.equal(b.notebook.read('n2').text,'改过的文字')
+  assert.equal(b.notebook.read('n3').source,'owner')
+  assert.equal(b.notebook.read('n4').text,'花窗')
+  assert.equal(b.notebook.update('n1',{favorite:true,pinned:true},2).version,3)
+  f.close(b.store)
+  b = f.brain()
+  assert.deepEqual(pending(),['n1'])
+  assert.equal(b.studio.run({action:'drafts.get',id:'n1'}).draft.version,3)
+  b.store.prepare('UPDATE notebook_entries SET text=? WHERE seq=1').run('被覆盖的画稿')
+  assert.deepEqual(pending(),[])
+  assert.equal(b.studio.run({action:'drafts.get',id:'n1'}).reason,'not-artist')
+  assert.equal(b.notebook.count(),4)
 })
 
 test('仅当数据库没有编号标志且没有明细时导入，损坏输入不能抢占导入机会', t => {
@@ -238,7 +323,11 @@ test('写入后进程直接退出，不跑停机或快照钩子，重启仍能�
   const code = `
     import { createBrain } from '${new URL('../src/core/brain.js',import.meta.url).href}'
     const b = createBrain({ dataRoot:process.argv[1], now:()=>123, chatFetch:()=>{ throw new Error('offline') } })
-    const p = b.notebook.write('山茶的画稿',{ source:'lianxi',kind:'draft' })
+    Object.assign(b.config,{modelEnabled:false,embedMode:'off',creativeNotesEnabled:true})
+    const windowId='web:crash-test'
+    await b.receive({windowId,source:'human',eventId:'crash-turn',payload:'今天看到了山茶花。'})
+    if (b.jotIdea(windowId,{kind:'draft',text:'山茶的画稿'})!=='saved') process.exit(72)
+    const p = b.notebook.read('n1')
     b.notebook.update(p.id,{favorite:true},1)
     const deleted = b.notebook.write('要删除的旧页')
     b.notebook.remove(deleted.id,1)

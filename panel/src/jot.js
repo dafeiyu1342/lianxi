@@ -3,9 +3,12 @@ export function registerJot(ctx,brain) {
   if (!ctx?.tools?.register || typeof brain?.jotIdea!=='function') return null
   return ctx.tools.register({
     name:'lianxi_jot', host:'independent',
-    description:'Save your own thought or art draft locally for the owner. No private quotes or secrets. One per kind per turn. Never generates images.',
+    description: 'Save one original local note or propose one artwork draft for owner approval via the image API (no direct generation, read, edit, or delete). Never include private chat text, names, or secrets. One entry per kind per turn.',
     parameters:{type:'object',additionalProperties:false,required:['kind','text'],properties:{
-      kind:{type:'string',enum:['note','draft']},text:{type:'string'},title:{type:'string'},
+      kind:{type:'string',enum:['note','draft'],description:'note: personal idea; draft: image prompt proposal for owner review.'},
+      text:{type:'string',description:'Original note or image prompt (1-20000 chars), excluding private quotes, names, or secrets.'},
+      title:{type:'string',description:'Optional single-line title (1-80 chars).'},
+      size:{type:'string',enum:['1024x1024','1024x1536','1536x1024'],description:'Optional aspect ratio, draft only.'},
     }},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     async execute(args,exec) {

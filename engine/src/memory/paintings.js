@@ -18,6 +18,34 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const fail = reason => ({ok:false,reason})
 const stat = file => lstatSync(file,{throwIfNoEntry:false})
 
+const artistKeys = new Set(['medium','title','description','draftId','draftVersion'])
+const text = (v,limit) => typeof v==='string' && v.isWellFormed() && /[^\s\p{Cf}]/u.test(v) &&
+  v.length<=limit && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(v)
+function credit(value) {
+  if (!value || typeof value!=='object' || Array.isArray(value) ||
+      ![Object.prototype,null].includes(Object.getPrototypeOf(value)) ||
+      !['medium','title','description'].every(k=>Object.hasOwn(value,k)) ||
+      Object.hasOwn(value,'draftId')!==Object.hasOwn(value,'draftVersion') ||
+      Object.keys(value).some(k=>!artistKeys.has(k))) return null
+  const {medium,title,description,draftId,draftVersion}=value
+  if (!['local','service'].includes(medium) || !text(title,80) || /[\t\r\n\u2028\u2029]/u.test(title) ||
+      !text(description,4000)) return null
+  // 与创作回执逐字核对，不能在读盘时替换空白或重整标题。
+  const artist={medium,title,description}
+  if (Object.hasOwn(value,'draftId')) {
+    if (typeof draftId!=='string' || !/^n[1-9]\d{0,15}$/u.test(draftId) ||
+        !Number.isSafeInteger(Number(draftId.slice(1))) ||
+        !Number.isSafeInteger(draftVersion) || draftVersion<=0) return null
+    Object.assign(artist,{draftId,draftVersion})
+  }
+  return artist
+}
+
+// 文件侧只校验本次创作各字段与图像的一致性。最终归属还须由宿主核对独立的创作回执。
+const binding = (p,artist) => 'v1:'+digest(JSON.stringify([
+  p.id,p.requestId,p.version,p.at,p.ext,p.hash,p.prompt,artist,
+]))
+
 function regular(s, max) {
   return !!s && s.isFile() && s.nlink === 1 && s.size > 0 && s.size <= max
 }
@@ -72,7 +100,7 @@ function validMeta(raw) {
   const b64 = typeof raw.b64 === 'string' && raw.b64
   if (!url && !ext && !b64) return null
   const at = Number(raw.at)
-  return {
+  const item = {
     id:raw.id, prompt:String(raw.prompt ?? '').slice(0,4000), url, ext, at:Number.isFinite(at) ? at : 0,
     favorite:raw.favorite === true, version:raw.version ?? 1,
     ...(raw.ephemeral === true ? {ephemeral:true} : {}),
@@ -81,12 +109,20 @@ function validMeta(raw) {
     ...(typeof raw.hash === 'string' ? {hash:raw.hash} : {}),
     ...(b64 ? {b64} : {}),
   }
+  // 旧数据、导入资料与只有链接的记录即使带同名字段，也不能凭此补认作者。
+  if (!raw.imported && !raw.ephemeral && !raw.b64 && !raw.url && ext && request(raw.requestId) &&
+      /^[0-9a-f]{64}$/u.test(item.hash) && Number.isSafeInteger(raw.version)) {
+    const artist=credit(raw.artist)
+    if (artist && raw.artistBinding===binding(item,artist)) item.artist=artist
+  }
+  return item
 }
 
-export function createPaintings({ now = Date.now, dir = null } = {}) {
+export function createPaintings({ now = Date.now, dir = null, artistKey } = {}) {
   const paintings = []
   const uncertain = new WeakSet()
   const checked = new WeakSet()
+  const verified = new WeakMap()
   let nextId = 1, identity, unavailable = false
   const file = (id, ext) => join(dir,id+'.'+ext)
   const meta = id => file(id,'json')
@@ -113,6 +149,7 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
       atomicWrite(dir,file(p.id,p.ext),bytes)
     }
     const {persisted,b64,...record} = p
+    if (record.artist) record.artistBinding=binding(record,record.artist)
     try { atomicWrite(dir,meta(p.id),JSON.stringify(record)) } catch (err) {
       // 改名已成功但目录刷盘失败，仍按原编号追踪。用户删除时必须先写删除标记。
       if (err.message==='sync-after-rename') uncertain.add(p)
@@ -189,10 +226,7 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
         } catch { /* 坏的旧元数据不删除，不影响其他图 */ }
       }
       paintings.sort((a,b)=>seq(a.id)-seq(b.id))
-      while (paintings.length>MAX_PAINTINGS) {
-        const oldest=paintings.find(p=>!p.favorite)
-        if (!oldest || !remove(oldest.id).ok) break
-      }
+      // 旧图、导入资料和新作品独立计数。启动不因合计超过上限删除用户的文件。
     } catch { unavailable=true }
   }
   function readdirChecked() {
@@ -200,14 +234,29 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
     return readdirSync(dir)
   }
 
-  function add({prompt, url=null, b64=null, ext='png', ephemeral=false, imported=false, requestId}={}) {
+  function add({prompt, url=null, b64=null, ext='png', ephemeral=false, imported=false, requestId, artist}={}, key) {
     const previous = request(requestId) && paintings.find(p=>p.requestId===requestId)
-    if (previous) return view(previous)
+    if (previous && !previous.artist) return view(previous)
     const bytes = b64 ? decodeBase64(b64) : null
     const format = imageFormat(bytes)
     if ((!bytes && (!url || typeof url!=='string' || url.length>8192)) || (request(requestId) && b64 && !format)) return null
-    const oldest = paintings.length>=MAX_PAINTINGS && !request(requestId) && paintings.find(p=>!p.favorite && (!dir || p.persisted))
-    const overflow = paintings.length>=MAX_PAINTINGS && !oldest
+    const author = typeof artistKey==='symbol' && key===artistKey && request(requestId) &&
+      format && !imported && !ephemeral && credit(artist)
+    const caption=String(prompt || '').slice(0,4000)
+    if (previous) {
+      // 不能仅凭请求编号从导入或旧入口拿到另一幅画的创作结果。
+      if (!author || caption!==previous.prompt || digest(bytes)!==previous.hash ||
+          binding(previous,author)!==binding(previous,previous.artist)) return null
+      const saved=view(previous)
+      return saved.artist ? saved : null
+    }
+    // 持内部画笔凭据的创作统一由工作室按已签回执限额，文件标记本身不能占用作品名额。
+    const bucket = imported===true ? 'imported' : 'legacy'
+    const full = !author && paintings.length>=MAX_PAINTINGS && counts()[bucket]>=MAX_PAINTINGS
+    // 只让原有内部滚动 API 淘汰普通旧记录。显式创作、导入和已有请求凭据都不得卷入。
+    const oldest = full && bucket==='legacy' && !request(requestId) && !artist &&
+      paintings.find(p=>!p.favorite && !p.imported && !p.artist && !p.requestId && (!dir || p.persisted))
+    const overflow = full && !oldest
     let ready=false
     if (dir && !overflow) {
       try {
@@ -219,10 +268,11 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
       } catch { /* 目录不可写，保留本次结果 */ }
     }
     const p = {
-      id:'p'+nextId++, at:now(), prompt:String(prompt || '').slice(0,4000),
+      id:'p'+nextId++, at:now(), prompt:caption,
       url:typeof url==='string' && url.length<=8192 && url || null,
       ext:bytes ? format || (EXTS.includes(ext)?ext:'png') : null,
       favorite:false, version:1, persisted:false,
+      ...(author ? {artist:author} : {}),
       ...(imported === true ? {imported:true} : {}),
       ...(request(requestId) ? {requestId} : {}),
       ...(ephemeral && !bytes ? {ephemeral:true} : {}),
@@ -244,16 +294,58 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
       // 无法记下流水号时给本次临时作品独立编号，重启后不能误指向下一张正常入库的画。
       do { p.id='p'+(8_000_000_000_000_000+randomInt(2**47)) } while (find(p.id))
     }
-    if (format) checked.add(p)
+    if (format) {
+      p.hash ??= digest(bytes)
+      checked.add(p)
+    }
     paintings.push(p)
     if (oldest && (!dir || p.persisted)) remove(oldest.id)
     return view(p)
   }
 
+  // 等文件系统的时间刻度走过后再缓存，避免同一刻度内的等长替换沿用旧校验。
+  function credited(p) {
+    if (!p.artist || !p.ext || !p.hash || p.imported || p.ephemeral) return false
+    if (!p.persisted) return !!p.b64 && checked.has(p)
+    try {
+      checkRoot()
+      const image=stat(file(p.id,p.ext)), info=stat(meta(p.id))
+      if (!regular(image,IMAGE_BYTES) || !regular(info,MAX_META)) return false
+      const files=[image,info,stat(marker)]
+      const cutoff=Date.now()-1000
+      const stable=files.every(s=>!s || s.ctimeMs<cutoff)
+      const stamp=files.map(s=>s && [s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join(':')).join('/')
+      if (stable && verified.get(p)===stamp) return true
+      const disk=load(p.id)
+      if (!disk?.artist || binding(disk,disk.artist)!==binding(p,p.artist) || !read(p.id)) return false
+      if (stable) verified.set(p,stamp)
+      return true
+    } catch { return false }
+  }
   function view(p) {
-    const {hash,b64,...record} = p
+    const {hash,b64,artist,...record} = p
+    if (credited(p)) record.artist={...artist}
     if (!p.ext) delete record.ext
     return {...record, local:!!p.ext, hasImage:!!(p.url || p.ext)}
+  }
+  function counts() {
+    const totals={total:paintings.length,created:0,imported:0,legacy:0}
+    for (const p of paintings) totals[p.imported ? 'imported' : credited(p) ? 'created' : 'legacy']++
+    return totals
+  }
+  // 只给宿主核验，不展开提示词、图片或外部地址。返回副本，不能借此修改来源。
+  function albumEntries() {
+    return paintings.map(p=>({
+      id:p.id, local:!!p.ext, persisted:p.persisted,
+      hash:/^[0-9a-f]{64}$/u.test(p.hash) ? p.hash : null,
+      ...(p.requestId ? {requestId:p.requestId} : {}),
+      ...(p.imported ? {imported:true} : {}),
+      ...(credited(p) ? {artist:{...p.artist}} : {}),
+    }))
+  }
+  function imageDigest(id) {
+    const result=read(id)
+    return result ? digest(result.bytes) : null
   }
   const list = () => paintings.map(view)
   const get = id => { const p=find(id); return p ? view(p) : null }
@@ -303,6 +395,7 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
     if (typeof favorite!=='boolean') return fail('invalid-favorite')
     const p=find(id), error=check(p,expectedVersion)
     if (error) return error
+    if (p.artist && !credited(p)) return fail('conflict')
     if (p.favorite===favorite) return {ok:true,painting:view(p)}
     if (!Number.isSafeInteger(p.version+1)) return fail('conflict')
     const updated={...p,favorite,version:p.version+1}
@@ -327,5 +420,6 @@ export function createPaintings({ now = Date.now, dir = null } = {}) {
     const pending=stored && clean(id)
     return { ok:true, id, ...(pending ? {cleanupPending:true} : {}) }
   }
-  return { add, get, list, read, image, setFavorite, remove, snapshot, count:()=>paintings.length }
+  return { add, get, list, read, image, setFavorite, remove, snapshot, count:()=>paintings.length,
+    albumEntries, counts, digest:imageDigest }
 }

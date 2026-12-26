@@ -1,10 +1,11 @@
 // 数据入口与模型工具分开。只有宿主所有者可以浏览、改写和提交外部画图。
 // lianxi_jot 只能向此模块添加当前轮的本地原创新条目。
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { NOTEBOOK_LIMITS } from '../memory/notebook.js'
 import { MAX_PAINTINGS } from '../memory/paintings.js'
 import { ensureStudioSchema } from './studio-store.js'
-import { decodeBase64, imageFormat } from './painting-image.js'
+import { imageFormat } from './painting-image.js'
+import { createArtLedger } from './art-ledger.js'
 
 const fail = reason => ({ok:false,reason})
 const ok = data => ({ok:true,...data})
@@ -40,10 +41,12 @@ function noteResult(row) {
 }
 
 // 文件路径、外部签名链接、完整输入和图片字节不会出现在目录。
-function paintingView(row,full=false) {
+function paintingView(row,full=false,legacy=false) {
   const {id,at,ext,version}=row
   const text=String(row.prompt || '')
   return {id,at,local:row.local===true,ephemeral:!!row.ephemeral,persisted:row.persisted!==false,
+    ...(!legacy && row.artist ? {title:row.artist.title,medium:row.artist.medium,
+      ...(full ? {description:row.artist.description}:{}),source:'lianxi'} : {}),
     ...(row.imported===true ? {imported:true}:{}),
     favorite:row.favorite===true,version,ext:ext||null,...(full?{prompt:text}:{preview:preview(text)})}
 }
@@ -54,15 +57,15 @@ function jobView(row) {
   return {requestId,state,created,updated,...(paintingId?{paintingId}:{}),...(reason?{reason}:{})}
 }
 
-export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,notify=()=>{}}) {
+export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,artistKey,notify=()=>{}}) {
   ensureStudioSchema(store)
+  const ledger=createArtLedger(store,notebook,paintings)
   const seed=randomBytes(32)
   let active=null, closed=false, pendingResult=null
   const read=store.prepare('SELECT * FROM studio_requests WHERE request_id=?')
   const imported=store.prepare('SELECT * FROM studio_imports WHERE request_id=?')
-  const reserve=store.prepare('INSERT INTO studio_imports(request_id,fingerprint,created) VALUES(?,?,?)')
-  const associate=store.prepare('UPDATE studio_imports SET painting_id=? WHERE request_id=? AND painting_id IS NULL')
-  const latest=store.prepare("SELECT * FROM studio_requests WHERE kind='paint' ORDER BY created DESC,rowid DESC LIMIT 1")
+  const latest=store.prepare(`SELECT s.* FROM studio_requests s JOIN art_intents a ON s.request_id=a.request_id
+    WHERE s.kind='paint' ORDER BY s.created DESC,s.rowid DESC LIMIT 1`)
   const insert=store.prepare('INSERT INTO studio_requests(request_id,kind,fingerprint,state,result_id,created,updated) VALUES (?,?,?,?,?,?,?)')
   const finish=store.prepare("UPDATE studio_requests SET state=?,result_id=?,reason=?,updated=? WHERE request_id=? AND state='running'")
   const tick=()=>Math.trunc(now())
@@ -70,17 +73,28 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   function record(...args) {
     if (insert.run(...args).changes!==1) throw new Error('请求登记失败')
   }
+  function transaction(fn) {
+    store.exec('SAVEPOINT studio_decision')
+    try {
+      const result=fn()
+      store.exec('RELEASE studio_decision')
+      return result
+    } catch (error) {
+      store.exec('ROLLBACK TO studio_decision; RELEASE studio_decision')
+      throw error
+    }
+  }
 
   // 重启后先对照画册。只有已落盘作品能证明生成完毕。其余中断任务保留待核对状态，不再发送。
   for (const row of store.prepare("SELECT request_id FROM studio_requests WHERE state='running'").all()) {
-    const saved=paintings.list().find(p=>p.requestId===row.request_id)
+    const saved=paintings.list().find(p=>p.requestId===row.request_id && ledger.attest(p.id,row.request_id))
     finish.run(saved?'succeeded':'unknown',saved?.id || null,saved?null:'unknown',tick(),row.request_id)
   }
 
-  function addPage(fields,requestId,source) {
+  function addPage(fields,requestId,source,size) {
     if (imported.get(requestId)) return fail('conflict')
     const data=normalize(fields)
-    const fingerprint=hash([source,data.kind||'note',...noteFields.map(key=>data[key])])
+    const fingerprint=hash([source,data.kind||'note',...noteFields.map(key=>data[key]),size])
     const prior=read.get(requestId)
     if (prior) {
       if (prior.kind!=='note' || prior.fingerprint!==fingerprint) return fail('conflict')
@@ -88,8 +102,11 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     }
     store.exec('SAVEPOINT studio_write')
     try {
-      const row=notebook.write(data.text,{...data,source})
-      if (row && !row.error) record(requestId,'note',fingerprint,'succeeded',row.id,tick(),tick())
+      const row=notebook.write(data.text,{...data,source},source==='lianxi' ? artistKey : undefined)
+      if (row && !row.error) {
+        record(requestId,'note',fingerprint,'succeeded',row.id,tick(),tick())
+        if (row.kind==='draft') ledger.mark(row,requestId,size)
+      }
       store.exec('RELEASE studio_write')
       if (row && !row.error) signal()
       return noteResult(row)
@@ -99,35 +116,8 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     }
   }
 
-  // 手机或外部工具绘制的成品可直接归入画册。只接收文件字节，不跟随 URL，不请求画图。
-  function importImage(body) {
-    if (!exact(body,['requestId','confirmed','prompt','b64']) || body.confirmed!==true ||
-        !validRequest(body.requestId) || !validText(body.prompt,4000)) return fail('invalid')
-    const {requestId,prompt,b64}=body
-    const bytes=decodeBase64(b64)
-    const ext=imageFormat(bytes)
-    if (!ext) return fail('bad-image')
-    const fingerprint=hash([prompt,createHash('sha256').update(bytes).digest('hex')])
-    if (read.get(requestId)) return fail('conflict')
-    const prior=imported.get(requestId)
-    if (prior) {
-      if (prior.fingerprint!==fingerprint) return fail('conflict')
-      const saved=prior.painting_id ? paintings.get(prior.painting_id) : paintings.list().find(p=>p.requestId===requestId)
-      if (saved?.imported && saved.requestId===requestId) return ok({painting:paintingView(saved,true)})
-      return fail(prior.painting_id?'not-found':'storage')
-    }
-    if (active) return fail('busy')
-    if (paintings.count()>=MAX_PAINTINGS) return fail('capacity')
-    if (reserve.run(requestId,fingerprint,tick()).changes!==1) return fail('storage')
-    const image=paintings.add({requestId,prompt,b64,ext,imported:true})
-    if (!image?.id || !image.local) return fail('storage')
-    try { associate.run(image.id,requestId) } catch { /* 重试时也可以从画册元数据核对编号 */ }
-    signal()
-    return ok({painting:paintingView(image,true)})
-  }
-
   // 只将确认所需的域名和模型投影到界面。切换账号、端点、模型或协议后旧确认立即失效。
-  function quote() {
+  function quote(page) {
     const {enabled,protocol,model,endpoint,secret}=setup()
     let target=''
     try {
@@ -135,9 +125,14 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       if (['http:','https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash) target=u.origin
     } catch { /* 未配置 */ }
     const ready=!!(enabled && model && secret && target)
-    const configToken=createHmac('sha256',seed)
-      .update(JSON.stringify([enabled,protocol,model,endpoint,secret])).digest('hex')
-    return {enabled,ready,model,protocol,target,configToken}
+    const configToken=page && createHmac('sha256',seed)
+      .update(JSON.stringify([enabled,protocol,model,endpoint,secret,page.id,page.version,page.size,page.text])).digest('hex')
+    return {enabled,ready,model,protocol,target,...(configToken ? {configToken}:{})}
+  }
+  function jobInfo(page) {
+    const last=currentJob(latest.get())
+    const missing=last?.paintingId && !ledger.originals().has(last.paintingId)
+    return {...quote(page),active:active?getJob(active.id):null,latest:missing?null:last}
   }
   function currentJob(row) {
     if (row?.kind!=='paint') return null
@@ -162,45 +157,72 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     active=null
     signal()
   }
-  async function generate(task,prompt,size) {
+  async function generate(task,page) {
     let reason='failed'
     const onError=(_,code)=>{
       if (['timeout','image-unavailable','cancelled','storage'].includes(code)) reason=code
     }
     try {
-      const image=await paint(prompt,{ requestId:task.id, paintOpts:{size,download:true,signal:task.controller.signal},onError })
+      const image=await paint(page.text,{ requestId:task.id,artist:task.artist,
+        paintOpts:{size:task.size,download:true,signal:task.controller.signal},onError })
       if (task.controller.signal.aborted) return complete(task,'cancelled',null,'cancelled')
       if (!image?.id) return complete(task,'failed',null,reason)
-      complete(task,'succeeded',image.id,image.persisted===false?'storage':image.local?null:'image-unavailable')
+      if (!ledger.attest(image.id,task.id)) return complete(task,'unknown',null,'image-unavailable')
+      complete(task,'succeeded',image.id,image.persisted===false?'storage':null)
     } catch {
       if (task.controller.signal.aborted) complete(task,'cancelled',null,'cancelled')
       else complete(task,'unknown',null,'unknown')
     }
   }
+
+  // 发给服务商的文本与画幅始终从她的原稿读取。所有者选择是否批准这一稿，不能替换内容。
   function start(body) {
-    const {requestId,confirmed,configToken,size,prompt}=body
-    if (!exact(body,['action','prompt','requestId','confirmed','configToken','size']) ||
-        !validRequest(requestId) || !validText(prompt,4000) || !prompt.trim() ||
-        !sizes.includes(size) || !validText(configToken,128) || confirmed!==true) return fail('invalid')
-    const fingerprint=hash([prompt,size,configToken])
+    const {requestId,confirmed,configToken,draftId,expectedVersion}=body
+    if (!exact(body,['action','draftId','requestId','expectedVersion','confirmed','configToken']) ||
+        !validRequest(requestId) || !validId(draftId,'n') || !validVersion(expectedVersion) ||
+        !validText(configToken,128) || confirmed!==true) return fail('invalid')
+    const fingerprint=hash([draftId,expectedVersion,configToken])
     if (imported.get(requestId)) return fail('conflict')
     const prior=read.get(requestId)
-    if (prior) return prior.kind==='paint' && prior.fingerprint===fingerprint
+    if (prior) return prior.kind==='paint' && prior.fingerprint===fingerprint && ledger.hasTicket(requestId)
       ? ok({job:currentJob(prior)}) : fail('conflict')
     if (active) return fail('busy')
     if (!flush()) return fail('storage')
-    const current=quote()
+    const page=ledger.draft(draftId)
+    if (!page) return fail('not-artist')
+    if (page.state==='succeeded' || page.completed) return fail('already-drawn')
+    if (expectedVersion!==page.version) return fail('draft-changed')
+    const current=quote(page)
     if (!current.enabled) return fail('disabled')
     if (!current.ready) return fail('not-configured')
     if (current.configToken!==configToken) return fail('config-changed')
-    if (current.protocol==='dashscope' && prompt.length>800) return fail('invalid')
-    if (paintings.count()>=MAX_PAINTINGS) return fail('capacity')
-    // 先写回执再调用服务。开始之后只有显式新确认才能发起下一笔。
-    const task={id:requestId, controller:new AbortController()}
-    record(requestId,'paint',fingerprint,'running',null,tick(),tick())
+    if (page.text.length>(current.protocol==='dashscope'?800:4000)) return fail('invalid')
+    if (ledger.originals().size>=MAX_PAINTINGS) return fail('capacity')
+    const artist={medium:'service',title:page.title,description:page.text,draftId,draftVersion:page.version}
+    const task={id:requestId,controller:new AbortController(),artist,
+      size:current.protocol==='dashscope'?page.size.replace('x','*'):page.size}
+    // 先持久化本次批准和任务，确认写入后才发到服务端。
+    transaction(()=>{
+      record(requestId,'paint',fingerprint,'running',null,tick(),tick())
+      ledger.plan(requestId,artist,tick())
+    })
     active=task
-    void generate(task,prompt,current.protocol==='dashscope'?size.replace('x','*'):size)
+    void generate(task,page)
     return ok({job:getJob(requestId)})
+  }
+
+  // 仅由引擎自己的画笔提交。此通道无法调用模型、使用服务密钥或读用户上传的图片。
+  function saveLocal(artist,bytes,key) {
+    if (closed || typeof artistKey!=='symbol' || key!==artistKey || artist?.medium!=='local') return fail('invalid')
+    if (active) return fail('busy')
+    if (ledger.originals().size>=MAX_PAINTINGS) return fail('capacity')
+    if (imageFormat(bytes)!=='png') return fail('bad-image')
+    const requestId=randomUUID()
+    ledger.plan(requestId,artist,tick())
+    const image=paintings.add({requestId,prompt:artist.description,b64:bytes.toString('base64'),ext:'png',artist},artistKey)
+    if (!image?.id || !ledger.attest(image.id,requestId)) return fail('storage')
+    signal()
+    return ok({id:image.id,persisted:image.persisted})
   }
 
   function run(body) {
@@ -209,29 +231,41 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     const {action,id,expectedVersion,requestId}=body
     const match=(...keys)=>exact(body,['action',...keys])
     const isNote=validId(id,'n'), isPainting=validId(id,'p')
-    if (action==='notes.list' || action==='paintings.list') {
+    const legacy=action.startsWith('materials.')
+    if (['notes.list','paintings.list','materials.list','drafts.list'].includes(action)) {
       const {q='',favorite=false,book='',kind}=body
       if (!validText(q,NOTEBOOK_LIMITS.q) || typeof favorite!=='boolean') return fail('invalid')
       if (action==='notes.list') {
         if (!match('q','book','favorite','kind') || !validText(book,NOTEBOOK_LIMITS.book)
           || (kind!==undefined && !['note','draft'].includes(kind))) return fail('invalid')
-        const {pieces,count,total,totalChars,books,limits}=notebook.snapshot({q,book:book||undefined,
-          favorite:favorite || undefined,kind})
+        const {pieces,count,total,totalChars,books,limits}=notebook.snapshot({q,book:book||undefined,favorite,kind})
         return ok({items:pieces.map(p=>noteView(p)),count,total,totalChars,books,limits})
       }
-      if (!match('q','favorite')) return fail('invalid')
-      const all=paintings.list()
       const needle=q.trim().toLowerCase()
-      const items=all.reverse().filter(p=>(!favorite || p.favorite) && String(p.prompt).toLowerCase().includes(needle))
-        .map(p=>paintingView(p))
-      const last=currentJob(latest.get())
-      // 仍保留已受理的任务编号用于防重。已删除或重启丢失的临时作品不再给出查看入口。
-      const missing=last?.paintingId && !all.some(p=>p.id===last.paintingId && p.requestId===last.requestId)
-      return ok({items,count:items.length,total:all.length,limit:MAX_PAINTINGS,...quote(),
-        active:active?getJob(active.id):null,latest:missing?null:last})
+      if (action==='drafts.list') {
+        if (!match('q')) return fail('invalid')
+        const all=ledger.drafts()
+        const items=all.filter(p=>[p.title,p.text].some(x=>x.toLowerCase().includes(needle)))
+          .map(({id,title,text,at,version,size,state})=>({id,title,preview:preview(text),at,version,size,state}))
+        return ok({items,count:items.length,total:all.length,...jobInfo()})
+      }
+      if (!match('q','favorite')) return fail('invalid')
+      const ids=ledger.originals()
+      const all=paintings.list().filter(p=>ids.has(p.id)!==legacy)
+      const items=all.reverse().filter(p=>(!favorite || p.favorite) &&
+        [p.prompt,legacy?'':p.artist?.title].some(x=>String(x||'').toLowerCase().includes(needle)))
+        .map(p=>paintingView(p,false,legacy))
+      return ok({items,count:items.length,total:all.length,limit:MAX_PAINTINGS})
+    }
+    if (action==='drafts.get' && isNote && match('id')) {
+      const row=ledger.draft(id)
+      if (!row) return fail('not-artist')
+      if (row.state==='succeeded' || row.completed) return fail('already-drawn')
+      return ok({draft:{...noteView(row,true),size:row.size,state:row.state},...jobInfo(row)})
     }
     if (action==='notes.get' && isNote && match('id')) return noteResult(notebook.read(id))
     if (action==='notes.create' && validRequest(requestId) && match(...noteFields,'kind','requestId')) {
+      if (body.kind!==undefined && body.kind!=='note') return fail('invalid')
       const {action:ignored,requestId:unused,...fields}=body
       return addPage(fields,requestId,'owner')
     }
@@ -242,18 +276,25 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       return result
     }
     if (action==='notes.remove' && isNote && validVersion(expectedVersion) && match('id','expectedVersion')) {
-      const result=notebook.remove(id,expectedVersion)
+      if (active?.artist?.draftId===id) return fail('busy')
+      const result=transaction(()=>{
+        const removed=notebook.remove(id,expectedVersion)
+        if (removed===true) ledger.forget(id)
+        return removed
+      })
       if (result!==true) return fail(result?.code||'not-found')
       signal()
       return ok()
     }
-    if (action==='paintings.get' && isPainting && match('id')) {
+    if (isPainting && (legacy || action.startsWith('paintings.'))) {
       const p=paintings.get(id)
-      return p?ok({painting:paintingView(p,true)}):fail('not-found')
-    }
-    if (isPainting && validVersion(expectedVersion)) {
+      if (!p || ledger.originals().has(id)===legacy) return fail('not-found')
+      if (['paintings.get','materials.get'].includes(action) && match('id')) {
+        return ok({painting:paintingView(p,true,legacy)})
+      }
+      if (!validVersion(expectedVersion)) return fail('invalid')
       const star=action==='paintings.favorite' && match('id','favorite','expectedVersion') && typeof body.favorite==='boolean'
-      if (star || (action==='paintings.remove' && match('id','expectedVersion'))) {
+      if (star || (['paintings.remove','materials.remove'].includes(action) && match('id','expectedVersion'))) {
         const result=star ? paintings.setFavorite(id,body.favorite,expectedVersion) : paintings.remove(id,expectedVersion)
         if (!result.ok) return fail(result.reason==='storage-failed'?'storage':result.reason)
         signal()
@@ -263,7 +304,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     if (action==='paint.start') return start(body)
     if (['paint.status','paint.cancel'].includes(action) && validRequest(requestId) && match('requestId')) {
       const job=getJob(requestId)
-      if (!job) return fail('not-found')
+      if (!job || !ledger.hasTicket(requestId)) return fail('not-found')
       if (action==='paint.cancel' && active?.id===requestId) {
         active.controller.abort()
         complete(active,'cancelled',null,'cancelled')
@@ -284,18 +325,19 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   }
   return {
     run(body) { try { return run(body) } catch { return fail('storage') } },
-    importImage(body) {
-      if (closed) return fail('disabled')
-      try { return importImage(body) } catch { return fail('storage') }
-    },
-    jot(fields,requestId) {
-      if (closed || !validRequest(requestId) || !exact(fields,['text','kind','title','book'])) return fail('invalid')
+    counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal,
+    jot(fields,requestId,key,size='1024x1024') {
+      if (closed || typeof artistKey!=='symbol' || key!==artistKey || !sizes.includes(size) ||
+        !validRequest(requestId) || !exact(fields,['text','kind','title','book'])) return fail('invalid')
       try {
-        const result=addPage(fields,requestId,'lianxi')
+        const result=addPage(fields,requestId,'lianxi',size)
         return result.ok ? ok() : fail(result.reason)
       } catch { return fail('storage') }
     },
-    image(id) { return !closed && validId(id,'p') ? paintings.read(id) : null },
+    image(id,legacy=false) {
+      if (closed || !validId(id,'p') || ledger.originals().has(id)===legacy) return null
+      return paintings.read(id)
+    },
     close,
   }
 }

@@ -1227,11 +1227,43 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.paintings.title': '画册',
       'status.paintings.none': '（还没画过）',
       'status.paintings.privateCount': '有 {n} 张；提示和文件位置不通过状态流展示。',
-      'studio.title': '随笔与画作',
-      'studio.private': '点开后才读取内容，仅你可查看。',
+      'studio.title': '本子与创作',
+      'studio.private': '点开后才会读取笔记、画稿和作品。',
       'studio.notes': '本子',
       'studio.draw': '画室',
       'studio.gallery': '画册',
+      'studio.searchDraft': '查找画稿',
+      'studio.searchFiles': '查找旧资料',
+      'studio.materials': '旧资料',
+      'studio.materialsInfo': '单独保留以前导入的图片和旧记录，不计入画册。',
+      'studio.oldImport': '以前导入的图片',
+      'studio.oldDrawing': '早期图片',
+      'studio.oldRecord': '原记录',
+      'studio.deleteFile': '删除这份旧资料？',
+      'studio.oldDraft': '旧稿',
+      'studio.author': '鲢汐',
+      'studio.byline': '鲢汐绘',
+      'studio.authorIdea': '鲢汐的构思',
+      'studio.inspiration': '创作灵感',
+      'studio.galleryTitle': '鲢汐的画册',
+      'studio.drawTitle': '鲢汐想画的画',
+      'studio.drawIntro': '她能用本地画笔自己作画。需要借助绘图服务时，她会把画稿留在这里，等你逐张确认。',
+      'studio.galleryIntro': '这里收藏鲢汐亲自构思并完成的画。',
+      'studio.noDrafts': '还没有等待确认的画稿。',
+      'studio.noFiles': '没有旧资料。',
+      'studio.draftInfo': '这是鲢汐写下的画稿，正文只读。',
+      'studio.oldDraftInfo': '这是以前保存的草稿，仅供查阅。',
+      'studio.service': '绘图服务',
+      'studio.drawingModel': '模型',
+      'studio.serviceAddress': '服务地址',
+      'studio.pending': '待确认',
+      'studio.retryTitle': '上次绘制结果还未确定',
+      'studio.retryRisk': '请先核对绘图服务的作品和账单。若上次已受理，再次绘制可能重复计费。',
+      'studio.checked': '已核对，继续',
+      'studio.read-only': '这份内容只供阅读。',
+      'studio.already-drawn': '这幅画已经完成，请到画册查看。',
+      'studio.not-artist': '这条记录不属于鲢汐的创作。',
+      'studio.draft-changed': '画稿已更新。请重新核对这份画稿。',
       'studio.close': '收起',
       'studio.loading': '正在读取…',
       'studio.saving': '正在保存…',
@@ -1251,7 +1283,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.onlyStars': '仅标星',
       'studio.search': '查找',
       'studio.searchNotes': '搜索标题或正文',
-      'studio.searchArt': '搜索提示词',
+      'studio.searchArt': '查找作品',
       'studio.empty': '没有符合条件的内容。',
       'studio.more': '显示更多',
       'studio.allBooks': '全部分册',
@@ -1269,57 +1301,33 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.text': '正文',
       'studio.bodyHint': '写下想留住的一刻…',
       'studio.quota': '共 {n}/{limit} 篇 · {used}/{max} 字',
-      'studio.length': '{count}/{limit} 字',
       'studio.unsaved': '草稿只留在当前面板，切换栏目可继续。离开前请保存。',
       'studio.leaveTitle': '还有未保存的草稿',
-      'studio.leaveBody': '离开此刻页会丢失未保存的笔记或绘画提示词。留在这里可以继续编辑。',
+      'studio.leaveBody': '离开此刻页会丢失未保存的笔记。留在这里可以继续编辑。',
       'studio.leave': '放弃并离开',
       'studio.stay': '继续编辑',
       'studio.discard': '放弃修改',
       'studio.discardTitle': '放弃未保存的修改？',
       'studio.discardText': '放弃后无法恢复这份草稿。',
-      'studio.replaceTitle': '替换当前提示词？',
-      'studio.replaceBody': '原提示词会被替换。要保留它，请先另存为画稿。',
-      'studio.replace': '替换',
       'studio.saved': '已保存到本子。',
-      'studio.savedDraft': '已保存为本地画稿。',
       'studio.removed': '已删除。',
       'studio.deleteNote': '删除这篇记录？',
       'studio.deleteArt': '删除这幅画？',
       'studio.removeBody': '“{name}” 将从本机删除，无法撤销。',
-      'studio.prompt': '绘画提示词',
-      'studio.promptHint': '想象一幅画，写下景物、光线和色彩…',
-      'studio.chooseNote': '从本子取材',
-      'studio.chooseDraft': '打开画稿',
-      'studio.pick': '选择一篇，内容会放入提示词，仍可修改。',
-      'studio.useNote': '带到画室',
-      'studio.saveDraft': '另存画稿',
-      'studio.copy': '复制提示词',
-      'studio.copied': '提示词已复制到剪贴板。',
-      'studio.manualCopy': '浏览器未允许复制，可以选中文本手动复制。',
       'studio.export': '导出文本',
       'studio.exportTitle': '把这篇笔记下载到设备？',
       'studio.exportBody': '将保存包含标题、分册和完整正文的文本文件。请妥善保管。',
-      'studio.import': '导入已有画作',
-      'studio.importTitle': '保存到鲢汐的画册？',
-      'studio.importHint': '选择 PNG、JPEG、WebP 或 GIF 文件，最大 8 MiB。',
-      'studio.importBody': '将把原图保存到鲢汐所在设备。图片可能含有位置等原始信息。不会调用绘图服务。',
-      'studio.importPrompt': '将同时保存当前提示词',
-      'studio.importedArt': '导入作品',
-      'studio.bad-image': '无法导入。请选择有效的 PNG、JPEG、WebP 或 GIF，最大 8 MiB。',
-      'studio.toDraw': '回到画室',
-      'studio.reuse': '用原提示词再创作',
-      'studio.imported': '已放入提示词，修改后可保存或绘制。',
-      'studio.local': '编辑和保存画稿只在本地进行。确认绘制时才会发送提示词。',
-      'studio.tooLong': '提示词过长，请缩短后再绘制。',
-      'studio.size': '画幅',
+      'studio.local': '本地画笔',
+      'studio.tooLong': '画稿超过当前服务的长度限制。可以切换到支持更长内容的服务。',
+      'studio.size': '原画幅',
       'studio.square': '方形',
       'studio.portrait': '竖幅',
       'studio.landscape': '横幅',
-      'studio.review': '确认前预览',
-      'studio.send': '发送并绘制 1 张',
-      'studio.reviewTitle': '将提示词发送给绘图服务？',
-      'studio.fee': '将向 {target} 发送下方提示词，绘制 1 张，可能产生费用。',
+      'studio.review': '核对这幅画',
+      'studio.send': '同意绘制 1 张',
+      'studio.reviewTitle': '允许鲢汐使用绘图服务？',
+      'studio.fee': '将把下方画稿原文发送到 {target}，绘制一张，可能产生费用。',
+      'studio.approvalInfo': '请先核对画稿和服务。每张画单独确认，使用服务可能产生费用。',
       'studio.disclaimer': '取消后服务商仍可能计费。',
       'studio.cancelJob': '取消绘制',
       'studio.cancelTitle': '取消这次绘制？',
@@ -1329,7 +1337,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.expand': '放大查看',
       'studio.missing': '原图未保存在本机，不加载外部图片。',
       'studio.ephemeral': '仅本次运行可用，请及时另存原图。',
-      'studio.original': '原提示词',
       'studio.loadError': '无法读取本机原图。',
       'studio.retry': '重试',
       'studio.working': '正在提交，请稍候…',
@@ -1346,7 +1353,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.not-found': '找不到这条记录，请刷新目录。',
       'studio.forbidden': '当前无权访问，请用所有者身份打开。',
       'studio.storage': '未能写入本地存储，请检查空间和权限。',
-      'studio.disabled': '绘制已关闭，可先保存画稿。',
+      'studio.disabled': '绘图服务已关闭，画稿仍可阅读。',
       'studio.not-configured': '请在设置中配置画图服务、模型和密钥。',
       'studio.busy': '已有绘制任务，请先查看进度。',
       'studio.image-unavailable': '服务未返回可用的图片。',
@@ -1392,11 +1399,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind}（天）',
 
       'settings.image.title': '画图',
-      'settings.image.enabled': '允许画图',
-      'settings.image.hint': '去「此刻 → 记忆 → 画室」输入提示词，逐次确认绘制。',
+      'settings.image.enabled': '启用外部绘图服务',
+      'settings.image.hint': '外部绘图服务需在「此刻 → 记忆 → 画室」按鲢汐的画稿逐张确认。',
+      'settings.image.local': '允许鲢汐用本地画笔作画',
+      'settings.image.localHint': '她可在本机独立完成作品，无需外部绘图服务。作品收在她的画册里。',
       'settings.image.protocol': '接口协议',
       'settings.image.creative': '允许鲢汐写本子和画稿',
-      'settings.image.creativeHint': '她能在私聊里主动写下想法和画稿。绘图需要你另行确认。',
+      'settings.image.creativeHint': '她可以在私聊中记下自己的想法与创作构思。',
       'settings.image.provider': '服务',
       'settings.image.endpoint': 'API 地址',
       'settings.image.endpointPlaceholder': 'https://…/v1',
@@ -1870,11 +1879,43 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.paintings.title': 'Paintings',
       'status.paintings.none': '(nothing painted yet)',
       'status.paintings.privateCount': '{n} images; prompts and file locations are not included in the status stream.',
-      'studio.title': 'Notes & artwork',
-      'studio.private': 'Only you can open these. Content loads on demand.',
+      'studio.title': 'Notes & art',
+      'studio.private': 'Notes, drafts and artwork load only when opened.',
       'studio.notes': 'Notes',
       'studio.draw': 'Studio',
       'studio.gallery': 'Artwork',
+      'studio.searchDraft': 'Search drafts',
+      'studio.searchFiles': 'Search earlier files',
+      'studio.materials': 'Earlier files',
+      'studio.materialsInfo': 'Older images and imports are kept separately from the gallery.',
+      'studio.oldImport': 'Earlier import',
+      'studio.oldDrawing': 'Earlier image',
+      'studio.oldRecord': 'Original record',
+      'studio.deleteFile': 'Delete this earlier file?',
+      'studio.oldDraft': 'Earlier draft',
+      'studio.author': 'Lianxi',
+      'studio.byline': 'By Lianxi',
+      'studio.authorIdea': 'Idea by Lianxi',
+      'studio.inspiration': 'Inspiration',
+      'studio.galleryTitle': 'Artwork by Lianxi',
+      'studio.drawTitle': 'Lianxi Studio',
+      'studio.drawIntro': 'She can paint locally on her own. Drafts that need an image service wait here for your approval, one at a time.',
+      'studio.galleryIntro': 'Her finished pieces, painted locally or through an image service.',
+      'studio.noDrafts': 'No drafts awaiting approval.',
+      'studio.noFiles': 'No earlier files.',
+      'studio.draftInfo': 'This is Lianxi’s original draft. Its text is read-only.',
+      'studio.oldDraftInfo': 'This earlier draft is kept for reference.',
+      'studio.service': 'Image service',
+      'studio.drawingModel': 'Model',
+      'studio.serviceAddress': 'Service address',
+      'studio.pending': 'Awaiting approval',
+      'studio.retryTitle': 'The previous drawing is unconfirmed',
+      'studio.retryRisk': 'Check your provider’s results and charges first. Submitting this draft again could incur a second charge.',
+      'studio.checked': 'I checked, continue',
+      'studio.read-only': 'This entry is read-only.',
+      'studio.already-drawn': 'This drawing is complete. Look for it in the gallery.',
+      'studio.not-artist': 'This entry is not one of Lianxi’s creations.',
+      'studio.draft-changed': 'The draft has changed. Review it again before approving.',
       'studio.close': 'Close',
       'studio.loading': 'Loading…',
       'studio.saving': 'Saving…',
@@ -1894,7 +1935,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.onlyStars': 'Starred only',
       'studio.search': 'Search',
       'studio.searchNotes': 'Search titles or text',
-      'studio.searchArt': 'Search prompts',
+      'studio.searchArt': 'Search artwork',
       'studio.empty': 'No matching items.',
       'studio.more': 'Show more',
       'studio.allBooks': 'All books',
@@ -1912,57 +1953,33 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.text': 'Text',
       'studio.bodyHint': 'Capture a moment…',
       'studio.quota': '{n}/{limit} entries · {used}/{max} characters',
-      'studio.length': '{count}/{limit} characters',
       'studio.unsaved': 'Drafts stay in this panel while you switch tabs. Save before leaving.',
       'studio.leaveTitle': 'Unsaved drafts',
-      'studio.leaveBody': 'Leaving Now will discard unsaved notes and image prompts. Stay to keep editing.',
+      'studio.leaveBody': 'Leaving Now will discard your unsaved note. Stay to keep editing.',
       'studio.leave': 'Discard and leave',
       'studio.stay': 'Keep editing',
       'studio.discard': 'Discard changes',
       'studio.discardTitle': 'Discard unsaved changes?',
       'studio.discardText': 'This unsaved draft will be lost.',
-      'studio.replaceTitle': 'Replace the current prompt?',
-      'studio.replaceBody': 'Save the current prompt as a draft first if you want to keep it.',
-      'studio.replace': 'Replace',
       'studio.saved': 'Saved to your notebook.',
-      'studio.savedDraft': 'Saved as a local art draft.',
       'studio.removed': 'Deleted.',
       'studio.deleteNote': 'Delete this entry?',
       'studio.deleteArt': 'Delete this artwork?',
       'studio.removeBody': '“{name}” will be removed from this device. This cannot be undone.',
-      'studio.prompt': 'Image prompt',
-      'studio.promptHint': 'Describe the scene, light and colors…',
-      'studio.chooseNote': 'Use a note',
-      'studio.chooseDraft': 'Open an art draft',
-      'studio.pick': 'Choose an entry to copy its text into the editable prompt.',
-      'studio.useNote': 'Use in studio',
-      'studio.saveDraft': 'Save as draft',
-      'studio.copy': 'Copy prompt',
-      'studio.copied': 'Copied the prompt to your clipboard.',
-      'studio.manualCopy': 'Clipboard access unavailable. Select the text and copy it manually.',
       'studio.export': 'Export text',
       'studio.exportTitle': 'Download this note to your device?',
       'studio.exportBody': 'The file includes the title, notebook and full text. Keep it private.',
-      'studio.import': 'Import artwork',
-      'studio.importTitle': 'Save in Lianxi’s gallery?',
-      'studio.importHint': 'Select a PNG, JPEG, WebP or GIF up to 8 MiB.',
-      'studio.importBody': 'The original file will be saved on the device running Lianxi. It may contain location metadata. No drawing service will be contacted.',
-      'studio.importPrompt': 'This prompt will be saved with the artwork',
-      'studio.importedArt': 'Imported artwork',
-      'studio.bad-image': 'Select a valid PNG, JPEG, WebP or GIF up to 8 MiB.',
-      'studio.toDraw': 'Back to studio',
-      'studio.reuse': 'Reuse prompt',
-      'studio.imported': 'Prompt filled in. Edit it before saving or drawing.',
-      'studio.local': 'Editing and saving stay local. The prompt is sent only when you confirm drawing.',
-      'studio.tooLong': 'Shorten the prompt before drawing.',
-      'studio.size': 'Image size',
+      'studio.local': 'Local brush',
+      'studio.tooLong': 'This draft exceeds the service limit. Choose a service that supports longer drafts.',
+      'studio.size': 'Original size',
       'studio.square': 'Square',
       'studio.portrait': 'Portrait',
       'studio.landscape': 'Landscape',
-      'studio.review': 'Review drawing',
-      'studio.send': 'Send & draw one',
-      'studio.reviewTitle': 'Send this prompt to the image service?',
-      'studio.fee': 'The prompt below will be sent to {target} for one image. Charges may apply.',
+      'studio.review': 'Review this drawing',
+      'studio.send': 'Approve one image',
+      'studio.reviewTitle': 'Approve the image service for this draft?',
+      'studio.fee': 'The draft below will be sent to {target} for one image. Charges may apply.',
+      'studio.approvalInfo': 'Check the draft and service. Each image needs your approval and may incur a charge.',
       'studio.disclaimer': 'The provider may still charge after cancellation.',
       'studio.cancelJob': 'Cancel drawing',
       'studio.cancelTitle': 'Cancel this drawing?',
@@ -1972,7 +1989,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.expand': 'Enlarge image',
       'studio.missing': 'No local original. External images stay blocked.',
       'studio.ephemeral': 'Available for this session only. Save a copy now.',
-      'studio.original': 'Original prompt',
       'studio.loadError': 'Could not load the local image.',
       'studio.retry': 'Retry',
       'studio.working': 'Submitting…',
@@ -1989,7 +2005,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.not-found': 'Item not found. Refresh the list.',
       'studio.forbidden': 'Only the owner can open this.',
       'studio.storage': 'Could not save locally. Check storage space and permissions.',
-      'studio.disabled': 'Drawing is off. You can still save drafts.',
+      'studio.disabled': 'The image service is off. You can still read drafts.',
       'studio.not-configured': 'Set up the image service, model and key in settings.',
       'studio.busy': 'A drawing is already in progress. Check its status.',
       'studio.image-unavailable': 'The service did not return a usable image.',
@@ -2035,11 +2051,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind} (days)',
 
       'settings.image.title': 'Drawing',
-      'settings.image.enabled': 'Allow drawing',
-      'settings.image.hint': 'In Now → Memory → Studio, edit a prompt and confirm each drawing.',
+      'settings.image.enabled': 'Enable an external image service',
+      'settings.image.hint': 'Approve each service request for Lianxi’s drafts in Now → Memory → Studio.',
+      'settings.image.local': 'Let Lianxi paint locally',
+      'settings.image.localHint': 'She can make art on this device without an external image service. The results appear in her gallery.',
       'settings.image.protocol': 'API protocol',
       'settings.image.creative': 'Let Lianxi write notes and art drafts',
-      'settings.image.creativeHint': 'She may save thoughts and drafts from private chats. Drawing requires your confirmation.',
+      'settings.image.creativeHint': 'She may write down her own thoughts and art ideas in private chats.',
       'settings.image.provider': 'Service',
       'settings.image.endpoint': 'API endpoint',
       'settings.image.endpointPlaceholder': 'https://…/v1',
@@ -2540,17 +2558,48 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-fold[open]>.lx-section-title{border-bottom:1px solid var(--lx-line);background:var(--lx-bg)}
 
 /* 写与画。只按当前容器宽度排版，宿主右栏也可以独立使用。 */
-.lx-studio{container-type:inline-size;container-name:studio;overflow-wrap:anywhere}
+.lx-studio{container-type:inline-size;container-name:studio;overflow-wrap:anywhere;--lx-accent:color-mix(in srgb,var(--lx-blue) 76%,var(--lx-ink));--lx-soft:var(--lx-sky)}
+.lx-studio :where(button,a,input,textarea,select){touch-action:manipulation}
+.lx-studio dialog::backdrop,.lx-studio .lx-dialog-backdrop{backdrop-filter:none}
+@media(prefers-reduced-motion:no-preference){
+  .lx-studio,.lx-studio :is(.lx-studio-feedback,.lx-studio-body,.lx-studio-list li,.lx-artist-heading,dialog){animation:lxFadeIn .18s ease-out}
+  .lx-studio :is(button,a){transition:transform .14s ease,opacity .14s ease}
+  .lx-studio :is(button:not(:disabled),a):active{transform:scale(.97)}
+  .lx-studio::view-transition-group(*){animation:none}
+  .lx-studio::view-transition-old(*){animation:lxFadeIn .13s ease-in reverse both}
+  .lx-studio::view-transition-new(*){animation:lxFadeIn .18s ease-out both}
+}
 .lx-studio .lx-section-title{flex-wrap:wrap}
 .lx-studio .lx-section-title button{margin-inline-start:auto}
 .lx-studio-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.lx-page .lx-studio-nav button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;padding:12px 3px;border:1px solid transparent;border-radius:14px;background:var(--lx-soft);color:var(--lx-accent);font-size:13px;font-weight:600}
-.lx-studio-nav button:nth-child(2){color:var(--lx-rose);background:var(--lx-pink)}
-.lx-studio-nav button:nth-child(3){color:var(--lx-mint);background:var(--lx-green)}
-.lx-studio-nav button[aria-pressed=true],.lx-studio-nav button:hover{border-color:currentColor}
+.lx-page .lx-studio-nav button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;padding:12px 3px;border:1px solid var(--lx-line);border-radius:14px;background:var(--lx-surface);color:var(--lx-ink);font-size:13px;font-weight:600}
+.lx-page .lx-studio-nav button[aria-pressed=true]{background:var(--lx-sky);color:var(--lx-accent);border-color:currentColor}
+.lx-studio-nav button:hover{border-color:currentColor}
 .lx-studio-nav span{display:flex;align-items:baseline;justify-content:center;gap:5px;flex-wrap:wrap}
 .lx-studio-nav small{font:500 11px var(--lx-sans);font-variant-numeric:tabular-nums}
 .lx-studio-body{display:flex;flex-direction:column;gap:12px}
+.lx-studio .lx-studio-legacy{display:flex;align-items:center;gap:8px;padding:9px 12px;min-height:44px;width:100%;border:1px solid var(--lx-line);border-radius:12px;background:var(--lx-surface);font-size:13px;color:var(--lx-muted)}
+.lx-studio-legacy small{margin-inline-start:auto;font:600 13px var(--lx-sans)}
+.lx-studio .lx-studio-legacy:is([aria-pressed=true],:hover){color:var(--lx-accent);background:var(--lx-soft)}
+.lx-artist-heading{display:flex;align-items:flex-start;gap:12px}
+.lx-artist-heading h4{margin:0;font-size:17px;line-height:1.45}
+.lx-artist-heading>img{width:40px;height:40px;flex:none;border-radius:50%;border:2px solid var(--lx-soft)}
+.lx-artist-heading .lx-sub,.lx-artist-heading .lx-studio-meta{margin-top:5px}
+.lx-studio .lx-artist-text{font-family:var(--lx-serif);font-size:16px;line-height:1.9;border-inline-start:3px solid var(--lx-leaf);background:linear-gradient(140deg,var(--lx-soft),var(--lx-bg))}
+.lx-studio-body h5{margin:4px 0 0;font-size:14px;font-weight:600;color:var(--lx-muted)}
+.lx-art-spec{display:grid;gap:5px;margin:0;padding:12px 0;border-block:1px solid var(--lx-line);font-size:13px;line-height:1.65}
+.lx-art-spec div{display:flex;flex-wrap:wrap;gap:3px 12px;justify-content:space-between;align-items:baseline}
+.lx-art-spec dt{color:var(--lx-muted)}
+.lx-art-spec dd{margin:0;overflow-wrap:anywhere;font-weight:550}
+.lx-art-caption{display:grid;gap:8px;width:100%;text-align:start}
+.lx-art-caption strong{padding-inline:4px}
+.lx-studio .lx-art-stamp{gap:6px 12px;justify-content:space-between;width:100%;margin-top:auto}
+.lx-studio-list[data-art=true] .lx-art-stamp{padding:0 4px 5px}
+.lx-art-stamp time{font-variant-numeric:tabular-nums}
+.lx-artist-heading h4,.lx-studio-entry strong{overflow-wrap:anywhere}
+.lx-page .lx-studio .lx-icon-button{min-width:44px;height:44px}
+.lx-studio .lx-studio-back{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;min-height:44px;padding:4px 6px 4px 0;background:none;border:none;font-size:14px;color:var(--lx-accent)}
+.lx-studio .lx-studio-back:hover{text-decoration:underline}
 .lx-studio-body h4{margin:0;font-size:17px;line-height:1.45}
 .lx-studio .lx-sub{margin:0;line-height:1.65}
 .lx-studio-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--lx-muted);font-size:12px}
@@ -2569,14 +2618,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-studio-feedback[role=alert]{color:var(--lx-danger);background:var(--lx-pink)}
 .lx-studio .lx-studio-alert{color:var(--lx-warn)}
 .lx-studio-actions,.lx-studio-search{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.lx-studio .lx-studio-btn,.lx-studio .lx-studio-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;min-height:42px;line-height:1.35;padding:9px 13px;white-space:normal;text-align:center;border:1px solid var(--lx-line);border-radius:12px;background:var(--lx-surface);color:var(--lx-ink);text-decoration:none}
+.lx-studio .lx-studio-btn,.lx-studio .lx-studio-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;min-height:44px;min-width:44px;line-height:1.35;padding:9px 13px;white-space:normal;text-align:center;border:1px solid var(--lx-line);border-radius:12px;background:var(--lx-surface);color:var(--lx-ink);text-decoration:none}
 .lx-studio .lx-studio-btn:hover,.lx-studio .lx-studio-link:hover{color:var(--lx-accent);border-color:var(--lx-accent)}
 .lx-studio .lx-studio-btn[aria-pressed=true]{background:var(--lx-cream);color:var(--lx-sun);border-color:currentColor}
-.lx-studio .lx-studio-btn[data-tone=primary]{background:var(--lx-accent-hi);color:var(--lx-white);border-color:transparent;font-weight:600}
+.lx-studio .lx-studio-btn[data-tone=primary]{background:var(--lx-accent);color:var(--lx-surface);border-color:transparent;font-weight:600}
 .lx-studio .lx-studio-btn[data-tone=danger]{color:var(--lx-danger)}
 .lx-studio button:disabled{opacity:.52}
 .lx-studio .lx-studio-field{display:grid;gap:6px;font-weight:550;font-size:13px;color:var(--lx-muted)}
-.lx-studio input,.lx-studio textarea,.lx-studio select{box-sizing:border-box;width:100%;min-height:42px;max-width:100%;border:1px solid var(--lx-line);border-radius:12px;padding:10px 11px;color:var(--lx-ink);background:var(--lx-bg);font:400 14px/1.55 var(--lx-sans)}
+.lx-studio input,.lx-studio textarea,.lx-studio select{box-sizing:border-box;width:100%;min-height:44px;max-width:100%;border:1px solid var(--lx-line);border-radius:12px;padding:10px 11px;color:var(--lx-ink);background:var(--lx-bg);font:400 16px/1.55 var(--lx-sans)}
 .lx-studio textarea{resize:vertical;min-height:132px;line-height:1.8}
 .lx-studio textarea:focus-visible{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-studio-search input{flex:1 1 98px}
@@ -2587,9 +2636,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-studio-entry strong{font-size:15px;line-height:1.45}
 .lx-studio-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;line-height:1.6;color:var(--lx-muted)}
 .lx-studio-paper{padding:15px;margin:0;border-radius:14px;background:var(--lx-bg);line-height:1.85;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
-.lx-studio-list[data-art=true]{grid-template-columns:repeat(auto-fill,minmax(min(108px,100%),1fr))}
+.lx-studio-list[data-art=true]{grid-template-columns:repeat(auto-fill,minmax(min(118px,100%),1fr))}
 .lx-studio-list[data-art=true] .lx-studio-entry{padding:7px}
-.lx-studio-list img,.lx-studio-placeholder{display:grid;place-items:center;width:100%;aspect-ratio:1;object-fit:cover;background:var(--lx-soft);color:var(--lx-muted);border-radius:9px}
+.lx-studio-list img,.lx-studio-placeholder{display:grid;place-items:center;width:100%;aspect-ratio:1;object-fit:contain;background:var(--lx-soft);color:var(--lx-muted);border-radius:9px}
 .lx-studio .lx-studio-image{display:block;position:relative;padding:0;background:var(--lx-bg);border:0;border-radius:14px;overflow:hidden;cursor:zoom-in}
 .lx-studio-image img{display:block;width:100%;max-height:52dvh;object-fit:contain}
 .lx-studio-image>.lx-glyph{position:absolute;inset:auto 10px 10px auto;box-sizing:content-box;background:var(--lx-glass);color:var(--lx-ink);padding:8px;border-radius:50%}
@@ -2600,9 +2649,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-studio .lx-dialog-actions{flex-wrap:wrap}
 .lx-studio .lx-dialog-actions button{white-space:normal;overflow-wrap:anywhere}
 @container studio (max-width:350px){
-  .lx-studio .lx-studio-btn,.lx-studio .lx-studio-link{padding:9px;min-height:44px}
+  .lx-studio .lx-studio-btn,.lx-studio .lx-studio-link{padding:9px}
   .lx-studio .lx-studio-actions>*{flex:1 1 auto}
-  .lx-studio input,.lx-studio textarea,.lx-studio select{font-size:16px}
   .lx-studio-nav span{flex-direction:column;align-items:center}
   .lx-note-info{gap:6px 13px}
   .lx-note-info>span:last-child{margin-inline-start:0;flex-basis:100%}
@@ -4217,48 +4265,49 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className:'lx-sub' }, tr('help')))
     }
 
-    // 本子和画册不依赖状态流中的正文或链接。只有明确打开某一栏才读目录。
-    const studioReasons = new Set(['invalid','conflict','capacity','not-found','forbidden','storage','disabled','bad-image',
-      'not-configured','busy','image-unavailable','timeout','failed','cancelled','unknown','network','config-changed'])
+    // 私有目录只在所有者点开后读取。署名作品与旧图使用不同的目录和图片请求。
+    const studioReasons = new Set(['invalid','conflict','capacity','not-found','forbidden','storage','disabled',
+      'not-configured','busy','image-unavailable','timeout','failed','cancelled','unknown','network','config-changed',
+      'read-only','already-drawn','not-artist','draft-changed'])
     const studioError = reason => studioReasons.has(reason) ? reason : 'error'
     const noteFields = ['book','title','text']
     const paperSizes = { '1024x1024':'square', '1024x1536':'portrait', '1536x1024':'landscape' }
+    const studioCollections = { notes:'notes', draw:'drafts', gallery:'paintings', materials:'materials' }
     const requestId = () => globalThis.crypto?.randomUUID?.() ||
       Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
-    const imagePath = item => item?.local === true && /^p[1-9]\d{0,15}$/.test(item.id) ? API_BASE + '/painting?id=' + item.id : null
+    const artistWork = item => item?.source === 'lianxi' && item.local === true && !item.imported &&
+      ['local','service'].includes(item.medium) && typeof item.title === 'string' && item.title.trim().length > 0
+    const oldMaterial = item => item && !item.source && !item.medium
+    const artistDraft = item => item?.source === 'lianxi' && item.kind === 'draft'
+    const imagePath = (item,legacy) => item?.local === true && /^p[1-9]\d{0,15}$/.test(item.id) && (legacy ? oldMaterial(item) : artistWork(item))
+      ? API_BASE + '/painting?id=' + item.id + (legacy ? '&legacy=1' : '') : null
     const sourceKey = item => item.source === 'lianxi' ? 'sourceLianxi' : item.source === 'owner' ? 'sourceOwner' : 'sourceLegacy'
     const studioDate = (at,t) => Number.isFinite(at) && Number.isFinite(new Date(at).getTime())
       ? new Date(at).toLocaleDateString(t('status.experience.locale')) : ''
+    const sizeText = (size,t) => Object.hasOwn(paperSizes,size)
+      ? t('studio.' + paperSizes[size]) + ' · ' + size.replace('x',' × ') : '—'
 
     async function studioCall(action, fields, signal) {
       try {
-        const upload=action==='paintings.import'
-        let payload={action,...fields}
-        if (upload) {
-          // 只有点过确认才读取文件，文件名和本地路径不会发给宿主。
-          const {file,prompt,requestId}=fields
-          if (window.__LIANXI_PREVIEW__===true || !file || !file.size || file.size>8*1024*1024) return {reason:'bad-image'}
-          const bytes=new Uint8Array(await file.arrayBuffer())
-          if (signal.aborted) return {reason:'cancelled'}
-          const parts=[]
-          for (let i=0;i<bytes.length;i+=24576) parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))))
-          payload={prompt,requestId,confirmed:true,b64:parts.join('')}
-        }
-        const res = await fetch(API_BASE + (upload?'/painting-import':'/studio'), {
+        const res = await fetch(API_BASE + '/studio', {
           method:'POST', cache:'no-store', credentials:'same-origin', mode:'same-origin', redirect:'error',
-          headers:{ 'content-type':'application/json' }, body:JSON.stringify(payload), signal,
+          headers:{ 'content-type':'application/json' }, body:JSON.stringify({ action, ...fields }), signal,
         })
-        if (res.status === 401 || res.status === 403) return { reason:'forbidden' }
-        if (upload && res.status===413) return {reason:'bad-image'}
+        if (res.status === 401) return { reason:'forbidden' }
+        if (res.status === 403) {
+          // 单份原稿的署名未通过校验不代表本页丢失了所有者身份。
+          const error = await res.json().catch(() => null)
+          return { reason:error?.reason === 'not-artist' ? 'not-artist' : 'forbidden' }
+        }
         const value = await res.json()
         return res.ok && value?.ok === true ? value : { reason:studioError(value?.reason) }
       } catch { return { reason:'network' } }
     }
 
-    function StudioImage({ item, t, full, onZoom }) {
+    function StudioImage({ item, t, full, onZoom, legacy }) {
       const [broken, setBroken] = useState(false)
-      const src = imagePath(item)
-      const label = item.prompt || item.preview || t('studio.untitled')
+      const src = imagePath(item,legacy)
+      const label = item.title || item.preview || t(legacy ? 'studio.oldDrawing' : 'studio.untitled')
       if (!src || broken) {
         const message = t(src ? 'studio.loadError' : 'studio.missing')
         return full ? h('p', { className:'lx-sub' }, message)
@@ -4267,11 +4316,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const image = h('img', { src, loading:full ? 'eager' : 'lazy', decoding:'async', referrerPolicy:'no-referrer',
         alt:full ? label : '', onError:() => setBroken(true) })
       return !onZoom ? image : h('button', { type:'button', className:'lx-studio-image',
-        'aria-label':t('studio.expand'), 'data-lianxi-studio-action':'expand', onClick:onZoom },
+        'aria-label':t('studio.expand') + ' · ' + label, 'data-lianxi-studio-action':'expand', onClick:onZoom },
         image, h(Glyph, { name:'expand', size:20 }))
     }
 
-    function StudioZoom({ item, t, close }) {
+    function StudioZoom({ item, t, close, legacy }) {
       const modal = useRef(null)
       const native = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function'
       useEffect(() => {
@@ -4283,7 +4332,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return h(native ? 'dialog' : 'div', { ref:modal, role:'dialog', 'aria-label':t('studio.expand'),
         'aria-modal':true, className:native ? 'lx-studio-zoom' : 'lx-dialog-backdrop lx-studio-zoom',
         onCancel:e => { e.preventDefault(); close() }, onKeyDown:e => { if (e.key === 'Escape') close() } },
-        h(StudioImage, { item, t, full:true }),
+        h(StudioImage, { item, t, full:true, legacy }),
         h('button', { type:'button', className:'lx-studio-btn', 'data-lianxi-studio-action':'collapse',
           onClick:close }, h(Glyph, { name:'close' }), t('studio.close')))
     }
@@ -4293,8 +4342,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('strong', {dir:'auto'}, note.title || t('studio.untitled')),
         (note.pinned || note.favorite || note.kind === 'draft') && h('span', {className:'lx-studio-meta'},
           note.pinned && h('b', null, t('studio.pinned')),
-          note.favorite && h('em', null, '★ ', t('studio.starred')),
-          note.kind === 'draft' && h('b', null, t('studio.draft'))))
+          note.favorite && h('em', null, h(Glyph,{name:'spark',size:14}), t('studio.starred')),
+          note.kind === 'draft' && h('b', null, t(artistDraft(note) ? 'studio.draft' : 'studio.oldDraft'))))
     }
 
     function NoteMeta({ note, t }) {
@@ -4303,16 +4352,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('span', null, h(Glyph, {name:'feather',size:14}), t('studio.' + sourceKey(note))),
         book && h('span', null, h(Glyph, {name:'book',size:14}), h('span',{dir:'auto'},note.book)),
         h('span', null, h('time',null,studioDate(note.touched || note.at,t)),
-          h('span',null,t('status.notebook.chars', {n:note.chars ?? note.text?.length ?? 0}))))
+          h('span',null,t('status.notebook.chars', {n:note.chars}))))
     }
 
-    // 只在提交搜索或切换筛选条件时查询。正文与完整提示词通过单条详情读取。
-    function StudioCatalog({ view, t, button, reload, open }) {
-      const art = view.tab === 'gallery'
-      const { data, filter } = view
+    // 只在提交搜索或切换筛选条件时发起查询。正文和画稿原文通过单条详情读取。
+    function StudioCatalog({ view, t, button, reload, open, refresh }) {
+      const { tab, data, filter } = view
+      const notes = tab === 'notes', draw = tab === 'draw', legacy = tab === 'materials'
+      const art = tab === 'gallery' || legacy
       const [query,setQuery] = useState(filter.q || '')
       const [limit,setLimit] = useState(12)
       const tr = key => t('studio.' + key)
+      const disabled = !!view.busy && view.busy !== 'paint.status'
       function search(changes) {
         const next = { ...filter, q:query.trim(), ...changes }
         for (const key of Object.keys(next)) if (!next[key]) delete next[key]
@@ -4320,35 +4371,51 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         reload(next)
       }
       const select = (field, label, choices) => h('select', {
-        'aria-label':tr(label), 'data-lianxi-studio-field':field, value:filter[field] || '', disabled:!!view.busy,
+        'aria-label':tr(label), 'data-lianxi-studio-field':field, value:filter[field] || '', disabled,
         onChange:e => search({ [field]:e.target.value }),
       }, h('option', { value:'' }, tr(label)), choices.map(option => h('option', { key:option, value:option },
         field === 'book' ? option : tr(option))))
-      const hint = tr(art ? 'searchArt' : 'searchNotes')
+      function caption(item) {
+        if (notes) return h(NoteTitle, { note:item, t })
+        if (draw) return h('span', {className:'lx-note-heading'},
+          h('strong', {dir:'auto'},item.title || tr('untitled')),
+          h('span', {className:'lx-studio-meta'}, h('b',null,tr(item.state))))
+        return h('span', {className:'lx-art-caption'},
+          h(StudioImage, { item,t,legacy }),
+          h('strong', {dir:'auto'},legacy ? tr(item.imported ? 'oldImport' : 'oldDrawing') : item.title))
+      }
+      const hint = tr(notes ? 'searchNotes' : draw ? 'searchDraft' : legacy ? 'searchFiles' : 'searchArt')
+      const empty = data.total ? tr('empty') : notes ? t('status.notebook.none') : draw ? tr('noDrafts')
+        : legacy ? tr('noFiles') : t('status.paintings.none')
       const max = data.limits
       return h('div', { className:'lx-studio-body' },
-        h('form', { className:'lx-studio-search', onSubmit:e => { e.preventDefault(); search({}) } },
+        (notes || data.total > 0 || filter.q) && h('form', { className:'lx-studio-search', onSubmit:e => { e.preventDefault(); search({}) } },
           h('input', { type:'search', value:query, 'aria-label':hint, placeholder:hint, maxLength:120, autoComplete:'off', spellCheck:false,
-            disabled:!!view.busy, 'data-lianxi-studio-field':'q', onChange:e => setQuery(e.target.value) }),
-          h('button', { type:'submit', disabled:!!view.busy, className:'lx-studio-btn',
-            'data-lianxi-studio-action':'search' }, h(Glyph, { name:'search', size:16 }), tr('search'))),
-        h('div', { className:'lx-studio-search' },
-          !art && select('kind','allKinds',['note','draft']),
-          !art && data.books?.length > 0 && select('book','allBooks',data.books),
+            disabled, 'data-lianxi-studio-field':'q', onChange:e => setQuery(e.target.value) }),
+          h('button', { type:'submit', disabled, className:'lx-studio-btn',
+            'data-lianxi-studio-action':'search' }, h(Glyph, { name:'search', size:16 }), tr('search')),
+          !notes && h('button',{type:'button',disabled,className:'lx-icon-button','aria-label':tr('refresh'),
+            title:tr('refresh'),'data-lianxi-studio-action':'refresh',onClick:refresh},
+            h('svg',{width:17,height:17,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,
+              strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:'M20 12a8 8 0 1 1-2.3-5.7L20 9m0-6v6h-6'})))),
+        (notes || tab === 'gallery' && data.total > 0) && h('div', { className:'lx-studio-search' },
+          notes && select('kind','allKinds',['note','draft']),
+          notes && data.books?.length > 0 && select('book','allBooks',data.books),
           button('onlyStars', () => search({ favorite:!filter.favorite }), { pressed:!!filter.favorite })),
         data.items.length === 0
-          ? h('p', { className:'lx-sub' }, data.total ? tr('empty') : t(art ? 'status.paintings.none' : 'status.notebook.none'))
+          ? h('p', {className:'lx-studio-paper',role:'status'},empty)
           : h('ul', { className:'lx-studio-list', 'data-art':art }, data.items.slice(0,limit).map(item =>
-            h('li', { key:item.id }, h('button', { type:'button', className:'lx-studio-entry', disabled:!!view.busy,
+            h('li', { key:item.id }, h('button', { type:'button', className:'lx-studio-entry', disabled,
                 'data-lianxi-studio-id':item.id, onClick:() => open(item.id) },
-              art ? h(StudioImage, { item, t }) : h(NoteTitle, { note:item, t }),
-              (art || item.preview !== item.title) && h('span', { className:'lx-studio-excerpt', dir:'auto' },
-                item.preview || (art ? tr('untitled') : '')),
-              art ? h('span', { className:'lx-studio-meta' },
-                item.favorite && h('em', { 'aria-label':tr('starred') }, '★'), studioDate(item.at,t))
-                : h(NoteMeta, { note:item, t }))))),
+              caption(item),
+              (!art || legacy) && item.preview && item.preview !== item.title &&
+                h('span', { className:'lx-studio-excerpt', dir:'auto' },item.preview),
+              notes ? h(NoteMeta, {note:item,t}) : h('span', { className:'lx-studio-meta lx-art-stamp' },
+                !legacy && item.favorite && h('em', { 'aria-label':tr('starred') }, h(Glyph,{name:'spark',size:14})),
+                !legacy && h('span',null,draw ? sizeText(item.size,t) : tr(item.medium)),
+                h('time',null,studioDate(item.at,t))))))),
         data.items.length > limit && button('more', () => setLimit(n => n + 12)),
-        max && h('p', { className:'lx-sub' }, t('studio.quota', {
+        notes && max && h('p', { className:'lx-sub' }, t('studio.quota', {
           n:data.total, limit:max.pieces, used:data.totalChars, max:max.totalChars,
         })))
     }
@@ -4370,40 +4437,41 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           button('save',save,{tone:'primary', disabled:!draft.text.trim()}), button('cancel',back)))
     }
 
-    function DrawingDesk({ t, meta, prompt, size, job, busy, button, change, pick, review, save, cancel, check, inspect, refresh, copy, bring }) {
+    function ArtistHeading({ t, title, subtitle, item }) {
+      return h('div', {className:'lx-artist-heading'},
+        h(LianxiAvatar,{size:40}),
+        h('div',null,h('h4',{dir:'auto'},title),
+          item ? h('div', {className:'lx-studio-meta'},
+            h('span',null,subtitle), item.medium && h('b',null,t('studio.' + item.medium)),
+            h('time',null,studioDate(item.at,t))) : h('p',{className:'lx-sub'},subtitle)))
+    }
+
+    function DrawingDesk({ t, meta, job, busy, button, draft, review, cancel, check, inspect, refresh }) {
       const tr = key => t('studio.' + key)
-      const max = meta?.protocol === 'dashscope' ? 800 : 4000
-      const length = prompt.trim().length
       const running = job?.state === 'running'
-      const pending = !!busy && busy !== 'paint.status'
+      const elsewhere = draft && job && job.draftId !== draft.id
       const status = job?.state === 'failed' ? studioError(job.reason || 'failed') : job?.state
-      const ready = meta?.ready && meta.enabled && meta.configToken && meta.target && meta.model
+      const ready = meta?.ready === true && meta.enabled === true && meta.configToken && meta.target && meta.model && meta.protocol
+      const long = draft && draft.text.length > (meta.protocol === 'dashscope' ? 800 : 4000)
+      const canDraw = ready && !long && !running && draft && ['pending','failed','cancelled','unknown'].includes(draft.state)
+      const row = (key,value) => value && h('div',null,h('dt',null,tr(key)),h('dd',{dir:'auto'},value))
       return h('div', { className:'lx-studio-body' },
-        h('div', { className:'lx-studio-actions' },
-          button('chooseDraft', () => pick({ kind:'draft' })),
-          button('chooseNote', () => pick({}))),
-        h('label', { className:'lx-studio-field' }, tr('prompt'),
-          h('textarea', { value:prompt, placeholder:tr('promptHint'), rows:6, disabled:pending,
-            autoComplete:'off', spellCheck:false, 'data-lianxi-studio-field':'prompt', onChange:e => change(e.target.value,size) })),
-        h('div', { className:'lx-studio-meta' },
-          t('studio.length',{ count:length, limit:max }), length > max && h('em', null, tr('tooLong'))),
-        h('label', { className:'lx-studio-field' }, tr('size'),
-          h('select', { disabled:pending, 'data-lianxi-studio-field':'size', value:size, onChange:e => change(prompt,e.target.value) },
-            Object.entries(paperSizes).map(([value,key]) => h('option', { key, value }, tr(key) + ' · ' + value.replace('x',' × '))))),
-        h('p', { className:'lx-sub' }, tr('local')),
-        meta ? h('div', { className:'lx-studio-meta' },
-          ready ? h('span', null, [meta.target,meta.model,meta.protocol].join(' · '))
-            : h('span', { className:'lx-studio-alert' }, tr(meta.enabled ? 'not-configured' : 'disabled')),
-          button('refresh', refresh)) : !pending && button('retry',refresh),
-        h('div', { className:'lx-studio-actions' },
-          button('saveDraft',save,{disabled:!length || length>20000}),
-          button('review',review,{tone:'primary',disabled:!ready || !length || length > max || running})),
-        h('div', { className:'lx-studio-actions' },
-          button('copy',()=>copy(prompt),{disabled:!length}),
-          window.__LIANXI_PREVIEW__!==true && button('import',bring,{disabled:length>4000 || running})),
-        job && busy !== 'paint.start' && h('div', { className:'lx-studio-body', 'data-lianxi-studio-job':job.state },
+        draft ? h('article',{className:'lx-studio-body','data-lianxi-studio-draft':draft.id},
+          h(ArtistHeading,{ t,item:draft,title:draft.title,subtitle:tr('authorIdea') }),
+          h('p',{className:'lx-studio-paper lx-artist-text',dir:'auto'},draft.text),
+          h('dl',{className:'lx-art-spec'},
+            row('size',sizeText(draft.size,t)), row('serviceAddress',meta.target), row('drawingModel',meta.model)),
+          !ready && h('p',{className:'lx-sub lx-studio-alert'},tr(meta.enabled ? 'not-configured' : 'disabled')),
+          elsewhere && running && h('p',{className:'lx-sub',role:'status'},tr('busy')),
+          long && h('p',{className:'lx-sub lx-studio-alert'},tr('tooLong')),
+          canDraw && h('p',{className:'lx-sub'},tr('approvalInfo')),
+          draft.state !== 'succeeded' && h('div',{className:'lx-studio-actions'},
+            button('review',review,{tone:'primary',disabled:!canDraw}),
+            button('refresh',refresh)))
+          : h(ArtistHeading,{t,title:tr('drawTitle'),subtitle:tr('drawIntro')}),
+        job && !elsewhere && busy !== 'paint.start' && h('div', { className:'lx-studio-body', 'data-lianxi-studio-job':job.state },
           h('div', { className:'lx-studio-meta' }, tr('latest')),
-          h('p', { className:'lx-studio-feedback', role:job.state === 'failed' ? 'alert' : 'status' }, tr(status)),
+          h('p', { className:'lx-studio-feedback', role:['failed','unknown'].includes(job.state) ? 'alert' : 'status' }, tr(status)),
           job.state === 'succeeded' && job.reason && h('p', { className:'lx-sub lx-studio-alert' },
             tr(job.reason === 'storage' ? 'ephemeral' : studioError(job.reason))),
           h('div', { className:'lx-studio-actions' },
@@ -4416,22 +4484,28 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tr = key => t('studio.' + key)
       const [view,setView] = useState({})
       const [draft,setDraft] = useState(null)
-      const [drawing,setDrawing] = useState({ prompt:'', saved:'', size:'1024x1024' })
       const [job,setJob] = useState(null)
       const [confirm,setConfirm] = useState(null)
       const [denied,setDenied] = useState(false)
-      const filePicker=useRef(null)
+      const surface = useRef(null)
+      const seenTotal = useRef(null)
       const request = useRef(null)
       const decision = useRef(null)
-      const { tab, item, pick, data, filter, busy } = view
-      const { prompt, saved, size } = drawing
-      const editingNote = draft && noteFields.some(key => draft[key] !== (draft.base?.[key] || ''))
-      const unsaved = editingNote || (prompt.trim() !== '' && prompt !== saved)
+      const { tab, item, data, filter, busy } = view
+      const unsaved = draft && noteFields.some(key => draft[key] !== (draft.base ? draft.base[key] : ''))
       const allowed = snapshot.studio === true && !window.__LIANXI_PREVIEW__
       const blocked = !!busy && busy !== 'paint.status'
-      const art = tab === 'gallery'
+      const legacy = tab === 'materials'
+      const gallery = tab === 'gallery'
       const notes = tab === 'notes'
-      const draw = tab === 'draw' && !pick
+      const draw = tab === 'draw'
+      const total = draw ? snapshot.paintings?.drafts : gallery ? snapshot.paintings?.count : null
+      // 仅切换当前工作区的显示。不延迟授权、删除或权限收回，也不截取宿主的其他页面。
+      function present(change) {
+        const node = surface.current
+        if (!node?.startViewTransition || !window.matchMedia('(prefers-reduced-motion:no-preference)').matches) return change()
+        node.startViewTransition(() => { if (node === surface.current) change() })
+      }
       const patch = values => setView(old => ({ ...old, ...values }))
       const actions = (...children) => h('div', { className:'lx-studio-actions' }, ...children)
       const button = (key,onClick,opts = {}) => h('button', {
@@ -4453,11 +4527,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         stop()
         setConfirm(null)
         setView({})
-        if (clear || !editingNote) setDraft(null)
-        if (clear) {
-          setDrawing({ prompt:'', saved:'', size:'1024x1024' })
-          setJob(null)
-        }
+        if (clear || !unsaved) setDraft(null)
+        if (clear) setJob(null)
       }
       useEffect(() => stop, [])
       useEffect(() => {
@@ -4499,49 +4570,71 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         else if (failed) failed(result.reason)
         else patch({ error:studioError(result.reason) })
       }
-      function browse(next, query = {}, options = {}) {
-        stop()
-        setConfirm(null)
-        const kinds = next === 'notes' || options.pick ? 'notes' : 'paintings'
-        const desk = next === 'draw' && !options.pick
-        setView({ tab:next, filter:query, pick:!!options.pick })
-        run(kinds + '.list', query, result => {
-          if (!Array.isArray(result.items)) return patch({ error:'error' })
-          if (desk) setJob(last => {
-            const known = [result.active,result.latest]
-            if (last?.state !== 'running' && last?.state !== 'unknown') return known.find(Boolean) || null
-            // 列表可能暂时没有回执，或最新一张来自另一个页面。保留本页自己的查询编号。
-            return known.find(row => row?.requestId === last.requestId) || {requestId:last.requestId,state:'unknown'}
-          })
-          patch({ data:result, notice:options.notice, error:options.error })
+      function rememberJob(result) {
+        setJob(last => {
+          const known = [result.active,result.latest]
+          if (last?.state !== 'running' && last?.state !== 'unknown') return known.find(Boolean) || null
+          // 列表可能暂时没有回执，或最新一张来自另一个页面。保留本页自己的查询编号。
+          const updated = known.find(row => row?.requestId === last.requestId)
+          if (updated) return {...last,...updated}
+          if (result.active) return result.active
+          if (result.draft && result.draft.id !== last.draftId && result.latest) return result.latest
+          return { ...last, state:'unknown' }
         })
       }
+      function browse(next, query = {}, feedback = {}) {
+        stop()
+        setConfirm(null)
+        setView({ tab:next, filter:query })
+        run(studioCollections[next] + '.list', query, result => {
+          if (!Array.isArray(result.items)) return patch({ error:'error' })
+          if (next === 'draw') rememberJob(result)
+          // 旧宿主可能仍把导入图混在画册里。不能靠标题、编号或提示词推断作者。
+          const items = next === 'gallery' ? result.items.filter(artistWork)
+            : next === 'materials' ? result.items.filter(oldMaterial) : result.items
+          patch({ data:{ ...result,items }, ...feedback })
+        })
+      }
+      // 仅在用户已打开画室或画册的目录时按数量变化更新。阅读、审批和编辑均不被推送打断。
+      useEffect(() => {
+        if (!allowed || !visible || !Number.isSafeInteger(total) || item || !data) {
+          seenTotal.current = null
+          return
+        }
+        if (busy || confirm) return
+        const last = seenTotal.current
+        seenTotal.current = total
+        if (last !== null && total !== last) browse(tab,filter)
+      }, [total,tab,visible,allowed,item,data,busy,confirm])
+
       function switchTab(next) {
         if (tab === next) return
-        if (next === 'notes' && editingNote) {
+        if (next === 'notes' && unsaved) {
           stop()
           setConfirm(null)
           setView({ tab:'notes', editing:true, filter:{} })
         } else browse(next)
       }
-      function usePrompt(text) {
-        const apply = () => {
-          setDrawing({ prompt:text, saved:text, size })
-          browse('draw',{}, { notice:'imported' })
-        }
-        if (prompt.trim() && prompt !== saved && text !== prompt) ask('replaceTitle',tr('replaceBody'),'replace',apply)
-        else apply()
-      }
-      function open(id, painting = art) {
-        run(painting ? 'paintings.get' : 'notes.get', { id }, result => {
-          const detail = painting ? result.painting : result.note
-          if (!detail || detail.id !== id) return patch({ error:'error' })
-          if (pick) return usePrompt(detail.text)
-          setView({ tab:painting ? 'gallery' : 'notes', item:detail, filter:painting === art ? filter : {} })
+      function open(id, next = tab, feedback) {
+        run(studioCollections[next] + '.get', { id }, result => {
+          const detail = next === 'notes' ? result.note : next === 'draw' ? result.draft : result.painting
+          if (!detail || detail.id !== id) return patch({error:'error'})
+          if (next === 'gallery' && (!artistWork(detail) || !detail.description)) return patch({error:'not-artist'})
+          if (next === 'materials' && !oldMaterial(detail)) return patch({error:'not-found'})
+          if (next === 'draw') {
+            if (!artistDraft(detail) || !detail.title || !detail.text || !Number.isSafeInteger(detail.version) ||
+                detail.version < 1 || !Object.hasOwn(paperSizes,detail.size)) {
+              return patch({error:'not-artist'})
+            }
+            rememberJob(result)
+          }
+          setView({ tab:next, item:detail, data:next === 'draw' ? result : null,
+            filter:next === tab ? filter : {}, error:feedback })
         })
       }
       function edit(base) {
-        setDraft({ base, book:base?.book || '', title:base?.title || '', text:base?.text || '' })
+        if (base?.kind === 'draft') return
+        setDraft(base ? { base,book:base.book,title:base.title,text:base.text } : { base,book:'',title:'',text:'' })
         patch({ editing:true, notice:null, error:null })
       }
       function cancelEdit() {
@@ -4550,7 +4643,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (draft.base) patch({ editing:false, item:draft.base, error:null })
           else browse('notes',filter)
         }
-        if (editingNote) ask('discardTitle',tr('discardText'),'discard',done)
+        if (unsaved) ask('discardTitle',tr('discardText'),'discard',done)
         else done()
       }
       function saveNote() {
@@ -4574,33 +4667,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       function mark(key) {
         const target = { id:item.id, expectedVersion:item.version }
         const flag = { [key]:!item[key] }
-        run(art ? 'paintings.favorite' : 'notes.update', art ? { ...target, ...flag } : { ...target, patch:flag },
-          result => patch({ item:art ? result.painting : result.note }))
+        run(gallery ? 'paintings.favorite' : 'notes.update', gallery ? { ...target, ...flag } : { ...target, patch:flag },
+          result => {
+            const updated = gallery ? result.painting : result.note
+            if (updated?.id !== item.id || (gallery && (!artistWork(updated) || !updated.description))) return patch({error:'error'})
+            patch({item:updated})
+          })
       }
       function remove() {
-        const name = (art ? item.prompt : item.title) || tr('untitled')
-        ask(art ? 'deleteArt' : 'deleteNote',t('studio.removeBody',{name:name.slice(0,80)}),'remove', () => {
-          run(art ? 'paintings.remove' : 'notes.remove',{ id:item.id, expectedVersion:item.version }, () => {
-            if (art && job?.paintingId === item.id) setJob(null)
+        const name = item.title || (legacy && item.prompt) || tr('untitled')
+        ask(gallery ? 'deleteArt' : legacy ? 'deleteFile' : 'deleteNote',t('studio.removeBody',{name:name.slice(0,80)}),'remove', () => {
+          run(studioCollections[tab] + '.remove',{ id:item.id, expectedVersion:item.version }, () => {
+            if (gallery && job?.paintingId === item.id) setJob(null)
             browse(tab,filter,{notice:'removed'})
           })
         })
       }
 
-      function saveArtDraft() {
-        const id = drawing.requestId || requestId()
-        setDrawing({ ...drawing, requestId:id })
-        run('notes.create',{ text:prompt.trim(), kind:'draft', book:'画稿', requestId:id }, () => {
-          setDrawing({ prompt, saved:prompt, size })
-          patch({ notice:'savedDraft' })
-        })
-      }
-      async function copyPrompt(text) {
-        try {
-          await navigator.clipboard.writeText(text)
-          patch({notice:'copied',error:null})
-        } catch { patch({error:'manualCopy',notice:null}) }
-      }
       function exportNote() {
         ask('exportTitle',tr('exportBody'),'export',()=>{
           try {
@@ -4614,136 +4697,140 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           } catch { patch({error:'error',notice:null}) }
         })
       }
-      const bring=()=>filePicker.current?.click()
-      function selectedFile(event) {
-        const file=event.target.files?.[0]
-        event.target.value=''
-        if (!file || window.__LIANXI_PREVIEW__===true || !visible || !allowed || denied || blocked) return
-        if (!file.size || file.size>8*1024*1024) return patch({error:'bad-image',notice:null})
-        const caption=draw ? prompt.trim() : ''
-        const detail=[tr('importBody'),file.name,caption && tr('importPrompt'),caption].filter(Boolean).join('\n\n')
-        ask('importTitle',detail,'import',()=>{
-          run('paintings.import',{file,prompt:caption,requestId:requestId()},result=>{
-            if (caption) setDrawing({prompt,saved:prompt,size})
-            setView({tab:'gallery',item:result.painting,filter:{}})
-          })
-        })
-      }
       function track(action, payload) {
-        const { requestId:id } = payload
-        const unknown = () => setJob({ requestId:id, state:'unknown' })
-        // 服务端可能受理后才断线，甚至在面板收起时才完成。先留编号，绝不重发正文。
-        if (action === 'paint.start') unknown()
+        const id = payload.requestId
+        const draftId = payload.draftId ?? job?.draftId
+        const record = receipt => {
+          const current = { ...receipt, draftId:receipt.draftId ?? draftId }
+          setJob(current)
+          if (item && item.id === current.draftId) patch({item:{...item,state:current.state}})
+        }
+        const unknown = () => record({requestId:id,state:'unknown'})
+        // 服务端可能在回执到达前就已经受理。留编号用于查询，绝不自动重复提交。
+        if (action === 'paint.start') setJob({requestId:id,draftId,state:'unknown'})
         run(action,payload,result => {
-          if (result.job?.requestId !== id || !['running','succeeded','failed','cancelled','unknown'].includes(result.job.state)) {
+          if (result.job?.requestId !== id || (draftId && result.job.draftId && result.job.draftId !== draftId)
+              || !['running','succeeded','failed','cancelled','unknown'].includes(result.job.state)) {
             return unknown()
           }
-          setJob(result.job)
+          record(result.job)
         }, reason => {
-          if (action === 'paint.start' && ['config-changed','busy','disabled','not-configured','conflict','capacity','invalid'].includes(reason)) {
-            setJob(job)
-            if (reason === 'config-changed' || reason === 'busy') return browse('draw',{}, { error:reason })
-            patch({ error:studioError(reason) })
-          } else unknown()
+          if (action !== 'paint.start' || ['network','unknown','error','timeout','storage'].includes(reason)) return unknown()
+          setJob(job)
+          if (reason === 'config-changed' || reason === 'draft-changed') {
+            // 旧批准已消费。即使刷新详情失败，也不能用旧令牌再发起绘制。
+            patch({data:{ ...data, ready:false, configToken:null }})
+            return open(item.id,'draw',reason)
+          }
+          if (['busy','already-drawn','not-artist','not-found','conflict'].includes(reason)) {
+            return browse('draw',filter,{error:reason})
+          }
+          patch({error:studioError(reason)})
         })
       }
-      // 仅在画室可见时查询。页面恢复和请求失败都不会自动重新发起绘图。
+      // 仅在画室可见时查询。重新打开或重试查询都不会触发绘制。
       useEffect(() => {
         if (!visible || !allowed || !draw || !data || busy || confirm || job?.state !== 'running') return
-        const timer = setTimeout(() => track('paint.status',{ requestId:job.requestId }),1800)
+        const timer = setTimeout(() => track('paint.status',{requestId:job.requestId}),1800)
         return () => clearTimeout(timer)
       }, [visible,allowed,draw,data,busy,confirm,job])
 
       function review() {
-        const text = prompt.trim()
-        const details = [t('studio.fee',{ target:data.target }),data.model + ' · ' + data.protocol + ' · ' + size,
-          tr('disclaimer'),'',text].join('\n')
-        ask('reviewTitle',details,'send', () => {
-          track('paint.start',{ prompt:text, size, confirmed:true, configToken:data.configToken, requestId:requestId() })
-        })
+        if (!draw || item?.source !== 'lianxi' || !data.ready || !data.configToken || busy) return
+        const details = [item.title, t('studio.fee',{target:data.target}),
+          tr('drawingModel') + ' · ' + data.model + ' (' + data.protocol + ')',
+          sizeText(item.size,t),tr('disclaimer'),'',item.text].join('\n')
+        // 用户只批准指定版本的稿件。实际文字、画幅和作者全部由引擎根据原稿核对。
+        const approve = () => ask('reviewTitle',details,'send',() => track('paint.start',{
+          draftId:item.id, expectedVersion:item.version, requestId:requestId(), confirmed:true, configToken:data.configToken,
+        }))
+        if (item.state === 'unknown' || (job?.state === 'unknown' && job.draftId === item.id)) ask('retryTitle',tr('retryRisk'),'checked',approve)
+        else approve()
       }
       function cancelJob() {
-        if (busy === 'paint.status') { stop(); patch({ busy:null }) }
-        ask('cancelTitle',tr('disclaimer'),'cancelJob',() => track('paint.cancel',{ requestId:job.requestId }))
+        if (busy === 'paint.status') { stop(); patch({busy:null}) }
+        ask('cancelTitle',tr('disclaimer'),'cancelJob',() => track('paint.cancel',{requestId:job.requestId}))
       }
 
       if (!allowed || !visible) return null
-      const nav = [['notes','book',snapshot.notebook?.count],['draw','feather'],['gallery','gallery',snapshot.paintings?.count]]
-      const back = () => browse(tab,filter,{pick})
+      const counts = snapshot.paintings
+      const nav = [
+        ['notes','book',snapshot.notebook?.count],
+        ['draw','feather',counts?.drafts],
+        ['gallery','gallery',Number.isSafeInteger(counts?.legacy) ? counts.count : null],
+      ]
+      const back = () => browse(tab,filter)
       const foreground = blocked && !busy.endsWith('.list') && !busy.endsWith('.get')
-      const errors = view.error
-      const buttons = item && actions(
-        button('back',back),
-        !art && button('edit',() => edit(item),{tone:'primary'}),
-        !art && button(item.pinned ? 'unpin' : 'pin',() => mark('pinned'),{pressed:!!item.pinned}),
-        button(item.favorite ? 'unstar' : 'star',() => mark('favorite'),{pressed:!!item.favorite}),
+      const file = item && (legacy || gallery) ? imagePath(item,legacy) : null
+      const readOnlyDraft = item?.kind === 'draft'
+      const management = item && !draw && actions(
+        notes && !readOnlyDraft && button('edit',() => edit(item),{tone:'primary'}),
+        notes && button(item.pinned ? 'unpin' : 'pin',() => mark('pinned'),{pressed:!!item.pinned}),
+        !legacy && button(item.favorite ? 'unstar' : 'star',() => mark('favorite'),{pressed:!!item.favorite}),
+        file && h('a',{className:'lx-studio-link',href:file+'&download=1',download:true,
+          'data-lianxi-studio-action':'download',referrerPolicy:'no-referrer'},tr('download')),
+        notes && !readOnlyDraft && button('export',exportNote),
         button('remove',remove,{tone:'danger'}))
-      return h('section', { className:'lx-section lx-studio', 'data-lianxi-studio':tab || 'closed' },
+      return h('section', { ref:surface, className:'lx-section lx-studio', 'data-lianxi-studio':tab || 'closed' },
         h('h3', { className:'lx-section-title' }, h(Glyph, { name:'feather' }), tr('title'),
           tab && h('button', { type:'button', className:'lx-icon-button', 'aria-label':tr('close'),
-            'data-lianxi-studio-action':'close', onClick:() => close(false) },h(Glyph,{name:'close'}))),
+            'data-lianxi-studio-action':'close', onClick:() => present(() => close(false)) },h(Glyph,{name:'close'}))),
         denied ? h('p', { className:'lx-sub' }, tr('forbidden'))
           : h('div', { className:'lx-studio-nav', role:'group', 'aria-label':tr('title') },
             nav.map(([key,icon,n]) => h('button', {
               type:'button', key, 'data-lianxi-studio-tab':key, 'aria-pressed':tab === key,
-              disabled:foreground, onClick:() => switchTab(key),
+              disabled:foreground, onClick:() => present(() => switchTab(key)),
             },h(Glyph,{name:icon,size:21}),h('span',null,tr(key),n != null && h('small',null,n))))),
-        !denied && (art || draw) && window.__LIANXI_PREVIEW__!==true && h('input',{
-          ref:filePicker,type:'file',hidden:true,accept:'image/png,image/jpeg,image/webp,image/gif',
-          'data-lianxi-studio-field':'file','aria-label':tr('import'),onChange:selectedFile,
-        }),
+        !denied && (counts?.legacy > 0 || legacy) && h('button',{
+          className:'lx-studio-legacy',type:'button','data-lianxi-studio-tab':'materials',
+          'aria-pressed':legacy,disabled:foreground,onClick:()=>present(()=>switchTab('materials')),
+        }, h(Glyph,{name:'time',size:16}),tr('materials'),h('small',null,counts.legacy),h(Glyph,{name:'chevron',size:15})),
         !tab && !unsaved && !denied && h('p',{className:'lx-sub'},tr('private')),
         unsaved && h('p',{className:'lx-sub lx-studio-alert','data-lianxi-studio-dirty':true},tr('unsaved')),
-        view.notice && h('p', { className:'lx-studio-feedback', role:'status' }, tr(view.notice)),
-        errors && h('p', { className:'lx-studio-feedback', role:'alert' }, tr(errors)),
+        view.notice && h('p', {className:'lx-studio-feedback',role:'status'},tr(view.notice)),
+        view.error && h('p', {className:'lx-studio-feedback',role:'alert'},tr(view.error)),
         blocked && h('p', { className:'lx-sub', role:'status' }, tr(busy === 'paint.start' ? 'working' : foreground ? 'saving' : 'loading')),
-        pick && actions(button('toDraw',() => browse('draw')), h('p',{className:'lx-sub'},tr('pick'))),
-        tab && !item && !view.editing && !draw && actions(
+        item && !view.editing && h('button',{type:'button',className:'lx-studio-back',disabled:foreground,
+          'data-lianxi-studio-action':'back',onClick:()=>present(back)},h(Glyph,{name:'left',size:17}),tr('back')),
+        draw && h(DrawingDesk,{
+          t, meta:data, draft:item, job, busy, button, review, cancel:cancelJob,
+          refresh:() => open(item.id),
+          check:() => track('paint.status',{requestId:job.requestId}),
+          inspect:() => open(job.paintingId,'gallery'),
+        }),
+        gallery && !item && h(ArtistHeading,{t,title:tr('galleryTitle'),subtitle:tr('galleryIntro')}),
+        legacy && h('p',{className:'lx-sub'},tr('materialsInfo')),
+        tab && !item && !view.editing && (notes || !data || (!data.total && !filter.q)) && actions(
           notes && button('new',() => edit(null),{tone:'primary'}),
-          art && window.__LIANXI_PREVIEW__!==true && button('import',bring,{tone:'primary'}),
           button('refresh',back)),
-        art && !item && window.__LIANXI_PREVIEW__!==true && h('p',{className:'lx-sub'},tr('importHint')),
-        !item && !view.editing && !draw && data && h(StudioCatalog,{ view, t, button,
-          reload:next => browse(tab,next,{pick}), open }),
+        !item && !view.editing && data && h(StudioCatalog,{key:tab,view,t,button,reload:next => browse(tab,next),open,refresh:back}),
         notes && draft && view.editing && h(NoteEditor,{ draft, change:next => {
           dismiss()
           setDraft({ ...next, requestId:null })
           patch({ error:null })
         }, save:saveNote, back:cancelEdit, t, button, blocked }),
         notes && item && !view.editing && h('article', { className:'lx-studio-body', 'data-lianxi-studio-note':item.id },
-          h(NoteTitle, {note:item,t,detail:true}), h(NoteMeta, {note:item,t}), buttons,
-          h('p',{className:'lx-studio-paper',dir:'auto'},item.text),
-          actions(button('useNote',() => usePrompt(item.text)),button('export',exportNote))),
-        art && item && h('article', { className:'lx-studio-body', 'data-lianxi-studio-art':item.id },
-          buttons,
-          h(StudioImage,{key:item.id,item,t,full:true,onZoom:() => patch({zoom:true})}),
+          h(NoteTitle, {note:item,t,detail:true}), h(NoteMeta, {note:item,t}),
+          readOnlyDraft && h('p',{className:'lx-sub'},tr(artistDraft(item) ? 'draftInfo' : 'oldDraftInfo')),
+          h('p',{className:'lx-studio-paper',dir:'auto'},item.text),management),
+        (gallery || legacy) && item && h('article', {
+          className:'lx-studio-body',
+          [legacy ? 'data-lianxi-studio-material' : 'data-lianxi-studio-art']:item.id,
+        },
+          legacy ? h('div',{className:'lx-studio-meta'},h('b',null,tr(item.imported ? 'oldImport' : 'oldDrawing')),
+            h('time',null,studioDate(item.at,t)))
+            : h(ArtistHeading,{t,item,title:item.title,subtitle:tr('byline')}),
+          h(StudioImage,{key:item.id,item,t,full:true,legacy,onZoom:() => patch({zoom:true})}),
           item.local && item.persisted === false && h('p',{className:'lx-sub lx-studio-alert'},tr('ephemeral')),
-          actions(imagePath(item) && h('a', {
-            className:'lx-studio-link', href:imagePath(item)+'&download=1', download:true,
-            'data-lianxi-studio-action':'download', referrerPolicy:'no-referrer',
-          },tr('download')), item.prompt && button('reuse',() => usePrompt(item.prompt))),
-          h('div',{className:'lx-studio-meta'},
-            item.imported && h('b',null,tr('importedArt')),item.prompt && h('span',null,tr('original')),
-            h('time',null,studioDate(item.at,t))),
-          item.prompt && h('p',{className:'lx-studio-paper',dir:'auto'},item.prompt),
-          item.prompt && actions(button('copy',()=>copyPrompt(item.prompt))),
-          view.zoom && h(StudioZoom,{item,t,close:() => patch({zoom:false})})),
-        draw && h(DrawingDesk, {
-          t, meta:data, prompt, size, job, busy, button, review, cancel:cancelJob, save:saveArtDraft, copy:copyPrompt, bring,
-          change:(next,shape) => {
-            dismiss()
-            setDrawing({ prompt:next, size:shape, saved })
-            patch({ notice:null, error:null })
-          },
-          refresh:() => browse('draw'),
-          pick:query => browse('draw',query,{pick:true}),
-          check:() => track('paint.status',{requestId:job.requestId}),
-          inspect:() => open(job.paintingId,true),
-        }),
+          management,
+          (!legacy || item.prompt) && h('div',{className:'lx-studio-body'},
+            h('h5',null,tr(legacy ? 'oldRecord' : 'inspiration')),
+            h('p',{className:'lx-studio-paper',dir:'auto'},legacy ? item.prompt : item.description)),
+          view.zoom && h(StudioZoom,{item,t,legacy,close:() => patch({zoom:false})})),
         confirm && h(ConfirmDialog,{
-          title:confirm.title,body:confirm.body,confirmLabel:tr(confirm.accept),cancelLabel:tr('cancel'),
+          key:confirm.accept,title:confirm.title,body:confirm.body,confirmLabel:tr(confirm.accept),cancelLabel:tr('cancel'),
           onCancel:dismiss,onConfirm:() => {
-            // 同一确认只消费一次。改写提示、切换项目或关闭后，旧回调一律失效。
+            // 同一确认只消费一次，切换项目或关闭后旧回调失效。
             if (decision.current !== confirm) return
             dismiss()
             confirm.execute()
@@ -6806,6 +6893,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               checked: config.imageEnabled === true,
               disabled: pending,
               onChange: (next) => toggle('imageEnabled', next),
+            }),
+            typeof config.localDrawingEnabled === 'boolean' && secret !== null && h(SwitchRow, {
+              label: t('settings.image.local'),
+              hint: t('settings.image.localHint'),
+              checked: config.localDrawingEnabled,
+              disabled: pending,
+              onChange: (next) => toggle('localDrawingEnabled', next),
             }),
             typeof config.creativeNotesEnabled === 'boolean' && secret !== null && h(SwitchRow, {
               label: t('settings.image.creative'),

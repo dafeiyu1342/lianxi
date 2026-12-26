@@ -30,6 +30,7 @@ import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
 import { registerJot } from './jot.js'
+import { registerDraw } from './draw.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
@@ -125,6 +126,7 @@ const OWNER_RULES = {
   archiveEnabled: booleanError,
   selfSenseEnabled: booleanError,
   creativeNotesEnabled: booleanError,
+  localDrawingEnabled: booleanError,
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
@@ -369,6 +371,7 @@ function statusForPeer(status, peer) {
   delete out.memoryTiers
   delete out.affairs
   delete out.studio
+  if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
     out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
@@ -447,6 +450,7 @@ export async function apply(ctx, config) {
   function attachState(scope) {
     attachTool(scope,'selfSenseEnabled',registerSelfState)
     attachTool(scope,'creativeNotesEnabled',registerJot)
+    attachTool(scope,'localDrawingEnabled',registerDraw)
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
@@ -502,11 +506,6 @@ export async function apply(ctx, config) {
     kind:'exact',path:API_BASE+'/painting',auth:'required',
     resource:paintingResource(engine,owner),
   }),'lianxi-panel: 私有画作')
-  // 8 MiB 的 base64 文件体及少量 JSON 元数据。其它接口继续使用原有上限。
-  ctx.effect(()=>ctx.webServer.register({
-    kind:'exact',path:API_BASE+'/painting-import',auth:'required',
-    handler:ownerPost(engine,studioAction(engine,sendJson,true),4*Math.ceil(8*1024*1024/3)+65536),
-  }),'lianxi-panel: 导入画作')
 
   // 状态路由：只读。给面板首屏用，也给 SSE 断线时兜底用。
   ctx.effect(() => ctx.webServer.register({

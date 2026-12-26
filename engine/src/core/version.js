@@ -14,10 +14,10 @@ import { ensureAuditSchema } from '../governance/audit.js'
 import { ensureArchiveSchema } from '../memory/archive.js'
 import { ensureAffairsSchema } from '../memory/affairs.js'
 import { ensureNotebookSchema } from '../memory/notebook.js'
-import { ensureStudioSchema } from './studio-store.js'
+import { ensureArtistSchema, ensureStudioSchema } from './studio-store.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -40,6 +40,8 @@ registerMigration(4, 5, db => {
   ensureNotebookSchema(db)
   ensureStudioSchema(db)
 })
+// 区分她的原作与以往资料。不会按旧图片的题目猜测作者。
+registerMigration(5, 6, ensureArtistSchema)
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0

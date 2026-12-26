@@ -30,6 +30,7 @@ export function ensureNotebookSchema(db) {
 }
 
 const mutable = new Set(['book','title','text','pinned','favorite'])
+const artistDraft = p => p.source === 'lianxi' && p.kind === 'draft'
 const validVersion = n => Number.isSafeInteger(n) && n > 0
 const seq = id => typeof id === 'string' && /^n[1-9]\d{0,15}$/u.test(id) && Number(id.slice(1)) < Number.MAX_SAFE_INTEGER
   ? Number(id.slice(1)) : 0
@@ -87,7 +88,9 @@ function storedPages(store) {
   const insert = store.prepare(`INSERT INTO notebook_entries
     (book,title,text,touched,pinned,favorite,seq,at,version,source,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
   const edit = store.prepare(`UPDATE notebook_entries SET book=?,title=?,text=?,touched=?,pinned=?,favorite=?,
-    version=version+1 WHERE seq=? AND version=?`)
+    version=version+1 WHERE seq=? AND version=? AND NOT (source='lianxi' AND kind='draft')`)
+  const mark = store.prepare(`UPDATE notebook_entries SET touched=?,pinned=?,favorite=?,version=version+1
+    WHERE seq=? AND version=? AND source='lianxi' AND kind='draft'`)
   const drop = store.prepare('DELETE FROM notebook_entries WHERE seq=? AND version=?')
   const decode = row => {
     if (!row) return null
@@ -115,6 +118,9 @@ function storedPages(store) {
     all: () => all.all().map(decode),
     get: id => decode(get.get(seq(id))),
     save(p, oldVersion) {
+      if (oldVersion !== undefined && artistDraft(p)) {
+        return mark.run(p.touched,+p.pinned,+p.favorite,seq(p.id),oldVersion).changes === 1
+      }
       const data = [p.book,p.title,p.text,p.touched,+p.pinned,+p.favorite,seq(p.id)]
       if (oldVersion !== undefined) return edit.run(...data,oldVersion).changes === 1
       insert.run(...data,p.at,p.version,p.source,p.kind)
@@ -135,7 +141,7 @@ function filtered(rows, filters = {}) {
     .sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.touched-a.touched || seq(b.id)-seq(a.id))
 }
 
-export function createNotebook({ now = Date.now, store = null } = {}) {
+export function createNotebook({ now = Date.now, store = null, artistKey } = {}) {
   const pages = store ? storedPages(store) : volatilePages()
   const tally = store?.prepare('SELECT count(*) n FROM notebook_entries')
   const count = () => tally ? tally.get().n : pages.all().length
@@ -154,10 +160,14 @@ export function createNotebook({ now = Date.now, store = null } = {}) {
     if (pendingImport) throw new Error('本子旧快照尚未导入')
     return pages.atomic(fn)
   }
-  function write(text, options = {}) {
+  function write(text, options = {}, key) {
     if (!object(options)) return invalid('笔记参数无效')
     const {source='owner', kind='note'} = options
-    if (!['owner','lianxi'].includes(source) || !['note','draft'].includes(kind)) return invalid('笔记来源或种类无效')
+    // 作者权限只随引擎内部调用传递。普通页面、JSON 和旧快照均不能授予该权限。
+    const artist = typeof artistKey === 'symbol' && key === artistKey && source === 'lianxi'
+    if (!(artist && (kind === 'note' || kind === 'draft')) && !(source === 'owner' && kind === 'note')) {
+      return invalid('笔记来源或种类无效')
+    }
     const data = fields({...options,text})
     if (data.error) return data
     return change(() => {
@@ -183,6 +193,16 @@ export function createNotebook({ now = Date.now, store = null } = {}) {
       const old = read(id)
       if (!old) return null
       if (expectedVersion !== undefined && expectedVersion !== old.version) return conflict()
+      if (artistDraft(old)) {
+        // 只调整展示属性，不重整原画稿的书名、标题和正文。混合操作也整体拒绝。
+        if (Object.keys(patch).some(k => k !== 'pinned' && k !== 'favorite')) {
+          return { code:'read-only', error:'鲢汐画稿的内容不可修改' }
+        }
+        const {pinned=old.pinned, favorite=old.favorite} = patch
+        if (typeof pinned !== 'boolean' || typeof favorite !== 'boolean') return invalid('置顶和收藏必须为布尔值')
+        const marked = {...old,pinned,favorite,touched:Math.max(old.touched,Math.trunc(now())),version:old.version+1}
+        return pages.save(marked,old.version) ? marked : conflict()
+      }
       const data = fields({...old,...patch})
       if (data.error) return data
       // 旧版允许编辑页首缩进与尾部换行。仅调整收藏等属性时保留原样。
@@ -249,7 +269,7 @@ export function createNotebook({ now = Date.now, store = null } = {}) {
         title:heading(p.title,LIMIT.title) || autoTitle(p.text), text:p.text, at, touched,
         pinned:p.pinned === true, favorite:p.favorite === true,
         version:local && validVersion(p.version) ? p.version : 1,
-        source:local && ['owner','lianxi'].includes(p.source) ? p.source : 'legacy',
+        source:local && p.source === 'owner' ? 'owner' : 'legacy',
         kind:local && p.kind==='draft' ? 'draft' : 'note',
       })
       used += p.text.length

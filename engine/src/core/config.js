@@ -20,6 +20,7 @@ export const DEFAULT_CONFIG = {
   stateInjectEnabled: true,
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
   creativeNotesEnabled: true,    // 仅允许当前私聊新增本地想法或画稿，不授权读本子或请求画图。
+  localDrawingEnabled: true,     // 鲢汐的离线画笔，与外部绘图服务及其逐幅确认独立。
   // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。
   archiveEnabled: true,
   archiveAfterDays: 30,

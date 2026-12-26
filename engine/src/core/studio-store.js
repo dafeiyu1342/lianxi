@@ -15,3 +15,23 @@ export function ensureStudioSchema(db) {
     );
   `)
 }
+
+// 画稿保存原始来源和画幅。作品只在完成本地写入并核实来源后签名，不把提示词抄进状态表。
+export function ensureArtistSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS art_signing_key(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), secret BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS art_drafts(
+      note_id TEXT PRIMARY KEY, source_request TEXT UNIQUE NOT NULL,
+      size TEXT NOT NULL, seal TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS art_intents(
+      request_id TEXT PRIMARY KEY, medium TEXT NOT NULL CHECK(medium IN ('local','service')),
+      note_id TEXT, note_version INTEGER, created INTEGER NOT NULL, ticket TEXT NOT NULL,
+      painting_id TEXT UNIQUE, receipt TEXT
+    );
+    CREATE INDEX IF NOT EXISTS art_draft_history ON art_intents(note_id,created DESC);
+    CREATE INDEX IF NOT EXISTS art_local_history ON art_intents(medium,created DESC);
+  `)
+}

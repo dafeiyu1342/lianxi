@@ -56,16 +56,16 @@ test('本子：loadState 遇到坏数据不崩、坏的篇丢掉、上限照守'
 test('独立本子：返回值及快照是副本，旧接口仍可编辑、删除和往返', () => {
   let time = 5
   const nb = createNotebook({ now:() => time })
-  const p = nb.write('一起来画月亮', { source:'lianxi', kind:'draft' })
+  const p = nb.write('一起来画月亮')
   p.title = '不能篡改'
   nb.read(p.id).text = '不能篡改'
   nb.list()[0].version = 123
-  nb.snapshot().pieces[0].source = 'owner'
-  nb.state().pieces[0].kind = 'note'
+  nb.snapshot().pieces[0].source = 'lianxi'
+  nb.state().pieces[0].kind = 'draft'
   assert.equal(nb.read(p.id).title,'一起来画月亮')
   assert.equal(nb.read(p.id).text,'一起来画月亮')
-  assert.equal(nb.read(p.id).source,'lianxi')
-  assert.equal(nb.read(p.id).kind,'draft')
+  assert.equal(nb.read(p.id).source,'owner')
+  assert.equal(nb.read(p.id).kind,'note')
   time = 10
   const saved = nb.edit(p.id,'月亮映在水里', { expectedVersion:1, favorite:true })
   assert.equal(saved.version,2)
@@ -108,10 +108,11 @@ test('校验书名、标题、正文与只读字段，失败不占编号或改�
 
 test('置顶与收藏彼此独立，筛选支持本子、画稿、标题和正文中的字面关键词', () => {
   let time = 100
-  const nb = createNotebook({now:()=>time})
+  const artistKey = Symbol()
+  const nb = createNotebook({now:()=>time,artistKey})
   const first = nb.write('第一篇',{book:'旅行',title:'渡口',pinned:true})
   time += 10
-  const draft = nb.write('雾中有一只小船',{book:'画册',title:'Moon 100%_',source:'lianxi',kind:'draft',favorite:true})
+  const draft = nb.write('雾中有一只小船',{book:'画册',title:'Moon 100%_',source:'lianxi',kind:'draft',favorite:true},artistKey)
   const last = nb.write('在渡口看船',{book:'旅行',favorite:true})
   assert.deepEqual(nb.list().map(p=>p.id),[first.id,last.id,draft.id])
   assert.deepEqual(nb.list({book:'旅行',q:'渡口',favorite:true}).map(p=>p.id),[last.id])
@@ -128,4 +129,36 @@ test('置顶与收藏彼此独立，筛选支持本子、画稿、标题和正�
   nb.write('甲'.repeat(121))
   assert.equal(nb.list({q:'甲'.repeat(120)}).length,1)
   assert.equal(nb.list({q:'甲'.repeat(121)}).length,0)
+})
+
+test('作者权限只接受该实例的 Symbol，不能从用户名、相同描述或快照取得', () => {
+  const draft = { source:'lianxi',kind:'draft' }
+  for (const key of [undefined,null,false,'artist',{},Symbol]) {
+    const nb = createNotebook({artistKey:key})
+    assert.equal(nb.write('假冒画稿',draft,key).code,'invalid')
+    assert.equal(nb.write('假冒随想',{source:'lianxi'},key).code,'invalid')
+    assert.equal(nb.count(),0)
+  }
+  const artistKey = Symbol('artist')
+  const nb = createNotebook({artistKey})
+  for (const key of [undefined,'artist',Symbol('artist'),Symbol.for('artist')]) {
+    assert.equal(nb.write('假冒画稿',{...draft,artistKey},key).code,'invalid')
+  }
+  assert.equal(nb.write('普通用户不能创建画稿',{kind:'draft'}).code,'invalid')
+  assert.equal(nb.write('有权限也不能伪造 owner 画稿',{source:'owner',kind:'draft'},artistKey).code,'invalid')
+  const page = nb.write('山色',{...draft,book:'画稿',title:'清晨'},artistKey)
+  assert.equal(page.id,'n1')
+  assert.equal(nb.edit(page.id,'换一页').code,'read-only')
+  assert.equal(nb.update(page.id,{title:'换标题',pinned:true},1).code,'read-only')
+  assert.deepEqual(nb.read(page.id),page)
+  const thought = nb.write('随手一记',{source:'lianxi',kind:'note'},artistKey)
+  assert.equal(thought.source,'lianxi')
+  assert.equal(nb.update(thought.id,{kind:'draft'},1).code,'invalid')
+  const copy = createNotebook({artistKey})
+  const state = JSON.parse(JSON.stringify(nb.state()))
+  state.pieces[0].text='被改过的内容'
+  assert.ok(copy.loadState(state))
+  assert.equal(copy.read(page.id).source,'legacy')
+  assert.equal(copy.read(page.id).kind,'draft')
+  assert.equal(copy.read(thought.id).source,'legacy')
 })

@@ -5,12 +5,16 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createStudio } from '../engine/src/core/studio.js'
+import { renderDrawing } from '../engine/src/artist/render.js'
 import { createNotebook } from '../engine/src/memory/notebook.js'
 import { createPaintings } from '../engine/src/memory/paintings.js'
 import * as React from './mini-react.mjs'
 
 const client = readFileSync(new URL('../client.js', import.meta.url),'utf8')
-const samplePng = readFileSync(new URL('../../assets/icon-180.png',import.meta.url)).toString('base64')
+const samplePng = (await renderDrawing({
+  title:'月夜',description:'月光落在湖面。',palette:'indigo',paper:'square',background:'lake',
+  layers:[{brush:'moon',x:62,y:28,size:14}],
+},11)).toString('base64')
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const noop = () => {}
 const flatten = el => !el || typeof el !== 'object' ? [] : [el, ...el.children.flatMap(flatten)]
@@ -19,10 +23,11 @@ const text = el => !el || typeof el !== 'object' ? String(el ?? '') : el.childre
 function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview = false, main = false } = {}) {
   React.resetInstances()
   const store = new DatabaseSync(':memory:')
-  const notebook = createNotebook({store}), paintings = createPaintings()
+  const artistKey = Symbol('fixture')
+  const notebook = createNotebook({store,artistKey}), paintings = createPaintings({artistKey})
   const target = { enabled:true, protocol:'openai', model:'fixture-v1', endpoint:'https://art.invalid/secret-path', secret:'dummy' }
   const paints = [], requests = [], errors = [], polls = new Set()
-  const studio = createStudio({store,notebook,paintings, setup:() => target,
+  const studio = createStudio({store,notebook,paintings,artistKey, setup:() => target,
     paint:(prompt,options) => new Promise(resolve => {
       paints.push({prompt,options,resolve})
       options.paintOpts.signal.addEventListener('abort',() => resolve(null))
@@ -44,7 +49,7 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     addEventListener(kind,fn) { if (kind === 'message') push = fn }
     close() {}
   }
-  const config = { imageEnabled:true, imageProvider:'custom', imageProtocol:'openai', creativeNotesEnabled:true }
+  const config = { imageEnabled:true, localDrawingEnabled:true, imageProvider:'custom', imageProtocol:'openai', creativeNotesEnabled:true }
   async function fetch(url,options) {
     const body = JSON.parse(options.body || '{}')
     const req = {url,...options,body}
@@ -90,7 +95,7 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     push({data:JSON.stringify({type:'status', status:{
       clock:{hour:14}, emotion:{dims:{}}, studio:allowed,
       notebook:{count:2,recent:[{title:'SNAPSHOT_PRIVATE',preview:'SNAPSHOT_PRIVATE'}]},
-      paintings:{count:1,recent:[{url:'https://outside.invalid/blocked.png',prompt:'SNAPSHOT_PRIVATE'}]},
+      paintings:{...studio.counts(),recent:[{url:'https://outside.invalid/blocked.png',prompt:'SNAPSHOT_PRIVATE'}]},
       ...changes,
     }})})
     render()
@@ -123,13 +128,28 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     await settle()
     return React.renderToTree(Settings,{t})
   }
+  let sequence=0
+  const jot = (text='纸船顺着潮水漂向远处。',size='1024x1024',kind='draft') => {
+    const title='潮汐手记 '+(++sequence)
+    const fields={title,text,kind,book:kind==='draft'?'画稿':'随想'}
+    assert.equal(studio.jot(fields,'fixture-artist-jot-'+sequence,artistKey,size).ok,true)
+    return notebook.list().find(item=>item.title===title)
+  }
+  const finish = (index=0) => {
+    const {prompt,options,resolve}=paints[index]
+    const work=paintings.add({prompt,artist:options.artist,requestId:options.requestId,b64:samplePng},artistKey)
+    assert.ok(work)
+    resolve(work)
+    return work
+  }
   render()
   status()
   test.after(() => assert.deepEqual(errors,[]))
   return {
-    notebook,paintings,paints,target,requests,polls,dict,config,field,find,action,click,change,flush,tick,settings,status,navigated,
+    jot,finish,notebook,paintings,paints,target,requests,polls,dict,config,field,find,action,click,change,flush,tick,settings,status,navigated,
     requestsFor:action => requests.filter(r=>r.body.action===action),
     submit:body => studio.run(body),
+    local:(title,description)=>studio.saveLocal({medium:'local',title,description},Buffer.from(samplePng,'base64'),artistKey),
     read:() => text(tree), nodes:() => flatten(tree),
     tab:name => click(find('studio-tab',name)), select:id => click(find('studio-id',id)),
     page:name => click(find('subtab',name)), use:name => click(action(name)),
@@ -158,8 +178,8 @@ test('旧宿主、非所有者和离线预览只显示数量，不读取目录�
 test('所有者主动打开目录，查找后再读全文。来源、类型、置顶、标星、版本与删除均可核对', async t => {
   const f = fixture(t)
   const text = '柳叶舟'.repeat(48)+'纸笺末尾'
-  const saved = f.notebook.write(text,{book:'小记',title:'湖上',source:'lianxi'})
-  f.notebook.write('月影',{book:'画稿',kind:'draft'})
+  const saved = f.jot(text,'1024x1024','note')
+  f.jot('月影')
   await f.page('vault')
   assert.equal(f.requests.length,0)
   await f.tab('notes')
@@ -196,7 +216,7 @@ test('未保存的内容在切页、收起和实时推送后保留。冲突提�
   await f.change('text','今日微风')
   await f.change('book','天气')
   await f.change('title','小满')
-  await f.tab('draw'); await f.change('prompt','湖面')
+  await f.tab('draw')
   await f.use('close')
   f.status()
   await f.tab('notes')
@@ -217,70 +237,87 @@ test('未保存的内容在切页、收起和实时推送后保留。冲突提�
   await f.page('vitals'); await f.page('vault')
   await f.tab('notes')
   assert.equal(f.field('text').props.value,'本机草稿')
-  await f.tab('draw')
-  assert.equal(f.field('prompt').props.value,'湖面')
+  assert.equal(f.requestsFor('paint.start').length,0)
 })
 
-test('本子和画稿可在本地转换与编辑，替换和真实绘图分别确认，旧确认和双击失效', async t => {
-  const f = fixture(t)
-  f.notebook.write('一只小猫',{kind:'draft',source:'lianxi'})
-  f.notebook.write('桃树开花',{source:'owner'})
-  await f.page('vault'); await f.tab('draw')
-  await f.use('chooseDraft')
-  assert.deepEqual(f.requests.at(-1).body,{action:'notes.list',kind:'draft'})
+test('画室只列鲢汐确认来源的画稿。本子的画稿可置顶、标星和删除，不能改写或发图',async t=>{
+  const f=fixture(t)
+  const original=f.jot()
+  f.notebook.write('我想画的景色')
+  await f.page('vault'); await f.tab('notes')
+  await f.select(original.id)
+  assert.ok(f.read().includes(original.text))
+  for(const forbidden of ['edit','export','review','saveDraft','useNote','copy','import']) assert.equal(f.action(forbidden),undefined)
+  await f.use('pin'); await f.use('star')
+  assert.deepEqual(f.requestsFor('notes.update').map(row=>row.body.patch),[{pinned:true},{favorite:true}])
+  assert.equal(f.notebook.read(original.id).text,original.text)
+  await f.tab('draw')
+  assert.deepEqual(f.requests.at(-1).body,{action:'drafts.list'})
+  assert.ok(f.find('studio-id',original.id))
   assert.equal(f.find('studio-id','n2'),undefined)
-  await f.select('n1')
-  assert.equal(f.field('prompt').props.value,'一只小猫')
-  await f.change('prompt','一只白猫')
-  await f.use('chooseNote'); await f.select('n2')
-  await f.confirm(false); await f.use('toDraw')
-  assert.equal(f.field('prompt').props.value,'一只白猫')
-  await f.use('saveDraft')
-  assert.equal(f.notebook.read('n3').kind,'draft')
-  assert.equal(f.notebook.read('n3').source,'owner')
-  assert.equal(f.notebook.read('n3').text,'一只白猫')
+  await f.tab('notes'); await f.select(original.id)
+  await f.use('remove'); await f.confirm(false)
+  assert.ok(f.notebook.read(original.id))
+  await f.use('remove'); await f.confirm(true)
+  assert.equal(f.notebook.read(original.id),null)
+  assert.equal(f.requestsFor('paint.start').length,0)
+})
+
+test('核对域名、模型、画幅和画稿原文。只批准一个版本，旧回调及双击都不重发',async t=>{
+  const f=fixture(t)
+  const draft=f.jot('夜里船窗映出一只萤火虫。','1024x1536')
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  assert.deepEqual(f.requests.at(-1).body,{action:'drafts.get',id:draft.id})
+  assert.ok(f.find('studio-draft',draft.id))
+  for (const key of ['prompt','size','file']) assert.equal(f.field(key),undefined)
+  for (const key of ['saveDraft','chooseNote','copy','import','edit','reuse']) assert.equal(f.action(key),undefined)
   await f.use('review')
-  assert.match(f.read(),/art\.invalid/)
-  assert.doesNotMatch(f.read(),/secret-path/)
-  const stale = f.find('confirm','accept').props.onClick
-  await f.change('prompt','一片蓝色花海')
-  stale()
-  await f.flush()
-  assert.equal(f.paints.length,0)
-  await f.change('size','1024x1536')
-  await f.use('review'); await f.confirm(false)
+  const dialog=text(f.find('dialog','confirm'))
+  for(const term of ['art.invalid','fixture-v1','1024 × 1536',draft.text,'可能产生费用']) assert.ok(dialog.includes(term),term)
+  assert.doesNotMatch(dialog,/secret-path/)
+  const stale=f.find('confirm','accept').props.onClick
+  await f.confirm(false)
+  stale();await f.flush()
   assert.equal(f.requestsFor('paint.start').length,0)
   await f.use('review')
-  const submit = f.find('confirm','accept').props.onClick
-  submit(); submit(); await f.flush()
-  const calls = f.requestsFor('paint.start')
+  const submit=f.find('confirm','accept').props.onClick
+  submit();submit();await f.flush()
+  const calls=f.requestsFor('paint.start')
   assert.equal(calls.length,1)
-  assert.equal(calls[0].body.confirmed,true)
-  assert.equal(calls[0].body.prompt,'一片蓝色花海')
-  assert.equal(calls[0].body.size,'1024x1536')
+  const {requestId,configToken,...payload}=calls[0].body
+  assert.match(requestId,/^[\w-]{16,80}$/)
+  assert.ok(configToken)
+  assert.deepEqual(payload,{action:'paint.start',draftId:draft.id,expectedVersion:draft.version,confirmed:true})
   assert.equal(f.paints.length,1)
+  assert.equal(f.paints[0].prompt,draft.text)
+  assert.equal(f.paints[0].options.paintOpts.size,'1024x1536')
   assert.ok(f.find('studio-job','running'))
   await f.tick()
   assert.equal(f.paints.length,1)
-  f.paints[0].resolve(f.paintings.add({prompt:'一片蓝色花海',b64:samplePng,requestId:f.paints[0].options.requestId}))
-  await settle(); await f.tick()
+  const art=f.finish()
+  await settle();await f.tick()
   assert.ok(f.find('studio-job','succeeded'))
+  assert.equal(f.action('review'),undefined)
   await f.use('inspect')
-  assert.ok(f.find('studio-art','p1'))
+  assert.ok(f.find('studio-art',art.id))
+  assert.match(f.read(),/鲢汐绘/)
+  assert.match(f.read(),/绘图服务/)
+  assert.ok(f.read().includes(draft.text))
+  await f.tab('draw')
+  assert.equal(f.find('studio-id',draft.id),undefined)
 })
 
-test('变更计费配置后要重新确认，通义长度限制、取消和失败都不重复发起任务', async t => {
+test('变更计费配置后要重新确认，通义画幅、取消和失败都不重复发起任务', async t => {
   const f = fixture(t)
-  await f.page('vault'); await f.tab('draw')
-  await f.change('prompt','水彩雪景'); await f.use('review')
+  const draft=f.jot('水彩雪景')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
+  await f.use('review')
   Object.assign(f.target,{protocol:'dashscope',model:'fixture-v2'})
   await f.confirm(true)
   assert.equal(f.paints.length,0)
   assert.match(f.read(),/设置已变化/)
-  assert.equal(f.field('prompt').props.value,'水彩雪景')
-  await f.change('prompt','画'.repeat(801))
-  assert.ok(f.action('review').props.disabled)
-  await f.change('prompt','水彩雪景')
+  assert.ok(f.read().includes(draft.text))
+  assert.equal(f.field('prompt'),undefined)
   await f.use('review')
   assert.match(f.read(),/fixture-v2/)
   await f.confirm(true)
@@ -309,21 +346,20 @@ test('变更计费配置后要重新确认，通义长度限制、取消和失�
 
 test('提交后失去响应只查进度，收起时停轮询，完成后不能因重新打开而再绘', async t => {
   const f = fixture(t)
-  await f.page('vault'); await f.tab('draw')
-  await f.change('prompt','云朵')
+  const draft=f.jot('云朵')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
   await f.use('review'); await f.confirm(true)
   f.intercept(req => { if (req.body.action === 'paint.status') throw Error('offline') })
   await f.tick()
   assert.ok(f.find('studio-job','unknown'))
   assert.equal(f.polls.size,0)
-  assert.equal(f.field('prompt').props.value,'云朵')
+  assert.ok(f.read().includes(draft.text))
   f.intercept(null)
   await f.use('check')
   assert.ok(f.find('studio-job','running'))
   await f.use('close')
   assert.equal(f.polls.size,0)
-  const art=f.paintings.add({prompt:'云朵',b64:samplePng,requestId:f.paints[0].options.requestId})
-  f.paints[0].resolve(art)
+  const art=f.finish()
   await settle()
   await f.tab('draw')
   assert.ok(f.find('studio-job','succeeded'))
@@ -337,43 +373,68 @@ test('提交后失去响应只查进度，收起时停轮询，完成后不能�
   assert.equal(f.requestsFor('paint.start').length,1)
 })
 
-for (const prefix of ['/','/ui/']) test('画册只取本机图片，可放大、下载、标星、取提示词和确认删除 '+prefix, async t => {
-  const f = fixture(t,{prefix})
-  const local = f.paintings.add({prompt:'午后青石巷',b64:samplePng})
-  const other = f.paintings.add({prompt:'早年的画',url:'https://outside.invalid/a-secret-token'})
-  await f.page('vault'); await f.tab('gallery')
-  const urls = () => f.nodes().map(el=>el.props.src || el.props.href).filter(Boolean)
-  const src = prefix+'api/lianxi/painting?id='+local.id
-  assert.deepEqual(urls().filter(s=>s.includes('/painting?')),[src])
-  assert.ok(urls().every(s=>!s.includes('outside.invalid')))
-  await f.select(other.id)
-  assert.equal(f.action('download'),undefined)
-  assert.match(f.read(),/不加载外部图片/)
-  await f.use('back')
+for (const prefix of ['/','/ui/']) test('署名作品与旧资料各走自己的查看、放大、下载和确认删除 '+prefix, async t=>{
+  const f=fixture(t,{prefix})
+  const imported=f.paintings.add({prompt:'旧导入',b64:samplePng,imported:true})
+  const prior=f.paintings.add({prompt:'此前图片',url:'https://outside.invalid/a-secret-token'})
+  const draft=f.jot('午后青石巷')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
+  await f.use('review'); await f.confirm(true)
+  const local=f.finish()
+  await settle()
+  f.status({paintings:{count:1,drafts:0,legacy:2,recent:[]}})
+  await f.tab('gallery')
+  const urls=()=>f.nodes().map(el=>el.props.src || el.props.href).filter(Boolean)
+  const src=prefix+'api/lianxi/painting?id='
+  assert.deepEqual(urls().filter(s=>s.includes('/painting?')),[src+local.id])
+  assert.equal(f.find('studio-id',imported.id),undefined)
+  assert.equal(f.find('studio-id',prior.id),undefined)
+  assert.doesNotMatch(f.read(),/旧导入|此前图片/)
+  assert.ok(!f.field('file') && !f.action('import'))
   await f.select(local.id)
   assert.match(f.read(),/仅本次运行/)
-  assert.equal(f.action('download').props.href,src+'&download=1')
+  assert.equal(f.action('download').props.href,src+local.id+'&download=1')
   assert.equal(f.action('download').props.download,true)
   await f.use('expand')
   assert.ok(f.nodes().some(n=>n.props.role==='dialog'))
-  await f.use('collapse')
-  await f.use('star')
+  await f.use('collapse'); await f.use('star')
   assert.equal(f.paintings.get(local.id).favorite,true)
-  await f.use('reuse')
-  assert.equal(f.field('prompt').props.value,'午后青石巷')
-  assert.equal(f.paints.length,0)
+  for (const key of ['reuse','edit','copy','import','review']) assert.equal(f.action(key),undefined)
+  await f.tab('materials')
+  assert.equal(f.find('studio-id',local.id),undefined)
+  assert.deepEqual(urls().filter(s=>s.includes('/painting?')),[src+imported.id+'&legacy=1'])
+  assert.ok(urls().every(s=>!s.includes('outside.invalid')))
+  await f.select(prior.id)
+  assert.equal(f.action('download'),undefined)
+  assert.match(f.read(),/不加载外部图片/)
+  await f.use('back'); await f.select(imported.id)
+  assert.ok(f.find('studio-material',imported.id))
+  assert.equal(f.find('studio-art',imported.id),undefined)
+  assert.doesNotMatch(f.read(),/鲢汐绘/)
+  for (const key of ['star','unstar','reuse','edit','copy','review']) assert.equal(f.action(key),undefined)
+  assert.equal(f.action('download').props.href,src+imported.id+'&legacy=1&download=1')
+  await f.use('expand')
+  assert.ok(urls().filter(s=>s.includes('/painting?')).every(s=>s.includes('&legacy=1')))
+  await f.use('collapse')
+  await f.use('remove'); await f.confirm(false)
+  assert.ok(f.paintings.get(imported.id))
+  await f.use('remove'); await f.confirm(true)
+  assert.equal(f.paintings.get(imported.id),null)
+  assert.equal(f.requestsFor('materials.remove')[0].body.expectedVersion,1)
+  assert.ok(f.paintings.get(local.id))
   await f.tab('gallery'); await f.select(local.id)
   await f.use('remove'); await f.confirm(false)
   assert.ok(f.paintings.get(local.id))
   await f.use('remove'); await f.confirm(true)
   assert.equal(f.paintings.get(local.id),null)
   assert.equal(f.requestsFor('paintings.remove')[0].body.expectedVersion,2)
-  assert.ok(f.paintings.get(other.id))
+  assert.ok(f.paintings.get(prior.id))
 })
 
 test('切页、权限失效及关闭后丢弃滞后数据，不在后台恢复正文或绘图确认', async t => {
   const f = fixture(t)
   const note = f.notebook.write('不应出现的秘密正文',{title:'测试'})
+  const draft=f.jot('仅本窗可见的画稿')
   await f.page('vault'); await f.tab('notes')
   let release
   f.intercept(req => req.body.action === 'notes.get' && new Promise(resolve => { release=resolve }))
@@ -383,9 +444,9 @@ test('切页、权限失效及关闭后丢弃滞后数据，不在后台恢复�
   assert.equal(pending.signal.aborted,true)
   release()
   await f.flush()
-  assert.ok(f.field('prompt'))
+  assert.ok(f.find('studio-id',draft.id))
   assert.doesNotMatch(f.read(),/秘密正文/)
-  await f.change('prompt','仅本窗可见的画稿'); await f.use('review')
+  await f.select(draft.id); await f.use('review')
   const accept = f.find('confirm','accept').props.onClick
   f.status({studio:false})
   accept()
@@ -393,7 +454,7 @@ test('切页、权限失效及关闭后丢弃滞后数据，不在后台恢复�
   assert.equal(f.paints.length,0)
   f.status({studio:true})
   await f.tab('draw')
-  assert.equal(f.field('prompt').props.value,'')
+  assert.equal(f.find('studio-draft',draft.id),undefined)
   f.intercept(() => new Promise(resolve => {release=resolve}))
   await f.tab('notes'); await f.use('close')
   release()
@@ -407,8 +468,9 @@ test('英文界面与画图协议、私聊记事开关可用，禁止访问时�
   for (const key of Object.keys(f.dict.zh).filter(key => key.startsWith('studio.'))) {
     assert.ok(f.dict.en[key],key)
   }
-  await f.page('vault'); await f.tab('draw')
-  assert.match(f.read(),/Review drawing/)
+  const draft=f.jot()
+  await f.page('vault'); await f.tab('draw');await f.select(draft.id)
+  assert.match(f.read(),/Review this drawing/)
   f.intercept(() => ({ok:false,reason:'forbidden'}))
   await f.tab('notes')
   assert.equal(f.find('studio-tab','notes'),undefined)
@@ -421,30 +483,37 @@ test('英文界面与画图协议、私聊记事开关可用，禁止访问时�
   const creative = await findSetting('Let Lianxi write notes and art drafts')
   creative.props.onClick()
   await settle()
+  assert.equal(f.config.localDrawingEnabled,true)
+  const local=await findSetting('Let Lianxi paint locally')
+  local.props.onClick()
+  await settle()
+  assert.equal(f.config.localDrawingEnabled,false)
   assert.equal(f.config.imageProtocol,'dashscope')
   assert.equal(f.config.creativeNotesEnabled,false)
   assert.equal(f.config.imageEnabled,true)
   assert.equal(f.paints.length,0)
 })
 
-test('保存画稿失败保留正文，可继续编辑。关掉画图也能保存，本地草稿不会触发收费', async t => {
+test('保存笔记失败时保留正文。关闭外部服务仍可阅读鲢汐画稿，不能批准', async t => {
   const f = fixture(t)
   f.target.enabled=false
-  await f.page('vault'); await f.tab('draw')
-  await f.change('prompt','红叶')
+  const draft=f.jot('绯红的落叶')
+  await f.page('vault'); await f.tab('draw');await f.select(draft.id)
+  assert.ok(f.read().includes(draft.text))
   assert.equal(f.action('review').props.disabled,true)
+  await f.tab('notes');await f.use('new');await f.change('text','红叶')
   f.intercept(req => req.body.action==='notes.create' && {ok:false,reason:'storage'})
-  await f.use('saveDraft')
+  await f.use('save')
   assert.match(f.read(),/本地存储/)
-  assert.equal(f.field('prompt').props.value,'红叶')
-  await f.use('saveDraft')
+  assert.equal(f.field('text').props.value,'红叶')
+  await f.use('save')
   const [a,b] = f.requestsFor('notes.create')
   assert.equal(a.body.requestId,b.body.requestId)
   f.intercept(null)
-  await f.change('prompt','红叶与白云')
-  await f.use('saveDraft')
+  await f.change('text','红叶与白云')
+  await f.use('save')
   assert.notEqual(f.requests.at(-1).body.requestId,b.body.requestId)
-  assert.equal(f.notebook.read('n1').text,'红叶与白云')
+  assert.equal(f.notebook.read('n2').text,'红叶与白云')
   assert.equal(f.find('studio-dirty',true),undefined)
   assert.equal(f.paints.length,0)
 })
@@ -462,19 +531,19 @@ test('有修改才拦截主导航。内页切换和阅读不提示，取消离�
   await f.confirm(false); await f.page('vault'); await f.tab('notes')
   assert.equal(f.field('text').props.value,'勿忘小岛')
   await f.use('save')
-  await f.use('useNote')
+  await f.tab('draw')
   await go('work')
   assert.equal(f.find('confirm','accept'),undefined)
   assert.deepEqual(f.navigated,['@local/lianxi-panel#nav-work'])
-  await f.change('prompt','有更新的画稿')
+  await f.tab('notes');await f.use('new');await f.change('text','有更新的笔记')
   await go('settings'); await f.confirm(true)
   assert.deepEqual(f.navigated,['@local/lianxi-panel#nav-work','@local/lianxi-panel#nav-settings'])
 })
 
 test('提交绘制后即使应答丢失，也不会重投或发送新的请求编号', async t => {
   const f = fixture(t)
-  await f.page('vault'); await f.tab('draw')
-  await f.change('prompt','岸边日光')
+  const draft=f.jot('岸边日光')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
   f.intercept(req => {
     if (req.body.action==='paint.start') {
       f.submit(req.body)
@@ -500,23 +569,23 @@ test('提交绘制后即使应答丢失，也不会重投或发送新的请求�
 
 test('绘图 HTTP 失败后收起。重开时目录失联或只给别的任务，仍可单独查本次编号', async t => {
   const f = fixture(t)
-  await f.page('vault'); await f.tab('draw')
-  await f.change('prompt','云海')
+  const draft=f.jot('云海')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
   f.intercept(req => {
     if (req.body.action==='paint.start') {
       f.submit(req.body)
       return Response.json({ok:false},{status:502})
     }
-    if (req.body.action==='paintings.list') throw Error('offline')
+    if (req.body.action==='drafts.list') throw Error('offline')
   })
   await f.use('review'); await f.confirm(true)
   assert.ok(f.find('studio-job','unknown'))
   await f.use('close'); await f.tab('draw')
-  assert.ok(f.action('review').props.disabled)
-  assert.equal(f.field('prompt').props.value,'云海')
+  assert.equal(f.action('review'),undefined)
+  assert.ok(f.action('check'))
   await f.use('check')
   assert.ok(f.find('studio-job','running'))
-  f.intercept(req => req.body.action==='paintings.list' && {
+  f.intercept(req => req.body.action==='drafts.list' && {
     ok:true,items:[],active:null,latest:{requestId:'other_request_001',state:'succeeded',paintingId:'p77'},
   })
   await f.use('close'); await f.tab('draw')
@@ -526,4 +595,180 @@ test('绘图 HTTP 失败后收起。重开时目录失联或只给别的任务�
   assert.equal(starts.length,1)
   assert.deepEqual(f.requestsFor('paint.status').map(req=>req.body.requestId),[starts[0].body.requestId,starts[0].body.requestId])
   assert.equal(f.paints.length,1)
+})
+
+test('画册打开时随作品总数刷新。旧图即使被混入也不能冒充署名创作或触发读图',async t=>{
+  const f=fixture(t)
+  await f.page('vault');await f.tab('gallery')
+  f.status();f.status()
+  assert.equal(f.requestsFor('paintings.list').length,1)
+  const item=f.local('点点星河','山海之间，一抹星光。')
+  assert.ok(item.ok)
+  f.intercept(req=>{
+    if(req.body.action!=='paintings.list') return null
+    const result=f.submit(req.body)
+    result.items.push({id:'p4',title:'非署名资料',local:true,imported:true,medium:'local',source:'lianxi'},
+      {id:'p5',title:'旧笔记附图',local:true,medium:'service',source:'owner'})
+    return result
+  })
+  f.status()
+  await f.flush()
+  assert.equal(f.requestsFor('paintings.list').length,2)
+  assert.equal(f.find('studio-id','p4'),undefined)
+  assert.equal(f.find('studio-id','p5'),undefined)
+  await f.select(item.id)
+  assert.match(f.read(),/点点星河/)
+  assert.match(f.read(),/鲢汐绘/)
+  assert.match(f.read(),/本地画笔/)
+  assert.match(f.read(),/山海之间/)
+  assert.ok(f.local('听雨','一场凉雨落在春水里。').ok)
+  f.status()
+  await f.flush()
+  assert.equal(f.requestsFor('paintings.list').length,2)
+  assert.equal(f.paints.length,0)
+})
+
+test('403 not-artist 只拒绝该稿件，403 forbidden 收回全部私有内容',async t=>{
+  const f=fixture(t)
+  const draft=f.jot()
+  await f.page('vault');await f.tab('draw')
+  f.intercept(()=>Response.json({ok:false,reason:'not-artist'},{status:403}))
+  await f.select(draft.id)
+  assert.match(f.read(),/不属于鲢汐/)
+  assert.ok(f.find('studio-tab','notes'))
+  assert.equal(f.action('review'),undefined)
+  f.intercept(()=>new Response(null,{status:403}))
+  await f.tab('gallery')
+  assert.equal(f.find('studio-tab','notes'),undefined)
+  assert.doesNotMatch(f.read(),/潮汐手记/)
+})
+
+test('拒绝跨作者详情，拟批准的版本变化需要重读和重新确认',async t=>{
+  const f=fixture(t)
+  const draft=f.jot('沿岸的星光')
+  await f.page('vault');await f.tab('draw')
+  f.intercept(req=>req.body.action==='drafts.get'&&{ok:true,draft:{...draft,source:'owner',text:'来源不可信',size:'1024x1024'}})
+  await f.select(draft.id)
+  assert.doesNotMatch(f.read(),/来源不可信/)
+  assert.equal(f.action('review'),undefined)
+  f.intercept(null)
+  await f.select(draft.id)
+  await f.use('review')
+  f.intercept(req=>req.body.action==='paint.start'&&{ok:false,reason:'draft-changed'})
+  await f.confirm(true)
+  assert.equal(f.requestsFor('drafts.get').length,3)
+  assert.equal(f.paints.length,0)
+  assert.match(f.read(),/画稿已更新/)
+  f.intercept(null)
+  await f.use('review')
+  assert.equal(f.paints.length,0)
+  await f.confirm(true)
+  assert.equal(f.paints.length,1)
+})
+
+test('一份待画稿运行时，另一份画稿不能取消它、接管成品或被一并批准',async t=>{
+  const f=fixture(t)
+  const a=f.jot('只属于甲画稿的晚霞')
+  const b=f.jot('只属于乙画稿的落雪')
+  await f.page('vault');await f.tab('draw')
+  await f.select(a.id);await f.use('review');await f.confirm(true)
+  await f.use('back');await f.select(b.id)
+  assert.ok(f.action('review').props.disabled)
+  assert.equal(f.action('cancelJob'),undefined)
+  assert.equal(f.action('inspect'),undefined)
+  assert.doesNotMatch(f.read(),/甲画稿/)
+  f.finish();await settle();await f.tick()
+  assert.equal(f.action('inspect'),undefined)
+  assert.equal(f.paints.length,1)
+  await f.use('review')
+  const details=text(f.find('dialog','confirm'))
+  assert.match(details,/乙画稿/)
+  assert.doesNotMatch(details,/甲画稿/)
+  await f.confirm(false)
+  assert.equal(f.requestsFor('paint.start').length,1)
+})
+
+test('未确认服务商回执时先提示核对风险，再逐张确认，取消不会追加请求',async t=>{
+  const f=fixture(t)
+  const draft=f.jot()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  await f.use('review');await f.confirm(true)
+  f.intercept(req=>req.body.action==='paint.status' && Response.json({ok:false},{status:502}))
+  await f.tick()
+  assert.ok(f.find('studio-job','unknown'))
+  await f.use('review')
+  assert.match(text(f.find('dialog','confirm')),/再次绘制可能重复计费/)
+  await f.confirm(true)
+  assert.equal(f.requestsFor('paint.start').length,1)
+  assert.ok(text(f.find('dialog','confirm')).includes(draft.text))
+  await f.confirm(false)
+  assert.equal(f.paints.length,1)
+})
+
+test('服务当前不支持完整画稿时禁止截字后发图，原稿仍可读',async t=>{
+  const f=fixture(t)
+  const draft=f.jot('云'.repeat(801))
+  f.target.protocol='dashscope'
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  assert.ok(f.read().includes(draft.text))
+  assert.ok(f.action('review').props.disabled)
+  assert.equal(f.field('prompt'),undefined)
+  assert.equal(f.paints.length,0)
+})
+
+test('旧资料列表和详情均不能借用作品。错误的标星回包不修改正在看的作品', async t => {
+  const f=fixture(t)
+  const older=f.paintings.add({prompt:'早期图片',b64:samplePng,imported:true})
+  const {id}=f.local('月夜','月光落在湖面。')
+  const work=f.submit({action:'paintings.get',id}).painting
+  f.status()
+  await f.page('vault')
+  f.intercept(({body})=>{
+    if (body.action==='materials.list') {
+      const list=f.submit(body)
+      list.items.push(work)
+      return list
+    }
+    if (body.action==='materials.get') return {ok:true,painting:{...work,id:older.id}}
+    if (body.action==='paintings.favorite') return {ok:true,painting:{...older,id}}
+  })
+  await f.tab('materials')
+  assert.equal(f.find('studio-id',id),undefined)
+  await f.select(older.id)
+  assert.equal(f.action('download'),undefined)
+  assert.doesNotMatch(f.read(),/月光落在湖面/)
+  await f.tab('gallery');await f.select(id);await f.use('star')
+  assert.ok(f.read().includes(work.description))
+  assert.ok(f.find('studio-art',id))
+  assert.ok(f.action('star'))
+  assert.equal(f.requestsFor('paint.start').length,0)
+})
+
+test('检索断线后保留原查询和刷新入口，不触发付费操作',async t=>{
+  const f=fixture(t)
+  const {id}=f.local('月夜','月光落在湖面。')
+  await f.page('vault');await f.tab('gallery');await f.change('q','月光')
+  f.intercept(()=>{throw Error('offline')})
+  f.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault:noop})
+  await f.flush()
+  assert.match(f.read(),/连接中断/)
+  f.intercept(null)
+  await f.use('refresh')
+  assert.deepEqual(f.requests.at(-1).body,{action:'paintings.list',q:'月光'})
+  assert.ok(f.find('studio-id',id))
+  assert.equal(f.paints.length,0)
+})
+
+test('同编号但指向另一份画稿的回执不能接管本次批准或显示他稿成品',async t=>{
+  const f=fixture(t)
+  const a=f.jot('风中的灯'),b=f.jot('水里的月')
+  await f.page('vault');await f.tab('draw');await f.select(a.id)
+  f.intercept(({body})=>body.action==='paint.start'&&{ok:true,job:{
+    requestId:body.requestId,draftId:b.id,state:'succeeded',paintingId:'p99',
+  }})
+  await f.use('review');await f.confirm(true)
+  assert.ok(f.find('studio-job','unknown'))
+  assert.equal(f.action('inspect'),undefined)
+  assert.equal(f.requestsFor('paint.start').length,1)
+  assert.equal(f.requestsFor('paintings.get').length,0)
 })

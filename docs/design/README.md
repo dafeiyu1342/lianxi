@@ -1,5 +1,7 @@
 # 设计与验收
 
+- [提示词与工具架构](PROMPT-ARCHITECTURE.md)列出本分支运行时提示词与 `lianxi_jot` / `lianxi_draw` / `artist/plan.js` 契约及回归清单。
+- [路线图方向设计提示词](ROADMAP-PROMPTS.md)为 [docs/TODO.md](../TODO.md) 全部 14 项待办提供 6 节标准 Prompt Spec。
 - [随笔与画作](STUDIO.md)说明谁可以写、什么时候发送提示词、异常恢复和离线验收。
 - [状态和五层记忆](MEMORY-TIERS.md)说明本地感受、按需自省、事项判断和查档权限。
 - [记忆预览验收记录](MEMORY-ACCEPTANCE.md)列出模型实际可见的引文、词表计数和 DSH 请求回放。

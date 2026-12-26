@@ -351,7 +351,7 @@ test('旧库只继承可核实的每日联系计数，海量旧来往不推测�
   db.prepare("INSERT INTO contact_days VALUES (?, '2026-06-07', 4)").run(sessionKey(B))
   db.close()
   const b = open()
-  assert.equal(getMeta(b.store, 'SCHEMA_VERSION'), '5')
+  assert.equal(getMeta(b.store, 'SCHEMA_VERSION'), '6')
   const first = b.experience.relationship(A)
   assert.equal(first.turns, 5_000_000)
   assert.equal(first.chatDays, 5000)

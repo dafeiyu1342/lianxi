@@ -1,4 +1,4 @@
-// 只验证合成材料、真实提示模板和解析器，不把模拟输出当作模型质量。
+// 默认只检查合成材料和解析器。显式采样也不读取用户的配置或会话。
 import assert from 'node:assert/strict'
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -7,7 +7,9 @@ import {buildJudgePrompt,parseJudgeReply} from '../engine/src/emotion/judge.js'
 import {buildRetellPrompt,buildReframePrompt,buildGeneralizePrompt,parseIdMap} from '../engine/src/loop/sleep-llm.js'
 import {createBrain} from '../engine/src/core/brain.js'
 
-if (process.argv.length!==2) throw new Error('仅支持无参数离线评测')
+import {samplingOptions,measure} from './prompt-sampling.mjs'
+
+const options=samplingOptions(process.argv.slice(2),process.env)
 const cases=JSON.parse(readFileSync(new URL('./fixtures/prompt-eval-synthetic.json',import.meta.url),'utf8'))
 const quote=s=>JSON.stringify(s.replace(/[\r\n\u0085\u2028\u2029]+/gu,' '))
 for (const {input,reply,dim} of cases.judge) {
@@ -49,7 +51,13 @@ try {
   assert.ok(inputs[0].prompt.includes(quote(cases.contact)))
   assert.equal(brain.pendingSpeak(),0)
   assert.equal(external,0)
-  console.log(JSON.stringify({mode:'offline',judge:cases.judge.length,invalidReplies:4,
+  if (options) {
+    const {generateText}=await import('../engine/src/core/providers.js')
+    const extra=JSON.parse(readFileSync(new URL('./fixtures/prompt-sampling.json',import.meta.url),'utf8'))
+    const report=await measure(options,cases,extra,prompts,inputs[0].prompt,generateText)
+    console.log(JSON.stringify(report))
+    if (report.stop) process.exitCode=1
+  } else console.log(JSON.stringify({mode:'offline',judge:cases.judge.length,invalidReplies:4,
     sleepPrompts:prompts.length,spontaneous:inputs.length,externalRequests:external}))
 } finally {
   brain?.studio.close()

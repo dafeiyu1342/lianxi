@@ -41,8 +41,8 @@ export function parseIdMap(raw) {
   return {}
 }
 
-const quoteLine = (value, max) => JSON.stringify(String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max))
-const cleanTag = (value, max = 32) => String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max)
+const cleanTag = (value, max = 32) => String(value ?? '').replace(/[\r\n\u0085\u2028\u2029]+/gu, ' ').trim().slice(0, max)
+const quoteLine = (value, max) => JSON.stringify(cleanTag(value, max))
 
 /** 复述的提示词：一批记忆各自重讲一遍（变短、变淡）。 */
 export function buildRetellPrompt(items) {

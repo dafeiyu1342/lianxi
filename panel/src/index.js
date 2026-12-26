@@ -143,6 +143,8 @@ const OWNER_RULES = {
   modelJudgeEnabled: booleanError,
   perspectiveHintEnabled: booleanError,
   selfEvolutionEnabled: booleanError,
+  skillAutoAdoptEnabled: booleanError,
+  skillDailyLimit: integerRange(0, 300),
   reviewEnabled: booleanError,
   auditEnabled: booleanError,
   encryptionEnabled: booleanError,
@@ -151,6 +153,7 @@ const OWNER_RULES = {
   archiveEnabled: booleanError,
   selfSenseEnabled: booleanError,
   creativeNotesEnabled: booleanError,
+  autoEssayEnabled: booleanError,
   localDrawingEnabled: booleanError,
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
@@ -498,7 +501,8 @@ export async function apply(ctx, config) {
   let section = null
   if (engine.brain?.cognition) {
     try {
-      section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger, config: engine.brain.config })
+      section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger,
+        config: engine.brain.config, skillHint: engine.brain.skillHint })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
     } catch {

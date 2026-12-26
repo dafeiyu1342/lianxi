@@ -21,8 +21,9 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object|null} options.cognition - 引擎侧的 createCognition()；没有就整块不注册
  * @param {object} [options.logger]
  * @param {object} [options.config]
+ * @param {(windowId:string)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
@@ -70,10 +71,14 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
         const moodText = typeof cognition.renderMood === 'function' ? cognition.renderMood({ windowId }) : ''
         const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
         const mood = typeof moodText === 'string' ? moodText.trim() : ''
-        if (mem && mood) return 'Memory\n' + mem + '\n\nMood\n' + mood
-        if (mem) return 'Memory\n' + mem
-        if (mood) return 'Mood\n' + mood
-        return ''
+        const sections=[]
+        if (mem) sections.push('Memory\n' + mem)
+        if (mood) sections.push('Mood\n' + mood)
+        if (!archive && config?.skillAutoAdoptEnabled===true && skillHint) {
+          const hint=skillHint(windowId)
+          if (hint) sections.push('Reply style (only while present in the latest context)\n' + hint)
+        }
+        return sections.join('\n\n')
       }
       // 保持对尚无短摘要接口的旧引擎的兼容。
       return cognition.render({ windowId, message, excludeId })

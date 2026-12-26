@@ -49,7 +49,7 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     addEventListener(kind,fn) { if (kind === 'message') push = fn }
     close() {}
   }
-  const config = { imageEnabled:true, localDrawingEnabled:true, imageProvider:'custom', imageProtocol:'openai', creativeNotesEnabled:true }
+  const config = { engineEnabled:true,modelEnabled:true,museEnabled:true,autoEssayEnabled:false,modelTimeoutMs:60000, imageEnabled:true, localDrawingEnabled:true, imageProvider:'custom', imageProtocol:'openai', creativeNotesEnabled:true }
   async function fetch(url,options) {
     const body = JSON.parse(options.body || '{}')
     const req = {url,...options,body}
@@ -94,7 +94,7 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
   const render = () => { tree = React.renderToTree(main ? Main : Status,{t}); return tree }
   const status = changes => {
     push({data:JSON.stringify({type:'status', status:{
-      clock:{hour:14}, emotion:{dims:{}}, studio:allowed,
+      clock:{hour:14}, emotion:{dims:{}}, studio:allowed, config,model:{connected:true},
       notebook:{count:2,recent:[{title:'SNAPSHOT_PRIVATE',preview:'SNAPSHOT_PRIVATE'}]},
       paintings:{...studio.counts(),recent:[{url:'https://outside.invalid/blocked.png',prompt:'SNAPSHOT_PRIVATE'}]},
       ...changes,
@@ -200,22 +200,47 @@ test('所有者主动打开目录，查找后再读全文。来源、类型、�
   assert.match(f.read(),/鲢汐/)
   await f.use('pin')
   await f.use('star')
-  await f.use('edit')
-  await f.change('text','改过的正文')
-  await f.use('save')
-  assert.deepEqual(f.requestsFor('notes.update').map(r=>r.body.patch),[{pinned:true},{favorite:true},{text:'改过的正文'}])
+  assert.equal(f.action('edit'),undefined)
+  assert.deepEqual(f.requestsFor('notes.update').map(r=>r.body.patch),[{pinned:true},{favorite:true}])
+  assert.equal(f.notebook.read(saved.id).text,text)
   assert.equal(f.notebook.read(saved.id).source,'lianxi')
   assert.equal(f.notebook.read(saved.id).kind,'note')
   await f.use('remove'); await f.confirm(false)
   assert.equal(f.requestsFor('notes.remove').length,0)
   await f.use('remove'); await f.confirm(true)
-  assert.equal(f.requestsFor('notes.remove')[0].body.expectedVersion,4)
+  assert.equal(f.requestsFor('notes.remove')[0].body.expectedVersion,3)
   assert.equal(f.notebook.read(saved.id),null)
 })
 
-test('未保存的内容在切页、收起和实时推送后保留。冲突提示后不覆盖远端内容', async t => {
+test('由鲢汐动笔，取消不调用、重复确认只请求一次，签名页没有编辑入口',async t=>{
+  const f=fixture(t)
+  await f.page('vault'); await f.tab('notes')
+  assert.equal(f.action('new'),undefined)
+  assert.equal(f.field('text'),undefined)
+  await f.use('compose')
+  assert.match(f.read(),/走神额度/)
+  await f.confirm(false)
+  assert.equal(f.requestsFor('notes.compose').length,0)
+  f.intercept(req => {
+    if (req.body.action==='notes.compose') return {ok:true,id:f.jot('我想画一阵微风。',undefined,'note').id}
+  })
+  await f.use('compose')
+  const approve=f.find('confirm','accept')
+  await f.click(approve);await f.click(approve)
+  const sent=f.requestsFor('notes.compose')
+  assert.equal(sent.length,1)
+  assert.deepEqual(Object.keys(sent[0].body).sort(),['action','confirmed','requestId'])
+  assert.equal(sent[0].body.confirmed,true)
+  assert.match(sent[0].body.requestId,/^[\w-]{16,80}$/)
+  assert.match(f.read(),/我想画一阵微风/)
+  assert.equal(f.action('edit'),undefined)
+  assert.equal(f.requestsFor('notes.create').length,0)
+})
+
+test('保留旧手记编辑，切页、收起和推送后不覆盖远端内容', async t => {
   const f = fixture(t)
-  await f.page('vault'); await f.tab('notes'); await f.use('new')
+  const old=f.notebook.write('旧手记')
+  await f.page('vault'); await f.tab('notes'); await f.select(old.id);await f.use('edit')
   await f.change('text','今日微风')
   await f.change('book','天气')
   await f.change('title','小满')
@@ -227,13 +252,11 @@ test('未保存的内容在切页、收起和实时推送后保留。冲突提�
   await f.use('cancel'); await f.confirm(false)
   assert.equal(f.field('book').props.value,'天气')
   await f.use('save')
-  const create = f.requestsFor('notes.create')
-  assert.equal(create.length,1)
-  assert.match(create[0].body.requestId,/^[\w-]{16,80}$/)
+  assert.equal(f.requestsFor('notes.update').length,1)
   assert.equal(f.notebook.read('n1').title,'小满')
   await f.use('edit')
   await f.change('text','本机草稿')
-  f.notebook.update('n1',{text:'远端已更改'},1)
+  f.notebook.update('n1',{text:'远端已更改'},2)
   await f.use('save')
   assert.match(f.read(),/已在别处更改/)
   assert.equal(f.notebook.read('n1').text,'远端已更改')
@@ -782,27 +805,20 @@ test('英文界面与画图协议、私聊记事开关可用，禁止访问时�
   assert.equal(f.paints.length,0)
 })
 
-test('保存笔记失败时保留正文。关闭外部服务仍可阅读鲢汐画稿，不能批准', async t => {
+test('模型额度用完不会写入假随笔。关闭外部服务仍可阅读鲢汐画稿，不能批准', async t => {
   const f = fixture(t)
   f.target.enabled=false
   const draft=f.jot('绯红的落叶')
   await f.page('vault'); await f.tab('draw');await f.select(draft.id)
   assert.ok(f.read().includes(draft.text))
   assert.equal(f.action('review').props.disabled,true)
-  await f.tab('notes');await f.use('new');await f.change('text','红叶')
-  f.intercept(req => req.body.action==='notes.create' && {ok:false,reason:'storage'})
-  await f.use('save')
-  assert.match(f.read(),/本地存储/)
-  assert.equal(f.field('text').props.value,'红叶')
-  await f.use('save')
-  const [a,b] = f.requestsFor('notes.create')
-  assert.equal(a.body.requestId,b.body.requestId)
-  f.intercept(null)
-  await f.change('text','红叶与白云')
-  await f.use('save')
-  assert.notEqual(f.requests.at(-1).body.requestId,b.body.requestId)
-  assert.equal(f.notebook.read('n2').text,'红叶与白云')
-  assert.equal(f.find('studio-dirty',true),undefined)
+  await f.tab('notes')
+  f.intercept(req => req.body.action==='notes.compose' && {ok:false,reason:'budget'})
+  await f.use('compose');await f.confirm(true)
+  assert.match(f.read(),/额度/)
+  assert.equal(f.requestsFor('notes.compose').length,1)
+  assert.equal(f.notebook.count(),1)
+  assert.equal(f.field('text'),undefined)
   assert.equal(f.paints.length,0)
 })
 
@@ -810,7 +826,8 @@ test('有修改才拦截主导航。内页切换和阅读不提示，取消离�
   const f = fixture(t,{main:true})
   const go = name => f.click(f.nodes().find(el => el.props['data-view'] === name))
   await f.page('vault'); await f.tab('notes')
-  await f.use('new'); await f.change('text','勿忘小岛')
+  const old=f.notebook.write('旧手记')
+  await f.use('refresh');await f.select(old.id);await f.use('edit');await f.change('text','勿忘小岛')
   await f.page('brain')
   assert.equal(f.find('confirm','accept'),undefined)
   await go('settings')
@@ -822,10 +839,12 @@ test('有修改才拦截主导航。内页切换和阅读不提示，取消离�
   await f.tab('draw')
   await go('work')
   assert.equal(f.find('confirm','accept'),undefined)
-  assert.deepEqual(f.navigated,['@local/lianxi-panel#nav-work'])
-  await f.tab('notes');await f.use('new');await f.change('text','有更新的笔记')
+  const active=()=>f.nodes().find(el=>el.props['data-view']&&el.props['aria-current']==='page')?.props['data-view']
+  assert.equal(active(),'work')
+  await go('status');await f.page('vault');await f.tab('notes');await f.select(old.id);await f.use('edit');await f.change('text','有更新的笔记')
   await go('settings'); await f.confirm(true)
-  assert.deepEqual(f.navigated,['@local/lianxi-panel#nav-work','@local/lianxi-panel#nav-settings'])
+  assert.equal(active(),'settings')
+  assert.deepEqual(f.navigated,[])
 })
 
 test('提交绘制后即使应答丢失，也不会重投或发送新的请求编号', async t => {

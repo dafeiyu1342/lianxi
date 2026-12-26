@@ -25,12 +25,15 @@ export const DEFAULT_CONFIG = {
   stateInjectEnabled: true,
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
   creativeNotesEnabled: true,    // 仅允许当前私聊新增本地想法或画稿，不授权读本子或请求画图。
+  autoEssayEnabled: false,       // 允许她在空闲时用走神额度写一篇随笔。
   localDrawingEnabled: true,     // 鲢汐的离线画笔，与外部绘图服务及其逐幅确认独立。
   // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。
   archiveEnabled: true,
   archiveAfterDays: 30,
   archiveRecallEnabled: true,
   selfEvolutionEnabled: false,   // 持续进化：默认关，需用户拍板（高危）
+  skillAutoAdoptEnabled: false,  // 仅在原私聊采用通过固定回测的表达规则。
+  skillDailyLimit: 30,           // 整理、起草、回测和采纳共享。0 暂停推进。
   quietStart: '22:00',
   quietEnd: '07:00',
   speakStart: '12:00',

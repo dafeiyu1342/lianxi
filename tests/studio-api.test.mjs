@@ -31,7 +31,7 @@ function folder(t) {
   }))
   return dir
 }
-async function host(t,{withDraft=false,withOriginal=false}={}) {
+async function host(t,{withDraft=false,withOriginal=false,withArchivedNote=false}={}) {
   const dataRoot=folder(t)
   const artistKey=Symbol('storage-fixture')
   const images=createPaintings({dir:join(dataRoot,'paintings'),artistKey})
@@ -42,6 +42,13 @@ async function host(t,{withDraft=false,withOriginal=false}={}) {
   const orphan=images.add({prompt:'无回执专用内容',requestId:randomUUID(),b64:image.toString('base64'),
     artist:{medium:'local',title:'无回执标题',description:'无回执描述'}},artistKey)
   assert.equal(orphan.artist.medium,'local')
+  if (withArchivedNote) {
+    const store=openStore(dataRoot)
+    try {
+      const written=createNotebook({store,artistKey}).write('本子专用内容',{title:'标题专用内容'})
+      assert.equal(written.id,'n1')
+    } finally { store.close() }
+  }
   if (withOriginal) {
     // 相同的测试图走可信画笔通道，验证重启后只有对应编号的创作回执生效。
     const store=openStore(dataRoot)
@@ -104,7 +111,7 @@ test('巡检发现异常记录，仅向所有者返回序号和检查时间，�
 })
 
 test('目录和本地图鉴权独立于状态页。正文不从状态泄露，旧链接绝不转交浏览器',async t=>{
-  const {post,read,call,remote,sample,imported,orphan}=await host(t)
+  const {post,read,call,remote,sample,imported,orphan}=await host(t,{withArchivedNote:true})
   assert.equal((await call('status')).body.status.studio,true)
   assert.ok(!Object.hasOwn((await call('status',{},member)).body.status,'studio'))
   for (const peer of forbiddenPeers) {
@@ -124,12 +131,12 @@ test('目录和本地图鉴权独立于状态页。正文不从状态泄露，�
   assert.equal((await post({...body,source:'lianxi'})).status,400)
   assert.equal((await post({...body,windowId:'self'})).status,400)
   for (const kind of ['draft','painting','']) assert.equal((await post({...body,kind})).status,400)
-  const saved=await post(body)
+  assert.equal((await post(body)).status,400)
+  const saved=await post({action:'notes.get',id:'n1'})
   assert.equal(saved.status,200)
   assert.equal(saved.body.note.kind,'note')
   assert.equal(saved.body.note.source,'owner')
-  assert.equal((await post(body)).body.note.id,saved.body.note.id)
-  assert.equal((await post({...body,text:'同一请求改了正文'})).status,409)
+  assert.equal((await post({...body,text:'换个正文仍不能代写'})).status,400)
   assert.equal((await post({action:'drafts.get',id:saved.body.note.id})).status,403)
   const notes=(await post({action:'notes.list'})).body
   assert.equal(notes.total,1)
@@ -165,9 +172,23 @@ test('目录和本地图鉴权独立于状态页。正文不从状态泄露，�
   assert.doesNotMatch(JSON.stringify(details),/private-marker|media\.example/)
   assert.equal((await read('id='+remote.id+'&legacy=1')).status,404)
   assert.equal((await post({action:'notes.remove',id:saved.body.note.id,expectedVersion:1})).status,200)
-  assert.equal((await post(body)).status,404)
+  assert.equal((await post({action:'notes.get',id:saved.body.note.id})).status,404)
   assert.equal((await post({action:'notes.list'})).body.total,0)
-  assert.equal((await post({...body,requestId:randomUUID(),kind:'note'})).status,200)
+  assert.equal((await post({...body,requestId:randomUUID(),kind:'note'})).status,400)
+})
+
+test('请鲢汐动笔只接受同源所有者明确确认的请求编号，正文不能代填',async t=>{
+  const {post}=await host(t)
+  const body={action:'notes.compose',requestId:randomUUID(),confirmed:true}
+  for (const peer of forbiddenPeers) assert.equal((await post(body,peer)).status,403)
+  assert.equal((await post(body,TEST_OWNER,{origin:'https://other.example.com'})).status,403)
+  for (const extra of [{text:'代写'},{title:'指定'},{prompt:'正文'},{confirmed:false},{requestId:'no'},{confirmed:undefined}]) {
+    assert.equal((await post({...body,...extra})).status,400)
+  }
+  const reply=await post(body)
+  assert.equal(reply.status,409)
+  assert.ok(['not-connected','disabled','busy'].includes(reply.body.reason))
+  assert.equal((await post({action:'notes.list'})).body.total,0)
 })
 
 test('原图和下载只提供已校验的本机字节。重复参数、外站、未授权和旧版本删除均拒绝',async t=>{

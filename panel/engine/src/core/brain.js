@@ -26,6 +26,7 @@ import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
 import { createStudio } from './studio.js'
 import { createArtist } from '../artist/paint.js'
+import { createEssayWriter } from '../loop/essay.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
 import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
@@ -412,6 +413,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         !contactWindow(windowId) || !activeTurns.has(windowId)) return ''
     return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
   }
+  // 只把固定表达约束用于本轮原私聊。不会加载导出文件或把纠正原文交回模型。
+  function skillHint(windowId) {
+    const turn=activeTurns.get(windowId)
+    if (!config.skillAutoAdoptEnabled || !turn?.id || turn.localReply || turn.blocked ||
+        !turn.skillRevision || turn.turnSignal?.aborted || store.isOpen===false) return ''
+    const rules=skills.api.activeRules(windowId)
+    if (!rules.length) return ''
+    const instructions=[]
+    if (rules.includes('answer-first')) instructions.push('有明确结论时先说结论，保留依据。')
+    if (rules.includes('concise-reply')) instructions.push('需要简答时省去末尾可选示例，保留答案和限定条件。')
+    if (!instructions.length) return ''
+    return instructions.join('')+'明确要求详细说明、原文或原格式时服从当前要求。保留风险提示、操作边界和代码。'
+  }
+
   function claimSearch(windowId) {
     if (config.engineEnabled === false || store.isOpen === false ||
         typeof windowId !== 'string' || !windowId.trim()) return { ok: false, reason: 'unavailable' }
@@ -910,8 +925,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
-      skills.receive(windowId, next.head.revision, payload, at,
-        !!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined)
+      const eligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined
+      skills.receive(windowId, next.head.revision, payload, at,eligible)
+      if (eligible && config.skillAutoAdoptEnabled===true) afterCommit.push(()=>skills.advance(windowId))
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)
@@ -1068,6 +1084,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       } else if (r.action.type === 'muse' && museOn) {
         // 内循环开关（设置 museEnabled）：关着不再自主走神，只被动响应用户
         artist.muse()
+        if (config.autoEssayEnabled===true) void writer.muse().catch(()=>console.warn('[essay] 自主随笔未完成'))
         const mused = novelty ? muse(null, { novelty: true }) : muse(null)
         if (mused) loop.boredom.relief()
         loop.rest(mused ? 30 * (5 / 30) ** loop.status().restless : 5)   // 走神的节奏由心绪长出来：平静 30 分钟一次，最乱 5 分钟
@@ -1975,9 +1992,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   /** 面板用的轻量状态：和 status() 同构，精神网只给摘要。 */
   function view({countsOnly=false}={}) { return status({compact:true,countsOnly}) }
 
+  const notifyStudio=()=>bus.emit('studio:changed',{})
+  const writer=createEssayWriter({store,notebook,artistKey,config,model,llm,now,notify:notifyStudio,
+    frame() {
+      const {hour,asleep,tired}=clock.snapshot()
+      return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
+        ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating && !activeTurns.size}
+    },
+  })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
-    onClose:()=>artist.close(),
-    notify:()=>bus.emit('studio:changed',{})})
+    onClose:()=>{ writer.close(); artist.close() },
+    notify:notifyStudio})
   const artist=createArtist({studio,artistKey,config,now,
     frame() {
       const {hour,asleep,tired,gapHours}=clock.snapshot()
@@ -1991,7 +2016,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, drawOwn, ops, skillEvolution:skills.api,
+    studio, jotIdea, writeEssay:writer.write, drawOwn, ops, skillEvolution:skills.api, skillHint,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,

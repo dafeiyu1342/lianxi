@@ -1,0 +1,129 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync,rmSync,writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrain } from '../engine/src/core/brain.js'
+import { setSecret } from '../engine/src/core/credentials.js'
+import { apply } from '../panel/src/index.js'
+import { createSection } from '../panel/src/cognition.js'
+import { invokeJson,TEST_OWNER } from '../panel/test/mock-http.mjs'
+
+function scratch(t,patch={}) {
+  const root=mkdtempSync(join(tmpdir(),'lianxi-authorship-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  writeFileSync(join(root,'config.json'),JSON.stringify({
+    modelEnabled:false,modelJudgeEnabled:false,embedMode:'off',localDrawingEnabled:false,
+    timezone:'UTC',sleepEnabled:false,backupEnabled:false,speakEnabled:false,...patch,
+  }))
+  return root
+}
+
+test('随笔及自主采纳分别授权，主人可调整独立日额，非法值没有写入',async t=>{
+  const dataRoot=scratch(t),routes=new Map(),effects=[]
+  await apply({
+    webServer:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}},
+    tools:{register(){return ()=>{}}},on(){return ()=>{}},agents:{list:()=>[]},
+    systemPrompt:{section(){return ()=>{}}},
+    effect(fn){const off=fn();if(off)effects.push(off)},
+  },{dataRoot})
+  t.after(async()=>{for(const off of effects.reverse())await off()})
+  const path='/api/lianxi/config'
+  const config=(patch,peer=TEST_OWNER)=>invokeJson(routes.get(path),new Request('http://127.0.0.1'+path,
+    patch?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({patch})}:{}),peer)
+  const initial=(await config()).body.config
+  assert.equal(initial.autoEssayEnabled,false)
+  assert.equal(initial.skillAutoAdoptEnabled,false)
+  assert.equal(initial.skillDailyLimit,30)
+  for(const patch of [{skillAutoAdoptEnabled:true},{skillDailyLimit:50},{autoEssayEnabled:true}]) {
+    assert.equal((await config(patch,{principal:{kind:'member'}})).status,403)
+  }
+  for(const value of [null,'10',true,-1,3.5,301])assert.equal((await config({skillDailyLimit:value})).status,400)
+  for(const key of ['autoEssayEnabled','skillAutoAdoptEnabled'])assert.equal((await config({[key]:1})).status,400)
+  assert.equal((await config({skillDailyLimit:0})).body.config.skillDailyLimit,0)
+  const saved=await config({skillDailyLimit:300,skillAutoAdoptEnabled:true,autoEssayEnabled:true})
+  assert.equal(saved.status,200)
+  const after=(await config()).body.config
+  assert.deepEqual([after.skillDailyLimit,after.skillAutoAdoptEnabled,after.autoEssayEnabled],[300,true,true])
+  assert.equal(after.dailyLimit,initial.dailyLimit)
+  assert.equal(after.selfEvolutionEnabled,false)
+})
+
+test('走神心跳用一次现有模型额度写署名随笔，关掉授权时保持安静',async t=>{
+  let time=Date.UTC(2026,5,1,12)
+  const calls=[]
+  const dataRoot=scratch(t,{modelEnabled:true,chatApiEndpoint:'https://local.invalid/v1',chatModel:'fixture',museEnabled:true})
+  const brain=createBrain({dataRoot,now:()=>time,chatFetch:async(_,init)=>{
+    const q=JSON.parse(init.body)
+    calls.push(q.messages)
+    const content=calls.length===1?'在':JSON.stringify({title:'夜风',text:'我想把雨声收进小小的琉璃瓶，给明天的清晨听。'})
+    return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
+  }})
+  t.after(()=>{brain.studio.close();brain.store.close()})
+  setSecret(brain.store,'main',randomUUID())
+  assert.ok(await brain.model.connect())
+  brain.notebook.write('旧页不出站')
+  brain.loop.tick=()=>({state:'awake',reason:'urge',action:{type:'muse'}})
+  time+=25*60000
+  await brain.tickAll()
+  assert.equal(calls.length,1)
+  assert.equal(brain.notebook.count(),1)
+  brain.config.autoEssayEnabled=true
+  time+=60000
+  await brain.tickAll()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,2)
+  assert.doesNotMatch(JSON.stringify(calls[1]),/旧页不出站/)
+  assert.equal(brain.notebook.read('n2').source,'lianxi')
+  assert.equal(brain.notebook.read('n2').title,'夜风')
+  time+=60000
+  await brain.tickAll()
+  assert.equal(calls.length,2)
+  assert.equal(brain.llm.usage().buckets.muse.used,1)
+  assert.equal(brain.skillEvolution.overview(TEST_OWNER).state.enabled,false)
+})
+
+test('技能按剩余额度续办，表达提示仅在原私聊当前轮生效，撤回不耗额度',async t=>{
+  const dataRoot=scratch(t,{selfEvolutionEnabled:true,skillAutoAdoptEnabled:true,skillDailyLimit:2})
+  const brain=createBrain({dataRoot})
+  t.after(()=>{brain.studio.close();brain.store.close()})
+  const a='test-one',b='test-two'
+  const api=brain.skillEvolution
+  const send=(sid,payload)=>brain.receive({windowId:sid,payload,eventId:randomUUID()})
+  const state=()=>api.overview(TEST_OWNER).state
+  for(let i=0;i<3;i++) {
+    const r=await send(a,'第'+i+'次，哪个方向？')
+    brain.noteReply('左侧有路标。\n结论：向左。',{windowId:a,eventId:randomUUID(),excludeId:r.memoryId})
+    brain.endTurn(a)
+    await send(a,'你的回答太绕了，先说结论。')
+    brain.endTurn(a)
+  }
+  assert.equal(state().items[0].state,'drafted')
+  assert.equal(state().quota.used,2)
+  brain.config.skillDailyLimit=4
+  await send(b,'原窗以外')
+  assert.equal(state().items[0].state,'drafted')
+  await send(a,'再回答一次吧')
+  const approved=state().items[0]
+  assert.equal(approved.adoptedBy,'engine')
+  assert.equal(approved.active,true)
+  assert.equal(state().quota.used,4)
+  const section=createSection({config:brain.config,cognition:{renderBrief:()=>''},skillHint:brain.skillHint})
+  for (const sid of [a,b]) section.note(sid,'私有示例')
+  assert.match(section.render(a),/有明确结论时先说结论/)
+  assert.doesNotMatch(section.render(a),/SKILL|私有示例|你的回答太绕了/)
+  assert.equal(section.render(b),'')
+  brain.config.workModeEnabled=true
+  assert.equal(section.render(a),'')
+  brain.config.workModeEnabled=false
+  brain.endTurn(a)
+  assert.equal(section.render(a),'')
+  await send(a,'再问一次')
+  assert.match(section.render(a),/保留依据/)
+  brain.config.skillDailyLimit=0
+  const result=api.act({action:'rollback',id:approved.id,revision:approved.revision,confirmed:true},TEST_OWNER)
+  assert.equal(result.ok,true)
+  assert.equal(state().quota.used,4)
+  assert.equal(section.render(a),'')
+})

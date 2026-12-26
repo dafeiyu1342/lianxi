@@ -2724,6 +2724,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-vault-tabs,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .lx-vault-toolbar input{flex:1 1 140px;min-width:0;min-height:44px;font-size:16px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
 .lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:12.5px}
+.lx-page .lx-vault-mgr button{min-width:44px}
 .lx-vault-mgr button[aria-pressed=true]{border-color:var(--lx-accent);color:var(--lx-ink);font-weight:600}
 @media(prefers-reduced-motion:no-preference){
   .lx-vault-mgr .lx-light-act{transition:transform .14s ease,opacity .14s ease}
@@ -2889,6 +2890,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-studio .lx-dialog-actions button{white-space:normal;overflow-wrap:anywhere}
 @container studio (max-width:350px){
   .lx-studio .lx-studio-btn,.lx-studio .lx-studio-link{padding:9px}
+  .lx-studio .lx-studio-search button[type=submit]{min-width:44px}
   .lx-studio-search button[type=submit] span{display:none}
   .lx-studio .lx-studio-actions>*{flex:1 1 auto}
   .lx-studio-nav span{flex-direction:column;align-items:center}

@@ -22,8 +22,9 @@ class FakeEventSource {
 globalThis.EventSource = FakeEventSource
 
 let factory = null
+let styles = ''
 const doc = {
-  head: { appendChild: () => {} },
+  head: { appendChild: node => { if (node.tag === 'style') styles = node.textContent } },
   createElement: (tag) => ({ tag, dataset: {}, textContent: '' }),
   querySelector: () => null,
   addEventListener: () => {},
@@ -183,6 +184,7 @@ const affairsMode = findNode(t4, n => n.props?.['data-lianxi-vault-mode'] === 'a
 affairsMode.props.onClick()
 const { tree: t5, html: affairsHtml } = await renderAndFlush()
 check('显示事项内容', affairsHtml.includes('明天买去杭州的车票'))
+check('窄屏事项按钮保留最小触控宽度', styles.includes('.lx-page .lx-vault-mgr button{min-width:44px}'))
 const markDoneBtn = findNode(t5, n => n.props?.['data-lianxi-vault-action'] === 'mark-done')
 markDoneBtn.props.onClick()
 await renderAndFlush()

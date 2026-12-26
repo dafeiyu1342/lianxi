@@ -183,6 +183,8 @@ test('所有者主动打开目录，查找后再读全文。来源、类型、�
   await f.page('vault')
   assert.equal(f.requests.length,0)
   await f.tab('notes')
+  assert.equal(f.action('search').props['aria-label'],'查找')
+  assert.match(client,/\.lx-studio \.lx-studio-search button\[type=submit\]\{min-width:44px\}/)
   f.status(); f.status()
   assert.equal(f.requests.length,1)
   assert.doesNotMatch(f.read(),/纸笺末尾/)

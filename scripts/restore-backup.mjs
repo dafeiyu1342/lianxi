@@ -171,6 +171,7 @@ function verify(dir, expected) {
     if (schema >= 6) tables.push('art_signing_key','art_drafts','art_intents')
     if (schema >= 7) tables.push('skill_proposals','skill_feedback')
     if (schema >= 8) tables.push('skill_versions','skill_usage')
+    if (schema >= 9) tables.push('profile_entries')
     const present = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
     requireSafe(tables.every(t => present.get(t)), 'incomplete-schema')
     if (schema >= 7) {
@@ -181,6 +182,7 @@ function verify(dir, expected) {
       db.prepare('SELECT proposal_id,details FROM skill_versions LIMIT 0')
       db.prepare('SELECT proposal_id,reply_key,offered_at,corrected FROM skill_usage LIMIT 0')
     }
+    if (schema >= 9) db.prepare('SELECT id,scope,kind,payload,seal FROM profile_entries LIMIT 0')
     const source = origin(db,schema)
     requireSafe(sameOrigin(source,expected),'different-root')
     const env = process.env.LIANXI_AUDIT_SECRET

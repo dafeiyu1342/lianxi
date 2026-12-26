@@ -338,6 +338,14 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
   const activeRules=windowId=>resolve(windowId).categories
 
+  // 自我档案与回复使用同一原窗和权限判断，展示方法，不复制草案、纠正记录或会话号。
+  function methods(windowId) {
+    if (!collect() || !contactWindow(windowId) || !audit.verify().ok) return []
+    return eligibleRules(sessionKey(windowId)).map(row=>({
+      category:row.category,method:method(planOf(row)),version:generation(row),
+    }))
+  }
+
   function prune() {
     const at=now()
     for (const [key,entry] of excerpts) if (at<entry.at || at-entry.at>=lifetime) excerpts.delete(key)
@@ -643,6 +651,6 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       for (const job of jobs.values()) if (job.scope===entry.scope) job.controller.abort()
     }
   }
-  return {reply,receive,advance,finish,reset,interrupt,resolve,sourcesChanged,get epoch(){return epoch},
+  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get epoch(){return epoch},
     api:{overview,act,activeRules,get sequence(){return sequence}}}
 }

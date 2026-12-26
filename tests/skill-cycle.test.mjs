@@ -409,3 +409,30 @@ test('消息先入队后授权：等待判读不能追认先前的对话，重�
     if (when==='feedback') assert.equal(f.state().items[0].modelReview.reason,'privacy')
   }
 })
+
+test('自我档案按原窗显示正在使用的方法，技能改版、撤回、暂停后同步变化',async t=>{
+  const f=fixture(t)
+  await f.train('listen')
+  const profile=()=>f.brain.profiles
+  const list=()=>profile().scopes(owner).scopes
+  const first=f.state().items[0]
+  const current=list().find(s=>s.label===first.scope)
+  assert.ok(current)
+  const methods=scope=>profile().view(scope,'self',owner).methods
+  assert.deepEqual(methods(current.id),[{category:first.category,version:1,method:first.method}])
+  assert.deepEqual(methods('local'),[])
+  await f.send('你好',b)
+  f.brain.endTurn(b)
+  const other=list().find(s=>s.id!==current.id && s.id!=='local')
+  assert.ok(other)
+  assert.deepEqual(methods(other.id),[])
+  await f.train('listen')
+  const second=f.state().items[0]
+  assert.equal(methods(current.id)[0].version,2)
+  assert.equal(methods(current.id)[0].method,second.method)
+  assert.equal(f.act('rollback',second).ok,true)
+  assert.equal(methods(current.id)[0].version,1)
+  f.brain.config.skillAutoAdoptEnabled=false
+  assert.deepEqual(methods(current.id),[])
+  assert.equal(profile().view(current.id,'self',{principal:{kind:'member'}}).reason,'forbidden')
+})

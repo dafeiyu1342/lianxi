@@ -32,6 +32,7 @@ import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
 import { registerWebSearch } from './web-search.js'
 import { registerMemoryVault } from './memory-vault.js'
+import { registerProfiles } from './profiles.js'
 import { registerSkillEvolution } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
@@ -504,7 +505,7 @@ export async function apply(ctx, config) {
   if (engine.brain?.cognition) {
     try {
       section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger,
-        config: engine.brain.config, skillHint:engine.brain.skillHint })
+        config: engine.brain.config, skillHint:engine.brain.skillHint, profileHint:engine.brain.profileHint })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
     } catch {
@@ -638,6 +639,7 @@ export async function apply(ctx, config) {
 
       // 之后只在变化时推。推不动就退订，异常不外抛。
       const unsubscribe = watcher.subscribe((status, reason) => {
+        if (reason==='profiles' && !owner(peer)) return
         try {
           if (!send(sseFrame({ type: 'status', reason, status: jsonSafe(statusForPeer(status, peer)) }))) unsubscribe()
         } catch {
@@ -740,6 +742,10 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerSkillEvolution(ctx, {
     engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson,
   }), 'lianxi-panel: 技能草案审批')
+
+  ctx.effect(() => registerProfiles(ctx, {
+    engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,
+  }), 'lianxi-panel: 私有档案册')
 
   ctx.effect(() => registerMemoryVault(ctx, {
     engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,

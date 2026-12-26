@@ -1,0 +1,70 @@
+import { sessionKey, visibleSessions } from '../core/experience.js'
+import { contactWindow } from '../core/outreach.js'
+import { localWork, memoryMetadata } from './memory.js'
+import { sourcesOf } from './archive.js'
+import { correctionInfo } from './corrections.js'
+import { sourceText, validSource } from './reply.js'
+import { safeProfileText, suggestProfile } from './profile-fields.js'
+
+// 只有主人打开档案页才列窗口。编号沿用技能页的私聊代号，不把会话名或项目名送进状态流。
+export function createProfileSources({store,memory,config,book}) {
+  const scopeOf=windowId=>book.sign(['skill-scope',sessionKey(windowId)])
+  const windows=store.prepare(`SELECT n.session,e.session_hash AS scope,max(e.at) AS lastAt
+    FROM experiences e JOIN nodes n ON e.memory_id=n.id
+    WHERE e.event_key IS NOT NULL AND e.source IN ('human','work') AND n.layer='contextual'
+      AND (n.silenced=0 OR n.id IN (SELECT id FROM memory_settled WHERE reason='consolidated')) AND n.session IS NOT NULL
+    GROUP BY e.session_hash,n.session ORDER BY lastAt DESC`)
+  const recent=store.prepare(`SELECT revision,memory_id AS id FROM experiences WHERE session_hash=?
+    AND event_key IS NOT NULL AND memory_id IS NOT NULL AND source IN ('human','work')
+    ORDER BY revision DESC LIMIT 128`)
+  const proofOfSpeech=store.prepare(`SELECT source FROM experiences WHERE revision=? AND session_hash=? AND memory_id=?
+    AND event_key IS NOT NULL AND source IN ('human','work') AND at=?`)
+  const insights=store.prepare("SELECT id FROM nodes WHERE layer='self' AND session IS NULL AND silenced=0 ORDER BY created_at DESC,rowid DESC LIMIT 24")
+
+  function scopes() {
+    const choices=new Map()
+    for (const {session,scope,lastAt} of windows.iterate()) {
+      if (!contactWindow(session) || sessionKey(session)!==scope) continue
+      choices.set(scopeOf(session),{session,lastAt})
+    }
+    // 原件已不再可用时，仍让主人管理自己填过的独立备注。
+    for (const id of book.scopes()) if (!choices.has(id)) choices.set(id,{session:null,lastAt:null})
+    choices.set('local',{session:null,lastAt:null})
+    return choices
+  }
+
+  function sourceFor(id,kind,session,revision) {
+    const self=kind==='self'
+    if (!self && !contactWindow(session)) return null
+    const node=self ? memory.get(id) : memory.getForReply(id,[session])
+    if (!node || node.silenced || node.archived || node.protected || !['internal','public'].includes(node.sensitivity)
+        || node.layer!==(self?'self':'contextual') || sourcesOf(node.tags).length ||
+        !validSource(node,memory,self?[null]:visibleSessions(config,session))) return null
+    const meta=memoryMetadata(node)
+    let text,fields
+    if (self) {
+      if (node.session!==null || meta.origin!=='self' || meta.recordType!=='reflection') return null
+      text=node.content.replace(/^# 反思\n/u,'').trim()
+      const value=text.replace(/\r?\n+/gu,' ')
+      if (!safeProfileText(value)) return null
+      fields={field:'自我反思',value,project:null}
+    } else {
+      if (meta.origin!=='user' || meta.recordType!=='speech' || node.tags.includes('bound-ellipsis')) return null
+      const proof=proofOfSpeech.get(revision,sessionKey(session),node.id,node.createdAt)
+      if (!proof || !node.content.startsWith('['+session+'] ')) return null
+      text=sourceText(node)
+      fields=suggestProfile(text,{work:proof.source==='work' || localWork(node),correction:correctionInfo(node)})
+      if (fields?.kind!==kind) return null
+    }
+    const source={at:node.createdAt,origin:self?'reflection':'user',text}
+    const hash=book.sign(['profile-source',kind,id,revision,node.session,source,fields])
+    return {proof:self ? {id,hash} : {id,hash,revision},source,fields:{project:fields.project,field:fields.field,value:fields.value}}
+  }
+
+  function candidates(kind,session) {
+    if (kind!=='self' && !contactWindow(session)) return []
+    const ids=kind==='self' ? insights.all() : recent.all(sessionKey(session))
+    return ids.map(({id,revision})=>sourceFor(id,kind,session,revision)).filter(Boolean)
+  }
+  return {scopeOf,scopes,sourceFor,candidates}
+}

@@ -21,15 +21,16 @@ const PROBE_PROMPT = '在吗？回一个字就行。'
  * @param {() => string|null} input.getApiKey - 读密钥明文（只在这里用，绝不出这个模块）
  * @param {any} input.llm - createLLM() 的实例（有 useProvider / call / usage）
  * @param {Function} [input.fetchFn] - 测试注入的假网络
- * @param {Function} [input.wait] - 测试注入的假等待（别叫 sleep：下面那个 sleepCycle 的 llm 参数不是它）
+ * @param {object} [input.hostLlm] - 宿主的流式模型接口
  */
-export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait = undefined } = {}) {
+export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLlm } = {}) {
   /** 最近一次接通的尝试：成功与否、原因、什么时候。 */
   let last = { ok: null, reason: null, at: null }
   /** 探针的结果（真调通过一次之后才为 true）。 */
   let probed = false
   /** 当前挂着的 provider（没接就是 null）。名字不叫 provider：会遮住 createChatProvider 那个概念，也容易和参数撞。 */
   let active = null
+  let probe = null
 
   function cfg() {
     try {
@@ -50,7 +51,8 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
 
   /** 配置层面够不够：开关、端点、模型名、密钥。 */
   function configured() {
-    return isModelReady({ config: cfg(), apiKey: apiKey() })
+    const config = cfg()
+    return isModelReady({ config, apiKey: config.chatChannel === 'host' ? null : apiKey() })
   }
 
   /** 真的接上了吗：本模块挂上了 provider，并且它真调通过一次。 */
@@ -63,8 +65,8 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
 
   /** 造 provider；配不齐返回 null。 */
   function createProvider() {
-    const base = { config: cfg(), apiKey: apiKey() }
-    return createChatProvider(wait === undefined ? { ...base, fetchFn } : { ...base, fetchFn, sleep: wait })
+    const config = cfg()
+    return createChatProvider({ config, hostLlm, fetchFn, apiKey: config.chatChannel === 'host' ? null : apiKey() })
   }
 
   /**
@@ -72,12 +74,19 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
    * 永不抛错；失败时把 provider 摘掉（宁可不接，也不留一个每句都掉 catch 的假连接）。
    * @returns {Promise<boolean>}
    */
-  async function connect() {
+  async function connect({ signal, timeoutMs } = {}) {
+    if (signal?.aborted) return false
+    probe?.abort()
+    const attempt = new AbortController()
+    probe = attempt
     if (!configured()) {
       active = null
       probed = false
       llm.useProvider(null)
-      last = { ok: false, reason: !cfg().modelEnabled ? '模型开关关着' : (!apiKey() ? '没有密钥' : (!cfg().chatModel ? '没填模型名' : '端点不合法')), at: Date.now() }
+      const config = cfg()
+      const reason = !config.modelEnabled ? '模型开关关着' : !config.chatModel ? '没填模型名'
+        : config.chatChannel === 'host' ? '未指定宿主渠道' : !apiKey() ? '没有密钥' : '端点不合法'
+      last = { ok:false, reason, at:Date.now() }
       return false
     }
     const p = createProvider()
@@ -92,8 +101,10 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
     // 也不会把「接通」这件事记成一次对话。
     let text = null
     try {
-      text = await p(PROBE_PROMPT)
+      text = await p(PROBE_PROMPT, { timeoutMs, signal: signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal })
+      if (attempt.signal.aborted || signal?.aborted) return false
     } catch (cause) {
+      if (attempt.signal.aborted || signal?.aborted) return false
       active = null
       probed = false
       llm.useProvider(null)
@@ -116,6 +127,8 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
 
   /** 摘掉（回到规则版）。返回「原来是不是接着的」。 */
   function disconnect() {
+    probe?.abort()
+    probe = null
     const was = active !== null
     active = null
     probed = false
@@ -129,11 +142,11 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, wait =
    * 这是真实运行时的入口——配好模型后，第一条消息进来由这里自动接通，不用谁手动调 connect()。
    * @returns {Promise<boolean>}
    */
-  async function ensureConnected() {
+  async function ensureConnected(options) {
     if (connected()) return true
     if (!configured()) return false
     if (last.ok === false && last.at !== null && Date.now() - last.at < RETRY_MS) return false
-    return connect()
+    return connect(options)
   }
 
   /** 面板看的：配置够不够、真接上没有、为什么没接上。**不含密钥**。 */

@@ -21,6 +21,7 @@
 //   重排 → 规则融合（不经过这里）
 
 import { ymdIn } from './tz.js'
+import { runProvider, providerReason } from './providers.js'
 
 /** 两个独立的闸（规格 v1.3 Q2）。 */
 export const LLM_GATES = ['daily', 'sleep']
@@ -182,15 +183,17 @@ export function createLLM({
    * @param {string} prompt
    * @param {{ purpose?: string, gate?: 'daily'|'sleep' }} [options]
    */
-  async function call(prompt, { purpose = 'chat', gate = 'daily' } = {}) {
+  async function call(prompt, { purpose = 'chat', gate = bucketOf(purpose) === 'sleep' ? 'sleep' : 'daily',
+    signal, timeoutMs, system } = {}) {
+    if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
     if (!checkBudget(gate)) {
       // fail-closed：不调 provider，也不消耗额度
-      return { ok: false, reason: 'budget_exceeded', gate, purpose }
+      return { ok: false, errorCode: 'budget', reason: 'budget_exceeded', gate, purpose }
     }
     const bucket = bucketOf(purpose)
     // 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep 有自己的闸
     if (gate === 'daily' && !checkBucket(bucket)) {
-      return { ok: false, reason: 'bucket_exceeded', gate, purpose, bucket }
+      return { ok: false, errorCode: 'budget', reason: 'bucket_exceeded', gate, purpose, bucket }
     }
     spend(gate)
     spendBucket(bucket)
@@ -198,12 +201,11 @@ export function createLLM({
       // 哑巴实现：不真调，返回占位（留接口）
       return { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
     }
-    try {
-      const text = await modelProvider(prompt, { purpose, gate })
-      return { ok: true, text, purpose, gate }
-    } catch (e) {
-      return { ok: false, reason: e.message, gate, purpose }
-    }
+    const result = await runProvider({ signal, timeoutMs: timeoutMs ?? 600_000 }, async requestSignal => {
+      const text = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal })
+      return typeof text === 'string' && text.trim() ? { ok:true, text } : { ok:false, errorCode:'bad_response' }
+    })
+    return result.ok ? { ...result, purpose, gate } : { ...result, reason:providerReason(result), gate, purpose }
   }
 
   /** 注入真实模型（null = 退回哑巴实现）。 */

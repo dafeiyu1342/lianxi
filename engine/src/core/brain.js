@@ -70,7 +70,7 @@ function isImagePayload(text) {
   return IMAGE_TEXT.test(String(text || ''))
 }
 
-export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now,
+export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, hostLlm, now = Date.now,
   embedLoad = undefined, embedFetch = undefined, paintFetch, paintLookup } = {}) {
   const root = dataRoot || defaultDataRoot()
   const store = openStore(root)
@@ -229,7 +229,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const model = createModel({
     getConfig: () => config,
     getApiKey: () => getSecret(store, 'main'),
-    llm,
+    llm, hostLlm,
     ...(chatFetch === undefined ? {} : { fetchFn: chatFetch }),
     ...(chatSleep === undefined ? {} : { sleep: chatSleep }),
   })
@@ -238,9 +238,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 读不出来（没接 / 超时 / 回废话）就返回 null，reactTo 退回规则版。它只递判定，不直接动情绪。
   const judge = createJudge({
     now,
-    ask: async (prompt) => {
+    ask: async (prompt, { signal, timeoutMs }) => {
       // 走日常闸：这是「读一句话」的正经用途，和对话、反思共用同一本账
-      const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily' })
+      const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily', signal, timeoutMs })
       if (!r.ok) throw new Error(r.reason)
       return r.text
     },
@@ -521,11 +521,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 外部判定与向量查找都可能超时。只有同步提交段能改动体验，新到的结果不能重算已提交的一轮。
-  async function bounded(task, ms) {
-    let timer
-    try {
-      return await Promise.race([task(), new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms) })])
-    } catch { return null } finally { clearTimeout(timer) }
+  async function bounded(task, ms, outer) {
+    if (outer?.aborted) return null
+    const deadline = new AbortController()
+    const signal = outer ? AbortSignal.any([outer, deadline.signal]) : deadline.signal
+    const stop = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once:true }))
+    const timer = setTimeout(() => deadline.abort(), ms)
+    try { return await Promise.race([task(signal), stop]) }
+    catch { return null }
+    finally { clearTimeout(timer); deadline.abort() }
   }
 
   // 写入新经历时才会清理过期项。读上一轮余韵要先复核窗口、时效和工作模式。
@@ -539,29 +543,30 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   async function readFeeling(text, windowId, signal, work) {
     if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
+    if (!model.connected() && !llm.checkBudget('daily')) return null
     const context = recentTurns(windowId)
     const closeness = experience.relationship(windowId).closeness
     const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
-    return bounded(async () => {
-      if (!model.connected()) await model.ensureConnected()
+    return bounded(async signal => {
+      if (!model.connected()) await model.ensureConnected({ signal, timeoutMs: limit })
       if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
       const lingering = activeLingering(windowId, work || config.workModeEnabled)
-      return judge(text, { context, closeness, lingering, scope: windowId,
+      return judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
         valid: () => {
           if (signal?.aborted || Date.now() >= expires || config.feelEnabled === false || config.modelJudgeEnabled === false) return false
           if (!lingering) return true
           const current = activeLingering(windowId)
           return current?.kind === lingering.kind && current.level === lingering.level
         } })
-    }, limit)
+    }, limit, signal)
   }
 
-  async function semanticCues(payload) {
+  async function semanticCues(payload, signal) {
     if (!tunnel.nodes.length || !embeddings()) return null
-    return bounded(async () => {
+    return bounded(async signal => {
       await pendingIndexes
-      const near = await embeddings()?.near(payload)
+      const near = await embeddings()?.near(payload, { signal })
       if (!near?.size) return null
       const mapped = new Map()
       for (const n of tunnel.nodes) {
@@ -569,7 +574,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (!n.shell && !n.copyOf && near.has(id)) mapped.set(n.id, near.get(id))
       }
       return mapped.size ? mapped : null
-    }, 350)
+    }, 350, signal)
   }
 
   // 情绪、感染和因果预感只结算一次，压抑仍消耗意志力，最低保留三成。
@@ -737,7 +742,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     try {
       const [assessment, semantic] = await Promise.all([
         judged ?? readFeeling(payload, windowId, signal, input.work),
-        meaning ?? semanticCues(payload),
+        meaning ?? semanticCues(payload, signal),
       ])
       if (config.engineEnabled === false || signal?.aborted || turnSignal?.aborted || store.isOpen === false) return { ok: true, disabled: true }
       return commitHuman(input, key, assessment, semantic)

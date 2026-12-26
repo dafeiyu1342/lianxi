@@ -969,6 +969,97 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': '表达倾向仅在当前对话中使用。',
       'status.experience.unknownTime': '暂无时间',
       'status.loop.nextWake': '下次醒来',
+      'profiles.title': '档案册',
+      'profiles.intro': '用户、项目和鲢汐自己的档案',
+      'profiles.user': '用户档案',
+      'profiles.project': '项目档案',
+      'profiles.self': '自我档案',
+      'profiles.kinds': '档案类型',
+      'profiles.scope': '资料范围',
+      'profiles.private': '私聊 {code}',
+      'profiles.local': '仅本机',
+      'profiles.scopeHelp': '各私聊分开保存。确认后再开启引用，查档时才能在原私聊使用。',
+      'profiles.localHelp': '仅保存在本机，不用于聊天回复。',
+      'profiles.selfHelp': '反思和主人备注保存在本机。切换私聊只改变技能列表。',
+      'profiles.identity': '鲢汐',
+      'profiles.system': '系统身份 · 只读',
+      'profiles.methods': '这段私聊使用的技能',
+      'profiles.noMethods': '当前私聊尚未启用技能。',
+      'profiles.version': '第 {n} 版',
+      'profiles.close': '关闭档案册',
+      'profiles.refresh': '刷新',
+      'profiles.retry': '重新读取',
+      'profiles.active': '已确认',
+      'profiles.pending': '待确认',
+      'profiles.history': '历史',
+      'profiles.archived': '已归档',
+      'profiles.ignored': '已略过',
+      'profiles.status': '按状态查看',
+      'profiles.projectName': '项目名',
+      'profiles.projects': '按项目查看',
+      'profiles.all': '全部项目',
+      'profiles.field': '字段名',
+      'profiles.value': '内容',
+      'profiles.userHint': '如称呼、习惯、喜欢或边界',
+      'profiles.projectHint': '如目标、约定、决策或进度',
+      'profiles.selfHint': '如备注或观察',
+      'profiles.search': '搜索当前档案',
+      'profiles.add': '新建',
+      'profiles.edit': '编辑',
+      'profiles.manage': '管理',
+      'profiles.fold': '收起管理',
+      'profiles.citable': '可引用',
+      'profiles.save': '保存',
+      'profiles.cancel': '取消',
+      'profiles.editHelp': '修改只影响档案，原件不变。保存后需重新开启引用。',
+      'profiles.draftHelp': '切换档案或关闭页面会丢弃未保存的草稿。',
+      'profiles.pendingHelp': '建议需要你确认，暂不用于回复。',
+      'profiles.historyHelp': '归档和略过的记录不会用于回复。',
+      'profiles.source': '查看原件',
+      'profiles.hide': '收起原件',
+      'profiles.origin.user': '用户原话',
+      'profiles.origin.reflection': '鲢汐的反思',
+      'profiles.origin.owner': '主人补充',
+      'profiles.origin.edited': '主人修订',
+      'profiles.pin': '置顶',
+      'profiles.unpin': '取消置顶',
+      'profiles.pinned': '已置顶',
+      'profiles.cite': '问到时可引用',
+      'profiles.needsReview': '有更新待确认，暂停引用',
+      'profiles.paused': '原话有变动，请核对后再开启引用。',
+      'profiles.citeTitle': '允许在原私聊查档时引用？',
+      'profiles.citeHelp': '只有明确要求查档、且宿主支持单次上下文时，这条内容才可能发给对话模型。每次最多两条，日常聊天不附带。',
+      'profiles.accept': '确认',
+      'profiles.ignore': '略过',
+      'profiles.archive': '归档',
+      'profiles.restore': '恢复',
+      'profiles.remove': '移除',
+      'profiles.removeTitle': '移除此条档案？',
+      'profiles.removeHelp': '移除后无法从档案册恢复。原件会保留，也不会再次推荐。',
+      'profiles.replace': '确认替换',
+      'profiles.replaceTitle': '替换已有内容？',
+      'profiles.prior': '当前内容',
+      'profiles.next': '新内容',
+      'profiles.replaceHelp': '确认后旧版会移到历史记录。',
+      'profiles.loading': '正在读取档案…',
+      'profiles.saving': '正在保存…',
+      'profiles.saved': '档案已更新。',
+      'profiles.empty': '这里还没有档案。',
+      'profiles.noPending': '暂时没有待确认的建议。',
+      'profiles.noHistory': '暂无归档或略过的记录。',
+      'profiles.noMatch': '当前范围没有匹配的记录。',
+      'profiles.review': '已重新读取，请核对最新内容后再保存。',
+      'profiles.gone': '原条目已不在当前档案。请先复制需要的草稿，再取消编辑。',
+      'profiles.err.stale': '档案已更新，请刷新后重新核对。',
+      'profiles.err.not-found': '条目或原件已不可用，请刷新档案。',
+      'profiles.err.invalid-input': '请检查字段、长度和必填项。',
+      'profiles.err.unsafe': '内容未通过安全检查，请移除敏感信息。',
+      'profiles.err.unchanged': '内容没有变化。',
+      'profiles.err.forbidden': '仅面板所有者可查看档案。',
+      'profiles.err.unsupported': '当前版本不支持档案册。',
+      'profiles.err.audit': '审计未通过，请核对后再操作。',
+      'profiles.err.limit': '已达档案数量上限。',
+      'profiles.err.storage-error': '未能确认结果，请刷新核对。',
       'status.memory.title': '记忆与事项',
       'status.memory.stats': '记录统计',
       'status.memory.private': '只有面板所有者能查看记忆和事项的内容。',
@@ -1944,6 +2035,97 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': 'Expression tendency is used only in the current conversation.',
       'status.experience.unknownTime': 'No time available',
       'status.loop.nextWake': 'Next wake',
+      'profiles.title': 'Profiles',
+      'profiles.intro': 'Personal details, projects and Lianxi',
+      'profiles.user': 'Personal',
+      'profiles.project': 'Projects',
+      'profiles.self': 'Self',
+      'profiles.kinds': 'Profile type',
+      'profiles.scope': 'Scope',
+      'profiles.private': 'Private chat {code}',
+      'profiles.local': 'Local only',
+      'profiles.scopeHelp': 'Private chats are separate. Only confirmed entries with citation enabled can be used when requested in the original chat.',
+      'profiles.localHelp': 'Saved on this device only. Excluded from replies.',
+      'profiles.selfHelp': 'Reflections and owner notes are local. Switching chats only changes the skills shown.',
+      'profiles.identity': 'Lianxi',
+      'profiles.system': 'System identity · Read-only',
+      'profiles.methods': 'Skills used in this chat',
+      'profiles.noMethods': 'No skills enabled for this chat.',
+      'profiles.version': 'Version {n}',
+      'profiles.close': 'Close profiles',
+      'profiles.refresh': 'Refresh',
+      'profiles.retry': 'Try again',
+      'profiles.active': 'Current',
+      'profiles.pending': 'Pending',
+      'profiles.history': 'History',
+      'profiles.archived': 'Archived',
+      'profiles.ignored': 'Skipped',
+      'profiles.status': 'Filter by status',
+      'profiles.projectName': 'Project name',
+      'profiles.projects': 'Filter projects',
+      'profiles.all': 'All projects',
+      'profiles.field': 'Field',
+      'profiles.value': 'Value',
+      'profiles.userHint': 'Name, routine, likes or boundaries',
+      'profiles.projectHint': 'Goal, agreement, decision or progress',
+      'profiles.selfHint': 'Note or observation',
+      'profiles.search': 'Search this profile',
+      'profiles.add': 'Add',
+      'profiles.edit': 'Edit',
+      'profiles.manage': 'Manage',
+      'profiles.fold': 'Close actions',
+      'profiles.citable': 'Citable',
+      'profiles.save': 'Save',
+      'profiles.cancel': 'Cancel',
+      'profiles.editHelp': 'Edits leave the source intact. Enable citation again after saving.',
+      'profiles.draftHelp': 'Unsaved edits are discarded when switching profiles or leaving this page.',
+      'profiles.pendingHelp': 'Suggestions are excluded from replies until confirmed.',
+      'profiles.historyHelp': 'Archived and skipped entries are excluded from replies.',
+      'profiles.source': 'View source',
+      'profiles.hide': 'Hide source',
+      'profiles.origin.user': 'User’s words',
+      'profiles.origin.reflection': 'Lianxi’s reflection',
+      'profiles.origin.owner': 'Owner note',
+      'profiles.origin.edited': 'Owner revision',
+      'profiles.pin': 'Pin',
+      'profiles.unpin': 'Unpin',
+      'profiles.pinned': 'Pinned',
+      'profiles.cite': 'Use when asked',
+      'profiles.needsReview': 'Update awaiting confirmation. Citation paused.',
+      'profiles.paused': 'The source changed. Check it before allowing citations again.',
+      'profiles.citeTitle': 'Allow citation in the original chat?',
+      'profiles.citeHelp': 'The chat model may receive this entry only on an explicit profile lookup with per-request context. At most two entries are included. Ordinary conversations exclude them.',
+      'profiles.accept': 'Confirm',
+      'profiles.ignore': 'Skip',
+      'profiles.archive': 'Archive',
+      'profiles.restore': 'Restore',
+      'profiles.remove': 'Remove',
+      'profiles.removeTitle': 'Remove this entry?',
+      'profiles.removeHelp': 'This entry cannot be restored from profiles. Its source is retained and will not be suggested again.',
+      'profiles.replace': 'Replace',
+      'profiles.replaceTitle': 'Replace the current value?',
+      'profiles.prior': 'Current value',
+      'profiles.next': 'New value',
+      'profiles.replaceHelp': 'Confirming moves the previous version to history.',
+      'profiles.loading': 'Loading profiles…',
+      'profiles.saving': 'Saving…',
+      'profiles.saved': 'Profile updated.',
+      'profiles.empty': 'No entries yet.',
+      'profiles.noPending': 'No suggestions awaiting confirmation.',
+      'profiles.noHistory': 'No archived or skipped entries.',
+      'profiles.noMatch': 'No matches in this view.',
+      'profiles.review': 'Reloaded. Check the latest value before saving again.',
+      'profiles.gone': 'The original entry is no longer current. Copy any draft you need before cancelling.',
+      'profiles.err.stale': 'Profiles changed. Refresh and review again.',
+      'profiles.err.not-found': 'The entry or source is unavailable. Refresh profiles.',
+      'profiles.err.invalid-input': 'Check field lengths and required values.',
+      'profiles.err.unsafe': 'Content failed safety checks. Remove sensitive information.',
+      'profiles.err.unchanged': 'No changes to save.',
+      'profiles.err.forbidden': 'Only the panel owner can view profiles.',
+      'profiles.err.unsupported': 'Profiles are unavailable in this version.',
+      'profiles.err.audit': 'Audit verification failed. Check the records before continuing.',
+      'profiles.err.limit': 'The profile limit has been reached.',
+      'profiles.err.storage-error': 'Could not confirm the result. Refresh to check.',
       'status.memory.title': 'Memories & tasks',
       'status.memory.stats': 'Record counts',
       'status.memory.private': 'Only the panel owner can read memories and tasks.',
@@ -3174,6 +3356,61 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
 .lx-page .lx-evolution-propose :is(input,select){font-size:16px;width:100%;box-sizing:border-box;min-height:44px}
 .lx-page .lx-evolution-propose [aria-invalid=true]{border-color:var(--lx-danger)}
+.lx-profiles{container:profiles / inline-size;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.lx-profiles p,.lx-profiles h4,.lx-profiles ul{margin:0}
+.lx-profiles ul{padding:0;list-style:none}
+.lx-page .lx-profiles button,.lx-profiles :is(input,select,textarea){box-sizing:border-box;min-width:44px;min-height:44px;touch-action:manipulation}
+.lx-page .lx-profiles button:disabled{opacity:.55;cursor:default;transform:none}
+.lx-page .lx-profiles :is(.lx-light-act,.lx-primary){padding:8px 12px;white-space:normal;border-radius:12px;font-size:13px}
+.lx-profile-entry,.lx-profile-head,.lx-profile-line,.lx-profile-meta,.lx-profile-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lx-page .lx-profile-entry{width:100%;text-align:start;flex-wrap:nowrap;border:0;background:none;color:var(--lx-ink);padding:0;gap:12px}
+.lx-profile-entry>span{display:grid;gap:4px;flex:1}
+.lx-profile-entry strong{font-size:17px;font-weight:650}
+.lx-profile-entry small,.lx-profiles .lx-sub{color:var(--lx-muted);font-size:13px;line-height:1.6}
+.lx-profile-entry>.lx-glyph,.lx-profile-head>.lx-glyph{color:var(--lx-accent)}
+.lx-profile-entry>.lx-glyph:first-child{width:44px;height:44px;padding:10px;border-radius:15px;background:var(--lx-accent-soft)}
+.lx-profile-head>:first-child,.lx-profile-line>:first-child{margin-inline-end:auto}
+.lx-profile-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;border-radius:15px;background:var(--lx-soft);padding:4px}
+.lx-page .lx-profile-tabs button{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px;padding:5px 3px;background:none;border:0;color:var(--lx-muted);font-size:13px;line-height:1.4;border-radius:11px}
+.lx-page .lx-profile-tabs button[aria-pressed=true]{background:var(--lx-surface);color:var(--lx-accent);font-weight:650;box-shadow:inset 0 0 0 1px var(--lx-line)}
+.lx-profile-tabs small{font-size:12px;font-variant-numeric:tabular-nums}
+.lx-profile-form,.lx-profile-list,.lx-profile-entry-row,.lx-profile-group,.lx-profile-about{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.lx-profile-field{display:grid;gap:4px;font-size:13px;font-weight:550;color:var(--lx-muted)}
+.lx-profile-field>span{display:flex;justify-content:space-between;gap:6px}
+.lx-profiles :is(input,textarea,select){width:100%;max-width:100%;padding:8px 10px;font:400 16px/1.5 var(--lx-sans);border-radius:12px;border:1px solid var(--lx-line);color:var(--lx-ink);background:var(--lx-surface);text-overflow:ellipsis}
+.lx-profiles textarea{resize:vertical;min-height:116px;white-space:pre-wrap}
+.lx-profiles textarea:focus-visible{outline:2px solid var(--lx-accent);outline-offset:2px}
+.lx-profile-search{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.lx-profile-entry-row{border-top:1px solid var(--lx-line);padding-top:14px;gap:8px}
+.lx-profile-manage{display:grid;gap:8px;padding:8px 10px;border:1px solid var(--lx-line);border-radius:13px}
+.lx-profiles button[data-lianxi-profile-action=manage]{margin-inline-start:auto}
+.lx-profile-entry-row strong{font-size:15px}
+.lx-profile-entry-row time,.lx-profile-meta{font-size:12px;color:var(--lx-muted)}
+.lx-profile-meta b{background:var(--lx-soft);padding:3px 8px;border-radius:8px;color:var(--lx-accent);font-weight:550}
+.lx-profile-text,.lx-profile-source{white-space:pre-wrap;font-size:15px}
+.lx-profile-about,.lx-profile-source,.lx-profile-note{padding:12px;border-radius:13px;background:var(--lx-soft);font-size:13px}
+.lx-profile-about .lx-profile-line>:first-child{margin-inline-end:0}
+.lx-profile-about .lx-profile-line strong{margin-inline-end:auto}
+.lx-profile-note[data-lianxi-profile-review]{color:var(--lx-ink);border-inline-start:3px solid var(--lx-gold)}
+.lx-profile-source{border-inline-start:3px solid var(--lx-leaf)}
+.lx-profile-note[role=alert],.lx-profiles button[data-lianxi-profile-action=remove]{color:var(--lx-danger)}
+.lx-profile-note[role=alert]{background:var(--lx-pink)}
+.lx-profile-group h4{font-size:15px;color:var(--lx-accent)}
+.lx-profile-group+.lx-profile-group{margin-top:8px}
+.lx-page .lx-profiles button[aria-pressed=true]:not(.lx-profile-tab){box-shadow:inset 0 0 0 1.5px var(--lx-accent)}
+.lx-profiles .lx-dialog-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48dvh;overflow:auto;font-size:14px}
+.lx-profile-confirm,.lx-profile-confirm>span{display:grid;gap:8px}
+.lx-profile-confirm>span{gap:3px;padding:9px 12px;border-radius:10px;background:var(--lx-soft)}
+.lx-profile-confirm strong,.lx-profile-confirm b{font-weight:600;color:var(--lx-ink)}
+.lx-profile-confirm>span+span{border-inline-start:3px solid var(--lx-accent)}
+.lx-profile-form,.lx-profile-manage,.lx-profile-source{scroll-margin-block:12px}
+.lx-page .lx-profiles dialog.lx-dialog::backdrop,.lx-page .lx-profiles .lx-dialog-backdrop{backdrop-filter:none}
+@container profiles (max-width:349px){.lx-profile-tabs .lx-glyph{display:none}.lx-profile-tabs small{flex-basis:100%}}
+@media(prefers-reduced-motion:no-preference){
+  .lx-profile-form,.lx-profile-entry-row,.lx-profile-manage,.lx-profile-source,.lx-profile-note,.lx-profile-entry,.lx-profile-head{animation:lxFadeIn .18s ease-out}
+  .lx-profiles button{transition:transform .15s,opacity .15s}
+  .lx-profiles button:active:not(:disabled){transform:scale(.97)}
+}
 .lx-vault-mgr{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .lx-vault-mgr h4,.lx-memory-counts h4{margin:0;font-size:14px;font-weight:600}
 .lx-vault-head,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -5109,6 +5346,356 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           receipt.read.map(r=>entry(r,r.archived?'archive':'read')),receipt.wrote.map(r=>entry(r,'wrote'))))
     }
 
+    const PROFILE_KINDS = ['user','project','self']
+    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error'])
+    const profileTab = state => state === 'ignored' || state === 'archived' ? 'history' : state
+    const profileText = value => typeof value === 'string' && !!value.trim()
+    const profileOrigins = ['user','reflection','owner','edited']
+
+    async function profileCall(params, body, signal) {
+      const response = await fetch(API_BASE + '/profiles' + (params ? '?' + new URLSearchParams(params) : ''), {
+        method:body ? 'POST' : 'GET', signal, cache:'no-store', credentials:'same-origin', mode:'same-origin', redirect:'error',
+        ...(body ? {headers:{'content-type':'application/json'},body:JSON.stringify(body)} : {}),
+      })
+      if (response.status === 401 || response.status === 403) return {reason:'forbidden'}
+      if (!params && !body && response.status===404) return {reason:'unsupported'}
+      const data = await response.json()
+      if (response.ok && data?.ok === true) return data
+      if (response.status === 409 && data?.reason === 'conflict') return {reason:'conflict',current:data.current}
+      return {reason:PROFILE_ERRORS.has(data?.reason) ? data.reason : 'storage-error'}
+    }
+
+    function validProfile(data, scope, kind) {
+      return data.scope === scope && data.kind === kind && profileText(data.version) &&
+        Array.isArray(data.items) && data.items.every(row => profileText(row?.id) && profileText(row.field) &&
+          profileText(row.value) && (kind === 'project' ? profileText(row.project) : row.project === null) &&
+          ['pending','active','ignored','archived'].includes(row.state) && profileOrigins.includes(row.origin)) &&
+        Array.isArray(data.methods) && data.methods.every(m => profileText(m?.category) && profileText(m.method))
+    }
+
+    // 仅限当前所有者主动打开。更换范围即清空上一个私聊的列表、原件、确认和未保存内容。
+    function ProfileBook({t,active}) {
+      const [book,setBook] = useState(null)
+      const live = useRef(null)
+      const pending = useRef(null)
+      const mounted = useRef(false)
+      const reveal = useRef(null)
+      const tr = (name,values) => t('profiles.'+name,values)
+      const date = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(t('status.experience.locale')) : null
+      const show = next => { live.current=next; setBook(next) }
+      const patch = fields => { if (live.current) show({...live.current,...fields}) }
+      function cancel() {
+        pending.current?.abort()
+        pending.current = null
+      }
+      function close() {
+        cancel()
+        show(null)
+      }
+      const changed = (reason='stale') => {
+        cancel()
+        patch({busy:null, data:null, source:null, confirm:null, notice:null, error:reason})
+      }
+      function fail(reason) {
+        if (reason === 'forbidden' || reason === 'unsupported') {
+          show({error:reason})
+        } else if (reason === 'stale' || reason === 'not-found') changed(reason)
+        else patch({busy:null,source:null,confirm:null,error:reason,notice:null})
+      }
+
+      async function run(next, body, scopes=false) {
+        if (!mounted.current || live.current?.busy==='write') return
+        cancel()
+        const controller = new AbortController()
+        pending.current = controller
+        const busy = !body ? 'read' : body.action==='source' ? 'source' : 'write'
+        const manage = body && ['cite','pin'].includes(body.action) ? next.manage : null
+        show({...next,busy,manage,error:null,notice:null,source:null,confirm:null,...(!body && {data:null})})
+        const current = () => pending.current===controller && mounted.current
+        const timer = setTimeout(()=>controller.abort(),12000)
+        try {
+          if (scopes) {
+            const result = await profileCall(null,null,controller.signal)
+            if (!current()) return
+            if (!result.ok) return fail(result.reason)
+            if (!Array.isArray(result.scopes) || !result.scopes.length ||
+                !result.scopes.every(s=>profileText(s?.id) && profileText(s.label))) return fail('storage-error')
+            const scope = next.scope === undefined ? result.scopes[0].id : next.scope
+            if (!result.scopes.some(s=>s.id===scope)) return show({error:'not-found'})
+            patch({scopes:result.scopes,scope})
+          }
+          const {scope,kind} = live.current
+          const result = await profileCall(body ? null : {scope,kind},body,controller.signal)
+          if (!current()) return
+          if (!result.ok) {
+            if (result.reason==='conflict' && body && !body.replace && ['accept','add','edit','restore'].includes(body.action)) {
+              const old = result.current
+              const proposed = body.value ? body : next.data.items.find(row=>row.id===body.id)
+              if (profileText(old?.id) && profileText(old.value) && profileText(old.field) && proposed) {
+                patch({busy:null,confirm:{action:'replace',old,proposed,body:{...body,replace:old.id,confirmed:true}}})
+                return
+              }
+            }
+            return fail(PROFILE_ERRORS.has(result.reason) ? result.reason : 'storage-error')
+          }
+          if (busy==='source') {
+            const source=result.source
+            if (!profileText(source?.text) || !['user','reflection'].includes(source.origin)) return fail('not-found')
+            return patch({busy:null,source:{id:body.id,origin:source.origin,at:source.at,text:source.text}})
+          }
+          if (!validProfile(result,scope,kind)) return fail('storage-error')
+          const updates={busy:null,data:result}
+          if (busy==='write') {
+            const moved={add:'active',edit:'active',accept:'active',restore:'active',archive:'history',ignore:'history'}
+            Object.assign(updates,{draft:null,notice:'saved'})
+            if (moved[body.action]) Object.assign(updates,{tab:moved[body.action],query:'',project:body.project ?? next.project})
+          } else if (live.current.draft) updates.notice='review'
+          if (next.project && !result.items.some(row=>row.project===next.project) && !body?.project) updates.project=''
+          patch(updates)
+        } catch {
+          if (current()) fail('storage-error')
+        } finally {
+          clearTimeout(timer)
+          if (pending.current===controller) pending.current=null
+        }
+      }
+
+      const opening = (kind,scope,scopes) => run({scope,scopes,kind,tab:'active',query:'',project:''},null,!scopes)
+      useEffect(()=>{
+        mounted.current=active
+        if (!active) { close(); return }
+        return ()=>{
+          mounted.current=false
+          cancel()
+          live.current=null
+        }
+      },[active])
+      useEffect(()=>{
+        if (!active || !book) return
+        let prior
+        return statusHub.subscribe((snapshot,reason)=>{
+          const current=live.current
+          if (!current) return
+          if (!snapshot?.memoryTiers) return close()
+          const next={experience:snapshot.experience?.revision,skills:snapshot.skillRevision,
+            count:snapshot.memory,tiers:snapshot.memoryTiers}
+          const different=k=>prior && Number.isSafeInteger(next[k]) && next[k]!==prior[k]
+          const self=current.kind==='self'
+          const newSource=self
+            ? different('skills') || different('count') || (prior && prior.tiers.identity!==next.tiers.identity)
+            : different('experience')
+          const invalidated=['memory','profiles'].includes(reason) ||
+            (prior && VAULT_TIERS.some(k=>next.tiers[k]<prior.tiers[k]))
+          prior=next
+          if (current.busy==='write' || !current.scope || !(invalidated || newSource)) return
+          if (current.draft || current.confirm) {
+            if (invalidated) changed()
+            return
+          }
+          run(current,null,!self || invalidated)
+        },close)
+      },[active,!!book])
+      useEffect(()=>{
+        if (book?.draft || book?.manage || book?.source) reveal.current?.scrollIntoView?.({block:'nearest'})
+      },[!!book?.draft,book?.manage,book?.source?.id])
+      if (!active) return null
+      if (!book) return h('section',{className:'lx-section lx-profiles','data-lianxi-profiles':'closed'},
+        h('button',{type:'button',className:'lx-profile-entry','data-lianxi-profile-action':'open',
+          onClick:()=>{ if (!live.current) opening('user') }},
+          h(Glyph,{name:'book',size:24}),
+          h('span',null,h('strong',null,tr('title')),h('small',null,tr('intro'))),
+          h(Glyph,{name:'chevron'})))
+
+      const {scopes,scope,kind,tab,project,query,busy,data,draft,source,confirm} = book
+      const writing = busy==='write'
+      const loading = busy==='read'
+      const local = scope==='local'
+      const projects = kind==='project'
+      const self = kind==='self'
+      const selected = scopes?.find(s=>s.id===scope)
+      function label(s) {
+        if (s.id==='local') return tr('local')
+        const code=tr('private',{code:s.label})
+        if (profileText(s.alias)) return code+' · '+s.alias
+        if (!Number.isFinite(s.lastAt)) return code
+        const stamp=new Date(s.lastAt)
+        return Number.isFinite(stamp.getTime()) ? code+' · '+stamp.toLocaleDateString(t('status.experience.locale'),
+          {month:'short',day:'numeric'}) : code
+      }
+      const name = row => [row.project,row.field].filter(Boolean).join(' · ')
+      function button(action, onClick, options={}) {
+        const {primary=false,disabled=false,caption=action,pressed,expanded,icon}=options
+        return h('button',{type:'button',className:primary?'lx-primary':'lx-light-act',disabled:writing||disabled,
+          'aria-pressed':pressed,'aria-expanded':expanded,'data-lianxi-profile-action':action,onClick:()=>{ if (live.current===book) onClick() }},
+          icon && h(Glyph,{name:icon,size:16}),tr(caption))
+      }
+      function select(fields) {
+        if (writing || loading || live.current!==book) return
+        cancel()
+        patch({busy:null,manage:null,confirm:null,source:null,error:null,notice:null,...fields})
+      }
+      function request(action, row, extra={}) {
+        if (live.current!==book || !data || writing || loading) return
+        if (action==='source' && busy==='source') return
+        if (action==='cite' && (local || self || row.state!=='active' || (extra.enabled && (!row.canCite || row.needsReview)))) return
+        const body={action,scope,kind,version:data.version,...(row && {id:row.id}),...extra}
+        if (action==='remove' || (action==='cite' && extra.enabled)) {
+          select({manage:book.manage,confirm:{action,proposed:row,body:{...body,confirmed:true}}})
+        } else run(book,body)
+      }
+      function start(row) {
+        select({draft:row ? {id:row.id,field:row.field,value:row.value,project:row.project}
+          : {field:'',value:'',project:projects ? project : null}})
+      }
+      const projectsInView = data && projects ? [...new Set(data.items.map(row=>row.project))] : []
+      function editor() {
+        const prior = draft.id && data?.items.find(row=>row.id===draft.id && row.state==='active')
+        const gone = !!(draft.id && data && !prior)
+        const current = gone ? data.items.find(row=>row.state==='active' && row.field===draft.field && row.project===draft.project) : prior
+        const fields={field:draft.field.trim(),value:draft.value.trim(),project:projects ? draft.project.trim() : null}
+        const unchanged = prior && Object.keys(fields).every(k=>fields[k]===prior[k])
+        const disabled = !data || writing || gone || unchanged || !fields.field || !fields.value || (projects && !fields.project)
+        const input = (key,caption,max,hint) => h('label',{className:'lx-profile-field'},
+          h('span',null,tr(caption),h('small',null,draft[key].length+'/'+max)),
+          h(key==='value'?'textarea':'input',{value:draft[key],maxLength:max,required:true,disabled:writing,dir:'auto',
+            placeholder:hint,spellCheck:false,autoComplete:'off','data-lianxi-profile-input':key,
+            onChange:e=>{ if (live.current?.draft===draft) patch({draft:{...draft,[key]:e.target.value}}) }}))
+        return h('form',{ref:reveal,className:'lx-profile-form','data-lianxi-profile-form':draft.id?'edit':'add',
+          onSubmit:e=>{
+            e.preventDefault()
+            if (!disabled && live.current===book) request(draft.id?'edit':'add',draft.id ? prior : null,fields)
+          }},
+          h('h4',null,tr(draft.id?'edit':'add')+' · '+tr(kind)),
+          gone && h('p',{className:'lx-profile-note',role:'alert'},tr('gone')),
+          current && book.notice==='review' && h('p',{className:'lx-profile-source'},tr('prior')+' · '+name(current)+'\n'+current.value),
+          projects && input('project','projectName',36),
+          input('field','field',24,tr(kind+'Hint')),
+          input('value','value',240),
+          h('p',{className:'lx-sub'},draft.id && !self && !local && tr('editHelp')+' ',tr('draftHelp')),
+          h('div',{className:'lx-profile-actions'},
+            button('cancel',()=>data ? select({draft:null}) : run({...book,draft:null},null,true),{disabled:loading}),
+            h('button',{type:'submit',className:'lx-primary',disabled:!!disabled,'data-lianxi-profile-action':'save'},tr('save'))))
+      }
+      function entry(row) {
+        const {id,state}=row
+        const isActive=state==='active'
+        const linked=source?.id===id
+        const managed=book.manage===id
+        const privateEntry=isActive && !local && !self
+        const compact=local && isActive && !row.hasSource
+        const manage=state!=='pending' && button('manage',()=>select({manage:managed?null:id}),
+          {caption:managed?'fold':'manage',icon:'sliders',expanded:managed})
+        return h('li',{key:id,className:'lx-profile-entry-row','data-lianxi-profile-item':id,'data-lianxi-profile-state':state},
+          h('div',{className:'lx-profile-line'},
+            h('strong',{dir:'auto'},row.field),
+            Number.isFinite(row.updatedAt) && h('time',null,date(row.updatedAt))),
+          h('p',{className:'lx-profile-text',dir:'auto'},row.value),
+          h('div',{className:'lx-profile-meta'},
+            h('b',null,tr('origin.'+row.origin)),
+            row.pinned && h('b',null,tr('pinned')),
+            privateEntry && row.cite && !row.needsReview && h('b',null,tr('citable')),
+            !isActive && h('span',null,tr(state)),
+            compact && manage),
+          linked && h('div',{ref:reveal,className:'lx-profile-source','data-lianxi-profile-original':true},
+            h('strong',null,[tr('origin.'+source.origin),date(source.at)].filter(Boolean).join(' · ')),
+            h('p',{dir:'auto'},source.text)),
+          isActive && (row.needsReview || row.paused) && h('p',{role:'status',className:'lx-profile-note','data-lianxi-profile-review':true},
+            tr(row.needsReview?'needsReview':'paused')),
+          !compact && h('div',{className:'lx-profile-actions'},
+            row.hasSource && button('source',()=>linked ? select({}) : request('source',row),
+              {caption:linked?'hide':'source',expanded:linked,disabled:busy==='source'}),
+            state==='pending' && button('ignore',()=>request('ignore',row)),
+            (state==='pending' || state==='ignored') && button('accept',()=>request('accept',row),{primary:true}),
+            state==='archived' && button('restore',()=>request('restore',row),{primary:true}),
+            manage),
+          managed && h('div',{ref:reveal,className:'lx-profile-manage',role:'group','aria-label':tr('manage')+' · '+name(row)},
+            privateEntry && (row.canCite===true || row.cite===true) && h('div',{className:'lx-profile-line'},
+              h('span',null,tr('cite')),
+              h('button',{type:'button',className:'lx-switch',role:'switch','aria-checked':row.cite===true,
+                'aria-label':tr('cite')+' · '+name(row),disabled:writing || (row.needsReview===true && !row.cite),'data-lianxi-profile-action':'cite',
+                onClick:()=>request('cite',row,{enabled:!row.cite})},h('span',{className:'lx-switch-thumb'}))),
+            h('div',{className:'lx-profile-actions'},
+              isActive && button('pin',()=>request('pin',row,{enabled:!row.pinned}),{caption:row.pinned?'unpin':'pin',pressed:row.pinned}),
+              isActive && button('edit',()=>start(row)),
+              isActive && button('archive',()=>request('archive',row)),
+              button('remove',()=>request('remove',row)))))
+      }
+      function tabs(keys,value,attr,choose,title,amount) {
+        return h('div',{className:'lx-profile-tabs',role:'group','aria-label':tr(title)},
+          keys.map(k=>h('button',{key:k,type:'button',className:'lx-profile-tab','aria-pressed':value===k,
+            ['data-lianxi-profile-'+attr]:k,disabled:writing,onClick:()=>{ if (live.current===book && k!==value) choose(k) }},
+            h('span',null,tr(k)),amount && h('small',null,String(amount(k))))))
+      }
+      function listings() {
+        const rows = data.items.filter(row=>!project || row.project===project)
+        const needle=query.trim().toLocaleLowerCase()
+        const groups=new Map()
+        for (const row of rows) {
+          if (profileTab(row.state)!==tab || (needle && !(name(row)+' '+row.value).toLocaleLowerCase().includes(needle))) continue
+          if (!groups.has(row.project)) groups.set(row.project,[])
+          groups.get(row.project).push(row)
+        }
+        return h('div',{className:'lx-profile-list'},
+          projects && projectsInView.length>0 && h('label',{className:'lx-profile-field'},tr('projects'),
+            h('select',{value:project,disabled:writing,'data-lianxi-profile-project':true,
+              onChange:e=>select({project:e.target.value,query:''})},
+              h('option',{value:''},tr('all')),
+              projectsInView.map(n=>h('option',{key:n,value:n},n)))),
+          tabs(['active','pending','history'],tab,'tab',key=>select({tab:key,query:''}),'status',
+            key=>rows.filter(row=>profileTab(row.state)===key).length),
+          h('div',{className:'lx-profile-search'},
+            h('input',{type:'search',value:query,placeholder:tr('search'),'aria-label':tr('search'),autoComplete:'off',
+              spellCheck:false,maxLength:120,disabled:writing,'data-lianxi-profile-input':'search',
+              onChange:e=>select({query:e.target.value})}),
+            button('add',()=>start(),{primary:true,icon:'feather'})),
+          tab!=='active' && h('p',{className:'lx-sub'},tr(tab+'Help')),
+          !groups.size && h('p',{className:'lx-profile-note','data-lianxi-profile-empty':true},
+            tr(needle ? 'noMatch' : tab==='pending' ? 'noPending' : tab==='history' ? 'noHistory' : 'empty')),
+          Array.from(groups,([group,items])=>h('div',{key:group,className:'lx-profile-group'},
+            projects && h('h4',{dir:'auto'},group), h('ul',{className:'lx-profile-list'},items.map(entry)))))
+      }
+      function confirmation() {
+        const {action,body,old,proposed}=confirm
+        return h(ConfirmDialog,{title:tr(action+'Title'),
+          body:h('span',{className:'lx-profile-confirm'},
+            h('strong',{dir:'auto'},label(selected)+' · '+name(proposed)),
+            old && h('span',null,tr('prior'),h('b',{dir:'auto'},old.value)),
+            h('span',null,old && tr('next'),h('b',{dir:'auto'},proposed.value)),
+            tr(action+'Help')),
+          confirmLabel:tr(action==='cite'?'accept':action),cancelLabel:tr('cancel'),
+          onCancel:()=>{ if (live.current===book) patch({confirm:null}) },
+          onConfirm:()=>{
+            if (live.current===book && data?.version===body.version && confirm===live.current.confirm) run(book,body)
+          }})
+      }
+      return h('section',{className:'lx-section lx-profiles','data-lianxi-profiles':'open','aria-label':tr('title')},
+        h('div',{className:'lx-profile-head'},
+          h('h3',{className:'lx-section-title'},h(Glyph,{name:'book'}),tr('title')),
+          button('refresh',()=>book.scope ? run(book,null,true) : opening('user'),{disabled:loading,caption:scopes?'refresh':'retry'}),
+          h('button',{type:'button',className:'lx-icon-button','aria-label':tr('close'),'data-lianxi-profile-action':'close',
+            onClick:close},h(Glyph,{name:'close'}))),
+        scopes && tabs(PROFILE_KINDS,kind,'kind',key=>opening(key,scope,scopes),'kinds'),
+        selected && h('label',{className:'lx-profile-field'},tr('scope'),
+          h('select',{value:scope,'data-lianxi-profile-scope':true,disabled:writing,
+            onChange:e=>{ if (live.current===book) opening(kind,e.target.value,scopes) }},
+            scopes.map(s=>h('option',{key:s.id,value:s.id},label(s))))),
+        selected && !self && h('p',{className:'lx-sub'},tr(local?'localHelp':'scopeHelp')),
+        selected && self && h('div',{className:'lx-profile-about'},
+          h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38}),
+            h('strong',null,tr('identity')),h('span',{className:'lx-sub'},tr('system'))),
+          h('p',{className:'lx-sub'},tr('selfHelp')),
+          !local && data && h('strong',null,tr('methods')),
+          !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
+          !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
+            h('b',null,t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
+            h('p',null,m.method)))),
+        busy && h('p',{className:'lx-sub',role:'status'},tr(writing?'saving':'loading')),
+        book.error && h('p',{className:'lx-profile-note',role:'alert','data-lianxi-profile-error':book.error},tr('err.'+book.error)),
+        book.notice && h('p',{className:'lx-profile-note',role:'status'},tr(book.notice)),
+        draft ? editor() : data && listings(),
+        confirm && confirmation())
+    }
+
     function MemoryVaultManager({ t, tiers, affairs, active }) {
       const [filter, setFilter] = useState(VAULT_RECENT)
       const {mode, key, query, offset} = filter
@@ -6532,6 +7119,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
             // ─── 子界面 04：本子·治理（记忆&治理 + 本子 + 画册 + 日志清理） ───
             h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vault', hidden: subTab !== 'vault' },
+              h(ProfileBook, { t, active:subTab==='vault' && !!snapshot.memoryTiers && !error && window.__LIANXI_PREVIEW__!==true }),
               h(Studio, { t, snapshot, visible:subTab === 'vault', studioDirty }),
               h('section', { className: 'lx-section', 'data-lianxi-memory': true },
                 h('h3', { className: 'lx-section-title' }, h(Glyph,{name:'book'}), t('status.memory.title')),

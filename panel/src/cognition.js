@@ -12,7 +12,7 @@ export const RULES_NAME = 'lianxi:cognition-rules'
 export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
   if (enabled!==true) return ''
   return workMode
-    ? '先说能核实的结论。没验证可用性或进度就明说未知，给最短核对步骤。回退前确认对象和备份。'
+    ? '先说结论。没验证是否能用、完成或恢复时，第一句必须是“还不能确认”，再给一步核实办法。回退先核对备份。'
     : '只回应对方说出的处境。想倾诉时先听，未经请求不急着给建议。明确提问时直接回答，不替人揣测动机。'
 }
 

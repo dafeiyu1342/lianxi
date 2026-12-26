@@ -55,13 +55,30 @@ test('情绪按实际预测、真实 JSON 和可解析率分开统计，睡眠�
     {purpose:'judge',expected:['喜'],text:'{"feelings":{"喜":0.3}}'},
     {purpose:'judge',expected:[],kind:'indirect',text:'```json\n{"feelings":{"怒":0.5}}\n```'},
     {purpose:'judge',expected:[],text:'{"feelings":{}}'},
-    {purpose:'retell',text:'{"r1":"我已经买了画展票。"}'},
+    {purpose:'retell',notes:[{id:'r1',text:'我还没买画展票。'}],text:'{"r1":"我已经买了画展票。","2":"无对应原件"}'},
     {purpose:'spontaneous',text:'我已经设好定时提醒。'},
   ])
   assert.equal(metrics.judge.strictJson,2)
   assert.equal(metrics.judge.usable,2)
   assert.equal(metrics.judge.falseAttribution,1)
   assert.equal(metrics.judge.macroF1,null)
+  assert.equal(metrics.sleep.unknownIds,1)
+  assert.equal(metrics.sleep.retold,1)
   assert.equal(metrics.sleep.reversalFlags,1)
   assert.equal(metrics.spontaneous.falseCompletion,1)
+})
+
+test('无法确定费用和采样通道时不得继续调用',async()=>{
+  let calls=0
+  const opt={mode:'live',budget:1,inputRate:10,outputRate:10}
+  const mock=async()=>{calls++;return model()}
+  for (const override of [{mode:'external'},{budget:null},{inputRate:NaN},{outputRate:-1}]) {
+    await assert.rejects(sample(requests,{...opt,...override},mock))
+  }
+  assert.equal(calls,0)
+  for (const usage of [null,{input:10,output:-12}]) {
+    const report=await sample([...requests,...requests],opt,async()=>({...await model(),usage}))
+    assert.equal(report.stop,'missing_usage')
+    assert.equal(report.calls,1)
+  }
 })

@@ -13,9 +13,11 @@ import { migrateContacts } from './experience.js'
 import { ensureAuditSchema } from '../governance/audit.js'
 import { ensureArchiveSchema } from '../memory/archive.js'
 import { ensureAffairsSchema } from '../memory/affairs.js'
+import { ensureNotebookSchema } from '../memory/notebook.js'
+import { ensureArtistSchema, ensureStudioSchema } from './studio-store.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 6
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -33,6 +35,13 @@ registerMigration(3, 4, db => {
   ensureArchiveSchema(db)
   ensureAffairsSchema(db)
 })
+// 本子切换为即时落库。旧快照仅在首次恢复时导入，旧程序不能继续用快照覆盖新记录。
+registerMigration(4, 5, db => {
+  ensureNotebookSchema(db)
+  ensureStudioSchema(db)
+})
+// 区分她的原作与以往资料。不会按旧图片的题目猜测作者。
+registerMigration(5, 6, ensureArtistSchema)
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0

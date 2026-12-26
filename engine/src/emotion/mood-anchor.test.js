@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appraiseText, normalizeNuances } from './appraise.js'
 import { buildJudgePrompt, parseJudgeReply } from './judge.js'
-import { composeMoodAnchor, NUANCE_LABELS, LINGERING_LABELS } from './mood-anchor.js'
+import { composeMoodAnchor, NUANCE_LABELS, LINGERING_LABELS, LINGERING_MS } from './mood-anchor.js'
 import { EMOTIONS } from './emotion.js'
 import { createBrain } from '../core/brain.js'
 
@@ -52,6 +52,8 @@ test('模型潜台词判读：提示词带亲近语境与未消气状态，仅 n
   const parsed = parseJudgeReply('```json\n{"feelings":{},"nuances":["吃醋","占有欲"]}\n```')
   assert.ok(parsed)
   assert.deepEqual(parsed.nuances, ['jealous', 'possessive'])
+  assert.equal(parseJudgeReply('{"nuances":["constructor","toString","__proto__"]}'), null)
+  assert.deepEqual(normalizeNuances([['吃醋'], {}, '心疼']), ['pity'])
 })
 
 test('composeMoodAnchor：三档表达、全场景覆盖、静音与开关守门、硬截断且无原文', () => {
@@ -126,6 +128,44 @@ test('composeMoodAnchor：三档表达、全场景覆盖、静音与开关守门
       }
     }
   }
+})
+
+test('判读和本轮反应只读有效私聊余韵，工作、群聊、其他私聊和到期首轮都不带入', async t => {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-lingering-'))
+  let at = Date.UTC(2026, 0, 10)
+  const brain = createBrain({ dataRoot, now: () => at })
+  t.after(() => { brain.studio.close(); brain.store.close(); rmSync(dataRoot, {recursive:true, force:true}) })
+  Object.assign(brain.config, { modelJudgeEnabled:true, embedMode:'off', sleepEnabled:false, speakEnabled:false })
+  const prompts = []
+  brain.model.configured = brain.model.connected = () => true
+  brain.llm.call = async (prompt, { purpose }) => {
+    if (purpose === 'judge') prompts.push(prompt)
+    return { ok:true, text:'{"feelings":{},"cues":["观察"]}' }
+  }
+  const send = (windowId, payload, judged) => brain.receive({windowId, payload, judged})
+  await send('rain', '你真笨，闭嘴', { feelings:{怒:1}, nuances:['火大'] })
+  await send('other', '在吗')
+  await send('onebot-group-guest', '晚上好')
+  brain.config.workModeEnabled = true
+  await send('rain', '核对表格')
+  brain.config.workModeEnabled = false
+  await send('rain', '现在呢')
+  at += LINGERING_MS
+  await send('rain', '没事啦，抱抱你')
+  assert.deepEqual(prompts.map(p => p.includes('还没完全消气')), [false, false, false, true, false])
+  assert.doesNotMatch(brain.experience.view('rain').reason, /被对方哄住/)
+  assert.doesNotMatch(prompts.slice(0,2).join(''), /你真笨|闭嘴/)
+
+  // 等待模型期间进入工作模式，不能继续采纳带有旧余韵的判读。
+  await send('rain', '真让人生气', { feelings:{怒:1}, nuances:['火大'] })
+  const before = brain.view().model.judge
+  brain.llm.call = async () => {
+    brain.config.workModeEnabled = true
+    return { ok:true, text:'{"nuances":["吃醋"]}' }
+  }
+  await send('rain', '再看看')
+  assert.equal(brain.config.workModeEnabled, true)
+  assert.equal(brain.view().model.judge, before)
 })
 
 test('端到端：灵敏度、没哄好跨轮余韵与重启恢复、哄好软化、群聊隔离与模型判读开关', async (t) => {

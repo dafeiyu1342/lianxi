@@ -40,10 +40,11 @@ export function normalizeNuances(raw) {
   const out = []
   const seen = new Set()
   for (const item of raw) {
-    const key = String(item ?? '').trim()
+    if (typeof item !== 'string') continue
+    const key = item.trim()
     if (!key) continue
     const mapped = NUANCE_SET.has(key) ? key : NUANCE_ALIASES[key]
-    if (!mapped || seen.has(mapped)) continue
+    if (!NUANCE_SET.has(mapped) || seen.has(mapped)) continue
     seen.add(mapped)
     out.push(mapped)
     if (out.length >= 3) break

@@ -68,6 +68,7 @@ const t = ctx.locale.bind('lianxiPanel')
 const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
 
 const requests = []
+let interceptPost
 const mockTiers = { identity: 1, rules: 0, knowledge: 0, recent: 1, archive: 1 }
 const mockAffairs = { open: 1, stale: 0, done: 0, cancelled: 0 }
 const baseStatus = {
@@ -88,6 +89,7 @@ globalThis.fetch = async (url, init = {}) => {
   requests.push({ url: s, method, body: init.body ? JSON.parse(init.body) : null })
   if (s.includes('/api/lianxi/memory-vault')) {
     if (method === 'POST') {
+      if (interceptPost) return interceptPost(init)
       return { ok: true, status: 200, json: async () => ({ ok: true, action: JSON.parse(init.body).action, result: { moved: 1 }, tiers: mockTiers, affairs: mockAffairs }) }
     }
     if (s.includes('view=affairs')) {
@@ -185,6 +187,24 @@ const markDoneBtn = findNode(t5, n => n.props?.['data-lianxi-vault-action'] === 
 markDoneBtn.props.onClick()
 await renderAndFlush()
 check('点击标为已办发送 affair-state POST', requests.some(r => r.method === 'POST' && r.body?.action === 'affair-state' && r.body?.state === 'done' && r.body?.id === 'a1'))
+
+const action = (tree, name) => findNode(tree,n=>n.props?.['data-lianxi-vault-action']===name)
+interceptPost = () => Response.json({ok:false,reason:'forbidden'},{status:403})
+action((await renderAndFlush()).tree,'mark-done').props.onClick()
+const denied = await renderAndFlush()
+check('写入时失去权限立即收回旧正文',denied.html.includes('data-lianxi-vault-error="denied"') && !denied.html.includes('明天买去杭州的车票'))
+action(denied.tree,'refresh').props.onClick()
+const again = await renderAndFlush()
+let release,signal
+interceptPost = request => new Promise(resolve=>{release=resolve;signal=request.signal})
+action(again.tree,'mark-done').props.onClick()
+findNode(again.tree,n=>n.props?.['data-lianxi-subtab']==='vitals').props.onClick()
+const closed = await renderAndFlush()
+const beforeReply = requests.length
+release(Response.json({ok:true}))
+await renderAndFlush()
+check('退出记忆页立即中止更新且不展示旧正文',signal.aborted && !closed.html.includes('明天买去杭州的车票'))
+check('退出后迟到的回执不会触发二次读取',requests.length===beforeReply)
 
 console.log(`\nmemory-vault-ui: ${passed} 通过 / ${failed} 失败`)
 if (failed > 0) process.exit(1)

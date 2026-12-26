@@ -69,6 +69,7 @@ export function boot(options = {}) {
       if (stopped) return
       stopped = true
       clearInterval(heartbeat)
+      brain.studio?.close()
       brain.watchdog.stop()
       try { brain.watchdog.snapshot() } catch { /* 最后一份快照写不下也不能让停机失败 */ }
       try { brain.store.close() } finally { lock.close() }

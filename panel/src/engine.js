@@ -36,13 +36,15 @@ const AUDIT_FIELDS = [
   'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
   'archiveEnabled', 'archiveAfterDays', 'archiveRecallEnabled', 'selfSenseEnabled',
   'willpowerLimit', 'backupEnabled', 'backupIntervalHours', 'backupSlots',
+  'creativeNotesEnabled', 'localDrawingEnabled',
   'chatAutoConnect', ...MODEL_SETTINGS,
 ]
 
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled']) {
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled',
+    'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
   if (Object.hasOwn(patch, 'emotionExpression') && ['restrained', 'natural', 'vivid'].includes(config.emotionExpression)) {
@@ -156,7 +158,7 @@ function statusConfig(config) {
   for (const key of [
     'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled',
+    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
@@ -342,6 +344,10 @@ function publicStatus(status) {
   }
   if (status.paintings && typeof status.paintings === 'object') {
     out.paintings = { count: Number(status.paintings.count) || 0, recent: [] }
+    for (const key of ['drafts','legacy']) {
+      const value=status.paintings[key]
+      if (Number.isSafeInteger(value) && value>=0) out.paintings[key]=value
+    }
   }
   if (status.tools && typeof status.tools === 'object') {
     out.tools = Object.fromEntries(Object.entries(status.tools).map(([key, value]) => [
@@ -560,8 +566,8 @@ export class EngineHost {
     if (this.brain === null) return null
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
-    const status = typeof this.brain.view === 'function' ? this.brain.view() : this.brain.status()
-    return { ...publicStatus(status), configRevision: this.configRevision }
+    const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
+    return { ...publicStatus(status), configRevision: this.configRevision, studio:!!this.brain.studio }
   }
 
   /** Owner-only configuration view. Never use this in /status or SSE. */

@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.1<!--/v--> · 五层记忆与十景视频预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.3<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -16,15 +16,27 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 鲢汐的画册
+
+在「此刻 → 记忆」打开画册，看看鲢汐画了什么。她可以在私聊中挑选配色和笔触，也会趁空闲自己画一幅。内置画笔在设备上生成 PNG，不需要绘图密钥。
+
+<p align="center">
+  <img src="panel/docs/images/note-pinned.png" width="31%" alt="在本子中编辑、置顶和导出笔记">
+  <img src="panel/docs/images/artist-draft.png" width="31%" alt="查看鲢汐拟好的原稿与服务信息">
+  <img src="panel/docs/images/artist-gallery.png" width="31%" alt="鲢汐用本地画笔绘制的作品">
+</p>
+
+**画册只收鲢汐自己的作品。** 旧图单独放在「旧资料」。本子里的随笔和画稿不会自动进入聊天记忆。需要外部绘图服务时，鲢汐先写画稿。你可以查看原文、模型、地址和尺寸，点「同意绘制 1 张」才会发送这一稿，可能产生费用。详见[画室与审批](docs/design/STUDIO.md)。
+
 ## 鲢汐怎么知道自己累了？
 
 心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带完整状态表或关系分；在开启「实时心境锚（`liveMoodEnabled`）」且非工作模式下，确有明显情绪波动或困意时，会附带一段 `<= 160` 字的受控词表语气指引（绝不拼接原话、人名或会话 ID；纯平稳时为空）。你问“你现在累吗？”时，模型仍可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
 
 「设置 → 日常节律」里可以分别切换「按需感知状态」「对话中引用记忆」「实时心境锚」和「潜台词判读」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
 
-## 1.4 改进分支核心能力
+## 1.4 整合预览
 
-相比早期预览基线，当前分支（`feat/lianxi-1.4-improvements`，数据库格式 4）已整合以下能力：
+本版把记忆管理、情绪、工具和创作放在同一套引擎里。
 
 - **潜台词判读与实时心境锚**：复用对话模型读取反话、吃醋、委屈与跨轮余韵（区分诚恳哄好与敷衍），并按 `vivid` / `natural` / `restrained` 三档输出 `<= 160` 字受控语气锚；无模型或超时自动退回本地规则。
 - **按需公开联网检索（`lianxi_search`）**：单回合限 3 次，支持 Tavily → 必应 → 360 降级；结果按不可信外部摘要清洗截断且禁传私密信息。
@@ -46,7 +58,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
 
-主分支提供 1.4 预览版，插件市场仍提供已发布的 1.3.0。请在独立配置和数据目录中试用预览版，避免升级正在使用的数据库。
+请使用独立配置和数据目录试用。插件市场仍指向已发布的 1.3.0。
 
 ## 一起过一天
 
@@ -64,11 +76,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
+1. 下载并解压[整合预览源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆主分支。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 4。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 6（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -81,7 +93,9 @@
 
 Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 4. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
+
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 6 (schema 5 adds notebook/studio requests; schema 6 adds the local artist signing ledger). Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -130,7 +144,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 4。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 6。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 
@@ -142,8 +156,8 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 
 ## 设计与来源
 
-- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[提示词架构与回归清单](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
-- [重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
+- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
+- [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**
 

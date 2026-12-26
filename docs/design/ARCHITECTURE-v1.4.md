@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）现行总体设计方案 v1.4
 
-> 适用分支：`feat/lianxi-1.4-improvements`（`1.4.0-preview.1`，数据库格式 `SCHEMA_VERSION = 4`）。  
+> 对应 1.4.0-preview.3，数据库格式 6。
 > 本文档统领当前 1.4 预览分支的完整架构、子系统设计、数据契约与演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
@@ -23,12 +23,13 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ```text
 +------------------------------------------------------------------------+
 |  宿主与交互层：panel/src/（DSH 插件，API 前缀 /api/lianxi/*）            |
-|  - index.js        : 认证/同源/owner 门禁、61 字段白名单配置、SSE 推送   |
+|  - index.js        : 认证/同源/owner 门禁、63 字段白名单配置、SSE 推送   |
 |  - nerve.js        : agent/pre-step 入站分流、wrapSelfSpeech、回执跟踪   |
 |  - cognition.js    : 系统提示词段（SECTION_ORDER=950）、请求级动态参考   |
 |  - work-note.js    : 工作模式工具调用/结果安全摘要过滤                   |
 |  - self-state.js   : lianxi_state 无参只读按需状态工具（<= 100 字符）    |
 |  - web-search.js   : lianxi_search 公开联网检索工具（单轮 <= 3 次）      |
+|  - jot.js / draw.js : 私聊新增想法、提议画稿、本地绘画                 |
 |  - memory-vault.js : Owner 专属五层记忆与四态事项管理路由                |
 |  - portrait*       : 十景静音循环短片与立绘资源                          |
 +-----------------------------------+------------------------------------+
@@ -50,9 +51,10 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
                                     v
 +------------------------------------------------------------------------+
 |  本地持久化层：<dataRoot>/（升级前停机全量备份）                          |
-|  - state.db (+ WAL)         : SCHEMA_VERSION = 4 业务与治理表           |
+|  - state.db (+ WAL)         : SCHEMA_VERSION = 6 业务与治理表           |
 |  - config.json              : 精确字段合并配置（含 .config.pending 恢复）|
 |  - 凭据库 + .credentials.key : AES-256-GCM 加密 main/image/search/embed |
+|  - paintings/       : 图片与元数据，署名另由数据库回执核对             |
 |  - 快照与 <dataRoot>.backup/slot-{0,1,2} : 每 12h 滚动全量备份（RPO=12h）|
 +------------------------------------------------------------------------+
 ```
@@ -99,16 +101,16 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 | 工作模式安全摘要 | `panel/src/work-note.js` | 仅记录白名单且过敏感名过滤的工具摘要；工作记录严格隔离在来源会话 |
 | 宿主单次请求投影 | `integrations/dsh/lianxi-request.mjs` | 剔除旧快照、转义 `</system-reminder>`；支持原私聊显式翻档（最多 2 条） |
 
-### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 4`）
+### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 6`）
 
 - **治理开关全接通**：
   - `writeGate`（`warn | enforce | off`）与 `reviewEnabled`（写闸复核与参数审批；关闭前需二次确认，参数仍允许拒绝/回退）。
   - `auditEnabled`（日常变更审计开关；配置修改与审批裁决作为安全底线仍保留 HMAC 哈希链验签）。
   - `encryptionEnabled`（默认 `true`）：以 `<dataRoot>/.credentials.key` 或环境变量 `LIANXI_ENCRYPTION_KEY` 提供密钥，使用 AES-256-GCM 加密凭据库中的 4 把独立密钥（`main` / `image` / `search` / `embed`），兼容读取历史明文并在开关切换时同步。
   - 滚动全量备份（`backupEnabled` / `backupIntervalHours` 默认 12h / `backupSlots` 默认 3）：备份至 `<dataRoot>.backup/slot-{0,1,2}`（RPO = 12h）；注：`restore()` 与 `audit.verify()` 的生产运维入口与定期巡检告警仍在待办 P1-4。
-- **原子配置写入与热更新**：`saveConfig(patch)` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **61 个允许字段**（13 个模型连接字段 + 33 个 Owner 字段 + 15 个常规字段），任一非法整批拒绝；支持实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`backup*` 等。
-- **面板路由清单**：`GET /api/lianxi/status`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
-- **SQLite 表全景（`SCHEMA_VERSION = 4`）**：
+- **原子配置写入与热更新**：`saveConfig(patch)` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **63 个允许字段**（13 个模型连接字段 + 35 个 Owner 字段 + 15 个常规字段），任一非法整批拒绝；支持实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`backup*` 等。
+- **面板路由清单**：`GET /api/lianxi/status`、`POST /api/lianxi/studio`、`GET /api/lianxi/painting`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
+- **SQLite 表全景（`SCHEMA_VERSION = 6`）**：
   - 核心与事件：`meta`、`events`
   - 记忆与向量：`nodes`、`vectors`
   - 事项、档案与来源：`memory_affairs`、`memory_archive`、`archive_terms`、`memory_settled`、`memory_sources`
@@ -116,26 +118,29 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - 经历、关系与表达：`experiences`、`observed_replies`、`quiet_sessions`、`contact_days`、`relationship_days`、`expression_pending`、`expression_feedback`
   - 主动联系与回执：`contact_requests`、`contact_delivery`
   - 审批与治理：`reply_tuning`、`reply_approvals`、`pending`、`audit_log`、`audit_log_tip`
+  - 本子与画室：`notebook_meta`、`notebook_entries`、`studio_requests`、`studio_imports`、`art_signing_key`、`art_drafts`、`art_intents`
 
 ---
 
-## 4. 与画室分支（`feat/lianxi-notes-studio`）的边界与整合契约
+## 4. 创作与记忆隔离
 
-| 维度 | `feat/lianxi-1.4-improvements`（本分支） | `feat/lianxi-notes-studio`（画室分支） |
-|---|---|---|
-| 版本号 / DB 格式 | `1.4.0-preview.1` / `SCHEMA_VERSION = 4` | `1.4.0-preview.2` / `SCHEMA_VERSION = 6` |
-| 独有能力 | `mood-anchor.js`、`nuances`/`lingering`、`emotionSensitivity`、`lianxi_search`、`memory-vault`、云端嵌入与 `embed-test`、治理热更新、61 字段白名单 | 随笔本/画室/画册、本地画师 `engine/src/artist/`（18 笔触）、`art-ledger.js` 原创署名账本、`lianxi_jot`/`lianxi_draw`、50 字段白名单 |
-| 严格隔离原则 | 不强塞未收尾的画室表或工具 | 不强塞不存在的 `mood-anchor.js` / `lianxi_search` |
+### 4.1 本子、画稿与逐幅确认
 
-后续三方合并为统一 1.4 版本时，必须遵守：
-1. 数据库迁移链保持 `4 -> 5 -> 6` 顺序执行，严禁跳级（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。
-2. 创作区（本子、画稿、画册）绝不自动注入五层记忆或动态上下文；`lianxi_jot`/`lianxi_draw` 绝不读取所有者私页或直接调用收费外部画图 API。
-3. 合并前须先完成 `feat/lianxi-notes-studio` 的两处实证收尾断点（`brain.drawOwn` 挂载与 `panel/engine/src/` 同步），再按文件逐项合入并跑通 `scripts/check-engine.mjs` 与全量 `npm test`。
+本子不参加五层检索。状态帧只发数量，目录、正文、原图和任务由所有者按需读取。`lianxi_jot` 只在当前私聊追加想法或画稿。`lianxi_draw` 只调用本地画笔。两者均不能请求外部绘图。
 
----
+外部服务只接收鲢汐写下并由所有者确认的原稿。确认绑定版本、画幅、服务配置和上次请求，取消或失败后要重新查看画稿。任务落库后才发送。没有已签收作品的中断任务标为未知，不会自动重试。
+
+### 4.2 本地画师与署名
+- **离线笔触引擎**：支持 5 配色、3 画幅、3 背景、18 种笔触、1–36 层、`effort <= 100` 与 `0–100` 画布坐标，绝不接受路径、脚本或外链。
+- **线程隔离**：`paint.js` 启动无环境变量（`env: {}`）、堆限制 `64 MB / 12 MB`、超时 `15 s` 的 `worker_threads` 渲染 PNG；全局单任务互斥。
+- **原创署名账本（`art-ledger.js`）**：格式 6 新增 `art_signing_key`、`art_drafts`、`art_intents` 三表，通过 HMAC-SHA256 签名链（`pageSeal` → `ticket` → 图片 SHA-256 `receipt`）核实原创作品与待审画稿；内部 Symbol `artistKey` 隔绝外部篡改。完整设计见 [STUDIO.md](STUDIO.md)。
+
+### 4.3 升级与回退
+
+按格式 3 → 4 → 5 → 6 逐级迁移，依次加入冷档和事项、即时本子和请求记录、原创署名账本。已有旧图保留在旧资料。回滚须恢复旧版程序和完整的迁移前目录。详见[升级说明](../INSTALL.md#6-升级备份回滚)与[工作室契约](STUDIO.md)。
 
 ## 5. 演进路线图与当前实证边界
 
-- **已离线/合成实证**：15/15 全量离线验收（`version:check`、`sensitive:check`、`check-engine.mjs` 168 文件一致、脚本/引擎双跑/7 组回放/6 组轨迹/端到端/17 套件面板测试）；注：本地 BGE 权重缺失时对应语义测试条件跳过。
-- **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站与主动联系送达回执闭环、真实付费模型下的 `judge`/`sleep-llm`/`spontaneous` 质量与成本采样、跨天大记忆量 soak 与 `scars`/`detours` 常数校准、线上实例 `<dataRoot>` 的 1.3→1.4（格式 3→4）停机备份与升级切换。
+- **离线验收**：双引擎必须逐字节一致。运行根目录全量测试和两套隔离宿主回声测试，按实际输出区分通过、失败和可选模型跳过。
+- **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站与主动联系送达回执闭环、真实付费模型下的 `judge`/`sleep-llm`/`spontaneous` 质量与成本采样、跨天大记忆量 soak 与 `scars`/`detours` 常数校准、线上实例 `<dataRoot>` 的 1.3→1.4（格式 3→4→5→6）停机备份与升级切换。
 - **下一步优先级**：详见 [../TODO.md](../TODO.md)（P0 收口 3 项 → P1 质量运维 5 项 → P2 长期演进 6 项）及对应可直接派发的施工蓝图 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。

@@ -1,0 +1,255 @@
+// 合成请求与假 DNS；原生建连路径用 node:https 的测试替身检查，不发网络请求。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import https from 'node:https'
+import { syncBuiltinESMExports } from 'node:module'
+import { Readable } from 'node:stream'
+import { EventEmitter, getEventListeners } from 'node:events'
+import { crc32 } from 'node:zlib'
+import { paint } from '../src/core/tools.js'
+import { IMAGE_BYTES } from '../src/core/painting-image.js'
+import { downloadPainting } from '../src/core/painting-network.js'
+import { publicLookup } from '../src/core/_fake-web.js'
+
+const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const samples={
+  png,
+  gif:'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+  webp:'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA',
+  jpg:Buffer.concat([Buffer.from('ffd8ffdb004300','hex'),Buffer.alloc(64,1),
+    Buffer.from('ffc0000b080001000101011100ffc400260001','hex'),Buffer.alloc(16),
+    Buffer.from('1001','hex'),Buffer.alloc(16),Buffer.from('ffda0008010100003f003fffd9','hex')]).toString('base64'),
+}
+const bytes=Buffer.from(png,'base64')
+const service={baseUrl:'https://model.example.test/v1/images/generations/',apiKey:'fake-image-credential',model:'test-image'}
+const dash={...service,protocol:'dashscope',baseUrl:''}
+const cdn='https://cdn.example.test/source'
+const json=Response.json.bind(Response)
+const pngResponse=()=>new Response(bytes,{headers:{'content-type':'image/png'}})
+const openUrl=(url=cdn)=>json({data:[{url}]})
+const never=()=>new Promise(()=>{})
+const task=(task_status='PENDING',extra={})=>json({output:{task_id:'example_1',task_status,...extra}})
+
+async function draw(fetchFn,opts={},cfg=service) {
+  const errors=[]
+  const result=await paint(cfg,'合成场景',{fetchFn,lookup:publicLookup,
+    onError:(message,code)=>errors.push({message,code}),...opts})
+  return {result,errors}
+}
+function denied({result,errors},code) {
+  assert.equal(result,null)
+  assert.equal(errors.length,1)
+  if (code) assert.equal(errors[0].code,code)
+  assert.doesNotMatch(JSON.stringify(errors),/credential|example\.test|synthetic-private|<html>|Bearer|[?&]signature=/i)
+}
+
+test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整，原地址不重复追加',async()=>{
+  for (const [ext,b64] of Object.entries(samples)) {
+    let request
+    const {result,errors}=await draw(async(url,init)=>{
+      request={url,init}
+      return json({data:[{b64_json:b64}]})
+    },{size:'1024*1536'})
+    assert.deepEqual(result,{b64,ext})
+    assert.deepEqual(errors,[])
+    assert.equal(request.url,'https://model.example.test/v1/images/generations')
+    assert.equal(request.init.redirect,'manual')
+    assert.equal(request.init.credentials,'omit')
+    assert.equal(JSON.parse(request.init.body).size,'1024x1536')
+  }
+  const {result}=await draw(async()=>json({images:[{base64:'data:image/png;base64,'+png}]}))
+  assert.deepEqual(result,{b64:png,ext:'png'})
+})
+
+test('错误尺寸、空提示、错误协议地址和取消在提交前结束',async()=>{
+  let calls=0
+  const fetchFn=async()=>{calls++}
+  for (const size of ['0x1','2x2','9999x9999','1e2x256','1024x1024x1',{},[]]) denied(await draw(fetchFn,{size}),'failed')
+  assert.equal(await paint(service,' ',{fetchFn}),null)
+  for (const baseUrl of ['file:///request','https://user:pw@example.invalid','not-a-url']) denied(await draw(fetchFn,{}, {...service,baseUrl}))
+  denied(await draw(fetchFn,{signal:AbortSignal.abort(new Error('synthetic-private'))}),'cancelled')
+  assert.equal(calls,0)
+})
+
+test('非图片、类型伪装、字节截断、损坏与超大像素都拒绝，不降级入册',async()=>{
+  const giant=Buffer.from(bytes)
+  giant.writeUInt32BE(65535,16)
+  giant.writeUInt32BE(crc32(giant.subarray(12,29)),29)
+  const corrupt=Buffer.from(bytes)
+  corrupt[45]^=1
+  const wrongData=Buffer.from(corrupt)
+  wrongData.writeUInt32BE(crc32(wrongData.subarray(37,52)),52)
+  for (const b64_json of ['','QUJD','!!!!',png+'#',png+'=',{},bytes.subarray(0,16).toString('base64'),
+    giant.toString('base64'),corrupt.toString('base64'),wrongData.toString('base64'),'data:image/jpeg;base64,'+png,
+    ...Object.values(samples).map(value=>Buffer.from(value,'base64').subarray(0,-2).toString('base64'))]) {
+    denied(await draw(async()=>json({data:[{b64_json,url:cdn}]})),'image-unavailable')
+  }
+  for (const response of [
+    ()=>new Response('<html>',{headers:{'content-type':'image/png'}}),
+    ()=>new Response(bytes,{headers:{'content-type':'image/jpeg'}}),
+    ()=>new Response(bytes,{headers:{'content-type':'text/html'}}),
+  ]) denied(await draw(async(_,init)=>init.method==='POST'?openUrl():response(),{download:true}),'image-unavailable')
+})
+
+test('外部错误内容与凭据不进入诊断，模型提交不跟随重定向',async()=>{
+  const privateText='synthetic-private Bearer '+service.apiKey+' '+cdn
+  for (const fake of [
+    ()=>{ throw Error(privateText) },
+    ()=>json({error:{message:privateText},data:[{b64_json:png}]}),
+    ()=>new Response(privateText,{status:401}),
+    ()=>new Response(privateText,{status:307,headers:{location:cdn}}),
+  ]) {
+    let count=0
+    denied(await draw(async()=>{count++;return fake()}),'failed')
+    assert.equal(count,1)
+  }
+  for (const output of [
+    {task_id:'../../another-task'},
+    {task_id:'other',task_status:'SUCCEEDED',results:[{url:cdn}]},
+    {task_id:'example_1',task_status:'FAILED',code:privateText,message:privateText},
+    {task_id:'example_1',task_status:privateText},
+  ]) {
+    let calls=0
+    denied(await draw(async()=>++calls===1 ? task() : json({output}),{},dash),'failed')
+    assert.equal(calls,2)
+  }
+  for (const state of ['FAILED','CANCELED','UNKNOWN']) {
+    let calls=0
+    denied(await draw(async()=>{calls++;return task(state)}, {},dash), state==='CANCELED'?'cancelled':'failed')
+    assert.equal(calls,1)
+  }
+  denied(await draw(async()=>json({code:401,data:[{b64_json:png}]})),'image-unavailable')
+})
+
+test('不可信地址和混合 DNS 结果不会触发第二次请求，重定向必须逐跳复查',async()=>{
+  const blocked=['http://127.0.0.1/','http://[::1]/','http://[::ffff:7f00:1]/','https://localhost/',
+    'https://printer.local/','file:///local','https://user:pw@example.invalid/art',
+    cdn+'?key='+service.apiKey, cdn+'?key=fake%2Dimage%2Dcredential','javascript:alert(1)']
+  for (const url of blocked) {
+    let calls=0
+    denied(await draw(async()=>{calls++;return openUrl(url)},{download:true}))
+    assert.equal(calls,1)
+    denied(await draw(async()=>++calls===2 ? openUrl() : new Response(null,{status:302,headers:{location:url}}),{download:true}))
+    assert.equal(calls,3)
+  }
+  const answers=await publicLookup()
+  for (const list of [[],[{address:'unknown'}],[...answers,{address:'127.0.0.1'}]]) {
+    let calls=0
+    denied(await draw(async()=>{calls++;return openUrl()},{download:true,lookup:async()=>list}))
+    assert.equal(calls,1)
+  }
+})
+
+test('结果下载只带图片请求头，不传服务凭据；公网多跳和失败时的链接降级',async()=>{
+  const calls=[], names=[]
+  const opts={download:true,lookup:async name=>{names.push(name);return publicLookup()}}
+  const {result,errors}=await draw(async(url,init)=>{
+    calls.push({url,init})
+    if (calls.length===1) return openUrl()
+    if (calls.length===2) return new Response(null,{status:302,headers:{location:'https://other.example.test/file.png'}})
+    return pngResponse()
+  },opts)
+  assert.deepEqual(result,{b64:png,ext:'png'})
+  assert.deepEqual(errors,[])
+  assert.deepEqual(names,['cdn.example.test','other.example.test'])
+  assert.equal(calls[0].init.headers.authorization,'Bearer '+service.apiKey)
+  for (const {init} of calls.slice(1)) {
+    assert.equal(init.method,'GET')
+    assert.equal(init.redirect,'manual')
+    assert.equal(init.credentials,'omit')
+    assert.doesNotMatch(JSON.stringify(init),/credential"|fake-image|authorization|cookie|Bearer/i)
+  }
+  const fallback=await draw(async(_,init)=>init.method==='POST'?openUrl():new Response(null,{status:503}),opts)
+  assert.deepEqual(fallback.result,{url:cdn,ephemeral:true})
+  assert.equal(fallback.errors[0].code,'image-unavailable')
+})
+
+test('原生 HTTPS 下载只使用第一次已验证的 DNS 结果，保留 TLS 域名且不复用连接',async t=>{
+  let count=0, options, dest
+  const lookup=async()=>++count===1 ? publicLookup() : [{address:'127.0.0.1',family:4}]
+  const get=t.mock.method(https,'get',(url,init,accept)=>{
+    dest=url
+    options=init
+    const stream=Readable.from([bytes])
+    stream.statusCode=200
+    stream.headers={'content-type':'image/png'}
+    accept(stream)
+    return new EventEmitter()
+  })
+  syncBuiltinESMExports()
+  t.after(()=>{get.mock.restore();syncBuiltinESMExports()})
+  const result=await downloadPainting(new URL(cdn),service.apiKey,{lookup},new AbortController().signal)
+  assert.equal(result.b64,png)
+  assert.equal(options.agent,false)
+  assert.equal(dest.hostname,'cdn.example.test')
+  const expected=await publicLookup()
+  options.lookup(dest.hostname,{all:true},(err,entries)=>{assert.equal(err,null);assert.deepEqual(entries,expected)})
+  options.lookup(dest.hostname,{},(err,address,family)=>{assert.equal(err,null);assert.deepEqual({address,family},expected[0])})
+  assert.equal(count,1)
+  assert.equal(get.mock.callCount(),1)
+  assert.ok(!('authorization' in options.headers))
+})
+
+test('模型 JSON 与图片在传输过程中实际限流，超限马上取消读取',async()=>{
+  for (const stage of ['declared','json','image']) {
+    let cancelled=false, calls=0
+    const body=new ReadableStream({
+      start(controller) {
+        if (stage!=='declared') {
+          controller.enqueue(new Uint8Array(IMAGE_BYTES))
+          controller.enqueue(new Uint8Array(stage==='image'?1:4*1024*1024))
+        }
+      },
+      cancel(){cancelled=true},
+    })
+    const response=new Response(body,{headers:stage==='declared'?{'content-length':String(32*1024*1024)}:{}})
+    denied(await draw(async()=>++calls===1 && stage==='image'?openUrl():response,{download:true,timeoutMs:1500}))
+    assert.equal(cancelled,true)
+    assert.equal(calls,stage==='image'?2:1)
+  }
+})
+
+test('整体超时覆盖头部、JSON 读取、轮询等待、DNS 和下载体，不留下可继续的请求', async()=>{
+  for (const stage of ['submit','json','wait','dns','download']) {
+    let cancelled=false, calls=0, signal
+    const hanging=()=>new Response(new ReadableStream({ cancel(){cancelled=true} }))
+    const result=await draw(async(_,init)=>{
+      signal=init.signal
+      calls++
+      if (stage==='submit') return never()
+      if (stage==='json') return hanging()
+      if (stage==='wait') return task()
+      return calls===1 ? openUrl() : hanging()
+    },{timeoutMs:65,download:true,sleep:never,lookup:stage==='dns'?never:publicLookup},stage==='wait'?dash:service)
+    denied(result,'timeout')
+    assert.equal(calls,stage==='wait'||stage==='download'?2:1)
+    if (stage==='json'||stage==='download') assert.equal(cancelled,true)
+    if (stage==='submit'||stage==='download') assert.ok(signal.aborted)
+  }
+})
+
+test('取消等待中、轮询中和读取中都停止，迟到的成功不能再触发下载或写画册',async()=>{
+  for (const stage of ['submit','poll','json','dns','download']) {
+    const controller=new AbortController()
+    const started=Promise.withResolvers(), late=Promise.withResolvers()
+    let calls=0, cancelled=false
+    const slow=()=>{started.resolve();return late.promise}
+    const holding=()=>new Response(new ReadableStream({pull:()=>{started.resolve()},cancel(){cancelled=true}}))
+    const painting=draw(async()=>{
+      calls++
+      if (stage==='submit') return slow()
+      if (stage==='poll') return task()
+      if (stage==='json') return holding()
+      return calls===1?openUrl():holding()
+    },{signal:controller.signal,download:true,timeoutMs:1500,sleep:slow,lookup:stage==='dns'?slow:publicLookup},
+    stage==='poll'?dash:service)
+    await started.promise
+    controller.abort(Error('synthetic-private'))
+    denied(await painting,'cancelled')
+    late.resolve(stage==='dns'?await publicLookup():openUrl())
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls,stage==='poll'||stage==='download'?2:1)
+    if (stage==='json'||stage==='download') assert.equal(cancelled,true)
+    assert.equal(getEventListeners(controller.signal,'abort').length,0)
+  }
+})

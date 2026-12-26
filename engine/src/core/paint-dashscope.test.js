@@ -12,9 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { paint, normalizeProtocol, DASHSCOPE_BASE, IMAGE_PROTOCOLS } from './tools.js'
 import { createBrain } from './brain.js'
-import { router, resp, publicLookup } from './_fake-web.js'
+import { router, resp, publicLookup, fakeStudio } from './_fake-web.js'
 
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+// 完整的 1×1 PNG。仅有文件头、缺少图像数据的响应不能当作已画成。
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const CFG = { baseUrl: '', model: 'wanx-v1', apiKey: 'sk-test', protocol: 'dashscope' }
 const noSleep = async () => {}
 
@@ -78,26 +79,28 @@ test('提示词最多 800 字符（官方上限）', async () => {
 })
 
 test('任务失败 / 取消 / 状态未知：返回 null，原因给 onError；不再继续轮询', async () => {
-  for (const [status, failure, why] of [['FAILED', { code: 'DataInspectionFailed', message: '内容审核未通过' }, /FAILED：内容审核未通过/], ['CANCELED', null, /CANCELED/], ['UNKNOWN', null, /UNKNOWN/]]) {
+  for (const [status, failure, why] of [['FAILED', { code: 'DataInspectionFailed', message: '内容审核未通过' }, /FAILED/], ['CANCELED', null, /CANCELED/], ['UNKNOWN', null, /UNKNOWN/]]) {
     const f = bailian({ statuses: ['RUNNING', status], failure })
     const { r, errors } = await run(CFG, f)
     assert.equal(r, null, status)
     assert.match(errors[0], why)
+    assert.doesNotMatch(errors[0], /内容审核未通过|DataInspectionFailed/)
     assert.equal(f.polls(), 2, '遇到终态就停')
   }
 })
 
 test('提交就失败：401 InvalidApiKey / 没返回 task_id / 网络抛错 / 返回不是 JSON，都静默返回 null', async () => {
   const cases = [
-    [() => resp({ status: 401, json: { code: 'InvalidApiKey', message: 'Invalid API-key provided.' } }), /提交失败 401：InvalidApiKey/],
+    [() => resp({ status: 401, json: { code: 'InvalidApiKey', message: 'Invalid API-key provided.' } }), /提交失败 401/],
     [() => resp({ json: { output: {} } }), /没有返回 task_id/],
-    [() => new Error('ECONNRESET'), /ECONNRESET/],
-    [() => resp({ status: 200, body: '不是 JSON' }), /没有返回 task_id/],
+    [() => new Error('ECONNRESET'), /无法取得画图结果/],
+    [() => resp({ status: 200, body: '不是 JSON' }), /有效的 JSON/],
   ]
   for (const [submit, why] of cases) {
     const { r, errors } = await run(CFG, bailian({ submit }))
     assert.equal(r, null)
     assert.match(errors[0], why)
+    assert.doesNotMatch(errors[0], /InvalidApiKey|ECONNRESET/)
   }
 })
 
@@ -105,7 +108,8 @@ test('轮询时查询接口出错（非 200）：放弃，不无限重试', asyn
   const f = router([[/image-synthesis$/, () => resp({ json: { output: { task_id: 'T1', task_status: 'PENDING' } } })], [/tasks/, () => resp({ status: 500, json: { code: 'InternalError' } })]])
   const { r, errors } = await run(CFG, f)
   assert.equal(r, null)
-  assert.match(errors[0], /查询失败 500：InternalError/)
+  assert.match(errors[0], /查询失败 500/)
+  assert.doesNotMatch(errors[0], /InternalError/)
 })
 
 test('一直没画完：超过总时限就放弃（不会无限等）', async () => {
@@ -142,27 +146,30 @@ test('结果里有的项失败了（{code, message}）：取第一个带 url 的
 
 test('下载转存失败：退回只存链接，标 ephemeral（24 小时后失效），原因给 onError；不是整张图都没了', async () => {
   const url = 'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/a1.png'
-  for (const [image, why] of [
-    [() => resp({ status: 404 }), /网站返回 404/],
-    [() => resp({ headers: { 'content-type': 'text/html' }, body: '<html>' }), /不是支持的图片/],
-    [() => new Error('ECONNRESET'), /ECONNRESET/],
+  for (const image of [
+    () => resp({ status: 404 }),
+    () => new Error('ECONNRESET'),
   ]) {
     const { r, errors } = await run(CFG, bailian({ image }))
     assert.deepEqual(r, { url, ephemeral: true })
-    assert.match(errors[0], why)
+    assert.match(errors[0], /下载转存失败/)
+    assert.doesNotMatch(errors[0], /ECONNRESET/)
     assert.match(errors[0], /24 小时后失效/)
   }
+  const html=await run(CFG,bailian({image:()=>resp({headers:{'content-type':'text/html'},body:'<html>'})}))
+  assert.equal(html.r,null)
+  assert.match(html.errors[0],/不是支持的图片/)
 })
 
-test('SSRF：API 返回的图片地址指向内网，不去下载（只存链接）；重定向到内网同样不去', async () => {
+test('SSRF：API 返回的图片地址或重定向指向内网，既不下载也不留链接', async () => {
   const internal = bailian({ results: [{ url: 'http://169.254.169.254/latest/meta-data/' }] }) // sensitive-ok
   const { r, errors } = await run(CFG, internal)
-  assert.deepEqual(r, { url: 'http://169.254.169.254/latest/meta-data/', ephemeral: true }, '只存链接，没有去请求它') // sensitive-ok
-  assert.match(errors[0], /不能访问本机或内网地址/)
+  assert.equal(r,null)
+  assert.match(errors[0], /不能访问本机/)
   assert.ok(!internal.calls.some((c) => c.url.includes('169.254')), '一次请求都没发')
   const redirect = bailian({ image: () => resp({ status: 302, headers: { location: 'http://127.0.0.1:8080/admin' } }) })
   const { r: r2 } = await run(CFG, redirect)
-  assert.equal(r2.ephemeral, true)
+  assert.equal(r2,null)
   assert.ok(!redirect.calls.some((c) => c.url.includes('127.0.0.1')))
 })
 
@@ -179,8 +186,8 @@ test('openai 协议不受影响：同步；返回 url 或 b64_json；onError 收
   const e = []
   const okUrl = await paint({ baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' }, '猫', { fetchFn: router([['images/generations', () => resp({ json: { data: [{ url: 'https://i.example.com/1.png' }] } })]]), onError: (m) => e.push(m) })
   assert.deepEqual(okUrl, { url: 'https://i.example.com/1.png' })
-  const b64 = await paint({ baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k', protocol: 'openai' }, '猫', { fetchFn: router([['images/generations', () => resp({ json: { data: [{ b64_json: 'QUJD' }] } })]]) })
-  assert.deepEqual(b64, { b64: 'QUJD', ext: 'png' })
+  const b64 = await paint({ baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k', protocol: 'openai' }, '猫', { fetchFn: router([['images/generations', () => resp({ json: { data: [{ b64_json: PNG.toString('base64') }] } })]]) })
+  assert.deepEqual(b64, { b64: PNG.toString('base64'), ext: 'png' })
   const bad = await paint({ baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' }, '猫', { fetchFn: router([['images/generations', () => resp({ status: 500, json: {} })]]), onError: (m) => e.push(m) })
   assert.equal(bad, null)
   assert.match(e[0], /返回 500/)
@@ -190,16 +197,17 @@ test('openai 协议不受影响：同步；返回 url 或 b64_json；onError 收
 
 const withBrain = async (fn) => {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-ds-'))
-  try { return await fn(createBrain({ dataRoot: dir }), dir) } finally { rmSync(dir, { recursive: true, force: true }) }
+  const {brain, approve}=fakeStudio(dir)
+  try { return await fn(brain, dir, approve) } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 const setup = (brain, extra = {}) => { Object.assign(brain.config, { imageProtocol: 'dashscope', imageModel: 'wanx-v1', imageApiEndpoint: '', ...extra }); brain.saveSecret('image', 'sk-abcdefghijklmnop') }
 
-test('brain：通义万相画一张 → 图落盘、内存里只有元数据；相册摘要说有图；链接为空（不存会过期的）', () => withBrain(async (brain, dir) => {
+test('brain：通义万相画一张 → 图落盘、内存里只有元数据；相册摘要说有图；链接为空（不存会过期的）', () => withBrain(async (brain, dir, approve) => {
   assert.equal(brain.status().tools.image.configured, false)
   setup(brain)
   assert.equal(brain.status().tools.image.configured, true, '通义万相端点留空也算配好了')
   assert.equal(brain.status().tools.image.protocol, 'dashscope')
-  const p = await brain.paint('一只猫', { fetchFn: bailian(), paintOpts: { lookup: publicLookup, sleep: noSleep, pollMs: 1 } })
+  const p = await approve('一只猫', bailian({statuses:['SUCCEEDED']}))
   assert.equal(p.url, null, '不存会 24 小时失效的链接')
   assert.equal(p.hasImage, true)
   assert.equal(p.ext, 'png')
@@ -211,30 +219,29 @@ test('brain：通义万相画一张 → 图落盘、内存里只有元数据；�
   assert.equal(brain.self.snapshot().agency.find((a) => a.name === 'paint').hit, 1)
 }))
 
-test('brain：下载转存失败退回只存链接；失败原因面板看得到；之后画成功就清掉', () => withBrain(async (brain) => {
+test('brain：下载转存失败不入册；失败原因面板看得到；之后画成功就清掉', () => withBrain(async (brain, dir, approve) => {
   setup(brain)
-  const opts = { lookup: publicLookup, sleep: noSleep, pollMs: 1 }
-  const p = await brain.paint('猫', { fetchFn: bailian({ image: () => resp({ status: 404 }) }), paintOpts: opts })
-  assert.match(p.url, /aliyuncs\.com\/a1\.png$/)
-  assert.equal(p.hasImage, true)
-  assert.equal(p.ephemeral, true, '相册知道这张的链接会过期')
-  assert.equal(brain.view().paintings.recent[0].ephemeral, true)
-  assert.match(brain.status().tools.image.lastError.message, /24 小时后失效/)
-  await brain.paint('猫', { fetchFn: bailian(), paintOpts: opts })
+  const p = await approve('猫', bailian({ statuses:['SUCCEEDED'], image: () => resp({ status: 404 }) }))
+  assert.equal(p,null)
+  assert.equal(brain.paintings.count(),0)
+  assert.equal(brain.studio.run({action:'drafts.list'}).latest.state,'unknown')
+  assert.match(brain.status().tools.image.lastError.message, /核对服务记录/)
+  await approve('猫', bailian({statuses:['SUCCEEDED']}))
   assert.equal(brain.status().tools.image.lastError, null)
 }))
 
-test('brain：任务失败记「没成」+ 原因；openai 协议（旧配置没有 imageProtocol）照旧', () => withBrain(async (brain) => {
+test('brain：任务失败记「没成」+ 原因；openai 协议（旧配置没有 imageProtocol）照旧', () => withBrain(async (brain, dir, approve) => {
   setup(brain)
-  const failed = await brain.paint('猫', { fetchFn: bailian({ statuses: ['FAILED'], failure: { code: 'X', message: '审核未通过' } }), paintOpts: { lookup: publicLookup, sleep: noSleep, pollMs: 1 } })
+  const failed = await approve('猫', bailian({ statuses: ['FAILED'], failure: { code: 'X', message: '审核未通过' } }))
   assert.equal(failed, null)
-  assert.match(brain.status().tools.image.lastError.message, /FAILED：审核未通过/)
+  assert.match(brain.status().tools.image.lastError.message, /FAILED/)
+  assert.doesNotMatch(brain.status().tools.image.lastError.message, /审核未通过/)
   assert.equal(brain.self.snapshot().agency.find((a) => a.name === 'paint').hit, 0)
   delete brain.config.imageProtocol                                   // 老配置没有这个字段
   Object.assign(brain.config, { imageApiEndpoint: 'https://api.example.com/v1', imageModel: 'dall-e' })
   assert.equal(brain.status().tools.image.protocol, 'openai')
-  const p = await brain.paint('猫', { fetchFn: router([['images/generations', () => resp({ json: { data: [{ url: 'https://i.example.com/1.png' }] } })]]) })
-  assert.equal(p.url, 'https://i.example.com/1.png')
+  const p = await approve('猫', router([['images/generations', () => resp({ json: { data: [{ b64_json:PNG.toString('base64') }] } })]]))
+  assert.equal(brain.studio.image(p.id).bytes.equals(PNG),true)
 }))
 
 test('配置：新字段有默认值，旧配置文件（没有 imageProtocol）照样读', () => withBrain(async (brain) => {
@@ -242,9 +249,9 @@ test('配置：新字段有默认值，旧配置文件（没有 imageProtocol）
   assert.equal(brain.config.searchProvider, 'tavily')
 }))
 
-test('相册重启后图还在（落盘），而且不占内存', () => withBrain(async (a, dir) => {
+test('相册重启后图还在（落盘），而且不占内存', () => withBrain(async (a, dir, approve) => {
   setup(a)
-  const p = await a.paint('猫', { fetchFn: bailian(), paintOpts: { lookup: publicLookup, sleep: noSleep, pollMs: 1 } })
+  const p = await approve('猫', bailian({statuses:['SUCCEEDED']}))
   const b = createBrain({ dataRoot: dir })
   assert.equal(b.paintings.list().length, 1)
   assert.equal(b.paintings.image(p.id).b64, PNG.toString('base64'))

@@ -444,8 +444,7 @@ test('扩展动宾、提醒前缀、动补完成态与强烈否认均遵守保�
   assert.equal(affairs.status(expense).state, 'done')
   assert.equal(affairs.status(med).state, 'done')
   assert.equal(affairs.status(pickup).state, 'done')
-  add('药买到') // 缺乏完成标记（了/已），只算提及
   const med2 = add('下周要买药')
-  add('药买到')
+  add('药买到') // 缺乏完成标记（了/已），只算提及
   assert.equal(affairs.status(med2).state, 'open')
 })

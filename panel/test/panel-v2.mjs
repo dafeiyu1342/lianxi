@@ -326,11 +326,14 @@ const sizeEmpty = JSON.stringify(host.status()).length
 const privateText = '合成私聊哨兵_PRIVATE_BODY_6d91'
 const privateWindow = '合成窗口哨兵_PRIVATE_WINDOW_72ac'
 const privateFile = 'file:///tmp/合成用户文件路径_PRIVATE_FILE_3f10'
+const privateRequest = 'synthetic-PRIVATE_PAINTING_REQUEST_1e2b'
 const profileSecret = '合成profile凭据_PRIVATE_CREDENTIAL_4a88'
 await host.brain.receive({ windowId: privateWindow, payload: privateText })
 host.brain.tunnel.plant(privateText, { id: 'synthetic-private-memory' })
 host.brain.notebook.write(privateText, { book: privateText, title: privateText })
 host.brain.paintings.add({ prompt: privateText, url: privateFile })
+host.brain.paintings.add({ prompt: privateText, imported: true, requestId: privateRequest,
+  b64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' })
 host.brain.config.privateSessionGroups = [[privateWindow]]
 host.brain.config.chatHeaders = { authorization: profileSecret }
 host.brain.config.chatChannels = [{ name: privateText, headers: { authorization: profileSecret } }]
@@ -338,8 +341,11 @@ host.brain.config.chatChannelName = privateText
 host.brain.config.chatApiEndpoint = privateFile
 host.brain.config.profileDisplayName = privateText
 const privateFrame = JSON.stringify(host.status())
-check('真实临时 brain 的状态快照不含私聊正文、会话 ID、文件路径或凭据', ![privateText, privateWindow, privateFile, profileSecret].some((value) => privateFrame.includes(value)))
-check('安全快照保留经验 revision 和本子/画册数量', host.status().experience.revision > 0 && host.status().notebook.count === 1 && host.status().paintings.count === 1)
+check('真实临时 brain 的状态快照不含正文、会话 ID、画作请求编号、路径或凭据', ![privateText, privateWindow, privateFile, privateRequest, profileSecret].some((value) => privateFrame.includes(value)))
+check('安全快照保留经验 revision 和本子数量，旧链接和已导入的本地图只计入历史资料',
+  host.status().experience.revision > 0 && host.status().notebook.count === 1 &&
+  host.status().paintings.count === 0 && host.status().paintings.legacy === 2 &&
+  host.status().paintings.drafts === 0 && host.status().paintings.recent.length === 0)
 check('ownerConfig 专用读取保留 profile 配置并过滤私聊绑定映射', host.ownerConfig().chatHeaders.authorization === profileSecret && host.ownerConfig().chatApiEndpoint === privateFile && host.ownerConfig().profileDisplayName === privateText && !JSON.stringify(host.ownerConfig()).includes(privateWindow))
 for (let i = 0; i < 400; i++) host.brain.tunnel.plant(`第${i}件事：今天吃了鱼和虾还有很多别的东西 ${'字'.repeat(i % 20)}`, { id: `n${i}` })
 const pushed = host.status()

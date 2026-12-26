@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
 import { paint, search } from './tools.js'
-import { router, resp, bingPage, publicLookup } from './_fake-web.js'
+import { router, resp, bingPage, publicLookup, fakeStudio, pixel } from './_fake-web.js'
 
 function freshBrain(now = Date.now) {
   const root = mkdtempSync(join(tmpdir(), 'lianxi-degrade-'))
@@ -25,7 +25,8 @@ function configuredImage(brain) {
 const never = () => new Promise(() => {})   // 永远不回的 API
 
 test('V6 画图：配好了但网络抛错 / 非 200 / 返回空 / 返回坏 JSON → 都是 null，不抛，画册不增；记一次「没成」', async () => {
-  const { root, brain } = freshBrain()
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-degrade-'))
+  const { brain, approve } = fakeStudio(root)
   try {
     configuredImage(brain)
     const cases = {
@@ -36,7 +37,7 @@ test('V6 画图：配好了但网络抛错 / 非 200 / 返回空 / 返回坏 JSO
       没有url也没有b64: async () => ({ ok: true, json: async () => ({ data: [{}] }) }),
     }
     for (const [name, fetchFn] of Object.entries(cases)) {
-      assert.equal(await brain.paint('一只猫', { fetchFn }), null, name)
+      assert.equal(await approve('一只猫', fetchFn), null, name)
     }
     assert.equal(brain.paintings.snapshot().count, 0, '失败不进画册')
     const a = brain.self.snapshot().agency.find((x) => x.name === 'paint')
@@ -117,15 +118,16 @@ test('V6 模型函数抛错 / 返回垃圾：复述退回要旨、重评不写�
 })
 
 test('画册重启后还在：画一张 → 重启（全新大脑同一个 dataRoot）→ 画册里还有，面板摘要里也有', async () => {
-  const { root, brain } = freshBrain()
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-degrade-'))
+  const { brain, approve } = fakeStudio(root)
   try {
     configuredImage(brain)
-    const ok = async () => ({ ok: true, json: async () => ({ data: [{ url: 'https://img.example.com/1.png' }] }) })
-    const p = await brain.paint('一只猫', { fetchFn: ok })
+    const ok = async () => ({ ok: true, json: async () => ({ data: [{ b64_json: pixel }] }) })
+    const p = await approve('一只猫', ok)
     assert.ok(p)
     const again = createBrain({ dataRoot: root })
     assert.equal(again.paintings.snapshot().count, 1)
-    assert.equal(again.paintings.list()[0].url, 'https://img.example.com/1.png')
+    assert.equal(again.studio.image(p.id).bytes.toString('base64'), pixel)
     assert.equal(again.status({ compact: true }).paintings.count, 1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

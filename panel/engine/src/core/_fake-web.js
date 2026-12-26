@@ -1,9 +1,44 @@
 // src/core/_fake-web.js
 // 测试用的假网络（不是测试文件：文件名不以 .test.js 结尾，node --test 不会把它当测试跑）。
 // 所有涉及搜索 / 下载 / 画图的测试都应该用它，**不许真的连网**。
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createBrain } from './brain.js'
 
 /** 一个「公网」的假 DNS：所有域名都解析到一个公网地址（example.com 的官方示例 IP，测试夹具，非真实服务）。 */
 export const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }] // sensitive-ok
+
+export const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+// 通过和面板相同的画稿、确认、任务接口测试，不能让引擎暴露直送提示词的入口。
+export function fakeStudio(dataRoot) {
+  let service
+  const brain=createBrain({dataRoot,paintLookup:publicLookup,paintFetch:(...args)=>service(...args)})
+  Object.assign(brain.config,{modelEnabled:false,embedMode:'off'})
+  const run=(action,body)=>brain.studio.run({action,...body})
+  async function approve(text,fetchFn) {
+    const windowId='studio-fixture'
+    await brain.receive({windowId,payload:'想画一幅画'})
+    assert.equal(brain.jotIdea(windowId,{kind:'draft',text}),'saved')
+    brain.endTurn(windowId)
+    const {id}=run('drafts.list').items[0]
+    const {draft,configToken}=run('drafts.get',{id})
+    const requestId=randomUUID()
+    service=fetchFn
+    const result=run('paint.start',{requestId,draftId:id,expectedVersion:draft.version,configToken,confirmed:true})
+    if (!result.ok) {
+      assert.ok(['not-configured','disabled'].includes(result.reason),result.reason)
+      return null
+    }
+    for (let i=0;i<100;i++) {
+      const {job}=run('paint.status',{requestId})
+      if (job.state!=='running') return job.paintingId ? brain.paintings.get(job.paintingId) : null
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    throw Error('模拟画图未结束')
+  }
+  return {brain,approve}
+}
 
 /** 必应结果页（只含 b_algo 条目，够 parseBing 用）。 */
 export function bingPage(items) {

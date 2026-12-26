@@ -5,6 +5,7 @@
 // 一个进程、一个 brain，所有窗口共享同一份状态。
 
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
 import { openStore } from './store.js'
 import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState, syncSecretEncryption } from './credentials.js'
@@ -22,6 +23,8 @@ import { createMemory, memoryMetadata, workInstruction } from '../memory/memory.
 import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from '../memory/corrections.js'
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
+import { createStudio } from './studio.js'
+import { createArtist } from '../artist/paint.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
 import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
@@ -52,6 +55,7 @@ import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
 import { createModel } from './model.js'
 import { createJudge } from '../emotion/judge.js'
+import { LINGERING_MS } from '../emotion/mood-anchor.js'
 import { createWatchdog } from './watchdog.js'
 import { createRetention } from './retention.js'
 import { migrate } from './version.js'
@@ -66,7 +70,8 @@ function isImagePayload(text) {
   return IMAGE_TEXT.test(String(text || ''))
 }
 
-export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now, embedLoad = undefined, embedFetch = undefined } = {}) {
+export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, now = Date.now,
+  embedLoad = undefined, embedFetch = undefined, paintFetch, paintLookup } = {}) {
   const root = dataRoot || defaultDataRoot()
   const store = openStore(root)
   let config, audit
@@ -126,8 +131,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   // 悲让贴合更容易（隧道又短又宽就并成贴合，悲时阈值放宽）；emotion 在后面才建，调用时早已就绪
   const tunnel = createTunnel({ now, timezone: () => config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
-  const notebook = createNotebook()
-  const paintings = createPaintings({ dir: join(root, 'paintings') })   // 每张画单独存一个文件，不走快照
+  const artistKey=Symbol('lianxi-artist')
+  const notebook = createNotebook({store,now,artistKey})
+  const paintings = createPaintings({now,dir:join(root,'paintings'),artistKey})
   const tuningKey = Symbol()
   const review = createReview(store, audit, tuningKey)
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
@@ -396,6 +402,34 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     activeTurns.delete(windowId)
     cognition.forgetEvidence(windowId)
   }
+  // 每次落笔前和写盘前都核对同一轮，切窗、撤销或查档不能借用旧轮的权限。
+  async function drawOwn(windowId,plan,signal) {
+    const turn=activeTurns.get(windowId)
+    const valid=()=>store.isOpen!==false && activeTurns.get(windowId)===turn && !turn.blocked
+    if (!config.engineEnabled || !config.localDrawingEnabled || signal?.aborted ||
+        !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
+    if (turn.drawn) return 'limit'
+    const result=await artist.paint(plan,valid,signal)
+    if (result==='drawn') turn.drawn=true
+    return result
+  }
+  // 本子工具只追加自己的想法或草稿，不能读改已有条目或发起外部绘图。
+  function jotIdea(windowId,idea) {
+    const turn=activeTurns.get(windowId)
+    if (!config.engineEnabled || !config.creativeNotesEnabled || !contactWindow(windowId) ||
+        !turn?.id || turn.blocked || store.isOpen===false) return 'unavailable'
+    if (!idea || typeof idea!=='object' || Array.isArray(idea)
+      || Object.keys(idea).some(key=>!['kind','title','text','size'].includes(key))
+      || (idea.size!==undefined && (idea.kind!=='draft' || !['1024x1024','1024x1536','1536x1024'].includes(idea.size)))
+      || !['note','draft'].includes(idea.kind) || typeof idea.text!=='string'
+      || idea.text.length>(idea.kind==='draft'?4000:2000)) return 'invalid'
+    turn.jots ??= new Map()
+    const {kind,title='',text}=idea
+    const requestId=turn.jots.get(kind) || randomUUID()
+    const result=studio.jot({kind,title,text,book:kind==='draft'?'画稿':'随想'},requestId,artistKey,idea.size)
+    if (result.ok) turn.jots.set(kind,requestId)
+    return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
+  }
   function recentTurns(windowId) {
     const ids = windowId == null ? [null] : visibleSessions(config, windowId)
     const cutoff = now() - archiveDays(config.archiveAfterDays)*86400e3
@@ -474,19 +508,32 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     } catch { return null } finally { clearTimeout(timer) }
   }
 
+  // 写入新经历时才会清理过期项。读上一轮余韵要先复核窗口、时效和工作模式。
+  function activeLingering(windowId, work = config.workModeEnabled) {
+    if (!windowId || work || groupSession(windowId) || config.feelEnabled === false) return null
+    const row = experience.view(windowId).lingering
+    if (!row || row.soothed || row.turnsLeft <= 0 || row.level <= 0) return null
+    const age = now() - row.at
+    return age >= 0 && age < LINGERING_MS ? { kind: row.kind, level: row.level } : null
+  }
+
   async function readFeeling(text, windowId, signal) {
     if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
     const context = recentTurns(windowId)
     const closeness = experience.relationship(windowId).closeness
-    const ling = experience.view(windowId)?.lingering
-    const lingering = ling && !ling.soothed ? { kind: ling.kind, level: ling.level } : null
     const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
     return bounded(async () => {
       if (!model.connected()) await model.ensureConnected()
       if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
+      const lingering = activeLingering(windowId)
       return judge(text, { context, closeness, lingering, scope: windowId,
-        valid: () => !signal?.aborted && Date.now() < expires && config.feelEnabled !== false && config.modelJudgeEnabled !== false })
+        valid: () => {
+          if (signal?.aborted || Date.now() >= expires || config.feelEnabled === false || config.modelJudgeEnabled === false) return false
+          if (!lingering) return true
+          const current = activeLingering(windowId)
+          return current?.kind === lingering.kind && current.level === lingering.level
+        } })
     }, limit)
   }
 
@@ -516,7 +563,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const relation = contact ? experience.relationship(windowId) : { closeness: 0 }
     const trust = relation.trust ?? .5
     const social = { contact: contact && relationSignal !== 'conflict', familiarity: relation.closeness, trust }
-    const lingering = contact && !work && windowId && !groupSession(windowId) ? experience.view(windowId)?.lingering ?? null : null
+    const lingering = contact ? activeLingering(windowId, work) : null
     const soothing = !!((external ? appraiseText(text).soothing : j.soothing))
     const sensitivity = !work && enabled ? Math.max(0.5, Math.min(2.0, Number(config.emotionSensitivity) || 1)) : 1
     const result = evaluateExperience({
@@ -972,6 +1019,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         loop.rest(took || mused || !novelty ? 30 * (5 / 30) ** loop.status().restless : 5)
       } else if (r.action.type === 'muse' && museOn) {
         // 内循环开关（设置 museEnabled）：关着不再自主走神，只被动响应用户
+        artist.muse()
         const mused = novelty ? muse(null, { novelty: true }) : muse(null)
         if (mused) loop.boredom.relief()
         loop.rest(mused ? 30 * (5 / 30) ** loop.status().restless : 5)   // 走神的节奏由心绪长出来：平静 30 分钟一次，最乱 5 分钟
@@ -1672,26 +1720,38 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function saveSecret(name, value) { return setSecret(store, name, value, { encrypt: config.encryptionEnabled === true, dataRoot: root }) }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */
+  function imageSetup() {
+    const protocol=normalizeProtocol(config.imageProtocol)
+    const endpoint=String(config.imageApiEndpoint || '').trim() || (protocol==='dashscope' ? DASHSCOPE_BASE : '')
+    return {enabled:!!config.imageEnabled && config.engineEnabled!==false, protocol, endpoint,
+      model:String(config.imageModel||'').trim(), secret:getSecret(store,'image')}
+  }
   function imageReady() {
-    const endpoint = config.imageApiEndpoint || (normalizeProtocol(config.imageProtocol) === 'dashscope' ? DASHSCOPE_BASE : '')
-    return !!(config.imageEnabled && endpoint && config.imageModel && getSecret(store, 'image'))
+    const setup=imageSetup()
+    return !!(setup.enabled && setup.endpoint && setup.model && setup.secret)
   }
 
   /**
    * 画一张图存进画册。没配好就默认不画（返回 null，不记成「没做成」——不是她试了没成，是压根没条件）。
    * 配好了画不出来，才记一次「没成」（能动感）。
    */
-  async function paint(prompt, opts = {}) {
-    const { fetchFn } = opts
-    if (!imageReady()) return null
-    const r = await paintTool({
-      baseUrl: config.imageApiEndpoint, model: config.imageModel, apiKey: getSecret(store, 'image'), protocol: config.imageProtocol,
-    }, prompt, { ...(fetchFn ? { fetchFn } : {}), ...(opts.paintOpts || {}), onError: (msg) => { lastToolError.paint = { at: Date.now(), message: msg } } })
+  async function paint(prompt, {paintOpts,requestId,artist,onError}) {
+    const {enabled,endpoint,model,secret,protocol}=imageSetup()
+    if (!enabled || !endpoint || !model || !secret || paintOpts.signal?.aborted) return null
+    const r=await paintTool({baseUrl:endpoint,model,apiKey:secret,protocol,size:paintOpts.size},prompt,{
+      ...(paintFetch?{fetchFn:paintFetch}:{}), ...(paintLookup?{lookup:paintLookup}:{}), ...paintOpts,
+      onError(message,code) {
+        if (paintOpts.signal?.aborted || store.isOpen===false) return
+        lastToolError.paint={at:now(),message:code==='image-unavailable'?'无法保存服务返回的原图，请先核对服务记录':message}
+        onError(message,code)
+      },
+    })
+    if (paintOpts.signal?.aborted || store.isOpen===false) return null
     psyche.noteTool('paint')
-    if (!r) { self.noteAgency('paint', 0, { label: '画画' }); return null }
-    if (!r.ephemeral) lastToolError.paint = null          // 只存了会过期的链接（图没下载下来）：那条提示留着，面板要看得到
-    const p = paintings.add({ prompt, url: r.url || null, b64: r.b64 || null, ext: r.ext, ephemeral: !!r.ephemeral })
-    self.noteAgency('paint', 1, { label: '画画' })
+    if (!r?.b64) { self.noteAgency('paint', 0, { label: '画画' }); return null }
+    lastToolError.paint = null
+    const p = paintings.add({prompt,b64:r.b64,ext:r.ext,requestId,artist},artistKey)
+    self.noteAgency('paint', p ? 1 : 0, { label: '画画' })
     return p
   }
 
@@ -1753,7 +1813,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return { memoryTiers:{...tierStats.tiers}, affairs:{...tierStats.affairs} }
   }
 
-  function status({ compact = false } = {}) {
+  function status({ compact = false,countsOnly=false } = {}) {
     const current = experience.snapshot()
     const frame = emotion.snapshot()
     const { privateSessionGroups, ...publicConfig } = config
@@ -1776,10 +1836,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       memory: memory.count(),
       ...memoryStats(),
       tunnel: compact ? tunnel.summary() : tunnel.snapshot(),
-      // 面板推送用的轻量版：本子只给最近几篇的开头，画册只给最近几张的链接；
-      // 图片数据（b64）不进推送帧，否则每张几百 KB，每次变化都推一遍
-      notebook: compact ? notebookSummary() : notebook.snapshot(),
-      paintings: compact ? paintingsSummary() : paintings.snapshot(),
+      // 状态流只查询数量。旧的进程内诊断接口仍可主动请求摘要。
+      notebook: countsOnly ? {count:notebook.count()} : compact ? notebookSummary() : notebook.snapshot(),
+      paintings: countsOnly ? studio.counts() : compact ? paintingsSummary() : paintings.snapshot(),
       retention: retention.stats(),
       recall: recaller.snapshot(),
       tools: {
@@ -1816,12 +1875,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   /** 面板用的轻量状态：和 status() 同构，精神网只给摘要。 */
-  function view() { return status({ compact: true }) }
+  function view({countsOnly=false}={}) { return status({compact:true,countsOnly}) }
 
+  const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
+    onClose:()=>artist.close(),
+    notify:()=>bus.emit('studio:changed',{})})
+  const artist=createArtist({studio,artistKey,config,now,
+    frame() {
+      const {hour,asleep,tired,gapHours}=clock.snapshot()
+      const {mood,dims}=emotion.snapshot()
+      return {hour,mood,dims,ready:store.isOpen!==false && !sleeping && !asleep && !tired &&
+        !generating && !activeTurns.size && gapHours>=.3}
+    },
+    onPaint() {
+      psyche.noteTool('paint')
+      self.noteAgency('paint',1,{label:'画画'})
+    },
+  })
   const brain = {
+    studio, jotIdea, drawOwn,
     beginSpeak, admitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
-    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, paint, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
+    cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。
   cognition.attach(brain)

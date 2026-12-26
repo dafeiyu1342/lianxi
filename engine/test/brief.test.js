@@ -273,17 +273,11 @@ test('独立表达提示只读受控且仍有效的倾向，原始反馈和事�
   state.config.feelEnabled=true
   assert.equal(expressionHints(state,start+30*60_000),'')
   assert.equal(expressionHints(null,start),'')
-  const cases = [
-    ['有点吃醋护食', /jealousy/i],
-    ['火大恼火', /direct and firm/i],
-    ['委屈赌气', /quiet hurt/i],
-    ['激动兴奋', /excited/i],
-    ['心疼怜悯', /warm care/i],
-    ['害羞心动', /gently shy/i],
-  ]
-  for (const [expression, re] of cases) {
-    const s = { config: { feelEnabled: true }, experience: { at: start, expression } }
-    const out = expressionHints(s, start)
+  for (const [expression, re] of [
+    ['有点吃醋护食', /jealousy/i], ['火大恼火', /direct and firm/i], ['委屈赌气', /quiet hurt/i],
+    ['激动兴奋', /excited/i], ['心疼怜悯', /warm care/i], ['害羞心动', /gently shy/i],
+  ]) {
+    const out = expressionHints({ config: { feelEnabled: true }, experience: { at: start, expression } }, start)
     assert.match(out, re, expression)
     assert.doesNotMatch(out, /\p{Script=Han}|[0-9]/u, out)
   }

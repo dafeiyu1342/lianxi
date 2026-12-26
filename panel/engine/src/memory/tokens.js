@@ -5,6 +5,11 @@
 
 const STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'are', 'was', '一个', '这个', '那个', '我们', '他们', '因为', '所以', '但是', '就是', '可以', '没有', '什么'])
 
+// 只用于查找原话。先隔开数量短语，避免「有一」「一只」及跨边界的字对成为主题。
+export function withoutCounters(text) {
+  return text.replace(/有?(?:[哪每几]|[零一二两三四五六七八九十百]{1,6})[个只把张件本条对双支台枚幅座盒袋辆份块颗杯碗朵顶封副棵间艘瓶部]/gu, ' ')
+}
+
 const memo = new Map()
 
 export function cutWords(text) {

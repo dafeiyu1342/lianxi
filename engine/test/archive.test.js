@@ -92,6 +92,19 @@ test('五层计数与写入审核独立，归档边界含第 30 天，保护项�
   assert.equal(m.archiveDue().moved,1)
 })
 
+test('翻档关键词不能仅靠数量和量词命中旧话', t => {
+  const {memory,add,advance} = local(t)
+  add('boat','书签里夹着一只纸船。')
+  add('cup','茶亭有一只琥珀色玻璃杯。')
+  advance(60*DAY)
+  assert.equal(memory.archiveDue().moved,2)
+  for (const query of ['一只','有一只','有一只闹钟','有一只白猫']) {
+    assert.deepEqual(memory.archiveMatches(A,'翻档案：'+query),[],query)
+  }
+  assert.deepEqual(memory.archiveMatches(A,'翻档案：有一只玻璃杯').map(r=>r.id),['cup'])
+  assert.deepEqual(memory.archiveMatches(A,'翻档案：纸船').map(r=>r.id),['boat'])
+})
+
 test('先看最后一次真实使用，摘记与原件同轮去重，诊断、重整和回查均不延期',t=>{
   const {memory:m,add,advance,config} = local(t)
   add('original','秋游车票放在书签里')

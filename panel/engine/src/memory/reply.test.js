@@ -47,6 +47,44 @@ function fixture(t, { embedLoad, ...config } = {}) {
   }
 }
 
+test('同窗量词和问法不能单独选中原话，实物与开放式询问仍可用', async t => {
+  const { brain, say, retrieve } = fixture(t)
+  await say('我的书签画着一只纸船。')
+  await say('我上次在北站换了车。')
+  await say('我买了毛线。')
+  for (const q of ['我的桌上放了哪种玻璃杯？','我之前说桌上有一只什么杯？','我上次看了哪部电影？','我买了什么样的钢笔？']) {
+    assert.deepEqual(await retrieve(q),[],q)
+    assert.equal(brain.cognition.renderBrief({windowId:A,message:q}),'')
+  }
+  assert.match(JSON.stringify(await retrieve('我买了什么？')),/毛线/)
+  assert.match(JSON.stringify(await retrieve('书签？')),/纸船/)
+  await say('我的桌上有一只青色玻璃杯。')
+  const rows=await retrieve('我的桌上有一只什么杯？')
+  assert.match(JSON.stringify(rows),/玻璃杯/)
+  assert.doesNotMatch(JSON.stringify(rows),/纸船|毛线/)
+})
+
+test('书名中的量词与分类问句的主语仍是有效证据',async t=>{
+  const {add,retrieve} = fixture(t)
+  add('那家书店叫《三本书》。')
+  add('小猫叫球球。')
+  assert.match(JSON.stringify(await retrieve('三本书在哪儿？')),/那家书店/)
+  assert.match(JSON.stringify(await retrieve('球球是哪种动物？')),/小猫/)
+})
+
+test('问本人资料不拿反问与亲友资料凑数，能按中文年龄和现住址查原话',async t=>{
+  const {say,retrieve} = fixture(t)
+  await say('我的妹妹叫小兰。')
+  await say('对方问我叫什么。')
+  await say('我的朋友今年二十岁。')
+  assert.deepEqual(await retrieve('我叫什么名字？'),[])
+  assert.deepEqual(await retrieve('我今年多大？'),[])
+  await say('我今年二十七岁。')
+  await say('我住在浅川镇。')
+  assert.match(JSON.stringify(await retrieve('我几岁了？')),/二十七/)
+  assert.match(JSON.stringify(await retrieve('我现在的住址是哪里？')),/浅川镇/)
+})
+
 test('已绑定的姓名、个人喜好与更正保留原话，当前输入和摘记不重复', async t => {
   const { brain, say, retrieve, build } = fixture(t)
   await say('我叫阿箬。')

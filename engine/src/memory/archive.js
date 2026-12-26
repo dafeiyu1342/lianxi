@@ -1,7 +1,7 @@
 // 五层按使用目的划分。写入审核仍按 schema.js 中的 tier，身份锚点和自我反思不互相授权。
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
-import { cutWords } from './tokens.js'
+import { cutWords, withoutCounters } from './tokens.js'
 import { personalEvidence } from './personal-facts.js'
 
 export const MEMORY_TIERS = Object.freeze([
@@ -64,7 +64,7 @@ export function archiveRequest(message, windowId) {
   const topic = q.slice(match[0].length).trim().replace(/^(?:中|里|里的|中有关|有关于|有关|关于|的|我说的|我提到的|那条|那次|一下|，|：|\s)+/u, '')
     .replace(/(?:的原文|的原话|那件事|原话|原文|是什么|说了什么|怎么说的|[。.!！?？\s])+$/u, '')
   // 先分离套话再切词，防止「看看以前说过什么」靠跨词边界的字对命中私人原文。
-  const terms = words(topic.replace(filler,' ')).slice(0,16)
+  const terms = words(withoutCounters(topic).replace(filler,' ')).slice(0,16)
   return terms.length ? { topic, terms } : null
 }
 

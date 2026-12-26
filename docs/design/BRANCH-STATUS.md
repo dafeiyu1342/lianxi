@@ -1,6 +1,6 @@
 # 预览版分支核对
 
-档案分支 `feat/lianxi-profiles` 从[技能版](https://github.com/dafeiyu1342/lianxi/pull/6)的 `e9cc23f` 分出，档案增量可独立审阅。技能版以 `0850d3b` 为基线，含已合入主线的 [P0](https://github.com/dafeiyu1342/lianxi/pull/4) 与 [preview.5](https://github.com/dafeiyu1342/lianxi/pull/5)。
+缓存分支 `feat/lianxi-context-cache` 基于[档案版](https://github.com/dafeiyu1342/lianxi/pull/7)的 `c9d96c8`。档案分支 `feat/lianxi-profiles` 从[技能版](https://github.com/dafeiyu1342/lianxi/pull/6)的 `e9cc23f` 分出，档案增量可独立审阅。技能版以 `0850d3b` 为基线，含已合入主线的 [P0](https://github.com/dafeiyu1342/lianxi/pull/4) 与 [preview.5](https://github.com/dafeiyu1342/lianxi/pull/5)。
 
 ## 先前的分支快照
 

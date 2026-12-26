@@ -4,12 +4,13 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.7<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.8<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
+  <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
 
@@ -111,15 +112,21 @@
 
 *以上界面取自本版面板的离线演示，使用合成数据。*
 
+## 这次如何减少重复输入
+
+情绪判读先给固定规则，再给本轮语境和消息。四个工具精简了重复说明，保留原来的参数与授权要求。收件与回复预取可以共用同一次查询编码。没有缩小五层记忆的检索范围，也没有调低引用条数或原话长度。
+
+用原版 DSH 时，动态快照仍可能留在历史里。希望每次只提供本轮的临时参考，请用本版脚本创建[单次请求副本](integrations/dsh/README.md)。原先的独立副本需要重新生成。详见[缓存策略和本地对照](docs/design/PROMPT-CACHE.md)。
+
 ## 开始使用
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-profiles.zip)，或按说明克隆 `feat/lianxi-profiles`。
+1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆 `main`。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 9，新增独立档案条目表。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版继续使用数据库格式 9。由 `preview.7` 升级无需迁表，更早的数据库会逐级升级。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 

@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）现行总体设计方案 v1.4
 
-> 对应 1.4.0-preview.7，数据库格式 9。
+> 对应 1.4.0-preview.8，数据库格式 9。
 > 本文档统领当前 1.4 预览分支的完整架构、子系统设计、数据契约与演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---

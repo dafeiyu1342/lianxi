@@ -2,7 +2,7 @@
 // 画图 / 搜索设置 + 本子 / 画册 展示：
 //   · Host：具名密钥（image / search）、取值校验、白名单、明文绝不外泄
 //   · 前端：设置页「画图」「搜索」组真的写对 patch、密钥保存后徽标立刻更新
-//   · 状态页：本子、画册（缩略图只认 http(s)）、工具就绪状态
+//   · 状态页：本子和画册只发布数量，目录与预览走所有者专用接口
 //
 // 前端的 fetch 直接转给真 Host 路由，Host 背后是真引擎：整条链路端到端走通。
 // 跑法：node test/panel-tools.mjs [引擎目录]
@@ -52,7 +52,7 @@ await apply({
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }, { engineRoot: ENGINE_ROOT, dataRoot })
 check('所有管理路由都明确要求 owner 鉴权', [
-  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'model-connect', 'secret', 'sleep',
+  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'embed-test', 'model-connect', 'secret', 'sleep',
 ].every((name) => routes.get(`/api/lianxi/${name}`)?.auth === 'required'))
 
 async function call(path, init) {
@@ -192,6 +192,16 @@ for (const mode of ['local', 'cloud', 'off']) {
 }
 check('召回门槛越界 → 400', (await post('/api/lianxi/config', { patch: { embedFloor: 1.5 } })).status === 400 && (await post('/api/lianxi/config', { patch: { embedFloor: -0.1 } })).status === 400 && (await post('/api/lianxi/config', { patch: { embedFloor: 'loose' } })).status === 400)
 check('召回门槛 0.7 → 200 并写进去', (await post('/api/lianxi/config', { patch: { embedFloor: 0.7 } })).body.config.embedFloor === 0.7)
+// 情绪与脾气配置校验
+check('情绪表达档位非法值 → 400', (await post('/api/lianxi/config', { patch: { emotionExpression: 'angry-max' } })).status === 400)
+for (const expr of ['restrained', 'natural', 'vivid']) {
+  check(`情绪表达档位 ${expr} → 200`, (await post('/api/lianxi/config', { patch: { emotionExpression: expr } })).body.config.emotionExpression === expr)
+}
+check('情绪灵敏度越界 → 400', (await post('/api/lianxi/config', { patch: { emotionSensitivity: 0.2 } })).status === 400 && (await post('/api/lianxi/config', { patch: { emotionSensitivity: 2.5 } })).status === 400 && (await post('/api/lianxi/config', { patch: { emotionSensitivity: 'high' } })).status === 400)
+check('情绪灵敏度 1.6 → 200', (await post('/api/lianxi/config', { patch: { emotionSensitivity: 1.6 } })).body.config.emotionSensitivity === 1.6)
+check('实时心境与模型判读开关校验', (await post('/api/lianxi/config', { patch: { liveMoodEnabled: 'yes' } })).status === 400 && (await post('/api/lianxi/config', { patch: { modelJudgeEnabled: 1 } })).status === 400)
+check('合法更新实时心境与模型判读开关 → 200', (await post('/api/lianxi/config', { patch: { liveMoodEnabled: false, modelJudgeEnabled: false } })).status === 200)
+await post('/api/lianxi/config', { patch: { liveMoodEnabled: true, modelJudgeEnabled: true, emotionExpression: 'vivid', emotionSensitivity: 1.35 } })
 check('status 带嵌入状态（调用/log 能看到 ready/mode/floor）', (await call('/api/lianxi/status')).body.status.embed?.mode !== undefined, JSON.stringify((await call('/api/lianxi/status')).body.status.embed).slice(0, 200))
 
 const secretCfg = await call('/api/lianxi/config')
@@ -600,7 +610,7 @@ let page = renderFrame(JSON.parse(JSON.stringify(demo.view())))
 check('空本子：显示「还没写过」', page.includes('data-lianxi-notebook-empty') && page.includes('（还没写过）'))
 check('空画册：显示「还没画过」', page.includes('data-lianxi-paintings-empty') && page.includes('（还没画过）'))
 check('工具状态：没配好默认不画', page.includes('data-lianxi-tool-image="off"') && page.includes('没配好，默认不画'))
-check('工具状态：搜索免费（空结果）', page.includes('data-lianxi-tool-search="free"') && page.includes('免费（空结果）'))
+check('工具状态：搜索免费（必应 / 360）', page.includes('data-lianxi-tool-search="free"') && page.includes('免费（必应 / 360）'))
 
 demo.notebook.write('今天画了一幅海边的画，天很蓝。' + '字'.repeat(300), { title: '海边' })
 demo.notebook.write('想起答应过他的事', { title: '待办' })
@@ -615,15 +625,15 @@ demo.saveSecret('search', 'tvly-demo-key-1234567890')
 demo.config.searchProvider = 'tavily'
 const frame = JSON.parse(JSON.stringify(demo.view()))
 page = renderFrame(frame)
-check('本子：列出标题', page.includes('data-lianxi-notebook') && page.includes('海边') && page.includes('待办'))
-check('本子：只显示开头，不显示全文（预览最多 80 字，全文有 300+ 字）', page.includes('今天画了一幅海边的画') && !page.includes('字'.repeat(100)))
-check('本子：显示字数', /\d+ 字/.test(page))
+check('无所有者标志不能从旧状态帧打开本子', !page.includes('data-lianxi-studio-tab=') && !page.includes('海边'))
+check('旧状态帧内的私有开头和全文不渲染', !page.includes('今天画了一幅海边的画') && !page.includes('字'.repeat(100)))
+check('本子：仅显示私有篇数', page.includes('有 2 篇'))
 check('本子：折叠区头部显示篇数', /data-lianxi-fold="notebook"[^>]*><summary[^>]*><span>本子<\/span><span[^>]*>2<\/span>/.test(page))
-check('画册：https 链接渲染成缩略图', page.includes('<img') && page.includes('src="https://img.example.com/sea.png"'))
-check('画册：缩略图懒加载、不带 referrer', page.includes('loading="lazy"') && page.includes('referrerPolicy="no-referrer"'))
+check('画册：旧状态帧里的 https 链接不能触发外部请求', !page.includes('https://img.example.com/sea.png'))
+check('画册：未打开不能请求原图', !page.includes('/api/lianxi/painting?id='))
 check('画册：javascript: 链接不渲染成图', !page.includes('javascript:'))
 check('画册：data: 链接不渲染成图', !page.includes('data:image/svg'))
-check('画册：只有 b64 的显示占位，不带图片数据', page.includes('🖼') && !page.includes('QUJDQUJD'))
+check('画册：不显示旧帧里的提示词或图片数据', !page.includes('花园（只有 b64）') && !page.includes('QUJDQUJD'))
 check('推送帧里没有图片 b64 数据', !JSON.stringify(frame).includes('QUJDQUJD'))
 check('推送帧里没有任何明文密钥', !JSON.stringify(frame).includes('demo-key'))
 check('推送帧很小（本子全文/b64 不进帧）', JSON.stringify(frame).length < 25000, String(JSON.stringify(frame).length))
@@ -631,7 +641,97 @@ check('工具状态：画图已就绪', page.includes('data-lianxi-tool-image="r
 check('工具状态：搜索走 Tavily', page.includes('data-lianxi-tool-search="ready"') && page.includes('Tavily'))
 page = renderFrame({ ...frame, tools: { image: { enabled: false, configured: true }, search: { provider: 'tavily', configured: false } } })
 check('开关关着：显示「开关关着」', page.includes('开关关着'))
-check('Tavily 没密钥：显示免费', page.includes('免费（空结果）'))
+check('Tavily 没密钥：显示免费（必应 / 360）', page.includes('免费（必应 / 360）'))
+
+// ============ [4] 新增配置项、嵌入双通道、embed 密钥与已睡时长 ============
+console.log('\n[4] 语义嵌入双通道、新增配置项与已睡时长')
+const embedSecretRes = await post('/api/lianxi/secret', { name: 'embed', value: 'sk-embed-PANEL-1234567890abcdef' })
+check('POST /secret 支持 embed 密钥 → 200', embedSecretRes.status === 200 && embedSecretRes.body.name === 'embed' && embedSecretRes.body.secret.configured === true)
+check('GET /config 返回四把密钥（含 embed）', (await call('/api/lianxi/config')).body.secrets?.embed?.configured === true)
+check('embedLocalModel 拒绝路径穿越 ../', (await post('/api/lianxi/config', { patch: { embedLocalModel: '../evil/model' } })).status === 400)
+check('embedLocalModel 接受合法 1024 维模型名', (await post('/api/lianxi/config', { patch: { embedLocalModel: 'Xenova/bge-large-zh-v1.5' } })).status === 200)
+check('embedApiEndpoint 拒绝非 http 协议', (await post('/api/lianxi/config', { patch: { embedApiEndpoint: 'ftp://example.com' } })).status === 400)
+check('embedDimensions 接受 1024 与 null，拒绝越界 32',
+  (await post('/api/lianxi/config', { patch: { embedDimensions: 1024 } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { embedDimensions: null } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { embedDimensions: 32 } })).status === 400)
+check('imageProtocol 接受 openai / dashscope，拒绝其他',
+  (await post('/api/lianxi/config', { patch: { imageProtocol: 'dashscope' } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { imageProtocol: 'invalid' } })).status === 400)
+check('willpowerLimit / llmLimits / backup* 校验生效',
+  (await post('/api/lianxi/config', { patch: { willpowerLimit: 5, llmLimits: { sleep: 0 }, backupEnabled: true, backupIntervalHours: 6, backupSlots: 4 } })).status === 200
+  && (await post('/api/lianxi/config', { patch: { willpowerLimit: -1 } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { llmLimits: { sleep: 1000 } } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { llmLimits: { other: 1 } } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { backupIntervalHours: 0 } })).status === 400
+  && (await post('/api/lianxi/config', { patch: { backupSlots: 20 } })).status === 400)
+
+// 公开状态不泄露云端嵌入端点与模型名
+const pubSt = (await call('/api/lianxi/status')).body.status
+await post('/api/lianxi/config', { patch: { embedApiEndpoint: 'https://secret-embed.invalid/v1', embedModel: 'PRIVATE-EMBED-MODEL' } })
+const pubStAfter = (await call('/api/lianxi/status')).body.status
+check('公开状态不含 embedApiEndpoint 与 embedModel',
+  !JSON.stringify(pubStAfter).includes('secret-embed.invalid') && !JSON.stringify(pubStAfter).includes('PRIVATE-EMBED-MODEL'))
+check('status().embed 暴露 local 与 cloud 双槽位状态',
+  pubSt.embed?.local !== undefined && pubSt.embed?.cloud !== undefined)
+
+// 状态页：睡着且有 sinceMs 时显示「已睡」，醒着时不显示
+const sleepingPage = renderFrame({ ...frame, clock: { ...frame.clock, asleep: true, awakeHours: 0 }, sleeping: { ...frame.sleeping, asleep: true, sinceMs: Date.now() - 90 * 60e3 } })
+check('状态页睡着时渲染 data-lianxi-slept-for（已睡）', sleepingPage.includes('data-lianxi-slept-for="true"') && sleepingPage.includes('已睡'))
+const awakePage = renderFrame({ ...frame, clock: { ...frame.clock, asleep: false, awakeHours: 2 }, sleeping: { ...frame.sleeping, asleep: false, sinceMs: null } })
+check('状态页醒着时不渲染已睡时长', !awakePage.includes('data-lianxi-slept-for'))
+
+// 状态页：语义嵌入卡片并列展示本地与云端双通道
+const dualEmbedPage = renderFrame({
+  ...frame,
+  embed: {
+    mode: 'cloud', ready: true, vectors: 12, dim: 1024, floor: 0.55, broken: null,
+    local: { ready: true, broken: null, vectors: 8, dim: 1024 },
+    cloud: { configured: true, ready: true, broken: null, vectors: 12, dim: 1024 },
+  },
+})
+check('状态页语义嵌入卡片同时渲染本地通道与云端通道',
+  dualEmbedPage.includes('data-lianxi-embed-local="true"')
+  && dualEmbedPage.includes('data-lianxi-embed-cloud="true"')
+  && dualEmbedPage.includes('data-lianxi-embed-dim="true"'))
+
+// /api/lianxi/embed-test 端到端测试（本地假 /v1/embeddings 网关）
+{
+  const http = await import('node:http')
+  let failEmbed = false
+  let seenEmbedAuth = ''
+  const embedServer = http.createServer((req, res) => {
+    seenEmbedAuth = String(req.headers.authorization || '')
+    res.setHeader('content-type', 'application/json')
+    if (failEmbed) {
+      res.writeHead(502)
+      res.end(JSON.stringify({ error: { message: 'UPSTREAM-EMBED-SECRET-ERR' } }))
+      return
+    }
+    res.writeHead(200)
+    res.end(JSON.stringify({ data: [{ index: 0, embedding: Array(1024).fill(0.01) }] }))
+  })
+  await new Promise((resolve) => embedServer.listen(0, '127.0.0.1', resolve))
+  const embedPort = embedServer.address().port
+  const embedUrl = `http://127.0.0.1:${embedPort}/v1`
+  try {
+    await post('/api/lianxi/config', { patch: { embedApiEndpoint: embedUrl, embedModel: 'test-embed-1024', embedDimensions: 1024 } })
+    const okRes = await post('/api/lianxi/embed-test', {})
+    check('POST /embed-test 成功返回 1024 维且携带已存 embed 密钥',
+      okRes.status === 200 && okRes.body.ok === true && okRes.body.dim === 1024
+      && seenEmbedAuth === 'Bearer sk-embed-PANEL-1234567890abcdef', JSON.stringify(okRes.body))
+    failEmbed = true
+    const errRes = await post('/api/lianxi/embed-test', {})
+    check('POST /embed-test 上游失败只返回固定短码且不泄露上游详情或密钥',
+      errRes.status === 200 && errRes.body.ok === false && errRes.body.reason === 'embed-test-failed'
+      && !JSON.stringify(errRes.body).includes('UPSTREAM-EMBED-SECRET-ERR')
+      && !JSON.stringify(errRes.body).includes('sk-embed-PANEL'))
+    check('POST /embed-test 拒绝非 http 端点',
+      (await post('/api/lianxi/embed-test', { endpoint: 'ftp://bad.example' })).status === 400)
+  } finally {
+    await new Promise((resolve) => embedServer.close(resolve))
+  }
+}
 
 // ---------- 收尾 ----------
 MiniReact.unmountAll()

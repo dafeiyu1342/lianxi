@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.1<!--/v--> · 五层记忆与十景视频预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.3<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -16,11 +16,37 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 鲢汐的画册
+
+在「此刻 → 记忆」打开画册，看看鲢汐画了什么。她可以在私聊中挑选配色和笔触，也会趁空闲自己画一幅。内置画笔在设备上生成 PNG，不需要绘图密钥。
+
+<p align="center">
+  <img src="panel/docs/images/note-pinned.png" width="31%" alt="在本子中编辑、置顶和导出笔记">
+  <img src="panel/docs/images/artist-draft.png" width="31%" alt="查看鲢汐拟好的原稿与服务信息">
+  <img src="panel/docs/images/artist-gallery.png" width="31%" alt="鲢汐用本地画笔绘制的作品">
+</p>
+
+**画册只收鲢汐自己的作品。** 旧图单独放在「旧资料」。本子里的随笔和画稿不会自动进入聊天记忆。需要外部绘图服务时，鲢汐先写画稿。你可以查看原文、模型、地址和尺寸，点「同意绘制 1 张」才会发送这一稿，可能产生费用。详见[画室与审批](docs/design/STUDIO.md)。
+
 ## 鲢汐怎么知道自己累了？
 
-心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带「鲢汐此刻」。你问“你现在累吗？”时，模型可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
+心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带完整状态表或关系分；在开启「实时心境锚（`liveMoodEnabled`）」且非工作模式下，确有明显情绪波动或困意时，会附带一段 `<= 160` 字的受控词表语气指引（绝不拼接原话、人名或会话 ID；纯平稳时为空）。你问“你现在累吗？”时，模型仍可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
 
-「设置 → 日常节律」里可以分别切换「按需感知状态」和「对话中引用记忆」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
+「设置 → 日常节律」里可以分别切换「按需感知状态」「对话中引用记忆」「实时心境锚」和「潜台词判读」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
+
+## 1.4 整合预览
+
+本版把记忆管理、情绪、工具和创作放在同一套引擎里。
+
+- **潜台词判读与实时心境锚**：复用对话模型读取反话、吃醋、委屈与跨轮余韵（区分诚恳哄好与敷衍），并按 `vivid` / `natural` / `restrained` 三档输出 `<= 160` 字受控语气锚；无模型或超时自动退回本地规则。
+- **按需公开联网检索（`lianxi_search`）**：单回合限 3 次，支持 Tavily → 必应 → 360 降级；结果按不可信外部摘要清洗截断且禁传私密信息。
+- **Owner 五层记忆管理后台**：新增 `/api/lianxi/memory-vault`（仅限所有者且同源），支持五层与四态事项分页检索、保护开关、撤回、档案恢复与手动归档。
+- **破 200 条检索上限与双通道嵌入**：最近 200 条满额时自动按关键词、更正标签、受控字段与时间约定扩展检索；本地（默认 1024 维 `Xenova/bge-large-zh-v1.5`）与云端 OpenAI 兼容 `/embeddings` 并存热切换（含 `/api/lianxi/embed-test` 探活与独立加密密钥 `secret:embed`）。
+- **治理开关、滚动备份与热更新**：接通 `reviewEnabled`、`auditEnabled`、`encryptionEnabled`（AES-256-GCM）、每 12h 三格滚动全量备份与预算/意志力/分桶比例/时区热更新；入睡时清零 `awakeMs` 并以独立 `sleepDriveMs` 防止重启误醒。
+
+完整架构与契约见 [总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)。
+
+**升级和恢复。** 引擎在启动、每日维护和备份前检查审计。所有者可以查看异常编号，停机后先在副本中试恢复。见[备份、审计和恢复](docs/INSTALL.md#审计检查和停机恢复)。
 
 ## 旧事什么时候进档案？
 
@@ -30,15 +56,17 @@
 
 **需要单次注入或按主题翻档时，请使用[独立 DSH 预览副本](integrations/dsh/README.md)。** 在原私聊说“翻档案，找一下那次旅行的车票”，最多取两条。原版 DSH 会保留普通动态参考，因此兼容版跳过档案正文。详见[分层、撤回和回查](docs/design/MEMORY-TIERS.md)。
 
+**待办和提醒分开。** “明天要买票”会进入清单，只有明确让鲢汐提醒并能判断时间，才有机会主动联系。发出提醒不会把车票标成已买。原事项明确办完或取消后，尚未移交的同一条提醒随之撤回。
+
 ## 十景视频预览
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。断网也能用，无需配置视频生成服务。
 
-主分支提供 1.4 预览版，插件市场仍提供已发布的 1.3.0。请在独立配置和数据目录中试用预览版，避免升级正在使用的数据库。
+请使用独立配置和数据目录试用。插件市场仍指向已发布的 1.3.0。
 
 ## 一起过一天
 
-**聊到一半，也可以改口。** 你先说“我的生日是四月六号”，聊了两句天气，又补了一句“不对，是四月九号”。只要近期对话里指向明确，鲢汐下次会优先引用更正后的日期。你也可以说“这次简短一点”，或者“以后先说结论”，分别调整这一轮和以后的表达。
+**聊到一半，也可以改口。** 你先说“我的生日是四月六号”，聊了两句天气，又补了一句“不对，是四月九号”。只要近期对话里指向明确，鲢汐下次会优先引用更正后的日期。你也可以说“这次简短一点”，或者“以后先说结论”记下表达偏好（1.4 普通回复为减少重复提示不自动附带偏好，该偏好在主动联系和独立表达视图中生效，随时可撤回）。
 
 **专心工作时，少一点打扰。** 打开工作模式，鲢汐会暂停主动联系。你仍可以继续对话、追问工具执行结果。任务记录留在原窗口，即使另一个私聊已经绑定，也不能调取这些工作内容。
 
@@ -52,11 +80,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或克隆仓库。
+1. 下载并解压[整合预览源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆主分支。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 4。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 6（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -69,7 +97,9 @@
 
 Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 4. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
+
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 6 (schema 5 adds notebook/studio requests; schema 6 adds the local artist signing ledger). Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -100,7 +130,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
-| 时间演化 | 已模拟 7 天。长期实机运行仍待验证 |
+| 时间演化 | [7 个虚拟日与 2,080 条合成记忆](docs/design/EVAL-AND-SOAK-REPORT.md)。长期实机运行仍待验证 |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
 
@@ -118,7 +148,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 4。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 6。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 
@@ -130,6 +160,7 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 
 ## 设计与来源
 
+- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
 - [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**

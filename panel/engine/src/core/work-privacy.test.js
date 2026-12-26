@@ -32,6 +32,65 @@ function fresh(t) {
   }
 }
 
+test('排队、判读或回复期间切出工作模式，不放宽本轮原话和回复的范围', async t => {
+  const env=fresh(t)
+  const a='work-private-A', b='work-private-B'
+  let brain=env.open()
+  const read=async (windowId,message)=>JSON.stringify(await brain.cognition.recall({windowId,message}))
+  const gate=Promise.withResolvers()
+  const pending=brain.receive({windowId:a,payload:'南湾合同编号是玉树银花。',meaning:gate.promise})
+  await new Promise(resolve=>setImmediate(resolve))
+  const queued=brain.receive({windowId:a,payload:'北岸预算编号是松江紫云。'})
+  brain.config.workModeEnabled=false
+  gate.resolve(null)
+  const first=await pending, second=await queued
+  for (const row of [first,second]) assert.ok(brain.memory.get(row.memoryId).tags.includes('scope:work'))
+  brain.noteReply('我记得，北岸预算编号是松江紫云。',{windowId:a,excludeId:second.memoryId,eventId:'echo'})
+  const verify=async()=>{
+    for (const [q,secret] of [['南湾合同编号',/玉树银花/],['北岸预算编号',/松江紫云/]]) {
+      assert.match(await read(a,q),secret)
+      assert.doesNotMatch(await read(b,q),secret)
+    }
+  }
+  await verify()
+  const prompts=[]
+  brain.model.configured=brain.model.connected=()=>true
+  brain.llm.call=async (prompt,{purpose})=>{
+    if (purpose==='judge') prompts.push(prompt)
+    return {ok:true,text:'{"feelings":{},"cues":["观察"]}'}
+  }
+  await brain.receive({windowId:b,payload:'今天过得怎么样？'})
+  assert.equal(prompts.length,1)
+  assert.doesNotMatch(prompts[0],/松江紫云|玉树银花/)
+  brain.watchdog.snapshot()
+  brain.studio.close()
+  brain.store.close()
+  brain=env.open()
+  assert.ok(brain.watchdog.restore().ok)
+  await verify()
+})
+
+test('同一宿主回合中的普通追加消息不会放宽工作回复权限或重置工具配额',async t=>{
+  const brain=fresh(t).open()
+  const windowId='work-private-A',alias='work-private-B'
+  const turn=new AbortController()
+  const send=payload=>brain.receive({windowId,payload,turnSignal:turn.signal})
+  await send('西港合同编号是芦花雪影。')
+  for (let i=0;i<3;i++) assert.equal(brain.claimSearch(windowId).ok,true)
+  brain.config.workModeEnabled=false
+  const more=await send('还有一件事，明天见。')
+  assert.equal(brain.claimSearch(windowId).reason,'limit')
+  brain.noteReply('我记得，西港合同编号是芦花雪影。',{windowId,excludeId:more.memoryId,eventId:'echo'})
+  brain.endTurn(windowId)
+  const read=async id=>JSON.stringify(await brain.cognition.recall({windowId:id,message:'西港合同编号'}))
+  assert.doesNotMatch(await read(alias),/芦花雪影/)
+  assert.match(await read(windowId),/芦花雪影/)
+  const pending=send('一条尚未完成的输入。')
+  turn.abort()
+  assert.equal((await pending).disabled,true)
+  assert.equal(brain.claimSearch(windowId).reason,'unavailable')
+})
+
 test('睡眠整理把工作记录排除在泛化、沉淀、复述和重评之外，不占正常记录预算', async (t) => {
   const env = fresh(t)
   const brain = env.open()

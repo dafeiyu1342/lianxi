@@ -2,18 +2,60 @@
 // 三格滚动全量备份（规格 v1.3 Q4）。
 //
 // 把整个 dataRoot 目录（state.db、config.json、快照、凭据……）复制成三个滚动槽位，
-// 12h 一次（频率由接线方决定），原子写，崩溃最多丢 12h——这是「灾难恢复」层，
+// 默认目标间隔为 12h，实际回退窗口取决于最近一次成功备份。这是「灾难恢复」层，
 // 比 watchdog 的分钟级状态快照更粗但覆盖更全（连 sqlite 一起带走）。
 //
 // 槽位放在 dataRoot 外面（`<dataRoot>.backup/`），避免复制时把自己套进去。
-// 零依赖：用 node:fs 的 cpSync 递归复制；sqlite 走 WAL，备份前先 checkpoint 让 db 落盘完整。
+// SQLite 用 VACUUM INTO 取一致快照；文件复制不能碰正在持锁的数据库与锁文件。
 
-import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync,
+  chmodSync, mkdtempSync, closeSync, constants, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
 
-export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, now = Date.now } = {}) {
+// 轻量巡检不打开 SQLite，不创建目录、WAL 或临时文件。完整性与审计另由离线 CLI 核验。
+export function inspectBackupSlot(dir, outer, slot) {
+  const result = { slot, at: null, ok: false, valid: false, dir }
+  function metadata(path) {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return null
+    const value = JSON.parse(readFileSync(path, 'utf8'))
+    return value?.slot === slot && Number.isSafeInteger(value.slots) && value.slots > slot &&
+      Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= 8.64e15 ? value : null
+  }
+  try {
+    result.ok = lstatSync(dir).isDirectory()
+    if (!result.ok) return result
+    const meta = metadata(outer)
+    if (!meta) return result
+    result.at = meta.at
+    const inner = metadata(join(dir, '.backup-meta.json'))
+    if (inner?.at !== meta.at || inner.slots !== meta.slots) return result
+    const file = join(dir, 'state.db'), stat = lstatSync(file)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 100) return result
+    for (const suffix of ['-wal','-journal']) {
+      const journal = lstatSync(file+suffix, {throwIfNoEntry:false})
+      if (journal && (!journal.isFile() || journal.size !== 0)) return result
+    }
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const header = Buffer.alloc(16)
+      result.valid = readSync(fd, header, 0, 16, 0) === 16 && header.toString() === 'SQLite format 3\0'
+    } finally { closeSync(fd) }
+  } catch { /* 单个文件丢失或损坏不妨碍列出其他槽位。 */ }
+  return result
+}
+
+export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpoint = null, now = Date.now } = {}) {
+  dataRoot = resolve(dataRoot)
+  if (dirname(dataRoot) === dataRoot) throw new Error('备份目录不能是文件系统根目录')
   const backupRoot = `${dataRoot}.backup`
   let cursor = 0   // 下一个要写的槽位序号（0..slots-1 循环）
+  const resolveSlots = () => {
+    const raw = typeof slots === 'function' ? slots() : slots
+    const n = Number(raw)
+    return Number.isSafeInteger(n) && n >= 1 ? n : 3
+  }
 
   function slotDir(i) {
     return join(backupRoot, `slot-${i}`)
@@ -24,66 +66,107 @@ export function createRollingBackup({ dataRoot, slots = 3, checkpoint = null, no
   }
 
   /**
-   * 备份一次：checkpoint 后把整个 dataRoot 复制到下一个槽位（滚动覆盖最旧的）。
-   * 原子写：先复制到 .tmp，再 rename 成正式槽位——进程死在半路留下的是 .tmp，不算数。
+   * 先用空槽，再替换最旧的快照，重启后仍按磁盘上的时间选择。
+   * 新槽位完整写入后才切换，切换失败时保留上一份。
    * @returns {{ slot: number, at: number, file: string }}
    */
   function backup() {
-    if (!existsSync(dataRoot)) throw new Error(`dataRoot 不存在：${dataRoot}`)
-    mkdirSync(backupRoot, { recursive: true })
-
-    // 备份前把 WAL 里的数据落进 state.db，让复制出的 db 是完整可用的
-    if (typeof checkpoint === 'function') {
-      try { checkpoint() } catch { /* checkpoint 失败不阻断备份（WAL 三个文件一起复制，仍可恢复） */ }
-    }
-
-    const i = cursor % slots
+    if (!lstatSync(dataRoot).isDirectory()) throw new Error('无效数据目录')
+    mkdirSync(backupRoot, { recursive:true, mode:0o700 })
+    if (!lstatSync(backupRoot).isDirectory()) throw new Error('无效备份目录')
+    if (typeof checkpoint === 'function') checkpoint()
+    const rows = list()
+    const ordered = rows.slice(cursor).concat(rows.slice(0,cursor))
+    const {slot:i} = ordered.find(row=>!row.ok) || ordered.find(row=>!row.valid) ||
+      ordered.sort((a,b)=>a.at-b.at)[0]
     const target = slotDir(i)
-    const tmp = `${target}.tmp`
-    rmSync(tmp, { recursive: true, force: true })
-    cpSync(dataRoot, tmp, { recursive: true })
-
-    const at = now()
-    writeFileSync(join(tmp, '.backup-meta.json'), JSON.stringify({ at, slot: i, slots }))
-
-    // 原子切换：旧的槽位删掉，tmp 改名上位
-    rmSync(target, { recursive: true, force: true })
-    renameSync(tmp, target)
-    writeFileSync(metaFile(i), JSON.stringify({ at, slot: i, slots }))
-
-    cursor += 1
-    return { slot: i, at, file: target }
+    const temp = mkdtempSync(join(backupRoot,'.writing-'))
+    const next = join(temp,'next'), previous = join(temp,'previous'), meta = join(temp,'meta')
+    let done = false
+    try {
+      // 即使只读打开再关闭同一 inode，也可能释放本进程持有的 POSIX 文件锁。
+      const exclude = /^(?:state\.db|\.writer\.sqlite|\.studio\.sqlite)(?:-wal|-shm|-journal)?$/u
+      cpSync(dataRoot,next,{recursive:true,filter:path=>{
+        const name = path.slice(dataRoot.length + 1)
+        if (exclude.test(name) || name === '.backup-meta.json') return false
+        const s = lstatSync(path)
+        if (!s.isDirectory() && !(s.isFile() && s.nlink === 1)) throw new Error('备份中存在异常文件')
+        return true
+      }})
+      chmodSync(next,0o700)
+      const dest = join(next,'state.db')
+      if (store) store.prepare('VACUUM INTO ?').run(dest)
+      else {
+        // 独立旧调用没有提供连接，隔离读取，绝不在本进程另开或直接复制主库。
+        const source = join(dataRoot,'state.db')
+        if (!lstatSync(source).isFile()) throw new Error('无效数据库')
+        const result = spawnSync(process.execPath,['--input-type=module','-e',
+          "import {DatabaseSync} from 'node:sqlite'; const db=new DatabaseSync(process.argv[1],{readOnly:true}); db.prepare('VACUUM INTO ?').run(process.argv[2]); db.close()",
+          source,dest],{env:{},stdio:'ignore',timeout:60000})
+        if (result.status !== 0) throw new Error('独立数据库备份失败')
+      }
+      chmodSync(dest,0o600)
+      const at = now()
+      const json = JSON.stringify({at,slot:i,slots:rows.length})
+      writeFileSync(join(next,'.backup-meta.json'),json)
+      writeFileSync(meta,json)
+      if (!inspectBackupSlot(next,meta,i).valid) throw new Error('备份初检失败')
+      if (existsSync(target)) renameSync(target,previous)
+      try {
+        renameSync(next,target)
+        renameSync(meta,metaFile(i))
+        done = true
+      } catch (error) {
+        if (!existsSync(next)) renameSync(target,next)
+        if (existsSync(previous)) renameSync(previous,target)
+        throw error
+      }
+      cursor = (i+1)%rows.length
+      return {slot:i,at,file:target}
+    } finally {
+      if (done || !existsSync(previous)) rmSync(temp,{recursive:true,force:true})
+    }
   }
 
-  /** 三个槽位的状态（没有的槽位标 missing）。 */
+  /** ok 表示存在槽位目录，valid 表示元数据与数据库文件初检通过。 */
   function list() {
-    mkdirSync(backupRoot, { recursive: true })
+    const slotCount = resolveSlots()
+    const root = lstatSync(backupRoot, { throwIfNoEntry: false })
     const out = []
-    for (let i = 0; i < slots; i++) {
-      const meta = readMeta(i)
-      out.push({ slot: i, at: meta ? meta.at : null, ok: existsSync(slotDir(i)), dir: slotDir(i) })
+    let pending
+    for (let i = 0; i < slotCount; i++) {
+      let entry=root?.isDirectory() ? inspectBackupSlot(slotDir(i),metaFile(i),i)
+        : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)}
+      // 轮换中断时仅承认与正式外部回执匹配的上一份，从不采用未提交的 next。
+      if (!entry.valid && root?.isDirectory() && existsSync(metaFile(i))) {
+        pending ??= readdirSync(backupRoot,{withFileTypes:true}).filter(e=>
+          e.isDirectory() && /^\.writing-[a-zA-Z0-9]{6}$/.test(e.name))
+        for (const e of pending) {
+          const old=inspectBackupSlot(join(backupRoot,e.name,'previous'),metaFile(i),i)
+          if (old.valid) {entry=old;break}
+        }
+      }
+      out.push(entry)
     }
     return out
   }
 
-  function readMeta(i) {
-    const f = metaFile(i)
-    if (!existsSync(f)) return null
-    try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return null }
-  }
-
-  /**
-   * 从某个槽位恢复整个 dataRoot（破坏性：覆盖当前 dataRoot）。
-   * @returns {{ ok: boolean, reason?: string, from: number }}
-   */
-  function restore(slot) {
+  // 独立调用只能还原到显式指定的新目录。切换已有目录必须经过停机校验。
+  function restore(slot, destination) {
     const i = Number(slot)
-    if (!Number.isInteger(i) || i < 0 || i >= slots) return { ok: false, reason: 'bad_slot' }
-    if (!existsSync(slotDir(i))) return { ok: false, reason: 'missing_slot' }
-    rmSync(dataRoot, { recursive: true, force: true })
-    cpSync(slotDir(i), dataRoot, { recursive: true })
+    if (!Number.isInteger(i) || i < 0 || i >= resolveSlots()) return { ok: false, reason: 'bad_slot' }
+    if (!destination || resolve(destination)===dataRoot || existsSync(destination)) {
+      return {ok:false,reason:'new_directory_required'}
+    }
+    const source=list()[i]
+    if (!source.valid) return {ok:false,reason:'invalid_slot'}
+    mkdirSync(destination,{mode:0o700})
+    for (const name of readdirSync(source.dir)) {
+      cpSync(join(source.dir,name),join(destination,name),{recursive:true,force:false,errorOnExist:true})
+    }
     return { ok: true, from: i }
   }
 
-  return { backup, list, restore, backupRoot: () => backupRoot }
+  // 运行中的引擎绝不暴露旧版覆盖接口。停机恢复走显式离线命令。
+  return { backup, list, ...(!store ? {restore} : {}), backupRoot: () => backupRoot }
 }

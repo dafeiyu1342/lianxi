@@ -5,11 +5,13 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createRollingBackup } from './rolling-backup.js'
 import { openStore } from './store.js'
+import { boot } from '../index.js'
 
 const cp = (store) => store.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 
@@ -24,6 +26,7 @@ function makeRoot() {
 const cleanup = (dir) => {
   rmSync(dir, { recursive: true, force: true })
   rmSync(`${dir}.backup`, { recursive: true, force: true })
+  rmSync(`${dir}.recovered`, { recursive: true, force: true })
 }
 
 test('V6：备份覆盖整个 dataRoot（sqlite + 普通文件），恢复后数据回来', () => {
@@ -36,13 +39,15 @@ test('V6：备份覆盖整个 dataRoot（sqlite + 普通文件），恢复后数
     writeFileSync(join(dir, 'note.txt'), 'changed')
     store.close()
 
-    const r = rb.restore(0)
+    assert.equal(rb.restore(0).ok,false)
+    assert.equal(rb.restore(0,dir).ok,false)
+    const r = rb.restore(0,dir+'.recovered')
     assert.equal(r.ok, true)
-
-    const store2 = openStore(dir)
+    assert.equal(readFileSync(join(dir,'note.txt'),'utf8'),'changed')
+    const store2 = openStore(dir+'.recovered')
     const v = store2.prepare("SELECT value FROM meta WHERE key = 'k'").get().value
     assert.equal(v, 'v1', 'sqlite 数据回到备份那一刻')
-    assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', '普通文件回到备份那一刻')
+    assert.equal(readFileSync(join(dir+'.recovered', 'note.txt'), 'utf8'), 'hello', '普通文件回到备份那一刻')
     store2.close()
   } finally { cleanup(dir) }
 })
@@ -62,6 +67,60 @@ test('三格滚动：备份超过 3 次，最旧的被覆盖，始终只有 3 �
   } finally { cleanup(dir) }
 })
 
+test('巡检只读，槽位随配置变化，缺失、元数据不符或异常库头不能报有效', () => {
+  const {dir,store}=makeRoot()
+  let slots=1
+  const rb=createRollingBackup({dataRoot:dir,slots:()=>slots,checkpoint:()=>cp(store)})
+  try {
+    assert.equal(rb.list()[0].valid,false)
+    assert.equal(existsSync(rb.backupRoot()),false)
+    const {file}=rb.backup()
+    slots=4
+    assert.deepEqual(rb.list().map(s=>s.valid),[true,false,false,false])
+    const inner=join(file,'.backup-meta.json'), text=readFileSync(inner,'utf8')
+    writeFileSync(inner,JSON.stringify({...JSON.parse(text),slot:1}))
+    assert.equal(rb.list()[0].ok,true)
+    assert.equal(rb.list()[0].valid,false)
+    writeFileSync(inner,text)
+    writeFileSync(join(file,'state.db'),Buffer.alloc(4096))
+    assert.equal(rb.list()[0].valid,false)
+  } finally { store.close(); cleanup(dir) }
+})
+
+test('根目录末尾斜杠不嵌套备份，重启后优先空槽再换最旧的槽', () => {
+  const {dir,store}=makeRoot()
+  let clock=10
+  const start=()=>createRollingBackup({dataRoot:dir+'/',store,now:()=>clock++})
+  try {
+    assert.equal(start().restore,undefined)
+    assert.equal(start().backupRoot(),dir+'.backup')
+    for (const i of [0,1,2,0,1]) assert.equal(start().backup().slot,i)
+    assert.deepEqual(start().list().map(r=>r.at),[13,14,12])
+    assert.equal(existsSync(join(dir,'.backup')),false)
+  } finally {store.close(); cleanup(dir)}
+})
+
+test('快照包含 WAL 中已提交的值，写入失败或新槽有残余 WAL 时上一份仍可读', () => {
+  const {dir,store}=makeRoot()
+  const rb=createRollingBackup({dataRoot:dir,store,slots:1})
+  try {
+    const {file}=rb.backup()
+    assert.equal(existsSync(join(file,'state.db-wal')),false)
+    store.exec("BEGIN; UPDATE meta SET value='uncommitted' WHERE key='k'")
+    assert.throws(()=>rb.backup())
+    store.exec('ROLLBACK')
+    const partial={prepare:sql=>({run(dest) {
+      store.prepare(sql).run(dest)
+      writeFileSync(dest+'-wal','interrupted')
+    }})}
+    assert.throws(()=>createRollingBackup({dataRoot:dir,store:partial,slots:1}).backup(),/初检失败/)
+    assert.equal(rb.list()[0].valid,true)
+    const old=new DatabaseSync(join(file,'state.db'),{readOnly:true})
+    try {assert.equal(old.prepare("SELECT value FROM meta WHERE key='k'").get().value,'v1')}
+    finally {old.close()}
+  } finally {store.close(); cleanup(dir)}
+})
+
 test('V10：三格快照一致——三个槽位各自能独立恢复，且内容相同', () => {
   const { dir, store } = makeRoot()
   const rb = createRollingBackup({ dataRoot: dir, checkpoint: () => cp(store) })
@@ -76,11 +135,44 @@ test('V10：三格快照一致——三个槽位各自能独立恢复，且内�
 
     // 分别从三个槽位恢复，读到同一个 note.txt
     for (let i = 0; i < 3; i++) {
-      const r = rb.restore(i)
+      const dest=dir+'.recovered'
+      const r = rb.restore(i,dest)
       assert.equal(r.ok, true, `slot-${i} 能恢复`)
-      assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', `slot-${i} 的 note.txt 一致`)
+      assert.equal(readFileSync(join(dest, 'note.txt'), 'utf8'), 'hello', `slot-${i} 的 note.txt 一致`)
+      rmSync(dest,{recursive:true})
     }
   } finally { cleanup(dir) }
+})
+
+test('轮换时旧槽已移开，仍可按原回执读取；未提交的新目录不能冒充旧槽',()=>{
+  const {dir,store}=makeRoot()
+  try {
+    const rb=createRollingBackup({dataRoot:dir,store,slots:1})
+    const {file,at}=rb.backup()
+    const temp=join(rb.backupRoot(),'.writing-sample')
+    mkdirSync(temp)
+    renameSync(file,join(temp,'previous'))
+    assert.equal(rb.list()[0].valid,true)
+    assert.equal(rb.list()[0].at,at)
+    assert.equal(rb.list()[0].dir,join(temp,'previous'))
+    mkdirSync(file)
+    assert.equal(rb.list()[0].dir,join(temp,'previous'))
+    assert.equal(rb.backup().file,file)
+    assert.equal(rb.list()[0].dir,file)
+  } finally {store.close();cleanup(dir)}
+})
+
+test('恢复在两次改名之间中断时，拒绝将缺失的实例当新库启动',()=>{
+  const {dir,store}=makeRoot()
+  store.close()
+  const broken=dir+'.broken.20261226-010000'
+  renameSync(dir,broken)
+  try {
+    assert.throws(()=>boot({dataRoot:dir}),/恢复/)
+    assert.throws(()=>openStore(dir),/恢复/)
+    assert.equal(existsSync(dir),false)
+    assert.equal(readFileSync(join(broken,'note.txt'),'utf8'),'hello')
+  } finally {cleanup(dir);cleanup(broken)}
 })
 
 test('原子写：备份到一半崩溃（.tmp 残留）不算数，正式槽位不坏', () => {

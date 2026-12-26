@@ -5,7 +5,7 @@
 // 产出简短自然、不含原文与个人信息的 expression（表达倾向）和 reason（变化原因）。
 
 import { EMOTIONS, NATURE, PENT, resolveImpulse } from './emotion.js'
-import { appraiseText, normalizeJudged } from './appraise.js'
+import { appraiseText, normalizeJudged, normalizeNuances } from './appraise.js'
 import { CONTAGION } from './psyche.js'
 
 const MARKER_WORRY = 0.05
@@ -50,11 +50,13 @@ function resolveJudged(text, judged, nature) {
         why: String(judged.why ?? '').trim().slice(0, 60),
         corrected: !!judged.corrected,
         hold: !!judged.hold,
+        nuances: normalizeNuances(judged.nuances),
+        soothing: !!judged.soothing,
         source: 'rules',
       }
     }
     const normalized = normalizeJudged(judged)
-    if (normalized) return normalized
+    if (normalized) return { ...normalized, soothing: !!judged.soothing }
   }
   return appraiseText(text)
 }
@@ -118,7 +120,7 @@ const SINGLE_COPY = {
 }
 
 function buildNarrative({
-  enabled, work, workOutcome, apology, suppressed,
+  enabled, work, workOutcome, apology, soothed, nuances = [], suppressed,
   prevDims, delta, applied, projected, contagionDims, markerCount, nature,
 }) {
   if (!enabled) {
@@ -169,6 +171,14 @@ function buildNarrative({
     }
   }
 
+  // 1.5 刚被哄好（先前有生气/吃醋/委屈余韵，本轮收到非道歉类安抚；道歉仍走下面更细致的余怒/委屈+释然分支）
+  if (!work && soothed && !apology) {
+    return {
+      reason: '被对方哄住了，心里的气散了大半',
+      expression: '火气退下去心也软了，带着点别扭顺坡下驴',
+    }
+  }
+
   // 2. 道歉后余怒/委屈与释然共存
   if (apology && prev.neg.length > 0) {
     const topPrevNeg = prev.neg[0][0]
@@ -187,6 +197,28 @@ function buildNarrative({
     return {
       reason: '收到歉意后心里松了些，先前的低落还未完全散去',
       expression: '语气比刚才柔和，仍留有一点保留与余绪',
+    }
+  }
+
+  // 2.5 非工作且未压抑时的鲜明细分情绪表达（吃醋/占有欲、激动/兴奋、心疼/怜悯）
+  if (!work && !suppressed && Array.isArray(nuances) && nuances.length > 0) {
+    if (nuances.includes('jealous') || nuances.includes('possessive')) {
+      return {
+        reason: '心里泛起一股酸意和占有欲',
+        expression: '带着点醋意和别扭，酸溜溜试探又不肯直接服软',
+      }
+    }
+    if (nuances.includes('excited')) {
+      return {
+        reason: '兴奋得有点按捺不住',
+        expression: '语气雀跃上扬，兴致勃勃多说几句',
+      }
+    }
+    if (nuances.includes('pity')) {
+      return {
+        reason: '心里一阵发软，很心疼对方',
+        expression: '语气放软又护短，急切关心对方的情况',
+      }
     }
   }
 
@@ -325,6 +357,9 @@ export function evaluateExperience({
   suppress = null,
   respond = null,
   markers = [],
+  lingering = null,
+  sensitivity = 1,
+  soothing = false,
 } = {}) {
   const rawText = String(text ?? '')
   const j = resolveJudged(rawText, judged, nature)
@@ -334,11 +369,16 @@ export function evaluateExperience({
   // 宿主传入的 judged 可能只有 feelings 而没有 about；用同一套规则补足标签，
   // 避免重新用宽泛的原文正则把否认、引用误判成道歉。
   const apology = isApologyContext(j) || (j.source !== 'rules' && !j.about && isApologyContext(appraiseText(rawText)))
+  const nuances = normalizeNuances(j.nuances)
+  const isSoothing = !!(soothing || j.soothing || apology)
+  const hasNegLingering = !!(lingering && !lingering.soothed && ['angry', 'hurt', 'jealous', 'sulking'].includes(lingering.kind))
+  const soothed = !isWork && enabled !== false && hasNegLingering && isSoothing
+    && !nuances.some(n => n === 'jealous' || n === 'possessive' || n === 'furious')
 
   // 情绪开关关闭：不动自身感受、不感染、不叠加因果忧、不触发 suppress/psyche 写入
   if (enabled === false) {
     const narrative = buildNarrative({
-      enabled: false, work: isWork, workOutcome, apology, suppressed: false,
+      enabled: false, work: isWork, workOutcome, apology, soothed: false, nuances: [], suppressed: false,
       prevDims, delta: {}, applied: {}, contagionDims: {}, markerCount: 0,
       nature,
     })
@@ -350,6 +390,9 @@ export function evaluateExperience({
       care: null,
       about: String(j.about || ''),
       applied: {},
+      nuances: [],
+      apology: false,
+      soothed: false,
       expression: narrative.expression,
       reason: narrative.reason,
     }
@@ -357,6 +400,12 @@ export function evaluateExperience({
 
   // 1. 自身基础感受；工作模式下仅对规则判定补充工作成败感受，显式模型判定保持原样
   let baseFeelings = cleanDims(j.feelings, nature)
+  if (!isWork && Number.isFinite(Number(sensitivity)) && Number(sensitivity) !== 1) {
+    const sens = clamp(Number(sensitivity), 0.5, 2.0)
+    const scaled = {}
+    for (const [dim, val] of Object.entries(baseFeelings)) scaled[dim] = round4(Math.min(1, val * sens))
+    baseFeelings = scaled
+  }
   let about = String(j.about || '')
   if (isWork && j.source === 'rules') {
     const pol = splitPolarity(baseFeelings, nature, 0.001)
@@ -465,7 +514,7 @@ export function evaluateExperience({
   const { dims: projected, gains } = respond && Object.keys(stimulus).length
     ? respond(stimulus, { hold }) : resolveImpulse(prevDims, stimulus, { hold, nature })
   const narrative = buildNarrative({
-    enabled: true, work: isWork, workOutcome, apology, suppressed,
+    enabled: true, work: isWork, workOutcome, apology, soothed, nuances, suppressed,
     prevDims, delta, applied: gains, projected, contagionDims, markerCount, nature,
   })
 
@@ -477,6 +526,9 @@ export function evaluateExperience({
     about,
     applied,
     gains,
+    nuances,
+    apology,
+    soothed,
     expression: narrative.expression,
     reason: narrative.reason,
   }

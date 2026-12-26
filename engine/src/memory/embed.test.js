@@ -6,6 +6,28 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { createEmbedder, quantize, fromRow, toRow, hashOf, MEANING, modelEnv } from './embed.js'
 
+test('联想和回复共用同一句的本地编码，当前筛选、撤回与重试仍独立',async()=>{
+  let calls=0
+  const emb=createEmbedder({load:async()=>async texts=>{
+    if (texts[0]==='选点音乐') calls++
+    if (texts[0]==='失败样本') throw Error('fixture')
+    return {tolist:()=>texts.map(()=>[1,0])}
+  }})
+  await emb.index([{id:'a',content:'慢歌'},{id:'b',content:'钢琴曲'}])
+  const [first,second]=await Promise.all(['a','b'].map(allowed=>
+    emb.near('选点音乐',{eligible:id=>id===allowed})))
+  assert.deepEqual([...first.keys()],['a'])
+  assert.deepEqual([...second.keys()],['b'])
+  assert.equal((await emb.near('选点音乐',{eligible:()=>false})).size,0)
+  assert.equal(calls,1)
+  emb.forget(['b'])
+  assert.deepEqual([...(await emb.near('选点音乐')).keys()],['a'])
+  assert.equal(calls,2)
+  await assert.rejects(emb.near('失败样本'),/fixture/)
+  await emb.near('选点音乐')
+  assert.equal(calls,3)
+})
+
 test('embed：int8 量化往返不丢信息', () => {
   const arr = [0.1, -0.5, 0.9, 0.0, -0.3]
   const { q, s } = quantize(arr)
@@ -51,9 +73,10 @@ test('embed：本地模型目录指向 <root>/models，且不联网找模型', a
   assert.equal(env.allowRemoteModels, false, '不许偷偷联网下模型')
 })
 
-test('embed：装了真模型 → 512 维、已归一化的向量（没有模型/库就跳过）', async (t) => {
+test('embed：装了真模型 → 1024 维、已归一化的向量（没有模型/库就跳过）', async (t) => {
   const root = process.env.LIANXI_DATA_ROOT || `${process.env.HOME}/.lianxi-engine`
-  const dir = `${root}/models/${MEANING.model}/onnx/model_int8.onnx`
+  const testFile = process.env.LIANXI_EMBED_MODEL || MEANING.model
+  const dir = `${root}/models/${testFile}/onnx/model_int8.onnx`
   if (!existsSync(dir)) return t.skip(`没装模型：${dir}`)
   // 真模型路径需要 transformers 库。公开侧引擎**故意零依赖**（embedding fail-open 到字面搜索），
   // 库里没有 transformers；光有模型文件没有库也跑不起来，所以库不可用同样跳过。
@@ -62,7 +85,7 @@ test('embed：装了真模型 → 512 维、已归一化的向量（没有模型
   } catch {
     return t.skip('没装 @huggingface/transformers（公开侧零依赖，真模型是可选项）')
   }
-  const embedder = createEmbedder({ root })
+  const embedder = createEmbedder({ root, model: testFile })
   const near = await embedder.near('下雨')
   assert.notEqual(near, null, '真模型应能算出来')
   const st = embedder.status()
@@ -70,7 +93,7 @@ test('embed：装了真模型 → 512 维、已归一化的向量（没有模型
   assert.ok(st.vectors >= 0)
   // 直接调一次 embed 看维度和归一化
   const out = (await embedder.embed(['鲢汐']))[0]
-  assert.equal(out.length, 512, 'bge-small-zh 是 512 维')
+  assert.equal(out.length, MEANING.localDim, 'bge-large-zh 默认是 1024 维')
   const norm = Math.sqrt(out.reduce((s, x) => s + x * x, 0))
   assert.ok(Math.abs(norm - 1) < 0.02, `应已归一化，实际 ${norm}`)
 })
@@ -191,4 +214,151 @@ test('embed：near 的 limit 是召回条数限制，不是建库限制', async 
   assert.equal(all.size, 20, '向量建了 20 条，召回 limit 放宽就能全拿到')
   const top3 = await embedder.near('查询', { limit: 3 })
   assert.equal(top3.size, 3, 'limit=3 只回 3 条（这才是召回限制）')
+})
+
+test('embed：默认本地模型为 1024 维 bge-large-zh-v1.5，非法模型名回退默认防路径穿越', async () => {
+  const { validLocalModel, knownLocalDim } = await import('./embed.js')
+  assert.equal(MEANING.model, 'Xenova/bge-large-zh-v1.5')
+  assert.equal(MEANING.localDim, 1024)
+  assert.equal(knownLocalDim('Xenova/bge-large-zh-v1.5'), 1024)
+  assert.equal(knownLocalDim('Xenova/bge-base-zh-v1.5'), 768)
+  assert.equal(knownLocalDim('Xenova/bge-small-zh-v1.5'), 512)
+  assert.equal(validLocalModel('../secret/model'), MEANING.model)
+  assert.equal(validLocalModel('/etc/passwd'), MEANING.model)
+  assert.equal(validLocalModel('Xenova/bge-small-zh-v1.5'), 'Xenova/bge-small-zh-v1.5')
+  const emb = createEmbedder({ root: '/tmp/def' })
+  assert.equal(emb.status().mode, 'local')
+  assert.equal(emb.status().model, 'Xenova/bge-large-zh-v1.5')
+  assert.equal(emb.status().dim, 1024)
+})
+
+test('embed：云端模式调用 /embeddings、按 index 排序、L2 归一化、可传递 dimensions 并支持失败后重试', async () => {
+  const calls = []
+  let shouldFail = false
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) })
+    if (shouldFail) return { ok: false, status: 503, text: async () => JSON.stringify({ error: { message: 'busy' } }) }
+    const input = JSON.parse(init.body).input
+    const data = input.map((text, idx) => ({
+      index: input.length - 1 - idx,
+      embedding: String(text).includes('鱼') ? [3, 0, 4, 0] : [0, 2, 0, 0],
+    }))
+    return { ok: true, text: async () => JSON.stringify({ data }) }
+  }
+  const embedder = createEmbedder({
+    root: '/tmp/cloud',
+    mode: 'cloud',
+    endpoint: 'https://embed.example.com/v1',
+    model: 'text-embedding-3-large',
+    dimensions: 1024,
+    getApiKey: () => 'sk-cloud-test',
+    fetchFn: fakeFetch,
+  })
+  assert.equal(embedder.status().mode, 'cloud')
+  assert.equal(embedder.status().configured, true)
+  assert.equal(embedder.status().ready, false)
+
+  const n = await embedder.index([{ id: 'a', content: '我爱吃鱼' }, { id: 'b', content: '今天写代码' }])
+  assert.equal(n, 2)
+  assert.equal(calls[0].url, 'https://embed.example.com/v1/embeddings')
+  assert.equal(calls[0].headers.authorization, 'Bearer sk-cloud-test')
+  assert.equal(calls[0].body.dimensions, 1024)
+  assert.equal(embedder.status().ready, true)
+  assert.equal(embedder.status().dim, 4, '应记录实测向量维度')
+
+  // index 逆序返回时应按 index 还原顺序：a 指向 [0.6,0,0.8,0]（鱼），b 指向 [0,1,0,0]
+  const hits = await embedder.near('红烧鱼')
+  assert.ok(hits.has('b'), '按逆序 index 排序后应精准对应各自向量')
+
+  // 单次故障 fail-open 返回 null 且记 broken，不永久锁死，恢复后可重试
+  shouldFail = true
+  assert.equal(await embedder.near('红烧鱼'), null)
+  assert.match(embedder.status().broken, /503/)
+  shouldFail = false
+  assert.notEqual(await embedder.near('红烧鱼'), null)
+  assert.equal(embedder.status().broken, null)
+})
+
+test('embed：云端缺配置不发请求；点积遇到长度不匹配向量安全跳过不产生 NaN', async () => {
+  let called = 0
+  const unconfigured = createEmbedder({
+    root: '/tmp/cloud-miss',
+    mode: 'cloud',
+    endpoint: 'https://embed.example.com/v1',
+    model: 'text-embedding-3-small',
+    getApiKey: () => null,
+    fetchFn: async () => { called++; return { ok: true, text: async () => '{}' } },
+  })
+  assert.equal(unconfigured.status().configured, false)
+  assert.equal(await unconfigured.near('hello'), null)
+  assert.equal(called, 0)
+  assert.ok(unconfigured.status().broken)
+
+  const badVec = { ...toRow(hashOf('bad'), quantize([1, 0, 0])), t: `${MEANING.model}|q=${MEANING.query}|d=${MEANING.query}|c=${MEANING.chars}` }
+  const goodVec = { ...toRow(hashOf('good'), quantize([1, 0, 0, 0])), t: `${MEANING.model}|q=${MEANING.query}|d=${MEANING.query}|c=${MEANING.chars}` }
+  const emb = createEmbedder({
+    root: '/tmp/dim-guard',
+    load: async () => async (texts) => ({ tolist: () => texts.map(() => [1, 0, 0, 0]) }),
+    vectors: { bad: badVec, good: goodVec },
+  })
+  const res = await emb.near('x')
+  assert.equal(res.has('bad'), false)
+  assert.equal(res.has('good'), true)
+})
+
+test('embed：brain 支持 local 1024 维与 cloud 并存热切换，撤回记忆同步清理双槽位', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { createBrain } = await import('../core/brain.js')
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-embed-dual-'))
+  try {
+    const brain = createBrain({
+      dataRoot: dir,
+      embedLoad: async () => async (texts) => ({ tolist: () => texts.map(() => [1, 0, 0, 0]) }),
+      embedFetch: async (url, init) => {
+        const input = JSON.parse(init.body).input
+        return { ok: true, text: async () => JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [0, 1, 0, 0] })) }) }
+      },
+    })
+    brain.config.embedMode = 'local'
+    const m = brain.memory.add({ layer: 'contextual', content: '我喜欢热可可', session: 'A', tags: ['origin:user', 'record:speech'] })
+    await brain.embedder.index([m])
+    assert.equal(brain.status().embed.mode, 'local')
+    assert.equal(brain.status().embed.local.ready, true)
+    assert.equal(brain.status().embed.local.vectors, 1)
+    assert.equal(brain.status().embed.cloud.configured, false)
+
+    // 热切到 cloud 并配齐参数，无需重启；local 状态仍并存
+    brain.config.embedApiEndpoint = 'https://embed.example.com/v1'
+    brain.config.embedModel = 'text-embedding-3-large'
+    brain.saveSecret('embed', 'sk-cloud-dual')
+    brain.config.embedMode = 'cloud'
+    await brain.embedder.index([m])
+    const st = brain.status().embed
+    assert.equal(st.mode, 'cloud')
+    assert.equal(st.cloud.configured, true)
+    assert.equal(st.cloud.ready, true)
+    assert.equal(st.cloud.vectors, 1)
+    assert.equal(st.local.ready, true)
+    assert.equal(st.local.vectors, 1)
+    assert.ok(!JSON.stringify(st).includes('https://embed.example.com'), 'status().embed 不泄露云端端点')
+    assert.ok(!JSON.stringify(st).includes('sk-cloud-dual'), 'status().embed 不泄露密钥')
+
+    // 撤回记忆时双槽位内存向量均应被清除
+    brain.memory.silence(m.id, 'withdraw')
+    assert.equal(brain.status().embed.local.vectors, 0)
+    assert.equal(brain.status().embed.cloud.vectors, 0)
+
+    // 切到 off 时主状态关闭，双槽位元数据仍可见
+    brain.config.embedMode = 'off'
+    assert.equal(brain.embedder, null)
+    assert.equal(brain.status().embed.mode, 'off')
+    assert.equal(brain.status().embed.ready, false)
+    assert.equal(brain.status().embed.local.ready, true)
+    assert.equal(brain.status().embed.cloud.ready, true)
+    brain.store.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

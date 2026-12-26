@@ -202,7 +202,7 @@ export class StatusWatcher {
 
     // 引擎事件：新感受提交、有人说话——立刻采样，不等心跳。
     if (bus !== undefined && bus !== null && typeof bus.on === 'function') {
-      for (const type of ['experience:processing', 'experience:committed', 'window:message', 'conflict']) {
+      for (const type of ['experience:processing', 'experience:committed', 'window:message', 'conflict','studio:changed']) {
         this.offBus.push(bus.on(type, () => this.publish(`bus:${type}`)))
       }
     }

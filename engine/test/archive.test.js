@@ -378,7 +378,7 @@ test('v3 迁移保留原库、旧沉寂与未能追溯的复述，v4 的自然�
   add.run('legacy',A,'旧版改写的池塘记录',JSON.stringify([...tags,'retold']),base,base,0)
   add.run('muted',A,'沉寂的池塘记录',JSON.stringify([...tags,'consolidated']),base,base,1)
   add.run('active',A,'这是池塘记录的原文',JSON.stringify(tags),base,base,0)
-  assert.deepEqual(migrate(db,root),{migrated:true,from:3,to:4})
+  assert.deepEqual(migrate(db,root),{migrated:true,from:3,to:6})
   assert.equal(migrate(db,root).migrated,false)
   const files = readdirSync(join(root,'backups'))
   assert.equal(files.length,1)

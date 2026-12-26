@@ -143,7 +143,9 @@ function buildAdjacency(tunnelList, nowMs, regionOf = () => null, contactList = 
 }
 
 export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 } = {}) {
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   let nodes = []
+  const nodesById = new Map()
   let tunnels = []
   // 贴合（contacts）：贴在一起的两个神经元，激活传过去不损耗（长度 0、宽度无限），彼此不再长隧道；
   // 连成一片的就是一「团」（group），同一团里的互为对手（竞争抑制时先压相似的重复）。
@@ -189,7 +191,12 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   }
 
   // ---- 节点/隧道查找 ----
-  function getNode(id) { return nodes.find((n) => n.id === id) }
+  function getNode(id) { return nodesById.get(id) }
+  function addNode(node) {
+    nodes.push(node)
+    // 旧快照可能有同名节点，保持原先按顺序取第一条的语义。
+    if (!nodesById.has(node.id)) nodesById.set(node.id,node)
+  }
   function getTunnel(a, b) {
     return tunnels.find((t) => (t.a === a && t.b === b) || (t.a === b && t.b === a))
   }
@@ -200,6 +207,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (!removed.size) return 0
     const keep = (a,b) => !removed.has(a) && !removed.has(b)
     nodes = nodes.filter(n => !removed.has(n.id))
+    for (const id of removed) nodesById.delete(id)
     tunnels = tunnels.filter(t => keep(t.a,t.b))
     scars = scars.filter(s => keep(s.a,s.b))
     contacts = contacts.filter(([a,b]) => keep(a,b))
@@ -386,7 +394,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       m.stability = initialStability(m.emotion, important)
       m.region = region
       bornRegion(m.region, near.map((o) => o.id))
-      nodes.push(m)
+      addNode(m)
     }
     // 太像的（亲和度 ≥ joinAt）：贴着它长出来，聚成集群——不长隧道（激活靠贴合直接传）。
     // 不然几百条相似的话会互相连成满网：n 条记忆 n²/2 条隧道。
@@ -475,7 +483,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     n.stability = growStability(n, { spaced, k, hippo: n.region === 'hippocampus' && !n.copyOf })
     n.lastUsed = at
     n.recalls = Math.round(((n.recalls || 0) + k) * 100) / 100
-    const day = dayKey(at, timezone)          // 日界明确：默认机器本地，给了时区就按时区
+    const day = dayKey(at, resolveTimezone())          // 日界明确：默认机器本地，给了时区就按时区
     if (k >= 1 && n.practiced !== day) {
       n.practiced = day
       n.practiceDays = (n.practiceDays || 0) + 1
@@ -907,7 +915,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     }
     delete home.copyOf
     if (!home.emotion) delete home.emotion
-    nodes.push(home)
+    addNode(home)
     s.copyOf = home.id
     s.vigor = 0
     s.vigorAt = at
@@ -1035,8 +1043,12 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   /** 恢复。坏数据不崩：缺字段的节点/隧道丢掉，天生的脑区补回来。 */
   function loadState(s) {
     if (!s || !Array.isArray(s.nodes) || !Array.isArray(s.tunnels)) return false
-    nodes = s.nodes.filter((n) => n && typeof n.id === 'string' && typeof n.text === 'string')
-    const ids = new Set(nodes.map((n) => n.id))
+    nodes = []
+    nodesById.clear()
+    for (const n of s.nodes) {
+      if (n && typeof n.id==='string' && typeof n.text==='string') addNode(n)
+    }
+    const ids = nodesById
     tunnels = s.tunnels.filter((t) => t && ids.has(t.a) && ids.has(t.b) && Number.isFinite(t.length) && Number.isFinite(t.width))
     // 贴合：两头都得是已知节点、不能自己贴自己、不重复；老快照没有这个字段就是没有
     const seenPairs = new Set()

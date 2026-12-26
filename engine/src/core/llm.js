@@ -52,23 +52,34 @@ export function createLLM({
   bucketShares = DEFAULT_SHARES,   // 日常闸分桶比例（设置 bucketShares）
 } = {}) {
   let modelProvider = typeof provider === 'function' ? provider : null
-  const cap = {}
-  for (const g of LLM_GATES) {
-    const v = Number(limits?.[g])
-    cap[g] = Number.isFinite(v) && v >= 0 ? Math.floor(v) : DEFAULT_LIMITS[g]
+  const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
+
+  function currentCaps() {
+    const rawLimits = typeof limits === 'function' ? limits() : limits
+    const rawDaily = typeof dailyLimit === 'function' ? dailyLimit() : dailyLimit
+    const cap = {}
+    for (const g of LLM_GATES) {
+      const v = Number(rawLimits?.[g])
+      cap[g] = Number.isFinite(v) && v >= 0 ? Math.floor(v) : DEFAULT_LIMITS[g]
+    }
+    // 注意：不能直接 Number(dailyLimit)——Number(null) === 0，会把「没传」当成「0 = 不限」，日常闸静默失效
+    if (rawDaily !== null && rawDaily !== undefined && Number.isFinite(Number(rawDaily)) && Number(rawDaily) >= 0) {
+      cap.daily = Math.floor(Number(rawDaily))
+    }
+    return cap
   }
-  // 注意：不能直接 Number(dailyLimit)——Number(null) === 0，会把「没传」当成「0 = 不限」，日常闸静默失效
-  if (dailyLimit !== null && dailyLimit !== undefined && Number.isFinite(Number(dailyLimit)) && Number(dailyLimit) >= 0) {
-    cap.daily = Math.floor(Number(dailyLimit))
+
+  function currentShares() {
+    const raw = typeof bucketShares === 'function' ? bucketShares() : bucketShares
+    return { ...DEFAULT_SHARES, ...(raw && typeof raw === 'object' ? raw : {}) }
   }
-  const shares = { ...DEFAULT_SHARES, ...(bucketShares && typeof bucketShares === 'object' ? bucketShares : {}) }
 
   // 内存里只做当天缓存；真正的数在 meta 表里
   const used = Object.fromEntries(LLM_GATES.map((g) => [g, 0]))
   const bucketUsed = Object.fromEntries(LLM_BUCKETS.map((b) => [b, 0]))
-  let day = localDayKey(now(), timezone)
+  let day = localDayKey(now(), resolveTimezone())
 
-  function localDayKey(ts, tz = timezone) {
+  function localDayKey(ts, tz = resolveTimezone()) {
     const d = new Date(ts)
     if (tz) {
       const { year, month, day } = ymdIn(ts, tz)
@@ -132,6 +143,7 @@ export function createLLM({
   function checkBudget(gate = 'daily') {
     rollDay()
     if (!LLM_GATES.includes(gate)) throw new Error(`未知的预算闸：${gate}（可选：${LLM_GATES.join(' / ')}）`)
+    const cap = currentCaps()
     if (cap[gate] === 0) return true
     return used[gate] < cap[gate]
   }
@@ -148,8 +160,9 @@ export function createLLM({
   /** 这个桶在日常闸里的份额上限；日常闸不限（0）时桶也不限。feel/sleep 不限流（返回 null）。 */
   function bucketLimit(b) {
     if (!CAPPED_BUCKETS.includes(b)) return null
+    const cap = currentCaps()
     if (cap.daily === 0) return null
-    const s = Number(shares[b])
+    const s = Number(currentShares()[b])
     if (!Number.isFinite(s) || s <= 0) return 0
     return Math.max(1, Math.floor(s * cap.daily))
   }
@@ -201,6 +214,8 @@ export function createLLM({
 
   function usage() {
     rollDay()
+    const cap = currentCaps()
+    const shares = currentShares()
     const gates = Object.fromEntries(LLM_GATES.map((g) => [g, {
       used: used[g],
       limit: cap[g],
@@ -229,7 +244,9 @@ export function createLLM({
   }
 
   return {
-    call, checkBudget, usage, hydrate, useProvider, gates: LLM_GATES, limits: { ...cap },
-    buckets: LLM_BUCKETS, shares: { ...shares },
+    call, checkBudget, usage, hydrate, useProvider, gates: LLM_GATES,
+    get limits() { return currentCaps() },
+    buckets: LLM_BUCKETS,
+    get shares() { return currentShares() },
   }
 }

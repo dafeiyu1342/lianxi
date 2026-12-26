@@ -5,14 +5,16 @@
 // 代码升级永不碰这个文件；升级只替换 src/ 代码。
 
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { join, dirname, basename, resolve } from 'node:path'
 
-const SCHEMA = `
+export const META_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+`
+const SCHEMA = META_SCHEMA + `
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
@@ -22,13 +24,32 @@ CREATE TABLE IF NOT EXISTS events (
 );
 `
 
+const storeRoots = new WeakMap()
+
+// 恢复命令先移开原目录。两次改名之间中断时，不得让自动重启在原处创建空库。
+export function prepareDataRoot(dataRoot) {
+  const root=resolve(dataRoot)
+  if (!existsSync(join(root,'state.db')) && existsSync(dirname(root))) {
+    const prefix=basename(root)+'.broken.'
+    if (readdirSync(dirname(root)).some(name=>name.startsWith(prefix) && /^\d{8}-\d{6}$/.test(name.slice(prefix.length)))) {
+      throw new Error('发现未完成的目录恢复，请停机核对原始备份')
+    }
+  }
+  mkdirSync(root,{recursive:true})
+}
+
 export function openStore(dataRoot) {
   const file = join(dataRoot, 'state.db')
-  mkdirSync(dirname(file), { recursive: true })
+  prepareDataRoot(dataRoot)
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;')
   db.exec(SCHEMA)
+  storeRoots.set(db, dataRoot)
   return db
+}
+
+export function getStoreDataRoot(db) {
+  return storeRoots.get(db) ?? null
 }
 
 export function getMeta(db, key, fallback = null) {

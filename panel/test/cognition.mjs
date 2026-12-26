@@ -10,7 +10,43 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSection, SECTION_NAME, SECTION_ORDER, RULES_NAME } from '../src/cognition.js'
+import { createSection, SECTION_NAME, SECTION_ORDER, RULES_NAME, renderPerspectiveHint } from '../src/cognition.js'
+
+test('换位提示仅显式开启时注册，工作模式可切换且不改动规则、引文或心境',async()=>{
+  const config={engineEnabled:true,workModeEnabled:false}
+  const cognition={briefRules:'Rules',renderBrief:()=>'Evidence',renderMood:()=>'Soft'}
+  const ctx=mockCtx()
+  const section=createSection({config,cognition})
+  section.note('a','PRIVATE_EXAMPLE')
+  const before=section.render('a')
+  assert.equal(renderPerspectiveHint(), '')
+  assert.equal(renderPerspectiveHint({enabled:'true'}),'')
+  await section.register(ctx)()
+  assert.equal(ctx.registered.length,2)
+  config.perspectiveHintEnabled=true
+  const calls=new Map()
+  const stop=section.register({systemPrompt:{section(row) {
+    calls.set(row.name,row)
+    return ()=>calls.delete(row.name)
+  }}})
+  const hint=calls.get('lianxi:perspective')
+  assert.equal(hint.interpolate,false)
+  const daily=hint.text()
+  config.workModeEnabled=true
+  const work=hint.text()
+  assert.notEqual(daily,work)
+  for (const message of [daily,work]) {
+    assert.ok(message.length>0 && message.length<=60)
+    assert.doesNotMatch(message,/PRIVATE_EXAMPLE|Evidence|Soft|Rules/)
+  }
+  section.note('a','PRIVATE_EXAMPLE')
+  assert.equal(section.render('a'),before)
+  assert.equal(calls.get(RULES_NAME).text,'Rules')
+  config.engineEnabled=false
+  assert.equal(hint.text(),'')
+  await stop()
+  assert.equal(calls.size,0)
+})
 
 /** 假 ctx：只提供 systemPrompt.section，记下注册了什么。 */
 function mockCtx({ withPrompt = true } = {}) {

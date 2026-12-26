@@ -181,6 +181,8 @@ test('npm 交付清单只含十张指定原画、已审核短片、动画与运�
     assert.ok(![...paths].some(path => /^art\/(?:clips\/)?04\./i.test(path)), '已移除场景不得进入安装包')
     for (const name of ['actor', 'paint', 'raster', 'rig', 'scenery', 'clips']) assert.ok(paths.has('src/portrait/' + name + '.js'), name)
     assert.ok(paths.has('src/portrait-video.js'))
+    assert.ok(paths.has('src/web-search.js'))
+    assert.ok(paths.has('src/memory-vault.js'))
     assert.deepEqual(Object.keys(CLIPS).sort(), ids)
     assert.equal(new Set(Object.values(CLIPS).map(c => c.video)).size, ids.length, '每个场景应有独立成片')
     const approved = Object.keys(CLIPS).map(id => 'art/clips/' + id + '.mp4')

@@ -52,6 +52,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   }
 
   function finishInput(windowId) {
+    active.get(windowId)?.lifetime.abort()
     active.delete(windowId)
     section?.said?.delete(windowId)
     try {
@@ -61,16 +62,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     catch { log?.warn?.('[nerve] 清理本轮参考失败') }
   }
 
+  function beginInput(windowId,framed) {
+    const turn={received:false,framed,lifetime:new AbortController()}
+    active.set(windowId,turn)
+    if (active.size>256) finishInput(active.keys().next().value)
+    return turn
+  }
+
   async function receive(windowId, msg, input, signal) {
     if (!windowId || signal?.aborted || !enabled()) return
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
     const key = eventId == null ? null : JSON.stringify([windowId, eventId])
     if (handled.get(msg) === windowId || (key && delivered.has(key))) return
-    const turn = active.get(windowId) ?? { received: false }
-    active.set(windowId, turn)
-    if (active.size > 256) finishInput(active.keys().next().value)
-    const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal })
+    // 没有 turn/start 和预检钩子的旧宿主将每条真人消息作为新回合。
+    const current=active.get(windowId)
+    const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
+    const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
+      turnSignal:turn.lifetime.signal })
     // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
     if (turn !== active.get(windowId) || result?.disabled || signal?.aborted || !enabled()) return
     handled.set(msg, windowId)
@@ -124,6 +133,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         if (reset) {
           managed.delete(windowId)
           finishInput(windowId)
+          if (type==='turn/start' && enabled()) beginInput(windowId,true)
         }
       }
       if (reset) return
@@ -167,7 +177,9 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function wrapSelfSpeech(text, reason) {
     return [
       '（这是你自己的时间，不是对方发来的话。）',
-      reason === 'promised' ? '对方曾请你联系。按当前时间自然回应，不要声称已经设置或执行定时任务。' : '你想跟对方说点什么，就说了。',
+      reason === 'promised'
+        ? '对方曾请你联系。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明，也不要声称已经设置或执行定时任务。'
+        : '你想跟对方说点什么，就说了。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明。',
       text,
     ].join('\n')
   }

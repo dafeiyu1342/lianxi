@@ -52,6 +52,12 @@ check('boot() 返回 brain', brain !== undefined && brain !== null)
 const status = brain.status()
 console.log('      status() 顶层键:', Object.keys(status).join(', '))
 
+// 旧素材用随包立绘，模拟服务另返回绘图存储测试的 1×1 PNG，避免串图而不自知。
+const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const oldBytes = readFileSync(join(PANEL_ROOT,'art','03.jpg'))
+const material = brain.paintings.add({prompt:'旧素材 PRIVATE_MATERIAL',b64:oldBytes.toString('base64'),ext:'jpg',imported:true})
+check('旧素材已经写入隔离数据目录',material.persisted && material.imported)
+
 // ---------- 2. 真插件 + 假宿主 ----------
 console.log('\n[2] Host 插件')
 const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
@@ -59,11 +65,15 @@ const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).h
 /** 假的 webServer：收下路由，能按 path 调。 */
 const routes = new Map()
 const effects = []
-const exposed = new Set()
+const exposed = new Map()
+let duplicateTool = false
 const ctx = {
   tools: {register(tool) {
-    if (exposed.has(tool.name)) throw Error('duplicate tool')
-    exposed.add(tool.name)
+    if (exposed.has(tool.name)) {
+      duplicateTool = true
+      throw Error('duplicate tool')
+    }
+    exposed.set(tool.name,tool)
     return ()=>exposed.delete(tool.name)
   }},
   logger: { warn: (message) => console.log('      warn:', message) },
@@ -86,13 +96,16 @@ const ctx = {
 instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
-check('只注册 12 条状态与操作路由、固定动画模块和已审核短片', routes.size === 12 + animationFiles.length + Object.keys(CLIPS).length, `实际 ${routes.size}：${[...routes.keys()].join(', ')}`)
+const endpoints = ['status','events','portrait','interact','sleep','evolution','memory-vault','config','model-connect',
+  'models','model-models','model-test','embed-test','secret','studio','painting','ops']
+check('只注册固定操作路由、动画模块和已审核短片', routes.size === endpoints.length + animationFiles.length + Object.keys(CLIPS).length)
+check('不注册旧图片上传入口',!routes.has('/api/lianxi/painting-import'))
 check('注册了 /events', routes.has('/api/lianxi/events'))
 check('注册了 /status', routes.has('/api/lianxi/status'))
 check('注册了 /config', routes.has('/api/lianxi/config'))
 check('注册了 /secret', routes.has('/api/lianxi/secret'))
 check('注册了 /portrait', routes.has('/api/lianxi/portrait'))
-for (const path of ['status', 'events', 'portrait', 'interact', 'sleep', 'evolution', 'config', 'model-connect', 'models', 'model-models', 'model-test', 'secret']) {
+for (const path of endpoints) {
   check(path + ' 要求宿主身份认证', routes.get('/api/lianxi/' + path)?.auth === 'required')
 }
 check('portrait 使用 resource 路由', typeof routes.get('/api/lianxi/portrait')?.resource === 'function')
@@ -144,10 +157,29 @@ check('config 也在里面', s?.config?.engineEnabled !== undefined)
 const gesture = { kind: 'pat', eventId: 'pat-1' }
 const post = (name, body) => call('/api/lianxi/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, ownerPeer)
 check('模型能按需查询自身感受',exposed.has('lianxi_state'))
-check('关闭后注销工具，避免保留无用定义',
-  (await post('config',{patch:{selfSenseEnabled:false}})).status===200 && !exposed.has('lianxi_state'))
+check('模型能按需调用联网搜索',exposed.has('lianxi_search'))
+const searchTool = exposed.get('lianxi_search')
+check('关闭感受工具保留原搜索工具与两项创作能力',
+  (await post('config',{patch:{selfSenseEnabled:false}})).status===200 && !exposed.has('lianxi_state') &&
+  exposed.get('lianxi_search')===searchTool && exposed.has('lianxi_jot') && exposed.has('lianxi_draw'))
 check('重新开启会恢复感受工具',
   (await post('config',{patch:{selfSenseEnabled:true}})).status===200 && exposed.has('lianxi_state'))
+const toolNames = ['lianxi_state','lianxi_search','lianxi_jot','lianxi_draw']
+check('只注册感受、搜索、手记和本地画笔四个工具',exposed.size===4 && toolNames.every(name=>exposed.has(name)))
+check('关闭引擎总开关会注销全部工具',
+  (await post('config',{patch:{engineEnabled:false}})).status===200 && exposed.size===0)
+check('重新开启引擎总开关会恢复全部工具',
+  (await post('config',{patch:{engineEnabled:true}})).status===200 && exposed.size===4 && toolNames.every(name=>exposed.has(name)))
+check('停用手记仍可感受、搜索和本地绘画',
+  (await post('config',{patch:{creativeNotesEnabled:false}})).status===200 &&
+  !exposed.has('lianxi_jot') && exposed.has('lianxi_state') && exposed.has('lianxi_search') && exposed.has('lianxi_draw'))
+check('停用画笔和外部图片服务仍可记下画稿',
+  (await post('config',{patch:{creativeNotesEnabled:true,localDrawingEnabled:false,imageEnabled:false}})).status===200 &&
+  exposed.has('lianxi_jot') && !exposed.has('lianxi_draw'))
+check('本地绘画无需打开外部图片服务',
+  (await post('config',{patch:{localDrawingEnabled:true}})).status===200 &&
+  exposed.has('lianxi_draw') && !(await panelStatus()).config.imageEnabled)
+await post('config',{patch:{imageEnabled:true}})
 check('互动拒绝 GET', (await call('/api/lianxi/interact')).status === 405)
 check('互动拒绝纯文本', (await call('/api/lianxi/interact', { method: 'POST', body: JSON.stringify(gesture) })).status === 415)
 for (const body of [null, { kind: 'pat' }, { ...gesture, windowId: 'other' }, { ...gesture, kind: 'say' }, { ...gesture, eventId: ' ' }]) {
@@ -256,12 +288,12 @@ check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvol
 // 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
 const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
   'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
-  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled']
+  'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled','creativeNotesEnabled','localDrawingEnabled']
 const invalidFields = {
   ...Object.fromEntries(switches.map(k => [k,'false'])),
   quietStart:'-1:30', quietEnd:'24:00', speakStart:'8:00', speakEnd:'00:60',
   deepTidyHour:24, dailyLimit:0, bucketShares:{muse:.9}, timezone:'No/Such_Zone', writeGate:'disabled',
-  retentionDays:{audit:-1}, archiveAfterDays:0, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageModel:12,
+  retentionDays:{audit:-1}, archiveAfterDays:0, embedMode:'unknown', embedFloor:1, imageProvider:'unknown', imageProtocol:'unknown', imageModel:12,
   imageApiEndpoint:'http://:', searchProvider:'unknown', searchApiEndpoint:'https://a b', chatChannel:42,
   chatChannelName:{}, chatHostProvider:'x\n', chatApiEndpoint:'not-a-url', chatModel:[], chatHeaders:{bad:null},
   chatChannels:[{ id:'a',name:'ok',extra:true }], chatDiscoveredModels:[{id:'ok',secret:'PRIVATE'}],
@@ -306,10 +338,21 @@ const route = '/api/lianxi/evolution'
 const ownerWrite = body => ({ method:'POST', headers:{'content-type':'application/json','x-role':'owner'}, body:JSON.stringify(body) })
 const member = { principal:{kind:'member'}, signal:new AbortController().signal }
 const memberSnapshot = (await call('/api/lianxi/status',{},member)).body.status
+const opsPath='/api/lianxi/ops'
+check('运维状态只开放给同源所有者',!('opsHealth' in memberSnapshot) &&
+  (await call(opsPath,{},member)).status===403 &&
+  (await call(opsPath,{headers:{'sec-fetch-site':'cross-site'}},ownerPeer)).status===403 &&
+  (await call(opsPath,{method:'POST'},ownerPeer)).status===405)
+const ops=await call(opsPath,{},ownerPeer)
+check('运维只读摘要不披露目录或审计明细',ops.status===200 && ops.body.audit.ok &&
+  Array.isArray(ops.body.backup.slots) && !JSON.stringify(ops.body).includes(dataRoot) &&
+  !/payload|record_hash|prev_hash/.test(JSON.stringify(ops.body)) &&
+  (await call('/api/lianxi/status',{},ownerPeer)).body.status.opsHealth.audit.checkedAt===ops.body.audit.checkedAt)
 check('普通账号不读取原窗事项和分层统计', memberSnapshot && !('affairs' in memberSnapshot) && !('memoryTiers' in memberSnapshot))
 const modelPath = '/api/lianxi/model-connect'
 const configRoute = '/api/lianxi/config'
 const protectedFields = {
+  creativeNotesEnabled:false,localDrawingEnabled:false,imageProtocol:'dashscope',
   archiveEnabled:false, archiveRecallEnabled:false, archiveAfterDays:7,selfSenseEnabled:false,
   selfEvolutionEnabled:true,reviewEnabled:false,auditEnabled:false,encryptionEnabled:false,
   writeGate:'off',retentionEnabled:false,retentionDays:{events:1},dailyLimit:555,bucketShares:{muse:.2},timezone:'UTC',
@@ -430,14 +473,137 @@ try {
   check('所有者渠道和自定义头仍然完好',ownerRead.config.chatHeaders['X-Test']===privateValue
     && ownerRead.config.chatChannels[0].id===privateValue && ownerRead.config.chatApiEndpoint===details.chatApiEndpoint)
 
+  // 测试端替代图片服务，只接收本用例的合成请求。持久化、审批和图片路由仍走真引擎。
+  const studio = body => post('studio',body)
+  const studioPath = '/api/lianxi/studio'
+  const picture = (query,peer,init) => invokeRoute(routes.get('/api/lianxi/painting'),
+    new Request('http://127.0.0.1/api/lianxi/painting?'+query,init),peer)
+  const oldImage = 'id='+material.id+'&legacy=1'
+  for (const peer of [member,{}, {...ownerPeer,signal:AbortSignal.abort()}]) {
+    const denied = await Promise.all(['notes.list','drafts.list','paintings.list','materials.list']
+      .map(action=>call(studioPath,ownerWrite({action}),peer)))
+    check('工作室目录与图片都要求有效所有者',denied.every(r=>r.status===403) && (await picture(oldImage,peer)).status===403)
+  }
+  check('工作室拒绝跨站提交和非 JSON', (await call(studioPath,cross,ownerPeer)).status===403 &&
+    (await call(studioPath,{method:'POST',body:'{}'},ownerPeer)).status===415)
+  check('工作室不接受图片上传或手填画稿',
+    (await studio({action:'paintings.import',b64:pixel})).status===400 &&
+    (await studio({action:'notes.create',kind:'draft',text:'冒名画稿',requestId:'panel-fake-draft-001'})).status===400)
+  const materials = (await studio({action:'materials.list'})).body.items
+  check('历史素材单列，不计入鲢汐作品',materials.length===1 && materials[0].id===material.id &&
+    !('source' in materials[0]) && (await studio({action:'paintings.list'})).body.total===0 &&
+    (await studio({action:'paintings.get',id:material.id})).status===404)
+  const previousImage = await picture(oldImage,ownerPeer)
+  check('素材只能在所有者的素材入口读取',previousImage.status===200 &&
+    previousImage.headers.get('content-type')==='image/jpeg' && Buffer.from(await previousImage.arrayBuffer()).equals(oldBytes) &&
+    (await picture('id='+material.id,ownerPeer)).status===404)
+  check('素材拒绝跨站读取和歧义参数',
+    (await picture(oldImage,ownerPeer,{headers:{'sec-fetch-site':'cross-site'}})).status===403 &&
+    (await picture(oldImage+'&legacy=1',ownerPeer)).status===400 &&
+    (await picture(oldImage+'&id=p2',ownerPeer)).status===400)
+
+  const session = {id:'web:panel-artist'}
+  const first = {kind:'draft',title:'雨后',text:'雨后玻璃窗 PRIVATE_STUDIO_A',size:'1536x1024'}
+  const second = {kind:'draft',title:'水面',text:'水面落花 PRIVATE_STUDIO_B',size:'1024x1536'}
+  for (const plan of [first,second]) {
+    await host.brain.receive({windowId:session.id,source:'human',eventId:plan.title,payload:'窗外的风很轻。'})
+    const receipt = await exposed.get('lianxi_jot').execute(plan,{agent:{session},signal:new AbortController().signal})
+    host.brain.endTurn(session.id)
+    check('原生手记工具仅将画稿加入待确认列表',receipt==='Local draft saved. Owner approval needed to draw.')
+  }
+  const queue = (await studio({action:'drafts.list'})).body
+  check('两份画稿分别待确认，列表不含提交凭据',queue.total===2 && !('configToken' in queue) &&
+    queue.items.every(p=>p.state==='pending' && !('text' in p)))
+  check('公共状态只含数量，不带画稿或素材正文',!JSON.stringify(await panelStatus()).includes('PRIVATE_'))
+  const requests = []
+  const originalFetch = globalThis.fetch
+  const result = Promise.withResolvers()
+  globalThis.fetch = async (url,options) => {
+    if (url!==details.imageApiEndpoint+'/images/generations' || options.method!=='POST') throw Error('禁止外部请求')
+    requests.push(JSON.parse(options.body))
+    return result.promise
+  }
+  try {
+    await post('secret',{name:'image',value:'synthetic-image-fixture'})
+    await post('config',{patch:{imageEnabled:true,imageProtocol:'openai'}})
+    const [a,b] = await Promise.all([first,second].map(plan=>studio({action:'drafts.get',
+      id:queue.items.find(p=>p.title===plan.title).id})))
+    const page = a.body.draft
+    check('确认页绑定具体画稿、版本和画幅',a.status===200 && b.status===200 &&
+      page.text===first.text && page.size===first.size && a.body.configToken!==b.body.configToken)
+    const run = {action:'paint.start',draftId:page.id,expectedVersion:page.version,
+      requestId:'panel-approval-0001',confirmed:true,configToken:a.body.configToken}
+    check('普通成员不能确认绘制',(await call(studioPath,ownerWrite(run),member)).status===403)
+    check('替换画稿正文和收藏的组合操作整笔拒绝',
+      (await studio({action:'notes.update',id:page.id,expectedVersion:page.version,patch:{text:'改稿',favorite:true}})).body.reason==='read-only')
+    for (const invalid of [{confirmed:false},{prompt:'手填的提示词'},{size:'1024x1024'}]) {
+      check('禁止绕过逐稿确认或更换原稿参数',(await studio({...run,...invalid})).status===400)
+    }
+    check('拒绝跨稿使用确认凭据和过期版本',
+      (await studio({...run,configToken:b.body.configToken})).body.reason==='config-changed' &&
+      (await studio({...run,expectedVersion:page.version+1})).body.reason==='draft-changed' && requests.length===0)
+    for (const imageModel of ['alternate-image',a.body.model]) {
+      const saved=await post('config',{patch:{imageModel}})
+      const current=await call('/api/lianxi/config',{},ownerPeer)
+      check('画图模型保存、读取和推送的修订号一致',saved.status===200 &&
+        saved.body.configRevision===current.body.configRevision && current.body.configRevision===(await panelStatus()).configRevision)
+    }
+    check('模型切回原值不恢复旧确认',(await studio(run)).body.reason==='config-changed' && requests.length===0)
+    run.configToken=(await studio({action:'drafts.get',id:page.id})).body.configToken
+    const revision=(await panelStatus()).configRevision
+    for (const value of ['rotated-synthetic-image','synthetic-image-fixture']) {
+      check('成功保存画图密钥',(await post('secret',{name:'image',value})).status===200)
+    }
+    check('密钥切回原值不恢复旧确认，并推送配置修订号',
+      (await panelStatus()).configRevision>revision && (await studio(run)).body.reason==='config-changed' && requests.length===0)
+    run.configToken=(await studio({action:'drafts.get',id:page.id})).body.configToken
+    const submitted = await studio(run)
+    const repeated = await studio(run)
+    const active = (await studio({action:'drafts.get',id:page.id})).body
+    const other = (await studio({action:'drafts.get',id:b.body.draft.id})).body
+    check('在画任务标注原稿，另一份草稿不继承该稿的最近结果',
+      active.active.draftId===page.id && active.latest.draftId===page.id &&
+      other.active.draftId===page.id && other.latest===null)
+    result.resolve(Response.json({data:[{b64_json:pixel}]}))
+    const status = {action:'paint.status',requestId:run.requestId}
+    let job = (await studio(status)).body.job
+    for (let i=0;i<50 && job.state==='running';i++) {
+      await new Promise(resolve=>setImmediate(resolve))
+      job = (await studio(status)).body.job
+    }
+    check('同一确认重投只模拟一次，提交内容和尺寸来自获准画稿',submitted.status===200 && repeated.status===200 &&
+      job.state==='succeeded' && job.draftId===page.id && requests.length===1 && requests[0].n===1 &&
+      requests[0].prompt===first.text && requests[0].size===first.size)
+    const left = (await studio({action:'drafts.list'})).body.items
+    check('批准第一稿不批准第二稿，已成图原稿不可再次提交',
+      left.length===1 && left[0].id===b.body.draft.id &&
+      (await studio({...run,requestId:'panel-approval-0002'})).body.reason==='already-drawn' && requests.length===1)
+    const art = (await studio({action:'paintings.list'})).body.items
+    const image = await picture('id='+job.paintingId+'&download=1',ownerPeer)
+    check('画册只列鲢汐原创，成图不可从素材入口读取',art.length===1 &&
+      art[0].id===job.paintingId && art[0].source==='lianxi' && art[0].medium==='service' &&
+      (await picture('id='+job.paintingId+'&legacy=1',ownerPeer)).status===404 &&
+      (await studio({action:'materials.get',id:job.paintingId})).status===404)
+    check('作品下载受保护且不缓存',image.status===200 && image.headers.get('content-type')==='image/png' &&
+      image.headers.get('cache-control').includes('no-store') && image.headers.get('content-disposition').startsWith('attachment') &&
+      Buffer.from(await image.arrayBuffer()).equals(Buffer.from(pixel,'base64')))
+    const summary = (await call('/api/lianxi/status',{},ownerPeer)).body.status.paintings
+    check('状态帧分开计数成图、素材和待确认稿，不写入私人原文',summary.count===1 &&
+      summary.legacy===1 && summary.drafts===1 && !JSON.stringify(summary).includes('PRIVATE_'))
+  } finally {
+    globalThis.fetch = originalFetch
+    await post('config',{patch:{imageEnabled:false}})
+  }
+
   // 敏感操作使用假服务。拒绝路径不应读取、写入密钥或调用模型。
   let touched=0
-  const modelMethods=['writeNamedSecret','fetchModelsFromEndpoint','testModelCall','connectModel']
+  const modelMethods=['writeNamedSecret','fetchModelsFromEndpoint','testModelCall','testEmbedCall','connectModel']
   const previousMethods=modelMethods.map(k=>host[k])
   const synthetic = 'SYNTHETIC_NOT_FOR_RESPONSES'
   const probes={
     secret:{name:'main',value:synthetic},'model-models':{endpoint:details.chatApiEndpoint},
-    'model-test':{model:privateValue},'model-connect':{patch:{modelEnabled:false},apiKey:synthetic},
+    'model-test':{model:privateValue},'embed-test':{endpoint:details.chatApiEndpoint,model:privateValue},
+    'model-connect':{patch:{modelEnabled:false},apiKey:synthetic},
   }
   const provider = '/api/lianxi/models'
   try {
@@ -471,7 +637,7 @@ try {
     check('被拒绝的操作没有触发敏感服务或写盘',!touched && readFileSync(configPath,'utf8')===beforeProbes)
     const known=await call(provider,{},ownerPeer)
     check('同源所有者按 GET 枚举宿主模型',known.body.providers?.[0].baseURL===details.chatApiEndpoint)
-    for(const name of ['model-test','model-models','secret']) {
+    for(const name of ['model-test','embed-test','model-models','secret']) {
       const r=await post(name,probes[name])
       check(name+' 上游异常只返回固定短码',r.status===500 && !JSON.stringify(r.body).includes(synthetic))
     }
@@ -667,7 +833,7 @@ check('给出原因', missingBody.reason === 'engine-unavailable')
 // ---------- 收尾 ----------
 for (const { dispose } of effects.reverse()) await dispose()
 check('卸载后 /portrait 路由已注销', !routes.has('/api/lianxi/portrait') && routes.size === 0, `剩余 ${routes.size}`)
-check('卸载时注销感受工具',exposed.size===0)
+check('各工具无重复注册，卸载时全部注销',!duplicateTool && exposed.size===0)
 rmSync(dataRoot, { recursive: true, force: true })
 
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)

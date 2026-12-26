@@ -6,7 +6,7 @@
 //   - 每秒调 tickAll() 驱动情绪/神经化学/身体时钟/内循环随真实时间演化
 
 import { pathToFileURL } from 'node:url'
-import { mkdirSync } from 'node:fs'
+import { prepareDataRoot } from './core/store.js'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createBrain } from './core/brain.js'
@@ -17,7 +17,7 @@ const TICK_MS = 1000
 export function boot(options = {}) {
   // 单实例运行。独立锁库不占用 state.db 的写事务，进程异常退出时由系统释放。
   const root = options.dataRoot || defaultDataRoot()
-  mkdirSync(root, { recursive: true })
+  prepareDataRoot(root)
   const lock = new DatabaseSync(join(root, '.writer.sqlite'))
   try {
     lock.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
@@ -69,6 +69,7 @@ export function boot(options = {}) {
       if (stopped) return
       stopped = true
       clearInterval(heartbeat)
+      brain.studio?.close()
       brain.watchdog.stop()
       try { brain.watchdog.snapshot() } catch { /* 最后一份快照写不下也不能让停机失败 */ }
       try { brain.store.close() } finally { lock.close() }

@@ -26,25 +26,51 @@ const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider',
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
 const AUDIT_FIELDS = [
-  'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled',
+  'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
+  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
-  'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'timezone', 'writeGate',
-  'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider',
+  'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
+  'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
+  'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider', 'imageProtocol',
   'imageApiEndpoint', 'imageModel', 'searchProvider', 'searchApiEndpoint', 'retentionEnabled',
   'retentionDays', 'workModeEnabled', 'chatChannelName', 'chatChannels', 'chatDiscoveredModels',
   'archiveEnabled', 'archiveAfterDays', 'archiveRecallEnabled', 'selfSenseEnabled',
+  'willpowerLimit', 'backupEnabled', 'backupIntervalHours', 'backupSlots',
+  'creativeNotesEnabled', 'localDrawingEnabled',
   'chatAutoConnect', ...MODEL_SETTINGS,
 ]
 
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled']) {
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled',
+    'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
+  if (Object.hasOwn(patch, 'emotionExpression') && ['restrained', 'natural', 'vivid'].includes(config.emotionExpression)) {
+    result.emotionExpression = config.emotionExpression
+  }
+  if (Object.hasOwn(patch, 'emotionSensitivity') && Number.isFinite(config.emotionSensitivity)
+    && config.emotionSensitivity >= 0.5 && config.emotionSensitivity <= 2.0) {
+    result.emotionSensitivity = config.emotionSensitivity
+  }
   if (Object.hasOwn(patch, 'writeGate') && ['warn', 'enforce', 'off'].includes(config.writeGate)) result.writeGate = config.writeGate
+  if (Object.hasOwn(patch, 'embedMode') && ['local', 'cloud', 'off'].includes(config.embedMode)) result.embedMode = config.embedMode
+  if (Object.hasOwn(patch, 'imageProtocol') && ['openai', 'dashscope'].includes(config.imageProtocol)) result.imageProtocol = config.imageProtocol
+  if (Object.hasOwn(patch, 'embedFloor') && Number.isFinite(config.embedFloor)
+    && config.embedFloor >= 0.2 && config.embedFloor <= 0.95) result.embedFloor = config.embedFloor
+  if (Object.hasOwn(patch, 'embedDimensions') && (config.embedDimensions === null
+    || (Number.isSafeInteger(config.embedDimensions) && config.embedDimensions >= 64 && config.embedDimensions <= 4096))) {
+    result.embedDimensions = config.embedDimensions
+  }
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
+  if (Object.hasOwn(patch, 'willpowerLimit') && Number.isSafeInteger(config.willpowerLimit)
+    && config.willpowerLimit >= 0 && config.willpowerLimit <= 100) result.willpowerLimit = config.willpowerLimit
+  if (Object.hasOwn(patch, 'backupIntervalHours') && Number.isSafeInteger(config.backupIntervalHours)
+    && config.backupIntervalHours >= 1 && config.backupIntervalHours <= 168) result.backupIntervalHours = config.backupIntervalHours
+  if (Object.hasOwn(patch, 'backupSlots') && Number.isSafeInteger(config.backupSlots)
+    && config.backupSlots >= 1 && config.backupSlots <= 10) result.backupSlots = config.backupSlots
   if (Object.hasOwn(patch, 'archiveAfterDays') && Number.isSafeInteger(config.archiveAfterDays)
     && config.archiveAfterDays >= 1 && config.archiveAfterDays <= 3650) result.archiveAfterDays = config.archiveAfterDays
   for (const [key, members, valid] of [
@@ -130,19 +156,21 @@ function statusConfig(config) {
   // strings, endpoints, private bindings, and future ad hoc config stay on /config.
   const safe = {}
   for (const key of [
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled',
+    'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
     'deepTidyHour', 'dailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
-    'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays',
+    'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
+  if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
     if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
   }
   for (const [key, values] of Object.entries({
     embedMode: ['local', 'cloud', 'off'], writeGate: ['warn', 'enforce', 'off'],
+    emotionExpression: ['restrained', 'natural', 'vivid'],
     imageProvider: ['openai', 'custom'], imageProtocol: ['openai', 'dashscope'], searchProvider: ['tavily', 'free'],
   })) if (values.includes(visible[key])) safe[key] = visible[key]
   for (const [key, members] of Object.entries({ llmLimits: ['sleep'], bucketShares: ['muse', 'speak', 'sleep', 'feel'], retentionDays: ['events', 'evidence', 'review', 'audit', 'contextual'] })) {
@@ -180,6 +208,8 @@ const SAFE_EXPERIENCE_REASONS = new Set([
   '正负情绪同时在场，心里有些复杂', '对方表达歉意，心里更踏实了一些', '受到对方复杂情绪的牵动',
   '感受到对方情绪低落或紧绷，心里跟着牵挂起来', '感受到对方情绪不错，心里也跟着暖了一点',
   '联想到过往类似情形，心里隐约有些担心', '眼下没有新波动，延续刚才的情绪余韵', '情绪平稳，没有明显波动',
+  '心里泛起一股酸意和占有欲', '兴奋得有点按捺不住', '心里一阵发软，很心疼对方',
+  '被对方哄住了，心里的气散了大半',
 ])
 const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
   '语气柔和下来，慢慢放松', '语气柔和温暖，带着一点愉快', '语气轻快些，带点小小惊讶',
@@ -201,12 +231,22 @@ const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
   '语气轻快温和，顺着对方的好心情回应', '语气略带谨慎和提醒，不过度渲染焦虑',
   '把情绪往里收了收，语气尽量平稳克制', '心里有波澜但表现克制，语气温和',
   '语气略带余绪，自然收着一点', '保持温和轻快的余韵', '语气平稳沉静', '自然平和地回应',
+  '带着点醋意和别扭，酸溜溜试探又不肯直接服软', '语气雀跃上扬，兴致勃勃多说几句',
+  '语气放软又护短，急切关心对方的情况', '火气退下去心也软了，带着点别扭顺坡下驴',
 ])
+const SAFE_NUANCES = new Set(['jealous', 'possessive', 'excited', 'pity', 'furious', 'sulking', 'flustered'])
+const SAFE_LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
 
 function publicStatus(status) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return status
   // 新增的内部字段不自动进入 /status 和 SSE。面板没有可用于绑定联系人的会话身份。
   const out = { config: statusConfig(status.config) }
+  const health=status.opsHealth?.audit
+  if (health && typeof health.ok==='boolean' && Number.isSafeInteger(health.checked) &&
+      Number.isSafeInteger(health.checkedAt) && (health.firstBadId===null || Number.isSafeInteger(health.firstBadId))) {
+    const {ok,checked,checkedAt,firstBadId}=health
+    out.opsHealth={audit:{ok,checked,checkedAt,firstBadId}}
+  }
   for (const key of ['revision', 'sleeping', 'neurochem', 'clock', 'memory', 'retention', 'recall',
     'reviewPending', 'auditCount', 'llm', 'lastDeepTidy']) {
     if (Object.hasOwn(status, key)) out[key] = status[key]
@@ -240,6 +280,15 @@ function publicStatus(status) {
       automation: Number.isSafeInteger(input.automation) && input.automation >= 0 ? input.automation : 0,
       invalidSource: Number.isSafeInteger(input.invalidSource) && input.invalidSource >= 0 ? input.invalidSource : 0,
       legacyPending: Number.isSafeInteger(input.legacyPending) && input.legacyPending >= 0 ? input.legacyPending : 0,
+      nuances: Array.isArray(input.nuances) ? [...new Set(input.nuances.filter((x) => SAFE_NUANCES.has(x)))].slice(0, 3) : [],
+      ...(input.lingering && typeof input.lingering === 'object' && SAFE_LINGERING_KINDS.has(input.lingering.kind)
+        && Number.isFinite(input.lingering.level) ? {
+        lingering: {
+          kind: input.lingering.kind,
+          level: Math.max(0, Math.min(1, Number(input.lingering.level))),
+          soothed: input.lingering.soothed === true,
+        },
+      } : {}),
     }
   }
   if (status.emotion && typeof status.emotion === 'object') {
@@ -301,13 +350,40 @@ function publicStatus(status) {
   }
   if (status.paintings && typeof status.paintings === 'object') {
     out.paintings = { count: Number(status.paintings.count) || 0, recent: [] }
+    for (const key of ['drafts','legacy']) {
+      const value=status.paintings[key]
+      if (Number.isSafeInteger(value) && value>=0) out.paintings[key]=value
+    }
   }
   if (status.tools && typeof status.tools === 'object') {
     out.tools = Object.fromEntries(Object.entries(status.tools).map(([key, value]) => [
       key, value && typeof value === 'object' ? { ...value, lastError: null } : value,
     ]))
   }
-  if (status.embed && typeof status.embed === 'object') out.embed = { ...status.embed, broken: null }
+  if (status.embed && typeof status.embed === 'object') {
+    const { local, cloud } = status.embed
+    out.embed = {
+      ready: !!status.embed.ready,
+      broken: null,
+      vectors: Number(status.embed.vectors) || 0,
+      dim: Number.isFinite(status.embed.dim) ? status.embed.dim : null,
+      mode: ['local', 'cloud', 'off'].includes(status.embed.mode) ? status.embed.mode : 'local',
+      floor: Number.isFinite(status.embed.floor) ? status.embed.floor : undefined,
+      ...(local && typeof local === 'object' ? {
+        local: { ready: !!local.ready, broken: null, vectors: Number(local.vectors) || 0, dim: Number.isFinite(local.dim) ? local.dim : null },
+      } : {}),
+      ...(cloud && typeof cloud === 'object' ? {
+        cloud: {
+          configured: !!cloud.configured,
+          ready: !!cloud.ready,
+          broken: null,
+          vectors: Number(cloud.vectors) || 0,
+          dim: Number.isFinite(cloud.dim) ? cloud.dim : null,
+          dimensions: Number.isFinite(cloud.dimensions) ? cloud.dimensions : null,
+        },
+      } : {}),
+    }
+  }
   if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, endpoint: undefined }
   return out
 }
@@ -496,8 +572,8 @@ export class EngineHost {
     if (this.brain === null) return null
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
-    const status = typeof this.brain.view === 'function' ? this.brain.view() : this.brain.status()
-    return { ...publicStatus(status), configRevision: this.configRevision }
+    const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
+    return { ...publicStatus(status), configRevision: this.configRevision, studio:!!this.brain.studio }
   }
 
   /** Owner-only configuration view. Never use this in /status or SSE. */
@@ -533,6 +609,11 @@ export class EngineHost {
         let changed = false
         try {
           const receipt = auditConfig(this.brain, actor, patch, current, next)
+          if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
+            this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
+          }
+          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
+            .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
           publish(receipt)
           changed = true
           replaceConfig(live, next)
@@ -973,6 +1054,92 @@ export class EngineHost {
   }
 
   /**
+   * 真实测试一次云端嵌入调用（OpenAI 兼容 /embeddings）。
+   * @param {{ endpoint?: string, model?: string, apiKey?: string, dimensions?: number|null, timeoutMs?: number }} [opts]
+   * @returns {Promise<{ ok: true, dim: number, latencyMs: number, model: string, endpoint: string } | { ok: false, reason: string, latencyMs: number }>}
+   */
+  async testEmbedCall({ endpoint = '', model = '', apiKey = '', dimensions = null, timeoutMs = 15000 } = {}) {
+    const t0 = Date.now()
+    const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
+    if (!rawEp || rawEp.length > 300 || !/^https?:\/\/[^\s]+$/i.test(rawEp)) {
+      return { ok: false, reason: '请填写有效的 http(s):// 云端嵌入端点', latencyMs: 0 }
+    }
+    try {
+      const parsedUrl = new URL(rawEp)
+      if (!parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+        return { ok: false, reason: '端点必须包含主机名且不能包含登录信息', latencyMs: 0 }
+      }
+    } catch {
+      return { ok: false, reason: '端点地址无效', latencyMs: 0 }
+    }
+    const cleanModel = String(model ?? '').trim()
+    if (!cleanModel || cleanModel.length > 100 || /[\r\n]/.test(cleanModel)) {
+      return { ok: false, reason: '请先填写合法的云端嵌入模型名', latencyMs: 0 }
+    }
+    const validDim = dimensions === null || dimensions === undefined || dimensions === ''
+      ? null
+      : (Number.isInteger(Number(dimensions)) && Number(dimensions) >= 64 && Number(dimensions) <= 4096 ? Number(dimensions) : NaN)
+    if (Number.isNaN(validDim)) {
+      return { ok: false, reason: '向量维度必须是 64~4096 的整数或留空', latencyMs: 0 }
+    }
+    const savedKey = this.readNamedSecret('embed')
+    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
+      ? apiKey.trim()
+      : (savedKey || '')
+    if (!effectiveKey) {
+      return { ok: false, reason: '请先配置云端嵌入密钥', latencyMs: 0 }
+    }
+    const base = rawEp.replace(/\/+$/, '')
+    const url = /\/embeddings$/i.test(base) ? base : `${base}/embeddings`
+    const reqBody = JSON.stringify({
+      model: cleanModel,
+      input: ['ping'],
+      ...(validDim !== null ? { dimensions: validDim } : {}),
+    })
+    const doFetch = this.fetchFn || globalThis.fetch
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), Math.min(60000, Math.max(2000, Number(timeoutMs) || 15000)))
+    try {
+      const res = await doFetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${effectiveKey}`,
+        },
+        body: reqBody,
+        signal: ctrl.signal,
+      })
+      clearTimeout(timer)
+      let raw = ''
+      try { raw = await res.text() } catch { raw = '' }
+      let payload = null
+      try { payload = raw ? JSON.parse(raw) : null } catch { payload = null }
+      if (!res.ok) {
+        const msg = payload?.error?.message ?? payload?.message ?? payload?.error ?? null
+        const detail = typeof msg === 'string' && msg.trim() ? `${res.status}：${msg.trim().slice(0, 160)}` : `HTTP ${res.status}`
+        return { ok: false, reason: detail, latencyMs: Math.max(1, Date.now() - t0) }
+      }
+      const vec = Array.isArray(payload?.data) ? payload.data[0]?.embedding : null
+      if (!Array.isArray(vec) || vec.length === 0 || !vec.every((v) => Number.isFinite(Number(v)))) {
+        return { ok: false, reason: '云端嵌入响应格式无效', latencyMs: Math.max(1, Date.now() - t0) }
+      }
+      return {
+        ok: true,
+        dim: vec.length,
+        latencyMs: Math.max(1, Date.now() - t0),
+        model: cleanModel,
+        endpoint: url,
+      }
+    } catch (cause) {
+      clearTimeout(timer)
+      const reason = cause?.name === 'AbortError'
+        ? '测试云端嵌入超时'
+        : String(cause?.message ?? cause).slice(0, 180)
+      return { ok: false, reason, latencyMs: Math.max(1, Date.now() - t0) }
+    }
+  }
+
+  /**
    * 立即触发引擎的真实模型接通（执行探针并挂载 provider 到 brain.llm）。
    * @returns {Promise<{ ok: boolean, connected: boolean, reason: string | null, latencyMs: number, modelStatus: any }>}
    */
@@ -1043,7 +1210,9 @@ export class EngineHost {
    */
   writeNamedSecret(name, value) {
     if (this.brain === null) throw new Error('引擎未加载')
-    return this.brain.saveSecret(name, value)
+    const state=this.brain.saveSecret(name, value)
+    if (name==='image') this.configRevision++
+    return state
   }
 
   // ---- 下面是旧的「主密钥存 secret.key 文件」那套，现已不用 ----

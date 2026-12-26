@@ -7,7 +7,7 @@
 //
 // 与治理层（governance/）分工：这里管「学什么」，治理层管「学进去的受不受审」。
 
-import { gateWrite } from '../governance/write-gate.js'
+import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { localWork, memoryMetadata, shareable } from './memory.js'
 import { cutWords } from './tokens.js'
 import { replyRecall, sourceText, validSource } from './reply.js'
@@ -57,8 +57,9 @@ const RECALL_COARSE_STOP = new Set([
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
-export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder: initial = null,
+export function createLearn({ memory, audit, config = null, writeGate = 'warn', now = Date.now, embedder: initial = null,
   getEmbedder = () => initial } = {}) {
+  const gateMode = () => config ? effectiveWriteGate(config, writeGate) : writeGate
   // ---- 判断：这条话值不值得记 ----
   /**
    * @param {string} text
@@ -97,7 +98,12 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   /** 已经有一模一样的记忆了吗（同一件事不记两遍）。 */
   function duplicate(s, origin, recordType, session) {
     try {
-      const rows = memory.list({ limit: 200, sessions: [session], filter: (r) => (r.session ?? null) === session }) || []
+      const rows = memory.list({
+        limit: null,
+        sessions: [session],
+        containsAny: s.length >= 2 ? [s] : [],
+        filter: (r) => (r.session ?? null) === session,
+      }) || []
       return rows.find((r) => String(r.content || '').trim() === s
         && ((r.tags || []).includes('origin:self') ? 'self' : 'user') === origin
         && (memoryMetadata(r).recordType === 'unknown' ? 'speech' : memoryMetadata(r).recordType) === recordType) || null
@@ -201,18 +207,29 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       const recency = Math.max(0, 1 - ageDays / 90)
       return score * (0.5 + 0.5 * recency)
     }
-    for (const m of literal) scored.set(m.id, { memory: m, score: scoreMemory(m) })
+    const isExactMatch = (m) => {
+      const prefix = '[' + m.session + '] '
+      const content = m.content.startsWith(prefix) ? m.content.slice(prefix.length) : m.content
+      return content.includes(q) || (terms.length > 0 && terms.every((term) => content.includes(term)))
+    }
+    let strongHits = 0
+    for (const m of literal) {
+      const score = scoreMemory(m)
+      scored.set(m.id, { memory: m, score })
+      if (score > 0 && isExactMatch(m)) strongHits++
+    }
 
-    // Recover older authorized context only when the recent window is saturated and has
-    // too few positive literal hits. memory.list applies session/silence filters in SQL;
-    // accessible repeats excludeId and scope checks, and the map deduplicates overlap.
-    if (scoped && maxResults > 0 && literal.length === 200
-        && [...scored.values()].filter((x) => x.score > 0).length < maxResults && grams.length) {
+    // Recover older context when the recent 200-row window is saturated and lacks enough exact
+    // matches, including unscoped calls and queries where recent rows only have weak hits.
+    const lookupTerms = [...new Set([...(q.length >= 2 ? [q] : []), ...terms, ...grams])]
+      .filter((term) => term.length >= 2)
+      .slice(0, 32)
+    if (maxResults > 0 && literal.length === 200 && strongHits < maxResults && lookupTerms.length) {
       const older = memory.list({
-        limit: 200,
-        sessions: [...allowed],
+        limit: 1000,
+        sessions: scoped ? [...allowed] : undefined,
         filter: accessible,
-        containsAny: grams,
+        containsAny: lookupTerms,
       }) || []
       for (const m of older) {
         if (!scored.has(m.id)) scored.set(m.id, { memory: m, score: scoreMemory(m) })
@@ -270,7 +287,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
   // 规则版：从多条 jot 碎片里找「反复出现的对象 + 稳定的述谓」，
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
   function reflect() {
-    const jots = memory.list({ layer: 'contextual', limit: 200,
+    const jots = memory.list({ layer: 'contextual', limit: null,
       filter: (m) => !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
         && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
@@ -295,7 +312,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       const write = () => {
         const r = gateWrite(memory, audit, 'self',
           `# 心智模型\n${model}`,
-          { reviewers: ['reflect', 'verify'], mode: writeGate, session: group[0].session ?? null, createdAt: now() }
+          { reviewers: ['reflect', 'verify'], mode: gateMode(), session: group[0].session ?? null, createdAt: now() }
         )
         if (!r.id) return r // 进入人工裁决的模型不消化原始碎片
         const tags = new Set(memory.get(r.id)?.tags || [])

@@ -9,7 +9,7 @@
 // 这是「记忆整理交给谁」的答案：交给「晚上那个我」——内循环的睡眠阶段。
 // 走预算闸限流，受写闸 + 审计约束（整理产物是写入，不是绕过治理）。
 
-import { gateWrite } from '../governance/write-gate.js'
+import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
 import { correctionInfo, isAppointment, linkedCorrection, superseded } from '../memory/corrections.js'
@@ -81,7 +81,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
       const tags = ['record:' + type, 'origin:' + origin, ...Array.from(refs, id => 'derived-from:' + id)]
       const r = gateWrite(memory, audit, 'knowledge', content, {
-        session: items[0].session, reviewers: ['reflect'], mode: config.writeGate || 'warn', createdAt: now(),
+        session: items[0].session, reviewers: ['reflect'], mode: effectiveWriteGate(config), createdAt: now(),
       })
       if (!r.id) return null
       const written = memory.update(r.id, { tags })
@@ -151,7 +151,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function consolidate() {
     // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
     const topics = new Map()
-    const fresh = memory.list({ layer: 'contextual', limit: 200, filter: item => {
+    const fresh = memory.list({ layer: 'contextual', limit: null, filter: item => {
       if (item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
       const words = extractKeywords(textOf(item))
       if (!words.length) return false
@@ -191,7 +191,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function reflect(insight) {
     const r = gateWrite(memory, audit, 'self',
       `# 反思\n${insight}`,
-      { reviewers: ['reflect', 'verify'], mode: config.writeGate || 'warn', createdAt: now() }
+      { reviewers: ['reflect', 'verify'], mode: effectiveWriteGate(config), createdAt: now() }
     )
     if (r.id) {
       const node = memory.get(r.id)
@@ -205,7 +205,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   async function generalize({ llm = null } = {}) {
     // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
     const seen = new Set()
-    const jots = memory.list({ layer: 'contextual', limit: 200, filter: m => {
+    const jots = memory.list({ layer: 'contextual', limit: null, filter: m => {
       if (!m.tags.includes('jot') || m.tags.includes('generalized')
           || memoryMetadata(m).origin !== 'user' || !eligible(m)) return false
       const id = m.tags.find(tag => tag.startsWith('source-id:'))?.slice(10) ?? m.id
@@ -242,7 +242,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
   // 原件与同字摘记只调用一次。模型有更短的复述时另写一条无发言锚的衍生记录。
   async function retell({ llm = null } = {}) {
-    const toRetell = memory.list({ layer: 'contextual', limit: 100,
+    const toRetell = memory.list({ layer: 'contextual', limit: llm ? 100 : null,
       filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
     if (toRetell.length === 0) return { retold: 0, byModel: 0 }
     let retold = 0

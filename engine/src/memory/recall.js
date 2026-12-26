@@ -59,6 +59,16 @@ const fading = (strength, since, now, halfLifeDays) => strength * 0.5 ** (Math.m
 export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel = () => 0.5, feeling = () => null, moodFit = () => 1, arousal = () => 0, random = Math.random } = {}) {
   let ctx = new Map()        // 当下情境：id → 最近兴奋的时间
   let inhibitions = []       // { kind:'compete'|'correct', from, to, strength, born, used, ctx }
+  // 只给竞争学习查重。实际抑制仍按原数组顺序作用，避免改变结果。
+  const contests = new Map()
+  function trackContest(x) {
+    let targets=contests.get(x.from)
+    if (!targets) {
+      targets = new Map()
+      contests.set(x.from,targets)
+    }
+    if (!targets.has(x.to)) targets.set(x.to,x)
+  }
   let tips = []              // 话到嘴边：{ id, cue, at, ripe }
   let primed = new Map()     // 上一句的余温：id → 激活
 
@@ -211,6 +221,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
       .sort((a, b) => b[1] - a[1])
     const tokMap = new Map(strong.map(([id]) => [id, fragmentTokens(tunnel.node(id))]))
     const lost = new Set()
+    let contextIds
     for (const [win, top] of strong) {
       if (lost.has(win)) continue
       for (const [lose, v] of strong) {
@@ -223,9 +234,12 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
         }
         lost.add(lose)
         if (!learn) continue
-        const x = inhibitions.find((i) => i.kind === 'compete' && i.from === win && i.to === lose)
+        const x = contests.get(win)?.get(lose)
         if (!x) {
-          inhibitions.push({ kind: 'compete', from: win, to: lose, strength: CONTEST.start, born: at, used: at, ctx: ctxIds(c) })
+          contextIds ??= ctxIds(c)
+          const pair={ kind: 'compete', from: win, to: lose, strength: CONTEST.start, born: at, used: at, ctx: [...contextIds] }
+          inhibitions.push(pair)
+          trackContest(pair)
         } else {
           const k = fading(x.strength, x.used, at, CONTEST.halfLifeDays)
           x.strength = round(Math.min(CONTEST.max, k + CONTEST.perWin * (1 - k / CONTEST.max)))
@@ -301,6 +315,11 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     tips = tips.filter((t) => t.id !== id)
     primed.delete(id)
     inhibitions = inhibitions.filter((x) => x.from !== id && x.to !== id)
+    contests.delete(id)
+    for (const [from,targets] of contests) {
+      targets.delete(id)
+      if (!targets.size) contests.delete(from)
+    }
     ctx.delete(id)
   }
 
@@ -444,6 +463,8 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     if (!s) return
     ctx = new Map(Array.isArray(s.ctx) ? s.ctx.filter((p) => Array.isArray(p) && tunnel.node(p[0])) : [])
     inhibitions = Array.isArray(s.inhibitions) ? s.inhibitions.filter((x) => x && tunnel.node(x.from) && tunnel.node(x.to)) : []
+    contests.clear()
+    for (const x of inhibitions) if (x.kind==='compete') trackContest(x)
     tips = Array.isArray(s.tips) ? s.tips.filter((t) => t && tunnel.node(t.id)) : []
     primed = new Map(Array.isArray(s.primed) ? s.primed.filter((p) => Array.isArray(p) && tunnel.node(p[0])) : [])
   }

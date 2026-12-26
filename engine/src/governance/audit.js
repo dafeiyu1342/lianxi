@@ -6,6 +6,19 @@ const ZERO = '0'.repeat(64)
 const VERSION = 2
 const CHECKPOINT = 'audit_compact'
 
+export const REQUIRED_AUDIT_OPS = Object.freeze(new Set([
+  'config_change',
+  'propose',
+  'review_decide',
+  'evolution_blocked',
+  'evolution_proposed',
+  'reply_tuning_blocked',
+  'reply_tuning_propose',
+  'reply_tuning_approve',
+  'reply_tuning_reject',
+  'reply_tuning_rollback',
+]))
+
 // 审批、接收和配置变更可能已有外层事务。只提交或回退此处拥有的保存点。
 function atomic(db, operation) {
   db.exec('SAVEPOINT audit_change')
@@ -55,7 +68,7 @@ export function ensureAuditSchema(db) {
   })
 }
 
-export function createAudit(db, secret, { now = Date.now } = {}) {
+export function createAudit(db, secret, { now = Date.now, isEnabled = () => true } = {}) {
   ensureAuditSchema(db)
 
   const insert = db.prepare(`INSERT INTO audit_log
@@ -110,16 +123,21 @@ export function createAudit(db, secret, { now = Date.now } = {}) {
     return { recordHash: hash, prevHash: row.prev_hash }
   }
 
-  function record(op, { nodeId = null, payload = {} } = {}) {
+  function record(op, { nodeId = null, payload = {}, force = false } = {}) {
     if (op === CHECKPOINT) throw new Error('audit-reserved-operation')
+    if (!force && !REQUIRED_AUDIT_OPS.has(op) && isEnabled() === false) {
+      return { skipped: true, reason: 'audit-disabled', recordHash: null, prevHash: lastHash() }
+    }
     return atomic(db, () => append(op, nodeId, payload, now()))
   }
 
   function verify() {
     const total = count()
-    const fail = (brokenAt, reason) => ({ ok: false, brokenAt, count: total, reason })
+    let checked = 0
+    const fail = (brokenAt, reason) => ({ ok: false, brokenAt, count: total, checked, reason })
     let first, prior, compacted = null
     for (const row of all.iterate()) {
+      checked++
       first ??= row
       if (prior && (row.prev_hash !== prior.record_hash || row.version < prior.version)) {
         return fail(row.id, 'invalid_predecessor')

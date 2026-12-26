@@ -253,7 +253,8 @@ src/panel/
 | 能力 | 位置 |
 |---|---|
 | `brain.view()` | 轻量状态：给面板推送用 |
-| `brain.paint(prompt)` / `brain.search(query)` | 读配置 + 凭据库的密钥调 `tools.js`；没配好静默降级，不算「她试了没成」；配好了没成才记一次（能动感） |
-| `brain.secretState(name)` / `brain.saveSecret(name, value)` | 具名密钥，名字只认 `image` / `search` |
+| `brain.drawOwn` / `brain.studio.run` | 本地画笔不联网。使用外部服务只能逐稿确认并登记请求，取消或断线不会自动重发。 |
+| `brain.search(query)` | 缺少密钥时可降级到公开搜索 |
+| `brain.secretState(name)` / `brain.saveSecret(name, value)` | 独立凭据包括 `main`、`image`、`search` 和 `embed` |
 | 精神网 `state()/loadState()` + watchdog 快照 | 脑区发育、沉默旧份、回放夜数重启后回来 |
 | `boot()` 启动时恢复、定时快照、停机落最后一份 | 原来 `boot()` 从不恢复、也不启动定时快照；快照改为原子写、恢复遇坏文件退到上一份 |

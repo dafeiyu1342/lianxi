@@ -52,6 +52,25 @@ function mockCtx(agents = []) {
 const userMsg = (text) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
 const schedMsg = (text) => ({ type: 'user/message', data: { source: { kind: 'schedule' }, content: [{ type: 'text', text }] } })
 
+test('同轮追加真人消息共用作用域，结束时撤销，下一轮重新领取',async()=>{
+  const brain=mockBrain()
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  const emit=event=>nerve.handleEvent('river',event)
+  await emit({type:'turn/start'})
+  await emit(userMsg('第一条'))
+  await emit(userMsg('还有一件事'))
+  const key=brain.received[0].turnSignal
+  assert.equal(brain.received[1].turnSignal,key)
+  assert.equal(key.aborted,false)
+  await emit({type:'turn/end'})
+  assert.equal(key.aborted,true)
+  await emit({type:'turn/start'})
+  await emit(userMsg('新的回合'))
+  assert.notEqual(brain.received[2].turnSignal,key)
+  nerve.stop()
+  assert.equal(brain.received[2].turnSignal.aborted,true)
+})
+
 test('G5 传入：user 消息 → brain.receive', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()
@@ -106,7 +125,10 @@ test('传出：主动说话包「自己的时间」——答应过的事用对�
   await nerve.drainSpeak()
   assert.equal(followed.length, 2)
   assert.ok(followed[0].content[0].text.includes('对方曾请你联系'), 'promised 用答应事的引导语')
+  assert.ok(followed[0].content[0].text.includes('别当对方来信回复'), 'promised 提醒不要当来信回复')
+  assert.ok(followed[0].content[0].text.includes('不要声称已经设置或执行定时任务'), 'promised 禁止虚报定时任务')
   assert.ok(followed[1].content[0].text.includes('你想跟对方说点什么'), 'desire 用想说话的引导语')
+  assert.ok(followed[1].content[0].text.includes('别复述这段说明'), 'desire 禁止复述包装说明')
   assert.ok(followed.every((m) => m.content[0].text.startsWith('（这是你自己的时间，不是对方发来的话。）')), '两条都包了自己的时间')
 })
 

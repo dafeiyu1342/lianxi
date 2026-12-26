@@ -65,13 +65,13 @@ const doubtful = /(?:好像|是不是|想岔|记混|记不清|不确定|记反�
 // 仅独立的清单请求走事项索引。具体主题、转述或代写仍走相关性检索。
 function affairQuestion(query) {
   if (query.length > 100 || isOutward(query) ||
-      !/哪些|什么|待办|清单|列表|列出|查一下|查查|看看|还有.+[吗?？]/u.test(query)) return null
+      !/哪些|什么|待办|清单|列表|列出|查一下|查下|查查|看下|看看|已办|已完成|久未确认|还有.+[吗?？]/u.test(query)) return null
   const s = query.replace(/[？?。！!]+$/u,'')
-    .replace(/^(?:请|麻烦|帮我|看看|列出|查一下|查查|告诉我|我们|我|的|还有|有|一下|最近|目前|现在|哪些|什么|事情|事项|任务|事|\s)+/u,'')
+    .replace(/^(?:请|麻烦|帮我|看下|看看|列出|查一下|查下|查查|告诉我|我们|我|的|还有|有|一下|最近|目前|现在|哪些|什么|事情|事项|任务|事|\s)+/u,'')
     .replace(/(?:了|的|呢|吗|呀|有哪些|有什么|哪些|什么|事项|事情|事|任务|清单|列表|\s)+$/u,'')
-  if (/^(?:待办|未办|未完成|待处理|还?没(?:有)?(?:办|做|处理|完成)(?:好|完|完毕|妥)?|要做|没办的待办)$/u.test(s)) return ['open','stale']
+  if (/^(?:待办|未办|未完成|待处理|(?:待办)?还?没(?:有)?(?:办|做|处理|完成)(?:好|完|完毕|妥)?|要做|没办的待办)$/u.test(s)) return ['open','stale']
   if (/^(?:很久没提(?:起来|起)?过?|搁置很久|久未确认|待确认|很久没下文)(?:的待办)?$/u.test(s)) return ['stale']
-  if (/^(?:已经?完成|已经?办(?:好|完|妥)?|办完|做完|完成)$/u.test(s)) return ['done']
+  if (/^(?:已经?完成|已经?办(?:好|完|妥)?|已办|已完成|办完|做完|完成)$/u.test(s)) return ['done']
   if (/^(?:已经?)?取消$/u.test(s)) return ['cancelled']
   return null
 }
@@ -163,17 +163,19 @@ export async function replyRecall({ memory, embedder, now }, q, {
   for (const m of recent) collect(m)
   // 即使眼前已有足够多的弱命中，仍给被直接提及的旧事实一次机会。
   if (recent.length === scope.limit && terms.length) {
-    for (const m of list({ ...scope, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+    for (const m of list({ ...scope, limit: 1000, containsAny: terms, tagAny: correctionTags(terms) })) collect(m)
+  } else if (recent.length === scope.limit && query.length >= 2) {
+    for (const m of list({ ...scope, limit: 200, containsAny: [query] })) collect(m)
   }
   if (recent.length === scope.limit && fields.length) {
     const containsAny = fields.flatMap(field=>field.terms)
     const match = m => accessible(m) && memoryMetadata(m).origin === 'user' &&
       memoryMetadata(m).recordType === 'speech' && personalEvidence(sourceText(m),fields,correctionInfo(m))
-    for (const m of list({...scope, filter:match, containsAny, tagAny:correctionTags(containsAny), limit:24})) collect(m)
+    for (const m of list({...scope, filter:match, containsAny, tagAny:correctionTags(containsAny), limit:100})) collect(m)
   }
   if (recent.length === scope.limit && (asksMeeting || asksTime)) {
     const meeting = m => accessible(m) && memoryMetadata(m).recordType === 'speech' && isAppointment(sourceText(m))
-    for (const m of list({ ...scope, filter:meeting, limit:8 })) collect(m)
+    for (const m of list({ ...scope, filter:meeting, limit:50 })) collect(m)
   }
   const extra = (id, fingerprint) => {
     if (pool.has(id) && !fingerprint) return pool.get(id)

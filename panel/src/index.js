@@ -29,6 +29,11 @@ import { createNerve } from './nerve.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
+import { registerWebSearch } from './web-search.js'
+import { registerMemoryVault } from './memory-vault.js'
+import { registerJot } from './jot.js'
+import { registerDraw } from './draw.js'
+import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitVideo } from './portrait-video.js'
 
@@ -41,7 +46,7 @@ export const inject = ['agents', 'webServer', 'llm', 'systemPrompt']
 export const API_BASE = '/api/lianxi'
 
 /** 具名密钥：画图 / 搜索各一把，和主密钥分开存。 */
-const NAMED_SECRETS = ['image', 'search']
+const NAMED_SECRETS = ['image', 'search', 'embed']
 
 /** 立绘原图白名单：仅允许固定 ID 映射到包内 art/ 下的对应文件。 */
 const PORTRAIT_DIR = new URL('../art/', import.meta.url)
@@ -112,8 +117,26 @@ const MODEL_RULES = {
   modelMaxTokens: integerRange(16, 32000),
   modelTemperature: v => v === null || (Number.isFinite(v) && v >= 0 && v <= 2) ? null : '温度必须是 0~2 的数或 null',
 }
+function localModelError(value) {
+  if (value === '') return null
+  if (typeof value !== 'string' || value.length > 120 || value.includes('..') || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/.test(value)) {
+    return '本地模型名必须是安全的仓库标识（如 Xenova/bge-large-zh-v1.5），或留空使用默认 1024 维模型'
+  }
+  return null
+}
+function llmLimitsError(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) {
+    return '独立预算必须是包含 sleep 的对象'
+  }
+  if (Object.keys(value).some(k => k !== 'sleep')) return '独立预算只允许 sleep'
+  const n = value.sleep
+  if (!Number.isInteger(n) || n < 0 || n > 999) return '睡眠独立预算必须是 0~999 的整数（0 = 不限）'
+  return null
+}
+
 const OWNER_RULES = {
   ...MODEL_RULES,
+  modelJudgeEnabled: booleanError,
   selfEvolutionEnabled: booleanError,
   reviewEnabled: booleanError,
   auditEnabled: booleanError,
@@ -122,20 +145,32 @@ const OWNER_RULES = {
   retentionDays: retentionDaysError,
   archiveEnabled: booleanError,
   selfSenseEnabled: booleanError,
+  creativeNotesEnabled: booleanError,
+  localDrawingEnabled: booleanError,
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
   dailyLimit: integerRange(1, 999),
+  willpowerLimit: integerRange(0, 100),
+  llmLimits: llmLimitsError,
   bucketShares: sharesError,
+  backupEnabled: booleanError,
+  backupIntervalHours: integerRange(1, 168),
+  backupSlots: integerRange(1, 10),
   timezone: timezoneError,
   imageEnabled: booleanError,
   imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
+  imageProtocol: v => ['openai', 'dashscope'].includes(v) ? null : '画图协议只能是 openai / dashscope',
   searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
   imageApiEndpoint: endpointError,
   searchApiEndpoint: endpointError,
   imageModel: textLimit(100),
   embedMode: v => ['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off',
   embedFloor: v => Number.isFinite(v) && v >= .2 && v <= .95 ? null : '门槛必须是 0.2~0.95 的数',
+  embedLocalModel: localModelError,
+  embedApiEndpoint: endpointError,
+  embedModel: textLimit(100),
+  embedDimensions: v => v === null || (Number.isInteger(v) && v >= 64 && v <= 4096) ? null : '向量维度必须是 64~4096 的整数或 null',
 }
 const FIELD_RULES = {
   ...OWNER_RULES,
@@ -144,6 +179,9 @@ const FIELD_RULES = {
   speakEnabled: booleanError,
   sleepEnabled: booleanError,
   feelEnabled: booleanError,
+  liveMoodEnabled: booleanError,
+  emotionExpression: v => ['restrained', 'natural', 'vivid'].includes(v) ? null : '情绪表达档位只能是 restrained / natural / vivid',
+  emotionSensitivity: v => Number.isFinite(v) && v >= 0.5 && v <= 2.0 ? null : '情绪灵敏度必须是 0.5~2.0 的数',
   stateInjectEnabled: booleanError,
   workModeEnabled: booleanError,
   quietStart: timeError,
@@ -364,6 +402,9 @@ function statusForPeer(status, peer) {
   const out = { ...status }
   delete out.memoryTiers
   delete out.affairs
+  delete out.studio
+  delete out.opsHealth
+  if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
     out.model = { enabled, configured, connected, rules, judge, related, meaning, retell, reframe }
@@ -420,24 +461,30 @@ export async function apply(ctx, config) {
 
   // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
   const stateTools = new Set()
-  function attachState(scope) {
+  function attachTool(scope,setting,register) {
     if (!engine.brain) return
     let dispose = null
     const refresh = () => {
       try {
-        if (engine.brain?.config?.engineEnabled && engine.brain.config.selfSenseEnabled) {
-          dispose ??= registerSelfState(scope,engine.brain)
+        if (engine.brain?.config?.engineEnabled && engine.brain.config[setting]) {
+          dispose ??= register(scope,engine.brain)
         } else {
           dispose?.()
           dispose = null
         }
-      } catch { ctx.logger?.warn?.('[lianxi-panel] 状态工具不可用，保留本地感受') }
+      } catch { ctx.logger?.warn?.('[lianxi-panel] 可选工具不可用，保留本地功能') }
     }
     scope.effect(() => {
       stateTools.add(refresh)
       refresh()
       return () => { stateTools.delete(refresh); dispose?.() }
-    },'lianxi-panel: 按需感知')
+    },'lianxi-panel: '+setting)
+  }
+  function attachState(scope) {
+    attachTool(scope,'selfSenseEnabled',registerSelfState)
+    attachTool(scope,'engineEnabled',registerWebSearch)
+    attachTool(scope,'creativeNotesEnabled',registerJot)
+    attachTool(scope,'localDrawingEnabled',registerDraw)
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
@@ -446,7 +493,7 @@ export async function apply(ctx, config) {
   let section = null
   if (engine.brain?.cognition) {
     try {
-      section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger })
+      section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger, config: engine.brain.config })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
     } catch {
@@ -484,6 +531,28 @@ export async function apply(ctx, config) {
   }
   // 插件卸载时停掉采样器。
   ctx.effect(() => () => watcher.stop(), 'lianxi-panel: 状态观察者')
+
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/studio',auth:'required',
+    handler:ownerPost(engine,studioAction(engine,sendJson)),
+  }),'lianxi-panel: 本子和画室')
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/painting',auth:'required',
+    resource:paintingResource(engine,owner),
+  }),'lianxi-panel: 私有画作')
+
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact', path:API_BASE+'/ops', auth:'required',
+    handler(req,res,peer) {
+      if (!owner(peer) || !sameOrigin(req)) return sendJson(res,403,{ok:false,reason:'forbidden'})
+      if (req.method!=='GET') return sendJson(res,405,{ok:false,reason:'method-not-allowed'})
+      if (typeof engine.brain?.ops!=='function') return sendJson(res,503,{ok:false,reason:'unsupported'})
+      let health
+      try { health=engine.brain.ops() }
+      catch { return sendJson(res,500,{ok:false,reason:'verification-failed'}) }
+      return sendJson(res,200,{ok:true,...health})
+    },
+  }),'lianxi-panel: 所有者审计与备份检查')
 
   // 状态路由：只读。给面板首屏用，也给 SSE 断线时兜底用。
   ctx.effect(() => ctx.webServer.register({
@@ -596,18 +665,20 @@ export async function apply(ctx, config) {
         if (!sameOrigin(req) || peer?.signal?.aborted) return sendJson(res, 403, { ok:false, reason:'forbidden' })
         const status = engine.status()
         if (status === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-        if (!owner(peer)) return sendJson(res, 200, { ok:true, config:jsonSafe(status.config) })
+        if (!owner(peer)) return sendJson(res, 200, { ok:true, config:jsonSafe(status.config), configRevision:status.configRevision })
         return sendJson(res, 200, {
           ok: true,
+          configRevision: status.configRevision,
           config: jsonSafe(engine.ownerConfig()),
           // 兼容字段：以前「主密钥」单独存 secret.key。现在统一走凭据库（和画图/搜索一样），
           // 因为模型密钥（secret:main）就是从那里读的——两条路分叉会让面板存的密钥模型读不到。
           secret: jsonSafe(engine.namedSecretState('main')),
-          // 三把密钥（主对话 / 画图 / 搜索）的状态：只有「配没配」和掩码
+          // 四把密钥（主对话 / 画图 / 搜索 / 云端嵌入）的状态：只有「配没配」和掩码
           secrets: {
             main: jsonSafe(engine.namedSecretState('main')),
             image: jsonSafe(engine.namedSecretState('image')),
             search: jsonSafe(engine.namedSecretState('search')),
+            embed: jsonSafe(engine.namedSecretState('embed')),
           },
         })
       }
@@ -654,6 +725,10 @@ export async function apply(ctx, config) {
       } catch { return fail(500, 'verification-failed') }
     },
   }), 'lianxi-panel: 回复参数审批')
+
+  ctx.effect(() => registerMemoryVault(ctx, {
+    engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,
+  }), 'lianxi-panel: 五层记忆管理')
 
   // 模型列表（只读）：拉取 DSH 里已配置的模型，给面板的模型选择器用。
   // 数据从 ctx.llm 来：listProviders() 拿 provider（id/name），listModels() 拿模型，
@@ -765,6 +840,55 @@ export async function apply(ctx, config) {
     }),
   }), 'lianxi-panel: 模型测试调用路由')
 
+  // 测试云端嵌入端点（使用草稿或已保存的 embed 配置与密钥，不回显上游报错明文或密钥）。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/embed-test`,
+    auth: 'required',
+    handler: ownerPost(engine, async (req, res, peer, body) => {
+      const cfg = engine.brain?.config || {}
+      const endpoint = body?.endpoint !== undefined && body?.endpoint !== ''
+        ? body.endpoint
+        : (cfg.embedApiEndpoint ?? '')
+      const model = body?.model !== undefined && body?.model !== ''
+        ? body.model
+        : (cfg.embedModel ?? '')
+      const dimensions = body?.dimensions !== undefined
+        ? body.dimensions
+        : (cfg.embedDimensions ?? null)
+      const epErr = endpointError(endpoint)
+      if (epErr) return sendJson(res, 400, { ok: false, reason: 'invalid-endpoint', message: epErr })
+      const modelErr = textLimit(100)(model)
+      if (modelErr) return sendJson(res, 400, { ok: false, reason: 'invalid-model', message: modelErr })
+      if (!(dimensions === null || (Number.isInteger(dimensions) && dimensions >= 64 && dimensions <= 4096))) {
+        return sendJson(res, 400, { ok: false, reason: 'invalid-dimensions', message: '向量维度必须是 64~4096 的整数或 null' })
+      }
+      if (body?.apiKey !== undefined && (typeof body.apiKey !== 'string' || /[\r\n\0]/.test(body.apiKey))) {
+        return sendJson(res, 400, { ok: false, reason: 'invalid-key' })
+      }
+      try {
+        const r = await engine.testEmbedCall({
+          endpoint,
+          model,
+          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+          dimensions,
+          timeoutMs: Number(body?.timeoutMs) || 15000,
+        })
+        if (!owner(peer)) return sendJson(res, 403, { ok: false, reason: 'forbidden' })
+        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'embed-test-failed' })
+        return sendJson(res, 200, {
+          ok: true,
+          dim: r.dim,
+          latencyMs: r.latencyMs,
+          model: r.model,
+          endpoint: r.endpoint,
+        })
+      } catch {
+        return sendJson(res, 500, { ok: false, reason: 'embed-test-failed' })
+      }
+    }),
+  }), 'lianxi-panel: 云端嵌入测试路由')
+
   // 保存模型 API 配置（含可选新密钥）并立即让引擎真正接通模型（connectModel）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -828,8 +952,9 @@ export async function apply(ctx, config) {
         return sendJson(res, 400, { ok: false, reason: 'empty-value' })
       }
       try {
-        // 三把都走凭据库（main / image / search 同一个 setSecret）；模型密钥读的就是 secret:main。
+        // 四把都走凭据库（main / image / search / embed 同一个 setSecret）；模型密钥读的就是 secret:main。
         const secret = engine.writeNamedSecret(name, value)
+        if (name === 'embed' || name === 'image') publishChange('config')
         return sendJson(res, 200, { ok: true, name, secret: jsonSafe(secret) })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'write-failed' })
@@ -1003,7 +1128,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   try {
     const next = engine.saveConfig(clean, { actor: owner(peer) ? 'owner' : 'authenticated' })
     const visible = owner(peer) ? next : engine.status()?.config
-    return { status: 200, body: { ok: true, config: jsonSafe(visible) } }
+    return { status: 200, body: { ok: true, config: jsonSafe(visible), configRevision:engine.configRevision } }
   } catch {
     return fail(500, 'config-save-failed')
   }

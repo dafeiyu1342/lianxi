@@ -1,6 +1,6 @@
 {
   "name": "lianxi-engine",
-  "version": "1.4.0-preview.1",
+  "version": "1.4.0-preview.3",
   "description": "Local companion engine for Lianxi (鲢汐), with 13 emotion dimensions, a body clock, session-scoped recall and approval history. Non-commercial use only.",
   "type": "module",
   "main": "src/index.js",

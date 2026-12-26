@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { paint, search } from './tools.js'
-import { router, resp, bingPage, publicLookup } from './_fake-web.js'
+import { router, resp, bingPage, publicLookup, fakeStudio, pixel } from './_fake-web.js'
 
 test('画图：没配 API → 返回 null（默认不画）', async () => {
   const r = await paint(null, '一只猫')
@@ -66,31 +66,39 @@ test('密钥：只存凭据库，不进 config.json；对外只有「配没配�
   assert.ok(!JSON.stringify(brain.view()).includes('abcdefghij'), '推送给面板的状态里没有明文')
   assert.ok(!JSON.stringify(brain.status()).includes('abcdefghij'), 'status 里也没有明文')
   assert.equal(brain.secretState('search').configured, false, '两把密钥互不影响')
+  assert.equal(brain.secretState('embed').configured, false, '嵌入密钥互不影响')
+  const embedSt = brain.saveSecret('embed', 'sk-embed-1234567890abcdef')
+  assert.equal(embedSt.configured, true)
+  assert.ok(!JSON.stringify(embedSt).includes('1234567890'), '嵌入密钥掩码里没有明文')
+  assert.ok(!readFileSync(join(root, 'config.json'), 'utf8').includes('1234567890'), '嵌入密钥明文没有写进 config.json')
+  assert.equal(brain.saveSecret('embed', '').configured, false, '嵌入密钥空串 = 清掉')
   assert.equal(brain.saveSecret('image', '').configured, false, '空串 = 清掉')
   assert.throws(() => brain.secretState('unknown'), /未知密钥名/)
   assert.throws(() => brain.saveSecret('../x', 'v'), /未知密钥名/)
-  assert.deepEqual(SECRET_NAMES, ['main', 'image', 'search'], 'main 是主对话/反思用的模型密钥，和画图/搜索分开')
+  assert.deepEqual(SECRET_NAMES, ['main', 'image', 'search', 'embed'], 'main 是主对话/反思用的模型密钥，和画图/搜索/嵌入分开')
   assert.equal(maskSecret('short'), '********', '太短的整个遮住，不泄露头尾')
   assert.equal(maskSecret(''), null)
   rmSync(root, { recursive: true, force: true })
 })
 
 test('画图：没配好 → 默认不画（null，不报错，不算没成）；配好了 → 存进画册并记能动感', async () => {
-  const { root, brain } = freshBrain()
-  assert.equal(await brain.paint('一只猫'), null, '没配 API：默认不画')
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-tools-'))
+  const { brain, approve } = fakeStudio(root)
+  assert.equal(brain.paint, undefined)
+  assert.equal(await approve('一只猫'), null, '没配 API：默认不画')
   assert.equal(brain.self.snapshot().agency.length, 0, '没条件不算「她试了没成」')
   assert.equal(brain.status().tools.image.configured, false)
 
   brain.config.imageApiEndpoint = 'https://api.example.com/v1'
   brain.config.imageModel = 'dall-e'
-  assert.equal(await brain.paint('一只猫'), null, '缺密钥：仍不画')
+  assert.equal(await approve('一只猫'), null, '缺密钥：仍不画')
   brain.saveSecret('image', 'sk-abcdefghijklmnop')
   assert.equal(brain.status().tools.image.configured, true)
 
   const calls = []
-  const ok = async (url, opts) => { calls.push({ url, auth: opts.headers.authorization }); return { ok: true, json: async () => ({ data: [{ url: 'https://img.example.com/1.png' }] }) } }
-  const p = await brain.paint('一只猫', { fetchFn: ok })
-  assert.equal(p.url, 'https://img.example.com/1.png')
+  const ok = async (url, opts) => { calls.push({ url, auth: opts.headers.authorization }); return { ok: true, json: async () => ({ data: [{ b64_json: pixel }] }) } }
+  const p = await approve('一只猫', ok)
+  assert.equal(brain.studio.image(p.id).bytes.toString('base64'), pixel)
   assert.equal(calls[0].url, 'https://api.example.com/v1/images/generations')
   assert.equal(calls[0].auth, 'Bearer sk-abcdefghijklmnop', '密钥只在发请求时用明文')
   assert.equal(brain.paintings.snapshot().count, 1)
@@ -99,13 +107,13 @@ test('画图：没配好 → 默认不画（null，不报错，不算没成）�
 
   const bad = async () => ({ ok: false })
   const expBefore = brain.self.expectAct('paint')
-  assert.equal(await brain.paint('再画一张', { fetchFn: bad }), null, '配好了却画不出来：静默不画')
+  assert.equal(await approve('再画一张', bad), null, '配好了却画不出来：静默不画')
   assert.ok(brain.self.expectAct('paint') < expBefore, '记了一次没成：预期往下挪')
   assert.equal(brain.self.snapshot().agency[0].n, 2)
   assert.equal(brain.paintings.snapshot().count, 1, '没成不入画册')
 
   brain.config.imageEnabled = false
-  assert.equal(await brain.paint('关了开关', { fetchFn: ok }), null, '开关关了不画')
+  assert.equal(await approve('关了开关', ok), null, '开关关了不画')
   rmSync(root, { recursive: true, force: true })
 })
 

@@ -17,8 +17,15 @@ export const DEFAULT_CONFIG = {
   speakEnabled: true,
   sleepEnabled: true,
   feelEnabled: true,
+  liveMoodEnabled: true,
+  perspectiveHintEnabled: false, // 仅从本地配置显式启用固定的换位提示。
+  emotionExpression: 'vivid',    // restrained | natural | vivid
+  emotionSensitivity: 1.35,      // 0.5 ~ 2.0：情绪敏感度倍率（非工作模式）
+  modelJudgeEnabled: true,       // 启用已连接对话模型读取潜台词/反话/吃醋
   stateInjectEnabled: true,
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
+  creativeNotesEnabled: true,    // 仅允许当前私聊新增本地想法或画稿，不授权读本子或请求画图。
+  localDrawingEnabled: true,     // 鲢汐的离线画笔，与外部绘图服务及其逐幅确认独立。
   // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。
   archiveEnabled: true,
   archiveAfterDays: 30,
@@ -56,11 +63,17 @@ export const DEFAULT_CONFIG = {
   backupIntervalHours: 12,
   backupSlots: 3,
   bucketShares: { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 },
-  // 嵌入（语义召回）：local / cloud / off。cloud 目前和 local 一样走本地 bge——
-  // 云端嵌入这条路从来没实现过，写 cloud 会让人以为有另一条路。off = 只用字面+关键词检索。
+  // 嵌入（语义召回）：local / cloud / off，本地与云端配置可并存并随时切换。
+  //   local：本地 transformers 模型（默认 1024 维 Xenova/bge-large-zh-v1.5，无网免费）
+  //   cloud：OpenAI 兼容 /embeddings 接口（独立密钥 secret:embed；未配齐时 fail-open 退回字面检索）
+  //   off：只用字面+关键词检索
   embedMode: 'local',
   // 语义召回门槛：余弦相似度低于这个算意思不沾边（实测 0.55 附近，宁可多亮两件）
   embedFloor: 0.55,
+  embedLocalModel: 'Xenova/bge-large-zh-v1.5',
+  embedApiEndpoint: '',
+  embedModel: '',
+  embedDimensions: null,
   timezone: null,               // null = 系统时区；IANA 名覆盖
   writeGate: 'warn',            // warn | enforce | off
   reviewEnabled: true,

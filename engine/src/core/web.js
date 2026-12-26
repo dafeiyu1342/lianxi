@@ -35,15 +35,25 @@ const SEARCH_HEADERS = {
  * 同时传 AbortSignal 让真 fetch 真正断开；注入的 fetchFn 不理 signal 也没关系，靠 race 兜底。
  */
 export async function withTimeout(fetchFn, url, init, ms) {
+  const outer = init?.signal
+  if (outer?.aborted) throw new Error('请求已取消')
   const ac = new AbortController()
   let timer
+  let onAbort
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => { ac.abort(); reject(new Error(`请求超时（${ms}ms）`)) }, ms)
+    if (outer && typeof outer.addEventListener === 'function') {
+      onAbort = () => { ac.abort(); reject(new Error('请求已取消')) }
+      outer.addEventListener('abort', onAbort, { once: true })
+    }
   })
   try {
     return await Promise.race([fetchFn(url, { ...init, signal: ac.signal }), timeout])
   } finally {
     clearTimeout(timer)
+    if (outer && onAbort && typeof outer.removeEventListener === 'function') {
+      outer.removeEventListener('abort', onAbort)
+    }
   }
 }
 
@@ -64,11 +74,12 @@ export async function assertPublic(href, lookup = dns.lookup) {
 }
 
 /** GET，手动跟跳转（最多 MAX_HOPS 跳），每一跳先过 assertPublic。 */
-export async function guardedGet(href, { fetchFn = fetch, lookup = dns.lookup, headers = SEARCH_HEADERS, timeoutMs = TIMEOUT_MS.search } = {}) {
+export async function guardedGet(href, { fetchFn = fetch, lookup = dns.lookup, headers = SEARCH_HEADERS, timeoutMs = TIMEOUT_MS.search, signal } = {}) {
   let current = href
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (signal?.aborted) throw new Error('请求已取消')
     await assertPublic(current, lookup)
-    const res = await withTimeout(fetchFn, current, { method: 'GET', redirect: 'manual', headers }, timeoutMs)
+    const res = await withTimeout(fetchFn, current, { method: 'GET', redirect: 'manual', headers, ...(signal ? { signal } : {}) }, timeoutMs)
     const location = res.headers && typeof res.headers.get === 'function' ? res.headers.get('location') : null
     if (res.status >= 300 && res.status < 400 && location) {
       current = new URL(location, current).href
@@ -212,12 +223,14 @@ export function relevance(words, text) {
 const TAVILY_WHY = { 401: 'API Key 不对', 403: 'API Key 没有权限', 429: '用量超了或请求太快', 432: '这个月的额度用完了', 433: '超出了套餐限制' }
 
 /** 调 Tavily 搜一次。返回 [{url, title, snippet, published?}]；出错抛带原因的错误。 */
-export async function tavilySearch(query, { key, endpoint = 'https://api.tavily.com/search', max = MAX_RESULTS, fetchFn = fetch, timeoutMs = TIMEOUT_MS.tavily } = {}) {
+export async function tavilySearch(query, { key, endpoint = 'https://api.tavily.com/search', max = MAX_RESULTS, fetchFn = fetch, timeoutMs = TIMEOUT_MS.tavily, signal } = {}) {
+  if (signal?.aborted) throw new Error('请求已取消')
   if (!key) throw new Error('没有填 Tavily 的 API Key')
   const res = await withTimeout(fetchFn, endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({ query: String(query).slice(0, 400), search_depth: 'basic', max_results: max }),
+    ...(signal ? { signal } : {}),
   }, timeoutMs)
   let body = {}
   try { body = await res.json() } catch { /* 下面按状态码说 */ }
@@ -261,6 +274,9 @@ function relevantOnly(results, words) {
  *   reached：有没有真的连上、拿到响应（连不上是环境问题，不是「搜了没搜到」）
  */
 export async function searchWeb(query, opts = {}) {
+  const { signal } = opts
+  const abortedResult = () => ({ provider: 'free', engine: null, reached: false, results: [], aborted: true })
+  if (signal?.aborted) return abortedResult()
   const q = String(query || '').trim().slice(0, 400)
   const limit = Math.max(1, Math.min(15, Number(opts.limit) || MAX_RESULTS))
   const fetchFn = opts.fetchFn || fetch
@@ -270,11 +286,12 @@ export async function searchWeb(query, opts = {}) {
 
   if (opts.tavilyKey && opts.useTavily !== false) {
     try {
-      const results = await tavilySearch(q, { key: opts.tavilyKey, endpoint: opts.tavilyEndpoint || undefined, max: limit, fetchFn, timeoutMs: opts.timeoutMs })
+      const results = await tavilySearch(q, { key: opts.tavilyKey, endpoint: opts.tavilyEndpoint || undefined, max: limit, fetchFn, timeoutMs: opts.timeoutMs, signal })
       reached = true
       if (results.length) return { provider: 'tavily', engine: 'Tavily', reached: true, results: results.slice(0, limit), ...(skipped.length ? { skipped } : {}) }
       skipped.push('Tavily没有结果')
     } catch (err) {
+      if (signal?.aborted) return abortedResult()
       // 401/403/429/432/433 是连上了但被拒；其余（超时、断网）是没连上
       if (/^Tavily (API Key|用量|这个月|超出|出错)/.test(err.message)) reached = true
       const msg = String(err.message).slice(0, 80)
@@ -284,8 +301,9 @@ export async function searchWeb(query, opts = {}) {
 
   const words = terms(q)
   for (const engine of ENGINES) {
+    if (signal?.aborted) return abortedResult()
     try {
-      const { res } = await guardedGet(engine.url(q), { fetchFn, lookup: opts.lookup, headers: SEARCH_HEADERS, timeoutMs: opts.timeoutMs || TIMEOUT_MS.search })
+      const { res } = await guardedGet(engine.url(q), { fetchFn, lookup: opts.lookup, headers: SEARCH_HEADERS, timeoutMs: opts.timeoutMs || TIMEOUT_MS.search, signal })
       reached = true
       const html = decode(await readBody(res), res.headers && res.headers.get ? res.headers.get('content-type') : '')
       const all = engine.parse(html).filter((r) => /^https?:/.test(r.url))
@@ -294,6 +312,7 @@ export async function searchWeb(query, opts = {}) {
       if (!near) { skipped.push(`${engine.name}给的结果不沾边（已丢弃）`); continue }
       return { provider: 'free', engine: engine.name, reached: true, results: near.slice(0, limit).map(({ url, title, snippet }) => ({ url, title, snippet })), ...(skipped.length ? { skipped } : {}) }
     } catch (err) {
+      if (signal?.aborted) return abortedResult()
       skipped.push(`${engine.name}：${String(err.message).slice(0, 80)}`)
     }
   }

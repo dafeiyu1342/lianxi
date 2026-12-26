@@ -13,7 +13,7 @@ const noop = () => {}
 function fixture(t, firstHit = 'poke') {
   React.resetInstances()
   t.after(React.resetInstances)
-  let factory, Status, push, input, control, hit = firstHit
+  let factory, Status, push, input, control, surface, hit = firstHit
   const writes = [], effects = []
   const win = {
     __ModuleLoader__: { load: bundle => { factory = bundle.factory } },
@@ -36,7 +36,7 @@ function fixture(t, firstHit = 'poke') {
   const ui = factory(name => {
     assert.equal(name, 'react')
     return { ...React, createElement(type, props, ...children) {
-      if (type?.name === 'ActorSurface' && props.active) control = props.control
+      if (type?.name === 'ActorSurface' && props.active) {control=props.control;surface=props}
       if (props?.className === 'lx-live-art') input = props
       return React.createElement(type, props, ...children)
     } }
@@ -65,13 +65,38 @@ function fixture(t, firstHit = 'poke') {
     currentTarget: { setPointerCapture: noop }, preventDefault: noop, ...changes,
   })
   return {
+    surface:()=>surface,
+    sleep:asleep=>{push({data:JSON.stringify({type:'status',status:{clock:{hour:14,asleep},emotion:{dims:{}}}})});return render()},
     send, render, effects, setHit: kind => { hit = kind }, swap: id => { control.current = actor(id) },
     expectWrites: (...kinds) => assert.deepEqual(writes, kinds.map(kind => ['/api/lianxi/interact', 'POST', kind])),
   }
 }
 
-test('10 横幅首帧到达，同一坐标从背景变为脸颊，仍只播放背景反馈', t => {
-  // 375px 手机，卡片宽 349，原图 2:3，视频 6:5，上方留 60px。
+test('固定场景入睡使用 09 首帧，拒播可在舞台重试，醒来恢复原偏好',t=>{
+  const s=fixture(t)
+  const flat=node=>!node?.children?[]:[node,...node.children.flatMap(flat)]
+  assert.equal(s.surface().id,'10')
+  const sleeping=s.sleep(true)
+  const original=flat(sleeping).filter(n=>n.props.className==='lx-portrait-img')
+  assert.equal(original.length,1)
+  assert.equal(original[0].props.src,'/api/lianxi/portrait?id=09&poster=first')
+  assert.equal(s.surface().id,'09')
+  let attempts=0
+  s.surface().control.current={id:'09',retry:()=>attempts++}
+  s.surface().onClipFailure(true)
+  const retry=flat(s.render()).find(n=>n.props['data-lianxi-retry']==='09')
+  assert.ok(retry)
+  retry.props.onClick()
+  assert.equal(attempts,1)
+  s.surface().onClipFailure(false)
+  assert.equal(flat(s.render()).some(n=>n.props['data-lianxi-retry']),false)
+  s.sleep(false)
+  assert.equal(s.surface().id,'10')
+  s.expectWrites()
+})
+
+test('10 横幅跨旧布局切换，同一坐标从背景变为脸颊，仍只播放背景反馈', t => {
+  // 兼容升级时尚未切走的旧图层，触点只按按下时的命中判定。
   const x = 65 / 349 * 768
   const still = hitRegion('10', x, 96 / (349 * 1.5) * 1152)
   const playing = hitRegion('10', (x - 13) / .565, ((96 - 60) / (349 / 1.2) * 1152 - 27) / .96)

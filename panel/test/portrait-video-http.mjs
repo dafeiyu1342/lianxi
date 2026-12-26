@@ -1,4 +1,4 @@
-// 只在隔离的临时目录使用普通测试字节，不需要图片、编码器、浏览器或运行中的宿主。
+// 包内资源校验及隔离的 HTTP 读写夹具。无需编码器、浏览器或运行中的宿主。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -7,12 +7,34 @@ import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { CLIPS } from '../src/portrait/clips.js'
+import { portraitPoster } from '../src/portrait-video.js'
 
 const image = Buffer.from('synthetic-reference')
 const video = Buffer.from('0123456789abcdef')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const approved = { image: digest(image), video: digest(video) }
 const bytes = async response => Buffer.from(await response.arrayBuffer())
+
+test('十个原编号均打包同片源的校验首帧，旧原画与成片摘要不变',async()=>{
+  const ids=['01','02','03','05','06','07','08','09','10','11']
+  const asset=name=>new URL('../art/'+name,import.meta.url)
+  assert.deepEqual(Object.keys(CLIPS).sort(),ids)
+  assert.deepEqual((await fs.readdir(asset('posters/'))).sort(),ids.map(id=>id+'.jpg'))
+  const manifest=JSON.parse(await fs.readFile(new URL('../package.json',import.meta.url),'utf8'))
+  assert.ok(manifest.files.includes('art/posters/*.jpg'))
+  for(const id of ids){
+    const data=await fs.readFile(asset('posters/'+id+'.jpg'))
+    assert.equal(data.readUInt16BE(0),0xffd8)
+    assert.equal(digest(data),CLIPS[id].poster)
+    assert.notEqual(CLIPS[id].poster,CLIPS[id].image)
+    assert.equal(digest(await fs.readFile(asset(id+'.jpg'))),CLIPS[id].image)
+    assert.equal(digest(await fs.readFile(asset('clips/'+id+'.mp4'))),CLIPS[id].video)
+    const res=await portraitPoster(new Request('https://example.test/portrait?id='+id+'&poster=first'),id,CLIPS[id])
+    assert.equal(res.status,200)
+    assert.deepEqual(await bytes(res),data)
+  }
+})
 
 async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'portrait #视频-'))
@@ -21,7 +43,7 @@ async function fixture(t) {
   mkdirSync(join(root, 'src'))
   const script = join(root, 'src', 'portrait-video.mjs')
   copyFileSync(new URL('../src/portrait-video.js', import.meta.url), script)
-  const { portraitVideo } = await import(pathToFileURL(script))
+  const { portraitVideo,portraitPoster } = await import(pathToFileURL(script))
   const paths = id => [join(root, 'art', id + '.jpg'), join(root, 'art', 'clips', id + '.mp4')]
   // 故意为已移除的 04 也放入匹配摘要的测试字节，确认拒绝来自编号白名单。
   for (const id of ['01', '03', '04', '09', '10', '11']) {
@@ -32,8 +54,32 @@ async function fixture(t) {
   const url = 'https://example.test/ui/api/lianxi/portrait/03.' + approved.video.slice(0, 16) + '.mp4'
   const get = (headers = {}, method = 'GET', id = '03', entry = approved) =>
     portraitVideo(new Request(url, { method, headers }), id, entry)
-  return { get, paths }
+  return { get, paths, root, portraitPoster }
 }
+
+test('首帧独立校验，拒绝旧缓存、越界、符号链接和已移除编号',async t=>{
+  const {root,portraitPoster}=await fixture(t)
+  const path=join(root,'art','posters')
+  mkdirSync(path)
+  const bytes=Buffer.from('fixture-first-frame')
+  const entry={poster:digest(bytes)}
+  for(const id of ['04','09'])writeFileSync(join(path,id+'.jpg'),bytes)
+  const get=(id='09',options={})=>portraitPoster(new Request('https://example.test/ui/api/lianxi/portrait?id=09&poster=first',options),id,entry)
+  const response=await get()
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('content-type'),'image/jpeg')
+  assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin')
+  assert.match(response.headers.get('cache-control'),/private.*no-cache.*no-transform/)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes)
+  const conditional={headers:{'if-none-match':response.headers.get('etag')}}
+  assert.equal((await get('09',conditional)).status,304)
+  assert.equal((await get('09',{method:'POST'})).status,405)
+  for(const id of ['03','04','../09','9'])assert.equal((await get(id)).status,404)
+  writeFileSync(join(path,'09.jpg'),Buffer.from('different-first-frame'))
+  assert.equal((await get('09',conditional)).status,404)
+  symlinkSync(join(path,'04.jpg'),join(path,'01.jpg'))
+  assert.equal((await get('01')).status,404)
+})
 
 test('完整 GET、HEAD、条件请求及私有同源头', async t => {
   const { get } = await fixture(t)

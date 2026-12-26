@@ -10,7 +10,7 @@ const pointer = (x, y) => ({ clientX: 24 + x / 2, clientY: -50 + y / 2 })
 
 // Simulate a cropped portrait. A play promise, the playing event, and the first
 // composited video frame are deliberately independent signals.
-function scene(t, { reject = false, frameCallback = true, initial = {}, id = '03', art = image, clip = src } = {}) {
+function scene(t, { reject = false, frameCallback = true, canvas = true, initial = {}, id = '03', art = image, clip = src } = {}) {
   const doc = Object.assign(new EventTarget(), { hidden: false })
   const media = Object.assign(new EventTarget(), { matches: false })
   const win = Object.assign(new EventTarget(), { matchMedia: () => media })
@@ -76,7 +76,7 @@ function scene(t, { reject = false, frameCallback = true, initial = {}, id = '03
       createLinearGradient: () => ({ addColorStop() {} }),
       createRadialGradient: () => ({ addColorStop() {} }),
     }, { get: (target, key) => target[key] ?? (() => {}) })
-    node.getContext = kind => { if (kind === '2d') return ctx; stats.raster++; return null }
+    node.getContext = kind => { if (kind === '2d') return canvas ? ctx : null; stats.raster++; return null }
     return node
   }
   const globals = { document: doc, window: win, IntersectionObserver: Observer, performance: { now: () => now },
@@ -179,7 +179,7 @@ test('respect visibility, motion, activity, and sleep, resuming only while activ
     assert.equal(s.rafs.size, 0)
     if (patch.asleep) {
       assert.equal(s.data.action, 'sleep')
-      assert.ok(s.stats.ink > 0, 'sleeping still has closed eyelids')
+      assert.equal(s.stats.ink,0,'no artificial eyelids on a paused poster')
       assert.equal(s.actor.hit(pointer(341,254)).kind, 'ambient')
       s.actor.play({ kind: 'poke' })
       s.tick()
@@ -289,7 +289,8 @@ test('09 plays its sleeping clip without painting a second pair of eyelids', t =
   s.frame()
   assert.equal(s.data.renderer, 'video')
   assert.equal(s.data.action, 'sleep')
-  assert.ok(before > 0, 'poster closes its eyes while decoding')
+  assert.equal(before,0,'decoding leaves the original closed-eye frame untouched')
+  assert.equal(beforeReveal,0,'playing alone cannot trigger eye overlays')
   assert.equal(s.stats.ink, beforeReveal, 'the film already has closed eyelids')
   assert.equal(s.actor.hit(pointer(508,552)).kind, 'ambient')
   s.actor.play({ kind:'pat' })
@@ -326,6 +327,67 @@ test('without video frame callbacks, playing is sufficient', t => {
   assert.equal(s.timers.size, 1)
   s.playing()
   assert.equal(s.timers.size, 0, 'resuming cancels the stall timeout')
+  s.dispose()
+})
+
+test('time progress in a mobile WebView replaces a missing frame notification', t => {
+  const s = scene(t)
+  s.visible(true)
+  s.playing()
+  s.video().emit('timeupdate')
+  assert.equal(s.data.renderer,'still')
+  s.video().currentTime=.13
+  s.video().emit('timeupdate')
+  assert.equal(s.data.renderer,'video')
+  assert.equal(s.video().frames.size,0)
+  assert.equal(s.timers.size,0)
+  s.dispose()
+})
+
+test('native playback and user retry work while poster and canvas are unavailable', t => {
+  const failures=[]
+  const s=scene(t,{canvas:false,art:{naturalWidth:0,naturalHeight:0},initial:{poster:true,onClipFailure:v=>failures.push(v)}})
+  s.visible(true)
+  s.playing();s.frame()
+  assert.equal(s.data.renderer,'video')
+  assert.deepEqual(s.children.map(n=>n.tagName),['VIDEO'])
+  s.video().pause();s.video().emit('pause')
+  assert.equal(s.data.renderer,'still')
+  assert.deepEqual(failures,[false,true])
+  s.actor.retry()
+  s.playing();s.frame()
+  assert.equal(s.data.renderer,'video')
+  assert.deepEqual(failures,[false,true,false])
+  s.dispose()
+})
+
+test('the sleeping fallback never paints a face, including rejection and reduced motion', async t=>{
+  const s=scene(t,{id:'09',reject:true,initial:{poster:true,asleep:true,activity:'asleep'}})
+  s.visible(true)
+  await new Promise(resolve=>setImmediate(resolve))
+  s.tick()
+  assert.equal(s.data.renderer,'still')
+  assert.equal(s.stats.ink,0)
+  s.reduce(true)
+  s.actor.play({kind:'poke'})
+  s.tick()
+  assert.equal(s.stats.ink,0)
+  assert.equal(s.stats.raster,0)
+  s.dispose()
+})
+
+test('first-frame posters and playing 10 use exactly the same touch geometry',t=>{
+  const s=scene(t,{id:'10',art:{naturalWidth:864,naturalHeight:720},initial:{poster:true}})
+  s.visible(true)
+  const hit=(x,y)=>s.actor.hit({clientX:24+x/2,clientY:-50+y/1152*384*720/864})
+  const before=[[164,120],[142,145],[202,68],[420,745]].map(([x,y])=>hit(x,y))
+  assert.deepEqual(before.map(p=>p.kind),['pat','poke','special','special'])
+  s.playing(864,720);s.frame()
+  for(const p of before){
+    const result=hit(p.x*.565+13,p.y*.96+27)
+    assert.equal(result.kind,p.kind)
+    assert.ok(Math.abs(result.x-p.x)<.00001 && Math.abs(result.y-p.y)<.00001)
+  }
   s.dispose()
 })
 

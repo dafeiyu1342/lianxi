@@ -17,6 +17,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "art/*.jpg",
+    "art/posters/*.jpg",
     "art/clips/01.mp4",
     "art/clips/02.mp4",
     "art/clips/03.mp4",

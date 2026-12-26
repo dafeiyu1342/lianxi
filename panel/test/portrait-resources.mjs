@@ -62,9 +62,9 @@ const doc={ hidden:false,
   addEventListener:(name,fn)=>docHandlers.set(name,fn),
   removeEventListener:(name)=>docHandlers.delete(name),
 }
-let ioCallback, resizeCallback, ioDisconnected=false, roDisconnected=false
+let ioCallback, resizeCallback, ioDisconnected=false
 class FakeIntersectionObserver { constructor(fn){ioCallback=fn} observe(){} disconnect(){ioDisconnected=true} }
-class FakeResizeObserver { constructor(fn){resizeCallback=fn} observe(){} disconnect(){roDisconnected=true} }
+class FakeResizeObserver { constructor(fn){resizeCallback=fn} observe(){} disconnect(){} }
 const win={ devicePixelRatio:1,
   matchMedia:()=>({matches:false,addEventListener(){},removeEventListener(){}}),
   addEventListener:(name,fn)=>winHandlers.set(name,fn), removeEventListener:(name)=>winHandlers.delete(name),
@@ -89,118 +89,39 @@ assert.equal(rafs.size,1)
 for(let i=0;i<20;i++) actor.update({feeling:i/20})
 assert.equal(rafs.size,1,'refreshes coalesce into one pending animation frame')
 runFrame()
-assert.equal(holder.dataset.renderer,'webgl')
-assert.equal(holder.dataset.action,'poke','a gesture before the first intersection reaches the visible actor')
-const webglCanvas=created.find((canvas)=>canvas.index===2)
-let prevented=false
-webglCanvas.listeners.get('webglcontextlost')?.({preventDefault(){prevented=true}})
-assert.equal(prevented,true)
-assert.equal(rafs.size,1)
-runFrame()
-assert.equal(holder.dataset.renderer,'canvas','context loss falls back to software on a fresh canvas')
-assert.deepEqual(actorGl.counts,{shaders:2,buffers:3,programs:1,textures:1,contexts:1})
-
-// Move out of view and hide the document: RAF stops immediately, resources release after the grace period.
+assert.equal(holder.dataset.renderer,'still')
+assert.equal(holder.dataset.action,'poke','a gesture before visibility reaches the actor')
+assert.equal(created.length,1,'the only canvas is for transient interaction feedback')
+assert.deepEqual(actorGl.counts,{shaders:0,buffers:0,programs:0,textures:0,contexts:0})
+assert.equal(resizeCallback,undefined,'a static fallback never allocates a mesh or resize observer')
 ioCallback([{isIntersecting:false}])
 assert.equal(rafs.size,0)
-assert.equal(timers.size,1)
-const grace=[...timers.entries()].find(([,value])=>value.ms===30000)
-assert.ok(grace)
-grace[1].fn();timers.delete(grace[0])
-assert.equal(holder.dataset.renderer,undefined)
-assert.ok(created.some((canvas)=>canvas.removed),'the offscreen texture canvas is released')
-
-ioCallback([{isIntersecting:true}])
-assert.equal(rafs.size,1)
-runFrame()
-assert.equal(holder.dataset.renderer,'canvas')
-actor.update({activity:'paused'})
-runFrame()
-assert.equal(holder.dataset.renderer,'still','paused activity releases the active renderer')
-assert.equal(rafs.size,0)
-actor.update({activity:'awake'})
-runFrame()
-assert.equal(holder.dataset.renderer,'canvas')
-doc.hidden=true
-docHandlers.get('visibilitychange')?.()
-assert.equal(rafs.size,0,'background tabs stop animation immediately')
-assert.equal(timers.size,1)
-doc.hidden=false
-docHandlers.get('visibilitychange')?.()
-assert.equal(timers.size,0,'returning before the grace period keeps the existing renderer')
-assert.equal(rafs.size,1)
-runFrame()
-// ResizeObserver debounce should schedule once; only a meaningful width change rebuilds the software surface.
-holder.clientWidth=620
-resizeCallback()
-function flushResize() {
-  const entries=[...timers.entries()].filter(([,value])=>value.ms===120)
-  assert.equal(entries.length,1)
-  const [[id,timer]]=entries
-  timers.delete(id)
-  timer.fn()
-}
-flushResize()
-assert.equal(rafs.size,1,'resize schedules work on RAF rather than drawing synchronously')
-runFrame()
-assert.equal(holder.dataset.renderer,'canvas')
-assert.equal(holder.children[0].width,620)
-
-// A resize can settle while the old texture is retained off screen or in a background tab.
-for (const hidden of ['offscreen','background']) {
-  const setHidden = flag => {
-    if (hidden==='offscreen') ioCallback([{isIntersecting:!flag}])
-    else { doc.hidden=flag; docHandlers.get('visibilitychange')() }
-  }
-  const before=holder.children[0]
-  setHidden(true)
-  holder.clientWidth=hidden==='offscreen' ? 334 : 490
-  resizeCallback()
-  resizeCallback()
-  flushResize()
-  assert.equal(rafs.size,0,'no resize animation while hidden')
-  assert.equal(holder.children[0],before)
-  setHidden(false)
-  runFrame()
-  assert.equal(holder.children[0].width,holder.clientWidth,hidden+': first visible frame has the new resolution')
-  assert.equal(rafs.size,1,'resume keeps a single draw loop')
-}
-
-// A new display can change pixel density without changing the element layout.
-win.devicePixelRatio=globalThis.devicePixelRatio=2
-runFrame()
-assert.equal(holder.children[0].width,720,'software texture follows DPR and respects its resolution cap')
-const atCap=holder.children[0]
-win.devicePixelRatio=globalThis.devicePixelRatio=1.9
-runFrame()
-assert.equal(holder.children[0],atCap,'same target resolution keeps the texture')
-win.devicePixelRatio=globalThis.devicePixelRatio=1
-runFrame()
-assert.equal(holder.children[0].width,490,'DPR can change back without a resize event')
-actor.update({motion:false})
-runFrame()
-resizeCallback()
-flushResize()
-assert.equal(holder.dataset.renderer,'still')
-assert.equal(rafs.size,0,'a static portrait stays idle after resize')
-actor.update({motion:true})
-runFrame()
-actor.look({clientX:10,clientY:10})
-actor.look(null)
-resizeCallback()
-actor.dispose()
-assert.equal(rafs.size,0)
 assert.equal(timers.size,0)
+ioCallback([{isIntersecting:true}])
+runFrame()
+assert.equal(rafs.size,0,'no idle image animation')
+actor.update({asleep:true,activity:'asleep'})
+runFrame()
+assert.equal(holder.dataset.action,'sleep')
+assert.equal(holder.dataset.renderer,'still')
+actor.update({asleep:false,activity:'awake'})
+actor.play({kind:'feed'})
+runFrame()
+doc.hidden=true
+docHandlers.get('visibilitychange')()
+assert.equal(rafs.size,0)
+doc.hidden=false
+docHandlers.get('visibilitychange')()
+runFrame()
+assert.equal(rafs.size,0)
+actor.update({motion:false})
+actor.play({kind:'pat'})
+assert.equal(rafs.size,0)
+assert.equal(created.length,1,'no texture canvases during the whole lifetime')
+actor.dispose()
 assert.equal(ioDisconnected,true)
-assert.equal(roDisconnected,true)
 assert.equal(docHandlers.has('visibilitychange'),false)
-assert.equal(winHandlers.has('resize'),false,'ResizeObserver replaces the window resize listener')
-assert.ok(created.every((canvas)=>canvas.removed || canvas.index===1),'all actor-owned texture canvases are removed on dispose')
-globalThis.ResizeObserver=undefined
-const fallbackActor=mountPortrait(holder,image,'05',{motion:true,active:true,asleep:false,activity:'awake',feeling:0})
-assert.equal(winHandlers.has('resize'),true,'window resize remains the ResizeObserver fallback')
-winHandlers.get('resize')()
-assert.ok([...timers.values()].some((timer)=>timer.ms===120),'fallback resize also debounces for 120ms')
-fallbackActor.dispose()
 assert.equal(winHandlers.has('resize'),false)
-console.log('ok   actor waits for intersection, coalesces refresh, falls back on context loss, debounces resize, and disposes')
+assert.equal(created[0].removed,true)
+assert.equal(holder.dataset.renderer,undefined)
+console.log('ok   static portrait never creates or warps image textures and disposes its feedback layer')

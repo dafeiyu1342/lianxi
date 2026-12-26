@@ -62,6 +62,23 @@ function byteRange(value, size) {
   return start <= end ? { start, end } : null
 }
 
+// 同号视频的完整首帧。独立校验，视频损坏、拒播或减少动态时仍可使用。
+export async function portraitPoster(request, id, approved) {
+  if (request.method !== 'GET') return new Response(null, { status:405,headers:{...headers,allow:'GET'} })
+  const hash = approved?.poster
+  if (typeof id !== 'string' || !/^(?:0[1235-9]|1[01])$/.test(id) || typeof hash !== 'string' || !DIGEST.test(hash)) {
+    return new Response(null, {status:404,headers})
+  }
+  try {
+    const file = new URL('../art/posters/' + id + '.jpg', import.meta.url)
+    const data = await verified(file, hash, stamp(await fs.lstat(file,{bigint:true})))
+    const etag = '"'+hash+'"'
+    const meta = {...headers,'content-type':'image/jpeg',etag}
+    if (request.headers.get('if-none-match') === etag) return new Response(null,{status:304,headers:meta})
+    return new Response(data,{headers:{...meta,'content-length':String(data.length)}})
+  } catch { return new Response(null,{status:404,headers}) }
+}
+
 export async function portraitVideo(request, id, approved) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, HEAD' } })

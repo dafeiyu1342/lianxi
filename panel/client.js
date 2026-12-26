@@ -2614,7 +2614,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-portrait-frame{position:relative;isolation:isolate;aspect-ratio:1/.92;overflow:hidden;background:var(--lx-soft)}
 .lx-live-art,.lx-portrait-img{display:block;border:0;position:absolute;inset:0;width:100%;height:100%;padding:0}
 .lx-live-art{background:transparent}
-/* 原图与眼睑在同一个等比画框内。星点、花瓣和底图分别运动，远近层不共用位移。 */
+/* 首帧和视频始终共用同一取景，移动端也无需等待解码才能确定画幅。 */
 .lx-live-art{display:block;isolation:isolate;overflow:hidden;touch-action:manipulation}
 .lx-scenes,.lx-picture-layer,.lx-portrait-breath,.lx-garden-light,.lx-petals,.lx-starlight{display:block;position:absolute;pointer-events:none}
 .lx-scenes,.lx-garden-light,.lx-petals,.lx-starlight{inset:0;overflow:hidden}
@@ -2622,18 +2622,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 /* 两张全身像都能触摸尾鳍。保留头顶与尾叶，底部渐变避开触点。 */
 .lx-portrait:is([data-art="01"],[data-art="10"])[data-pixel=false] .lx-portrait-frame{aspect-ratio:2/3}
 .lx-portrait:is([data-art="01"],[data-art="10"])[data-pixel=false] .lx-portrait-frame:after{background:linear-gradient(0deg,var(--lx-photo-underlay),transparent 17%)}
-.lx-picture-layer[data-pic="11"]{aspect-ratio:9/16}
-/* 视频沿用片源比例。花庭横片预留上下操作区，以免时间牌遮住脸。 */
-.lx-picture-layer:not([data-pic="03"],[data-pic="10"]):has(.lx-actor[data-renderer=video]){aspect-ratio:9/16}
-.lx-picture-layer[data-pic="01"]:has(.lx-actor[data-renderer=video]){width:auto;height:100%;left:50%;transform:translateX(-50%)}
-.lx-portrait[data-art="10"][data-pixel=false] .lx-portrait-frame:has(.lx-picture-layer[data-pic="10"] .lx-actor[data-renderer=video]){aspect-ratio:auto;padding-top:calc(83.3333% + 132px)}
-.lx-picture-layer[data-pic="10"]:has(.lx-actor[data-renderer=video]){aspect-ratio:6/5;top:60px;transform:none}
+.lx-picture-layer:not([data-pic="03"]):not([data-pic="10"]){aspect-ratio:9/16}
+.lx-picture-layer[data-pic="01"]{width:auto;height:100%;left:50%;transform:translateX(-50%)}
+.lx-portrait[data-art="10"][data-pixel=false] .lx-portrait-frame{aspect-ratio:auto;padding-top:calc(83.3333% + 132px)}
+.lx-picture-layer[data-pic="10"]{aspect-ratio:6/5;top:60px;transform:none}
 .lx-picture-layer[data-pic="08"]{--lx-crop:41%}
 .lx-picture-layer[data-pic="09"]{--lx-crop:55%}
 .lx-picture-layer[data-loaded=false]{opacity:0}
 .lx-portrait-breath,.lx-actor,.lx-actor canvas,.lx-actor video{position:absolute;display:block;inset:0;width:100%;height:100%;pointer-events:none}
 .lx-actor video{object-fit:contain;opacity:0}
 .lx-actor[data-renderer=video] video{opacity:1}
+.lx-portrait-breath:has(.lx-actor[data-renderer=video]) .lx-portrait-img{visibility:hidden}
 .lx-actor:not([data-renderer]){visibility:hidden}
 .lx-portrait-img{object-fit:cover;-webkit-user-drag:none;user-select:none}
 :is(.lx-work-art,.lx-preferences-intro-mark):disabled .lx-portrait-breath{animation:none}
@@ -3137,13 +3136,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-gallery-head strong{font-size:16px;margin-inline-end:auto}.lx-gallery-head>span{color:var(--lx-muted);font-size:12px}
 .lx-gallery-picture{position:relative;display:flex;justify-content:center;align-items:center;background:linear-gradient(140deg,var(--lx-snow),var(--lx-mist));border-radius:16px;overflow:hidden}
 .lx-gallery .lx-scene-full{position:relative;display:block;flex:none;width:min(100%,36.67dvh);aspect-ratio:2/3;background:var(--lx-soft);padding:0;border:0;cursor:grab}
-.lx-gallery .lx-scene-full[data-scene="11"],.lx-gallery .lx-scene-full:not([data-scene="03"],[data-scene="10"]):has(.lx-actor[data-renderer=video]){aspect-ratio:9/16;max-width:30.94dvh}
-.lx-gallery .lx-scene-full[data-scene="10"]:has(.lx-actor[data-renderer=video]){width:min(100%,66dvh);aspect-ratio:6/5}
+.lx-gallery .lx-scene-full:not([data-scene="03"]):not([data-scene="10"]){aspect-ratio:9/16;max-width:30.94dvh}
+.lx-gallery .lx-scene-full[data-scene="10"]{width:min(100%,66dvh);aspect-ratio:6/5}
 .lx-gallery .lx-scene-full .lx-portrait-img{max-height:none;max-width:none}
 .lx-scene-title{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:1px}
 .lx-scene-title strong{font:700 18px/1.5 var(--lx-serif);color:var(--lx-ink);letter-spacing:.05em}
 .lx-scene-title span{font:400 12px/1.4 var(--lx-sans);color:var(--lx-muted)}
-.lx-gallery .lx-clip-retry{padding:8px 12px;min-height:36px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-accent);font:600 13px/1.3 var(--lx-sans);cursor:pointer}
+.lx-gallery .lx-clip-retry,.lx-portrait .lx-clip-retry{padding:8px 12px;min-height:44px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-accent);font:600 13px/1.3 var(--lx-sans);cursor:pointer}
+.lx-portrait .lx-clip-retry{position:absolute;z-index:3;bottom:68px;right:12px;background:var(--lx-card)}
+@media(prefers-reduced-motion:no-preference){.lx-clip-retry{animation:lxStatusReveal .16s ease;transition:transform .14s}.lx-clip-retry:active{transform:scale(.97)}}
 .lx-preview-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .lx-preview-row button{display:flex;align-items:center;justify-content:center;gap:5px;font:550 13px var(--lx-sans);background:var(--lx-soft);color:var(--lx-accent);padding:7px 2px;min-height:44px;border:0;border-radius:11px}
 .lx-preview-row button:is(:hover,[data-playing=true]){background:var(--lx-accent);color:var(--lx-white)}
@@ -3179,6 +3180,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-thumbs button{padding:0;border:0;overflow:hidden;display:block;aspect-ratio:4/5;border-radius:9px;background:var(--lx-soft);scroll-snap-align:center}
 .lx-gallery-choices button{min-height:44px}
 .lx-thumbs img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 15%}
+.lx-thumbs [data-art="09"] img{object-position:center 55%}
+.lx-thumbs [data-art="10"] img{object-position:left center}
 .lx-thumbs [aria-pressed=true]{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-gallery-choices>*{flex:1;font-size:13px!important;padding-inline:5px}
 .lx-gallery-choices .lx-light-act[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--lx-accent-hi)}
@@ -3232,9 +3235,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-work-cover{isolation:isolate;overflow:hidden;border:1px solid var(--lx-surface);display:flex;align-items:center;min-height:238px;background:var(--lx-snow)}
 .lx-work-cover .lx-work-art{position:absolute;inset:0 0 0 auto;width:62%;height:100%;border:0;background:transparent;overflow:hidden;padding:0}
 .lx-cameo-picture{--lx-crop:37%;position:absolute;display:block;width:100%;aspect-ratio:2/3;top:var(--lx-crop);left:0;transform:translateY(calc(-1 * var(--lx-crop)));pointer-events:none}
+[data-cameo]:not([data-cameo="03"]) .lx-cameo-picture{aspect-ratio:9/16}
 .lx-work-art[data-cameo="07"] .lx-cameo-picture{--lx-crop:8%}
 .lx-work-art[data-cameo="09"] .lx-cameo-picture{--lx-crop:52%}
 .lx-preferences-intro-mark .lx-cameo-picture{--lx-crop:5%}
+.lx-preferences-intro-mark[data-cameo="09"] .lx-cameo-picture{--lx-crop:52%}
 .lx-work-art:active,.lx-preferences-intro-mark:active{filter:brightness(1.07)}
 .lx-work-cover:after{position:absolute;content:"";inset:0;pointer-events:none;background:linear-gradient(90deg,var(--lx-snow) 39%,transparent 79%)}
 .lx-work-content{position:relative;z-index:1;padding:clamp(22px,5cqi,50px);max-width:56%}
@@ -3678,7 +3683,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
     function portraitUrl(id) {
       if (window.__LIANXI_PREVIEW__ === true && window.__LIANXI_ART__?.[id]) return window.__LIANXI_ART__[id]
-      return API_BASE + '/portrait?id=' + id
+      return API_BASE + '/portrait?id=' + id + '&poster=first'
     }
     // 状态来自同一帧。短暂的正在倾听有独立事件，断线绝不把缓存当成实时。
     function currentActivity(status, offline = false) {
@@ -3719,35 +3724,36 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return { dawn: '01', morning: '06', noon: '03', afternoon: '03', evening: '05', night: '08' }[dayPhase(status.clock?.hour ?? 12)]
     }
 
-    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, showClip = false, onLoad, onError, onMotionError, onClipFailure }) {
+    function ActorSurface({ id, t, control, activity, asleep, motion, active, feeling = 0, onLoad, onError, onMotionError, onClipFailure }) {
       const picture = useRef(null)
       const holder = useRef(null)
       const instance = useRef(null)
       const settings = useRef(null)
       const queued = useRef(null)
+      const playing = useRef(false)
       // 解码期间只缓存最近一个明确的按钮动作。未完成命中检测的点按绝不能当成摸头提交。
       const handle = useRef(null)
       if (handle.current?.id !== id) handle.current = {
         id,
         hit: event => instance.current?.hit(event),
-        look: event => instance.current?.look(event),
         retry: () => instance.current?.retry(),
         play: hit => {
           if (instance.current) instance.current.play(hit)
           else if (settings.current.active && settings.current.motion) queued.current = hit
         },
       }
-      settings.current = { activity, asleep, motion, active, feeling, stillArt: true, onClipFailure }
+      settings.current = { activity, asleep, motion, active, feeling, poster:true,
+        onClipFailure:failed=>{
+          playing.current = !failed
+          onClipFailure?.(failed)
+          if (!failed) onLoad?.()
+          else if (picture.current?.complete && !picture.current.naturalWidth) onError?.()
+        } }
       useEffect(() => {
         const img = picture.current
         const node = holder.current
         if (!img || !node) return
         let disposed = false
-        const ready = img.decode ? img.decode() : new Promise((resolve, reject) => {
-          if (img.complete) return img.naturalWidth ? resolve() : reject()
-          img.addEventListener('load', resolve, { once:true })
-          img.addEventListener('error', reject, { once:true })
-        })
         const fallback = () => {
           if (disposed) return
           queued.current = null
@@ -3755,10 +3761,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           node.dataset.fallback = 'true'
           onMotionError?.()
         }
-        Promise.all([ready, import(API_BASE + '/portrait/actor.js')]).then(([,runtime]) => {
+        // 海报和原生短片并行装入。即使海报未解码或请求失败，也独立尝试播放。
+        import(API_BASE + '/portrait/actor.js').then(runtime => {
           if (disposed) return
-          // 只在主图与相册播放已审核的本地短片。离线演示不向宿主试探视频地址。
-          const clip = showClip && runtime.clipName?.(id)
+          const clip = runtime.clipName?.(id)
           const url = !clip ? '' : window.__LIANXI_PREVIEW__ === true
             ? () => window.__LIANXI_CLIPS__?.[id] : API_BASE + '/portrait/' + clip
           const actor = runtime.mountPortrait(node, img, id, settings.current, url)
@@ -3776,7 +3782,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           instance.current?.dispose()
           instance.current = null
         }
-      }, [id, showClip])
+      }, [id])
       useEffect(() => {
         if (!active || !motion || asleep) queued.current = null
         instance.current?.update(settings.current)
@@ -3785,26 +3791,29 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }, [active,activity,asleep,motion,feeling])
       return h('span', { className: 'lx-portrait-breath' },
         h('img', { ref: picture, className: 'lx-portrait-img', src: portraitUrl(id), alt: t('portrait.picture', { id }),
-          'data-art': id, draggable: false, onLoad, onError }),
+          'data-art': id, draggable: false, onLoad,
+          onError: e=>{ e.currentTarget.style.visibility='hidden'; if(!playing.current)onError?.() } }),
         h('span', { className: 'lx-actor', 'data-actor-id':id, ref: holder, 'aria-hidden':true }))
     }
 
     // 保留旧画面到目标图载入，快速连续推送时忽略已经过时的加载回调。
-    function PortraitLayers({ id, t, asleep, activity, motion, control, active, feeling, onError }) {
+    function PortraitLayers({ id, t, asleep, activity, motion, control, active, feeling, onError, onClipFailure }) {
       const [ready, setReady] = useState(null)
       const target = useRef(id)
       target.current = id
       // 保留上一张到新原图就绪；立即移除旧层，避免不同角度的脸同时出现。
-      const visible = ready && ready !== id ? [ready, id] : [id]
+      const visible = ready && ready !== id && !asleep && ready !== '09' ? [ready, id] : [id]
       return h('span', { className: 'lx-scenes', 'aria-hidden': 'true' },
         visible.map((pic) => h('span', { className: 'lx-picture-layer', key: pic, 'data-pic': pic,
-          'data-front': pic === id, 'data-loaded': pic !== id || !ready || ready === id },
-          h(ActorSurface, { id:pic, t, control, motion, activity, asleep, feeling, showClip:true, active:active && pic===id,
+          'data-front': pic === id, 'data-loaded': pic !== id || visible.length === 1 },
+          h(ActorSurface, { id:pic, t, control, motion, activity, asleep, feeling, active:active && pic===id,
             onLoad: () => {
-              if (pic !== target.current || pic === ready) return
+              if (pic !== target.current) return
+              onError(null)
               setReady(pic)
             },
-            onError: () => { if (pic === target.current) onError(pic) } }))),
+            onClipFailure: failed=>{ if (pic === target.current) onClipFailure(failed ? pic : null) },
+            onError: () => { if (pic === target.current) { setReady(pic); onError(pic) } } }))),
         h('span', { className: 'lx-garden-light' }),
         h('span', { className: 'lx-petals' }, [0,1,2,3,4].map(i => h('i', { key: i }))),
         h('span', { className: 'lx-starlight' }, [0,1,2].map(i => h('i', { key: i }))))
@@ -3819,7 +3828,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           pointer.current = tap.current = null
           if (event.button !== 0 || event.isPrimary === false) return
           const actor = control.current
-          actor?.look(event)
           const hit = actor?.hit(event)
           if (!hit) return
           // 首帧解码、横竖切换或睡醒可能改变触点。按下时就确定动作，不在 click 重新命中。
@@ -3831,7 +3839,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         onPointerMove(event) {
           const actor = control.current
           if (event.isPrimary === false) return
-          actor?.look(event)
           const down = pointer.current
           if (!down || down.id !== event.pointerId) return
           const dx = Math.abs(event.clientX-down.x), dy = Math.abs(event.clientY-down.y)
@@ -3848,11 +3855,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           pointer.current = null
           tap.current = down && down.id === event.pointerId && down.actor === control.current &&
             Math.abs(event.clientX - down.x) <= 13 && Math.abs(event.clientY - down.y) <= 10 ? down : null
-          if (event.pointerType !== 'mouse') control.current?.look(null)
         },
-        onPointerCancel() { pointer.current=null; tap.current=null; control.current?.look(null) },
+        onPointerCancel() { pointer.current=null; tap.current=null },
         // 触屏在 pointerup 与 click 之间也会发 leave，保留已经完成的轻触。
-        onPointerLeave() { pointer.current=null; control.current?.look(null) },
+        onPointerLeave() { pointer.current=null },
         onClick(event) {
           const done = tap.current
           pointer.current = tap.current = null
@@ -3881,9 +3887,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (typeof matchMedia !== 'function') return
         const media = matchMedia('(prefers-reduced-motion: reduce)')
         const update = () => setReduced(media.matches)
-        media.addEventListener?.('change', update)
+        if (media.addEventListener) media.addEventListener('change', update)
+        else media.addListener?.(update)
         update()
-        return () => media.removeEventListener?.('change', update)
+        return () => media.removeEventListener ? media.removeEventListener('change', update) : media.removeListener?.(update)
       }, [])
       return reduced
     }
@@ -3966,14 +3973,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h(Glyph, { name: 'close' }))),
           h('div', { className: 'lx-gallery-picture' },
             h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
-              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true, showClip:true,
-                onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
+              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
+                onLoad:()=>setUnavailable(false), onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
             [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button',
               onClick: () => move(n), 'aria-label': t(n < 0 ? 'portrait.prev' : 'portrait.next') },
               h(Glyph, { name: n < 0 ? 'left' : 'chevron' })))),
           h('div', { className:'lx-scene-title' },
             h('strong', null, selected + ' · ' + name(selected)),
-            clipFailed && allowPreview ? h('button', { type:'button', className:'lx-clip-retry',
+            clipFailed && motion && !systemStill && !motionFailed ? h('button', { type:'button', className:'lx-clip-retry',
               onClick:()=>{ setClipFailed(false); actor.current?.retry() } }, t('portrait.retryClip'))
               : h('span', { role:'status' }, t(previewHint))),
           h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
@@ -4005,6 +4012,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setMotion(!motion)
       }
       const [failed, setFailed] = useState(null)
+      const [clipFailed, setClipFailed] = useState(null)
+      const systemStill = useSystemStill()
       const [flash, setFlash] = useState(null)
       const [pending, setPending] = useState(false)
       const [notice, setNotice] = useState('')
@@ -4016,8 +4025,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const held = useRef(null)
       // 一次互动始终在点击时的人物上演完，不能因为情绪回执突然换成另一张图。
       const hold = !asleep && (pending || flash) && held.current
-      const current = PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
-      const pixel = chosen === 'pixel' || failed === current
+      // 固定场景只决定醒时画面。睡眠暂用原生闭眼片，醒来保持本机原有选择。
+      const current = asleep ? '09' : PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
+      const pixel = chosen === 'pixel'
       const face = useRef(null)
       const timer = useRef(null)
       const seq = useRef(0)
@@ -4110,7 +4120,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               type: 'button', className: 'lx-live-art', 'aria-label': asleep ? t('portrait.sleeping') : t('portrait.hint'),
               title: asleep ? t('portrait.sleeping') : t('portrait.hint'), 'aria-keyshortcuts':'1 2 3 4',
               disabled: off || pending || sleeping, ...input,
-            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling, onError: setFailed })),
+            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling,
+              onError:setFailed, onClipFailure:setClipFailed })),
+          !pixel && !gallery && !off && motion && !systemStill && clipFailed===current &&
+            h('button',{type:'button',className:'lx-clip-retry','data-lianxi-retry':current,
+              onClick:()=>{ if(actor.current?.id===current)actor.current.retry() }},t('portrait.retryClip')),
           h('div', { className: 'lx-glass-top' },
             h(LiveClock, { status, activity, t }),
             h('div', { className: 'lx-tools' },
@@ -4132,7 +4146,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           flash && h('span', { key:flash.id, className:'lx-touch-glow', role:'status' },
             h(Glyph, { name: flash.kind === 'pat' ? 'heart' : flash.kind === 'feed' ? 'feed' : 'spark', size: 15 }),
             t(flash.kind==='special' ? 'portrait.play.'+(asleep ? '09' : current) : 'portrait.'+flash.kind+'Ack')),
-          h('span', { role: 'status', className: 'lx-touch-hint' }, notice)),
+          h('span', { role: 'status', className: 'lx-touch-hint' }, notice || (!pixel && failed===current && t('portrait.unavailable')))),
         h('div', { className: 'lx-face-actions' },
           ['pat', 'poke', 'feed'].map((kind) => h('button', {
             type: 'button', key: kind, className: 'lx-mini-btn', 'data-lianxi-interact': kind,
@@ -4290,6 +4304,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 工作页的插画和设置页的小头像共享人物动作，轻触只预览，不代发正式互动。
     function Cameo({ t, id, activity, feeling, small = false }) {
+      if (activity==='asleep') id='09'
       const systemStill = useSystemStill()
       const actor = useRef(null)
       const [hover, setHover] = useState(false)
@@ -4305,9 +4320,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       },[effect])
       return h('button', { type:'button', className:small ? 'lx-preferences-intro-mark' : 'lx-work-art',
           'data-cameo':id, 'aria-label':title+' · '+t('portrait.audition'), disabled:offline || still, title,
-          onPointerEnter:()=>setHover(true), onPointerMove:e=>actor.current?.look(e),
-          onPointerLeave:()=>{ setHover(false); actor.current?.look(null) },
+          onPointerEnter:()=>setHover(true),
+          onPointerLeave:()=>setHover(false),
           onClick:()=>{
+            actor.current?.retry()
             clearTimeout(timer.current)
             setEffect({kind:action})
             timer.current=setTimeout(()=>setEffect(null),2300)

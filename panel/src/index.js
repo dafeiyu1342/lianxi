@@ -37,7 +37,7 @@ import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
-import { portraitVideo } from './portrait-video.js'
+import { portraitPoster, portraitVideo } from './portrait-video.js'
 
 export { SECTION_NAME }
 export { registerOneBotTransport } from './nerve-delivery.js'
@@ -1078,10 +1078,11 @@ export async function apply(ctx, config) {
           },
         })
       }
-      let ids
+      let ids, posters
       try {
         const url = new URL(request?.url ?? '', 'http://127.0.0.1')
         ids = url.searchParams.getAll('id')
+        posters = url.searchParams.getAll('poster')
       } catch {
         return json({ ok: false, reason: 'invalid-portrait-id' }, 400)
       }
@@ -1091,6 +1092,10 @@ export async function apply(ctx, config) {
       const fileName = PORTRAIT_FILES.get(ids[0])
       if (!fileName) {
         return json({ ok: false, reason: 'invalid-portrait-id' }, 400)
+      }
+      if (posters.length) {
+        if (posters.length !== 1 || posters[0] !== 'first') return json({ok:false,reason:'invalid-poster'},400)
+        return portraitPoster(request, ids[0], CLIPS[ids[0]])
       }
       try {
         const data = await readFile(new URL(fileName, PORTRAIT_DIR))

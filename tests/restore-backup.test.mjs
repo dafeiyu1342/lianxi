@@ -214,6 +214,10 @@ test('试启动子进程静默退出 0 但没有成功回执时，绝不替换�
     assert.deepEqual(r,{status:1,ok:false,reason:'incompatible-engine'})
     assert.equal(digest(root),before)
   }
+  const noPipe=skip.replace("child.spawnSync=()=>({status:0,stdout:''})",
+    "const original=child.spawnSync;child.spawnSync=(...args)=>({...original(...args),stdout:null})")
+  assert.equal(run(home,['--data-root',root,'--slot','0','--dry-run'],noPipe).status,0)
+  assert.equal(digest(root),before)
 })
 
 test('库文件完整但事件列被改名时，列表、预演和确认都应拒绝且不触碰原件',async t=>{

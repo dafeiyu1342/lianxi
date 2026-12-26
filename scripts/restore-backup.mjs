@@ -228,8 +228,10 @@ function checkStartup(copy, temp) {
     if (process.env[name]) env[name] = process.env[name]
   }
   const entry = new URL('../engine/src/index.js',import.meta.url).href
-  // stdin 可能在受限终端中直接 EOF，空脚本同样会返回 0。启动与关闭都成功才给回执。
+  // 受限终端可能丢失标准流。使用新建临时目录内的独立回执，不能只看退出码。
+  const receipt=join(temp,'startup.ok')
   const runTrial = `
+      import {writeFileSync} from 'node:fs'
       const deny = () => { process.exitCode = 1; throw Error('offline') }
       globalThis.fetch = deny
       const {boot} = await import(process.argv[1])
@@ -238,12 +240,12 @@ function checkStartup(copy, temp) {
         app.brain.view({countsOnly:true})
         if (!app.brain.audit.verify().ok || (!app.restored.ok && app.restored.reason !== 'no_snapshots')) process.exitCode=1
       } finally { app.stop() }
-      if (!process.exitCode) process.stdout.write('lianxi-startup-ok')
+      if (!process.exitCode) writeFileSync(process.argv[2],'lianxi-startup-ok',{flag:'wx',mode:0o600})
     `
-  const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',runTrial,entry], {
-    cwd:trial, env, timeout:30000, stdio:['ignore','pipe','ignore'], encoding:'utf8',
+  const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',runTrial,entry,receipt], {
+    cwd:trial, env, timeout:30000, stdio:'ignore',
   })
-  requireSafe(probe.status === 0 && probe.stdout==='lianxi-startup-ok','incompatible-engine')
+  requireSafe(probe.status===0 && regular(stat(receipt)) && readFileSync(receipt,'utf8')==='lianxi-startup-ok','incompatible-engine')
 }
 
 function staged(root, slot, identity, confirm) {

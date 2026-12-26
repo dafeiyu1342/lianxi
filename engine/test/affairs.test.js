@@ -390,3 +390,62 @@ test('事项表建表不依赖 nodes，只存证据索引，一次性回填不�
   assert.equal(second.count(),5)
   assert.ok(db.prepare('SELECT * FROM memory_affairs').all().every(row=>!JSON.stringify(row).includes('杭州')))
 })
+
+test('扩展动宾、提醒前缀、动补完成态与强烈否认均遵守保守闸门', t => {
+  const { affairs, add } = fixture(t)
+  const book = add('明天别忘了还书')
+  const water = add('不要忘记缴费')
+  const express = add('要记得拿快递')
+  const clean = add('明天要清理阳台')
+  const parcel = add('要记得寄快递')
+  for (const id of [book, water, express, clean, parcel]) assert.equal(affairs.status(id)?.state, 'open')
+  assert.equal(affairs.status(add('不要买车票')), null)
+  assert.equal(affairs.status(add('别忘了不要交水费')), null)
+  assert.equal(affairs.status(add('把快递寄出去')), null)
+  add('快递寄出去') // 缺乏完成标记（已/了/办妥），不能误结案
+  assert.equal(affairs.status(parcel).state, 'open')
+  add('书还掉了')
+  add('缴费办妥了')
+  add('拿快递已完成')
+  add('阳台已经清理好了')
+  add('快递寄出去了')
+  for (const id of [book, water, express, clean, parcel]) assert.equal(affairs.status(id).state, 'done')
+  add('其实还没还书')
+  add('根本没清理阳台')
+  add('压根没寄快递')
+  assert.equal(affairs.status(book).state, 'open')
+  assert.equal(affairs.status(clean).state, 'open')
+  assert.equal(affairs.status(parcel).state, 'open')
+
+  // 对抗反例：假设/转述/习惯/问句/复合否定/抽象情绪均不得误建事项
+  for (const noise of [
+    '我去退货看看', '我想修理一下心情', '明天如果缴费就告诉我', '他说他寄快递了',
+    '明天别忘了不要迟到', '记得别忘买票', '平时总是打扫房间', '要记得天天充值吗？',
+    '退掉这个念头', '处理掉情绪', '别忘了处理一下情绪', '别忘了修理一下心情', '开票报销',
+  ]) {
+    assert.equal(affairs.status(add(noise)), null, noise)
+  }
+
+  // 对抗正例：带收件人倒装完成与否认、开票报销、买到/取到高频完成态
+  const card = add('我明天要给奶奶寄明信片')
+  const expense = add('我要开票报销')
+  const med = add('明天要买药')
+  const pickup = add('明天要取药')
+  for (const id of [card, expense, med, pickup]) assert.equal(affairs.status(id)?.state, 'open')
+  add('给奶奶的明信片寄出去了')
+  assert.equal(affairs.status(card).state, 'done')
+  add('我还没寄出去') // 缺少完整主题，不得误撤
+  assert.equal(affairs.status(card).state, 'done')
+  add('给奶奶的明信片还没寄出去')
+  assert.equal(affairs.status(card).state, 'open')
+  add('开票报销办好了')
+  add('药买到了')
+  add('药取到了')
+  assert.equal(affairs.status(expense).state, 'done')
+  assert.equal(affairs.status(med).state, 'done')
+  assert.equal(affairs.status(pickup).state, 'done')
+  add('药买到') // 缺乏完成标记（了/已），只算提及
+  const med2 = add('下周要买药')
+  add('药买到')
+  assert.equal(affairs.status(med2).state, 'open')
+})

@@ -106,7 +106,10 @@ test('传出：主动说话包「自己的时间」——答应过的事用对�
   await nerve.drainSpeak()
   assert.equal(followed.length, 2)
   assert.ok(followed[0].content[0].text.includes('对方曾请你联系'), 'promised 用答应事的引导语')
+  assert.ok(followed[0].content[0].text.includes('别当对方来信回复'), 'promised 提醒不要当来信回复')
+  assert.ok(followed[0].content[0].text.includes('不要声称已经设置或执行定时任务'), 'promised 禁止虚报定时任务')
   assert.ok(followed[1].content[0].text.includes('你想跟对方说点什么'), 'desire 用想说话的引导语')
+  assert.ok(followed[1].content[0].text.includes('别复述这段说明'), 'desire 禁止复述包装说明')
   assert.ok(followed.every((m) => m.content[0].text.startsWith('（这是你自己的时间，不是对方发来的话。）')), '两条都包了自己的时间')
 })
 

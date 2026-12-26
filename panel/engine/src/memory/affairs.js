@@ -23,14 +23,16 @@ const question = /[?？]|吗|是否|怎么|如何|什么时|几时|能不能|可
 const negative = /没|未|不|别|暂缓|尚欠|差点|尚待|还差|还要等|无法/u
 const habit = /平时|总是|经常|习惯|每[天日周月年晚]|一直|喜欢|偏好|讨厌|希望|有空|有机会|想要|想去|或许/u
 const when = /^(?:(?:今天|明天|后天|大后天|今晚|明早|明晚|(?:[本下这]?周|星期)[一二三四五六日天末]|本周|下周|下个?月|(?:[零一二三四五六七八九十\d]+月)?[零一二三四五六七八九十\d]+[号日]|早上|上午|中午|下午|傍晚|晚上|[一二两三四五六七八九十\d]+点半?|\d{1,2}:\d\d)(?:前|之前|后)?\s*)+/u
-const verbs = '购买|买|领取|取|办理|补办|申办|办|提交|递交|交付|缴纳|缴|交|支付|付|归还|还|预订|预定|预约|订|送还|送|寄出|寄|发送|发|打印|拟写|编写|写|准备|整理|核对|检查|签署|签|审核|修改|修复|更新|备份|上传|导出|发布|部署|迁移|验收|测试|续签|报名|完成|处理|见面|碰头|会合|集合|开会|赴约|参加|致电|打电话|联系|提醒|通知|陪|报销|复诊|换证|取药|体检|取件'
+const verbs = '购买|买|领取|取|办理|补办|申办|办|提交|递交|交付|缴费|续费|充值|缴纳|缴|交|支付|付|归还|续借|还|预订|预定|预约|订|送还|送|寄出|寄|发送|发|打印|拟写|编写|写|准备|整理|核对|检查|签署|签|审核|修改|修复|更新|备份|上传|导出|发布|部署|迁移|验收|测试|续签|报名|完成|处理|见面|碰头|会合|集合|开会|赴约|参加|致电|打电话|联系|提醒|通知|陪|报销|复诊|换证|取药|体检|取件|挂号|退票|改签|退货|退款|开发票|开票|对账|跟进|清理|打扫|修理|更换|安装|升级|配置|拿快递'
 const duties = verbs + '|复查|回电话|回电|接|打疫苗|补材料|面试'
 const correction = /^(?:我们|我)?(?:(?:刚才|之前|上次|先前)?(?:说错了|记错了|弄错了)|(?:更正|纠正)(?:一下)?|不对)[,:\s]*/u
-const denied = new RegExp('(?:还没(?:有)?|并没(?:有)?|尚未|没有|未能|没|未)(?=(?:' + duties + '|办完|办妥|搞定|做完|结案|取消|撤销|作废))','u')
+const denied = new RegExp('(?:根本没(?:有)?|压根没(?:有)?|其实还没(?:有)?|还没(?:有)?|并没(?:有)?|尚未|没有|未能|没|未)(?=(?:' + duties + '|办完|办妥|搞定|做完|结案|取消|撤销|作废))','u')
 const actionFirst = new RegExp('^(' + duties + ')(.+)$','u')
 const actionLast = new RegExp('^(.+?)(' + duties + ')$','u')
 const result = new RegExp('(' + duties + ')(?:完毕|完|好|妥|成功|了)(?:了)?','u')
-const generic = /^(?:这|那|它|此|这些|那些)?(?:一?[件个些项点])?(?:事|事儿|事情|任务|项目|工作|待办|问题|事宜|内容|一下|好了|东西|安排|约定|全部|所有|我们|你们|他们|你的|自己|以后|明天|今天|认真|尽力|看看|什么)?$/u
+const doneComplement = /(寄)出去(?:了)?|(发)过去(?:了)?|(还)掉(?:了)?|(处理)掉(?:了)?|(退票|退货|退款)掉(?:了)?|(买|取|领|拿)到(?:了)?/u
+const standalone = /^(?:面试|复查|复诊|体检|换证|打疫苗|补材料|缴费|续费|充值|挂号|退票|改签|退货|退款|开发票|开票|对账|拿快递)$/u
+const generic = /^(?:这|那|它|此|这些|那些)?(?:一?[件个些项点])?(?:事|事儿|事情|任务|项目|工作|待办|问题|事宜|内容|一下|好了|东西|安排|约定|全部|所有|我们|你们|他们|你的|自己|以后|明天|今天|认真|尽力|看看|什么|情绪|心情|念头|脾气|心态|压力|烦恼|想法)?$/u
 const appointment = /(?:见面|碰头|会合|集合|开会|[门站馆厅口桥店]见)$/u
 const privateWindow = id => typeof id === 'string' && !!id && id === id.trim() && !groupSession(id)
 
@@ -72,14 +74,14 @@ function topic(text, allowLabel = false) {
   const delivery = /^给(.{1,18}?)(寄出|寄|发送|送)(.{1,40})$/u.exec(body)
   if (delivery && !generic.test(delivery[3])) return {object:'给' + delivery[1] + '的' + delivery[3], verb:delivery[2] === '寄出' ? '寄' : delivery[2]}
   if (/^去.{2,16}接.{2,16}$/u.test(body)) return { object:body, verb:'接' }
-  if (/^(?:面试|复查|复诊|体检|换证|打疫苗|补材料)$/u.test(body)) return {object:body,verb:''}
+  if (standalone.test(body)) return {object:body === '开发票' ? '开票' : body,verb:''}
   const first = actionFirst.exec(body)
   const last = !first && actionLast.exec(body)
   const verb = first?.[1] || last?.[2] || ''
-  const object = (first?.[2] || last?.[1] || body).replace(/^在(?=.{2,})/u,'').trim()
+  const object = (first?.[2] || last?.[1] || body).replace(/^在(?=.{2,})/u,'').replace(/^(?:一下|一点)(?=.{1,})/u,'').trim()
   const concrete = /^(?:购?买[票药菜]|取[票药件]|还书|交[费税])$/u.test(verb + object)
   if ((!verb && !allowLabel) || (object.length < 2 && !concrete) || generic.test(object) || !/[\p{L}\p{N}]/u.test(object)) return null
-  return { object, verb: ({购买:'买',递交:'提交',缴纳:'缴',预定:'预订',回电:'回电话',寄出:'寄'})[verb] || verb }
+  return { object, verb: ({购买:'买',递交:'提交',缴纳:'缴',预定:'预订',回电:'回电话',寄出:'寄',开发票:'开票'})[verb] || verb }
 }
 
 function withMeetingTime(key, text) {
@@ -94,15 +96,18 @@ function withMeetingTime(key, text) {
 function intent(item) {
   if (item.kind === 'work') return { work:true }
   const text = clean(item.text)
+  const afterWhen = text.replace(when,'')
+  const reminderLead = item.kind === 'human' ? /^(?:别忘了?|不要忘(?:记|了)?)(?:去)?/u.exec(afterWhen)?.[0] || '' : ''
+  const negTarget = reminderLead ? afterWhen.slice(reminderLead.length) : text
   if (text.length > 160 || uncertain.test(text) || question.test(text) || habit.test(text)
-      || negative.test(text) || /已经|已办|已完成|取消|撤销|重开|重新打开|办好|办完|完成了|搞定|了$/u.test(text)) return null
+      || negative.test(negTarget) || /已经|已办|已完成|取消|撤销|重开|重新打开|办好|办完|完成了|搞定|了$/u.test(negTarget)) return null
   const lead = text.replace(/^(?:好的?|说定了),\s*/u,'').replace(when,'')
     .replace(/^(我们|咱们|我)(.+)$/u, (_, who, rest) => who + rest.replace(when,''))
   if (result.test(lead)) return null
   const label = /^(?:我的)?(?:待办事项|待办|任务|约定)\s*:\s*/u
   if (item.kind === 'human' && label.test(lead)) return withMeetingTime(topic(lead.replace(label,''),true), text)
   const start = item.kind === 'human'
-    ? /^(?:(?:我们|咱们|我)(?:必须|还?要|得|需要|计划|打算|约好|约定|说好|准备)|约好|约定|说好|请(?:帮我|你)?|帮我|麻烦(?:你|帮我)?|记得|提醒我)/u
+    ? /^(?:(?:我们|咱们|我)(?:必须|还?要|得|需要|计划|打算|约好|约定|说好|准备)|约好|约定|说好|请(?:帮我|你)?|帮我|麻烦(?:你|帮我)?|要记得|记得|别忘了?|不要忘(?:记|了)?|提醒我)/u
     : /^(?:我(?:答应你?|承诺|保证|会|来|负责)|我们(?:约好|约定|说好))/u
   const match = start.exec(lead)
   if (!match && appointment.test(lead) && /(?:[一二两三四五六七八九十\d]+点|\d{1,2}:\d\d)/u.test(text)) {
@@ -125,7 +130,7 @@ function mention(text) {
   const weak = question.test(text) || /计划|打算|准备要|将要|想要|请完成|要完成|希望|但|不过|可是|只是|还差|有望/u.test(text)
   let body = text.replace(/[?？]+$/u,'').replace(/(?:吗|呢|了没|了吗|吧)$/u,'')
     .replace(/^(?:我们|我|请|关于|至于|还记得|再说说|聊聊)/u,'').replace(when,'')
-    .replace(/(?:我们|我)?(?:暂时|至今)?(?:还没有|还没|并没有|并没|尚未|没有|未能|没|未|已确认|已经|已|确认)/gu,'')
+    .replace(/(?:我们|我)?(?:暂时|至今)?(?:根本没(?:有)?|压根没(?:有)?|还没有|还没|并没有|并没|尚未|没有|未能|没|未|已确认|已经|已|确认)/gu,'')
     .replace(/^(?:把|将)/u,'').trim()
   let state = 'mention'
   for (const [change,word] of [
@@ -140,6 +145,9 @@ function mention(text) {
   }
   if (state === 'mention' && result.test(body)) {
     body = body.replace(result,'$1')
+    state = 'done'
+  } else if (state === 'mention' && doneComplement.test(body)) {
+    body = body.replace(doneComplement, (_, ...g) => g.slice(0, 6).find(Boolean) || '')
     state = 'done'
   }
   const key = withMeetingTime(topic(body.replace(/(?:这件事|这项任务|的进度|怎么样|进度如何)$/u,''),true),text)

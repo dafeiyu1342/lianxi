@@ -259,3 +259,50 @@ test('cognition：来源与原始时间明确，上海跨日、零时间及无�
   assert.match(text, /我答应陪你看展/)
   assert.ok(text.length <= LIMITS.total)
 })
+
+test('cognition.compose：nuances/lingering 过滤、四态事项边界与极端裁剪不超上限', async () => {
+  const now = Date.UTC(2026, 6, 1, 12, 0, 0)
+  const make = (exp, cfg = {}, extraSeeds = []) => createCognition({
+    now: () => now,
+    brain: fakeBrain({
+      status: { config: { stateInjectEnabled: true, feelEnabled: true, ...cfg }, experience: exp },
+      learnRecall: async () => extraSeeds,
+    }),
+  })
+
+  // 1. 合法 nuances（去重+限3+别名）、excited 余韵、四态事项边界
+  const c1 = make(
+    { at: now, nuances: ['吃醋', 'jealous', '占有欲', '激动', '心疼', '非法标签'], lingering: { kind: 'excited', level: 0.8, at: now, soothed: false } },
+    {},
+    [{ id: 'm1', content: '要交水费', origin: 'user', recordType: 'speech', at: now, affair: 'stale' }],
+  )
+  const t1 = await c1.build({ message: '水费呢' })
+  assert.match(t1, /- 细分感受：吃醋、占有欲、激动兴奋/)
+  assert.doesNotMatch(t1, /非法标签|心疼/)
+  assert.match(t1, /- 余韵：兴奋余韵/)
+  assert.match(t1, /仅「待办」表示未完成；「久未确认」表示长期未确认而非已办；「档案」仅限当前回查使用/)
+
+  // 2. soothed 余韵、伪造 lingering.kind 过滤与过期不渲染
+  const tSoothed = make({ at: now, lingering: { kind: 'angry', at: now, soothed: true } }).render({ message: '好啦' })
+  assert.match(tSoothed, /- 余韵：刚被哄好，心结松动。/)
+  const tFake = make({ at: now, lingering: { kind: 'forged_kind', at: now, soothed: false } }).render({ message: '嗯' })
+  assert.doesNotMatch(tFake, /余韵：|forged_kind/)
+  const tExpired = make({ at: now - 31 * 60_000, nuances: ['jealous'], lingering: { kind: 'angry', at: now - 5 * 3600_000, soothed: false } }).render({ message: '嗯' })
+  assert.doesNotMatch(tExpired, /细分感受：|余韵：/)
+
+  // 3. workModeEnabled + 极端长 essential 与多条记忆仍守住 LIMITS.total = 1500
+  const hugeBrain = fakeBrain({
+    status: {
+      config: { stateInjectEnabled: true, feelEnabled: true, workModeEnabled: true },
+      experience: { at: now, reason: '长'.repeat(200), expression: '稳'.repeat(200), nuances: ['furious'], lingering: { kind: 'angry', at: now, soothed: false } },
+      psyche: { closeness: 0.9, closenessText: '熟', cares: Array.from({ length: 10 }, (_, i) => ({ what: '事'.repeat(80) + i, weight: 0.9 })), habits: ['习'.repeat(80)] },
+      self: { prompt: '我：\n' + '- 自省条目'.repeat(80) },
+      needs: ['需要甲'.repeat(30), '需要乙'.repeat(30)],
+    },
+    learnRecall: async () => Array.from({ length: 5 }, (_, i) => ({ id: 's' + i, content: '记忆片段'.repeat(120) + i, origin: 'user', recordType: 'speech', at: now })),
+  })
+  const tHuge = await createCognition({ brain: hugeBrain, now: () => now }).build({ message: '查一下记忆片段' })
+  assert.ok(tHuge.length <= LIMITS.total, `超出总预算: ${tHuge.length}`)
+  assert.match(tHuge, /正在工作/)
+  assert.match(tHuge, /细分感受：火大/)
+})

@@ -1,5 +1,7 @@
 # 设计与验收
 
+- [提示词架构与回归清单](PROMPT-ARCHITECTURE.md)列出运行时提示词与工具全景表、防注入/隐私契约与回归验证项。
+- [路线图方向设计提示词](ROADMAP-PROMPTS.md)为 [docs/TODO.md](../TODO.md) 全部 14 项待办提供 6 节标准 Prompt Spec。
 - [状态和五层记忆](MEMORY-TIERS.md)说明本地感受、按需自省、事项判断和查档权限。
 - [记忆预览验收记录](MEMORY-ACCEPTANCE.md)列出模型实际可见的引文、词表计数和 DSH 请求回放。
 - [情绪计算与回放](EMOTION.md)从一句话开始，解释十三维如何变化、回落、恢复，以及怎样用合成输入复验。

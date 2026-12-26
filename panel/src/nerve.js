@@ -167,7 +167,9 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function wrapSelfSpeech(text, reason) {
     return [
       '（这是你自己的时间，不是对方发来的话。）',
-      reason === 'promised' ? '对方曾请你联系。按当前时间自然回应，不要声称已经设置或执行定时任务。' : '你想跟对方说点什么，就说了。',
+      reason === 'promised'
+        ? '对方曾请你联系。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明，也不要声称已经设置或执行定时任务。'
+        : '你想跟对方说点什么，就说了。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明。',
       text,
     ].join('\n')
   }

@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appraiseText, normalizeNuances } from './appraise.js'
 import { buildJudgePrompt, parseJudgeReply } from './judge.js'
-import { composeMoodAnchor } from './mood-anchor.js'
+import { composeMoodAnchor, NUANCE_LABELS, LINGERING_LABELS } from './mood-anchor.js'
+import { EMOTIONS } from './emotion.js'
 import { createBrain } from '../core/brain.js'
 
 const SENSITIVE = ['小岚', '暗号红豆', '13800138000', 'onebot-private', 'secret.env']
@@ -90,6 +91,41 @@ test('composeMoodAnchor：三档表达、全场景覆盖、静音与开关守门
 
   const sleepy = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: {}, mood: 0 }, experience: { at: now, nuances: [] }, clock: { asleep: true, sleepiness: 0.95 } }, now)
   assert.match(sleepy, /睡醒迷糊/)
+
+  const excitedLingering = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: {}, mood: 0 }, experience: { at: now, nuances: [], lingering: { kind: 'excited', level: 0.6, at: now, soothed: false } }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+  assert.match(excitedLingering, /兴奋余韵/)
+  assert.match(excitedLingering, /雀跃|兴奋/)
+
+  for (const [dim, re] of [['内疚', /认错|愧疚/], ['羞愧', /脸热|低头/], ['无聊', /没意思|新鲜/], ['思', /走神|余味/], ['惊', /意外|惊讶/]]) {
+    const out = composeMoodAnchor({ config: { ...baseCfg, emotionExpression: 'vivid' }, emotion: { dims: { [dim]: 0.25 }, mood: 0 }, experience: { at: now, nuances: [] }, clock: { asleep: false, sleepiness: 0.1 } }, now)
+    assert.ok(out.length > 0 && out.length <= 160, `${dim}: ${out}`)
+    assert.match(out, re, `${dim}: ${out}`)
+    assert.doesNotMatch(out, /顺着当下情绪自然反应/)
+  }
+
+  // 全组合压测：13 维 × 3 档 × 7 nuances/叠加 × 5 lingering/soothed/伪造 × sleepy 均 <= 160 且不被省略号硬截断
+  const nuanceSets = [[], ...Object.keys(NUANCE_LABELS).map((k) => [k]), ['jealous', 'possessive', 'furious'], ['excited', 'pity', 'flustered']]
+  const lingSets = [null, ...Object.keys(LINGERING_LABELS).map((kind) => ({ kind, level: 0.95, at: now, soothed: false })), { kind: 'angry', level: 0, at: now, soothed: true }, { kind: 'fake', level: 0.9, at: now, soothed: false }]
+  for (const level of ['vivid', 'natural', 'restrained']) {
+    for (const dim of EMOTIONS) {
+      for (const nuances of nuanceSets) {
+        for (const lingering of lingSets) {
+          for (const asleep of [false, true]) {
+            const out = composeMoodAnchor({
+              config: { ...baseCfg, emotionExpression: level },
+              emotion: { dims: { [dim]: 0.92 }, mood: -0.6 },
+              experience: { at: now, nuances, about: '小岚暗号红豆', lingering },
+              clock: { asleep, sleepiness: asleep ? 0.95 : 0.1 },
+            }, now)
+            assert.ok(out.length > 0 && out.length <= 160, `${level}/${dim}: len=${out.length} ${out}`)
+            assert.ok(!out.endsWith('…'), `不应触发截断: ${level}/${dim} ${out}`)
+            for (const s of SENSITIVE) assert.ok(!out.includes(s), out)
+            assert.ok(!out.includes('fake'), out)
+          }
+        }
+      }
+    }
+  }
 })
 
 test('端到端：灵敏度、没哄好跨轮余韵与重启恢复、哄好软化、群聊隔离与模型判读开关', async (t) => {

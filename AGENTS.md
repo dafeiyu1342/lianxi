@@ -14,14 +14,14 @@
 
 ## 2. 核心架构与运行时提示词地图
 
-整合预览版（`1.4.0-preview.5`，数据库格式 `SCHEMA_VERSION = 7`）：
+整合预览版（`1.4.0-preview.6`，数据库格式 `SCHEMA_VERSION = 8`）：
 
 | 层级 | 模块路径 | 职责与核心提示词 / 工具 |
 |---|---|---|
 | 情绪判读 | `engine/src/emotion/judge.js`、`engine/src/emotion/appraise.js` | `buildJudgePrompt` / `parseJudgeReply`（合法 JSON 示例 + 单行转义引文）与规则兜底、`NUANCES` 别名及 `expression` 倾向源头 |
 | 实时心境锚 | `engine/src/emotion/mood-anchor.js` | `composeMoodAnchor`：`<= 160` 字受控词表行为指引，全覆盖 13 维（含 `surprised`）与 7 类 `nuances`、5 类 `lingering`；绝不拼接原文/人名/`about`/会话 ID |
 | 可选换位提示 | `panel/src/cognition.js` | `renderPerspectiveHint` 默认关闭，独立固定系统段，最多 60 字，不写入记忆 |
-| 技能草案 | `engine/src/core/skill-evolution.js`、`panel/src/skill-evolution.js` | 仅记录明确纠正的类别与回执。可经单独授权在原私聊采用通过回测的固定表达规则，每日共用额度。手动采纳才导出私有草稿，不自动安装 |
+| 技能草案 | `engine/src/core/skill-evolution.js`、`panel/src/skill-evolution.js` | 原私聊内按纠正起草版本并复核相关方法。自主采纳、必要方法词的模型复盘单独授权。导出与启用独立，不自动安装 |
 | 逐轮记忆条 | `engine/src/core/turn-memory.js`、`panel/src/memory-vault.js` | 仅在原会话、回合与最终助手事件完全一致时供同源所有者查阅 |
 | 模型协议 | `engine/src/core/providers.js` | 保持业务提示不变，超时与取消停止等待，避免回显认证值与重复发送 |
 | 静态规则与短引文 | `engine/src/brief.js` | `BRIEF_RULES`（纯英文 58 词，`<= 64` 上限，无禁词）、`expressionHints`（受控表达倾向）、`composeBrief`（预算分级记忆引文） |

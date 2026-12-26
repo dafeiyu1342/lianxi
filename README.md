@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.5<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.6<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -48,11 +48,13 @@
 
 ### 让鲢汐学习可复用的做法
 
-在「设置 → 日常节律」开启持续进化，保留审批裁决和审计链。到「设置 → 记忆维护 → 技能进化」，可以自行审核，也可以单独开启「允许鲢汐自主采纳」。同一私聊中三次独立纠正后，她会起草「结论前置」或「精简可选示例」。八项固定回测全部通过且优于原答后，才在原私聊中使用这条表达建议。
+点顶部的**技能**就能查看「收集中」「待审核」「使用中」和「历史」。即使关闭学习，也能进去看示例、核对用量、撤回已采纳的做法。
 
-整理、起草、回测、采纳各算一次，**默认每天共用 30 次**，可调为 0–300 次。设为 0 暂停推进。查看、拒绝和撤回不扣次数，不消耗本子的模型额度。自动采纳不会安装文件、执行代码或更改回复参数。见[采纳与撤回规则](docs/design/SKILL-EVOLUTION.md)。
+比如你说“别急着分析，先听我说”。开启持续进化、审批裁决和审计后，同一私聊里三次独立纠正能形成候选。她会对比新旧做法，也会检查“先倾听”和“一次一步”能否并用。只想倾诉时先听，明确想要下一步时再答。同类问题再出现，可以继续改版。
 
-[查看审批界面](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
+在「技能 → 授权与每日限额」分别决定是否**自主采纳**和**允许模型复盘**。两项默认关闭。通过检查的做法只用于原私聊。仅导出文件不会启用技能。整理、起草、回测和采纳各用一次，每日共用 30 次，可调 0–300 次。查看、拒绝和撤回免费。一次可选模型复盘最多另用 4 次日常及走神模型额度，服务商可能收费。
+
+[采纳与撤回规则](docs/design/SKILL-EVOLUTION.md) · [与 dsh-mnemon 的对照](docs/design/MNEMON-COMPARISON.md) · [查看技能联动](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
 
 ### 日常陪伴与工具
 
@@ -90,7 +92,7 @@
 
 **到点休息，按你的节奏来。** 可以分别设置主动联系和免打扰时段，支持跨午夜。相册里有十个场景，可以随状态自动切换。喜欢哪一幅可以固定，也可以改用点阵形象或关闭动效。
 
-![手机睡眠页。顶部是此刻、工作和设置，闭眼画面来自第 09 段视频。](panel/docs/images/mobile.jpg)
+![手机技能页。关闭持续进化时也能查看授权、进度、历史和示例。](panel/docs/images/mobile.jpg)
 
 *以上界面取自本版面板的离线演示，使用合成数据。*
 
@@ -98,11 +100,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-roadmap.zip)，或按说明克隆 `feat/lianxi-roadmap`。
+1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-evolution-review.zip)，或按说明克隆 `feat/lianxi-evolution-review`。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
-3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「设置」。
+3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 7，新增技能草案与反馈表。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 8，新增技能版本与使用记录。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -126,7 +128,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 目录 | 是什么 | 运行要求 |
 |---|---|---|
 | [`engine/`](engine/) | 核心用 `node:sqlite`，本地向量检索可选装 `@huggingface/transformers` | Node ≥ 22.13，本地验收使用 22.13.0 和 24.24.0 |
-| [`panel/`](panel/) | DSH 侧栏只显示「鲢汐 · 状态」。面板内有「此刻 / 工作 / 设置」导航、实时状态与互动。内嵌引擎在 `panel/engine/`，可安装本地 bundle | 一个能装 bundle 的 DSH |
+| [`panel/`](panel/) | DSH 侧栏只显示「鲢汐 · 状态」。面板内有「此刻 / 工作 / 技能 / 设置」导航、实时状态与互动。内嵌引擎在 `panel/engine/`，可安装本地 bundle | 一个能装 bundle 的 DSH |
 | [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
 | `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
 
@@ -166,7 +168,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 7。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 8。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 

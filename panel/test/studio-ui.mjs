@@ -20,7 +20,7 @@ const noop = () => {}
 const flatten = el => !el || typeof el !== 'object' ? [] : [el, ...el.children.flatMap(flatten)]
 const text = el => !el || typeof el !== 'object' ? String(el ?? '') : el.children.map(text).join(' ')
 
-function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview = false, main = false } = {}) {
+function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview = false, main = false, configReply } = {}) {
   React.resetInstances()
   const store = new DatabaseSync(':memory:')
   const artistKey = Symbol('fixture')
@@ -58,6 +58,7 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     if (url === path+'models' && options.method === 'GET') return Response.json({ok:true,providers:[]})
     if (url === path+'config') {
       Object.assign(config,body.patch)
+      if (configReply) return configReply(req,{...config})
       return Response.json(allowed ? {ok:true,config,secret:{configured:false}} : {ok:true,config})
     }
     if (url !== path+'studio' || options.method !== 'POST' || options.credentials !== 'same-origin' ||
@@ -307,6 +308,155 @@ test('核对域名、模型、画幅和画稿原文。只批准一个版本，�
   assert.ok(f.read().includes(draft.text))
   await f.tab('draw')
   assert.equal(f.find('studio-id',draft.id),undefined)
+})
+
+for (const locale of ['zh','en']) test('审计异常只告警所有者，健康、缺失和权限收回时无残留 '+locale, async t=>{
+  const f=fixture(t,{locale})
+  const alarm=()=>f.find('audit-warning',true)
+  const audit={ok:false,checked:42,firstBadId:43210,checkedAt:Date.now()}
+  assert.equal(alarm(),undefined)
+  f.status({opsHealth:{audit}})
+  assert.equal(alarm().props.role,'alert')
+  assert.match(text(alarm()),locale==='zh'?/审计链校验异常.*#43210.*停机/:/Audit chain verification failed.*#43210.*Stop the service/)
+  f.status({opsHealth:{audit:{...audit,firstBadId:null}}})
+  assert.ok(alarm())
+  assert.doesNotMatch(text(alarm()),/#|null|undefined/)
+  f.status({opsHealth:{audit:{...audit,ok:true}}})
+  assert.equal(alarm(),undefined)
+  f.status({studio:false,opsHealth:{audit}})
+  assert.equal(alarm(),undefined)
+  assert.doesNotMatch(f.read(),/43210|审计链校验异常|Audit chain verification failed/)
+  assert.equal(f.requests.length,0)
+})
+
+test('加载设置途中收到较新首帧时补读一次，旧配置不覆盖首帧',async t=>{
+  let reads=0
+  const f=fixture(t,{locale:'en',configReply:(_req,config)=>{
+    reads++
+    return Response.json({ok:true,config,secret:{configured:false},configRevision:reads})
+  }})
+  f.status({configRevision:2,config:{imageEnabled:false}})
+  const settings=f.settings()
+  f.config.imageEnabled=false
+  await settings
+  const toggle=flatten(await f.settings()).find(n=>n.props['aria-label']==='Enable an external image service')
+  assert.equal(reads,2)
+  assert.equal(toggle.props['aria-checked'],false)
+})
+
+for (const versioned of [false,true]) test('配置保存回执晚到时保留最新状态和读取结果，带版本号 '+versioned, async t=>{
+  const gate=Promise.withResolvers()
+  let revision=1
+  const f=fixture(t,{locale:'en',configReply:async(req,config)=>{
+    const saving=req.method==='POST'
+    const reply=Response.json({ok:true,config,secret:{configured:false},configRevision:versioned?(saving?2:revision):undefined})
+    if (saving) await gate.promise
+    return reply
+  }})
+  const image=async()=>flatten(await f.settings()).find(n=>n.props['aria-label']==='Enable an external image service').props
+  f.status({configRevision:revision})
+  const toggle=await image()
+  assert.equal(toggle['aria-checked'],true)
+  toggle.onClick()
+  await settle()
+  assert.equal(f.config.imageEnabled,false)
+  f.config.imageEnabled=true
+  revision=3
+  f.status({configRevision:revision,config:{imageEnabled:true}})
+  assert.equal((await image())['aria-checked'],true)
+  gate.resolve()
+  await settle()
+  assert.equal((await image())['aria-checked'],true)
+})
+
+test('绘图服务关闭即撤销确认。恢复后只接受重新核对过的画稿',async t=>{
+  const f=fixture(t), draft=f.jot()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  const review=f.action('review').props.onClick
+  await f.use('review')
+  const approve=f.find('confirm','accept').props.onClick
+  f.target.enabled=false
+  f.status({configRevision:2,config:{imageEnabled:false}})
+  assert.equal(f.action('review').props.disabled,true)
+  assert.equal(f.find('confirm','accept'),undefined)
+  review();approve();await f.flush()
+  assert.equal(f.action('review').props.disabled,true)
+  f.target.enabled=true
+  f.status({configRevision:3,config:{imageEnabled:true}})
+  await f.flush()
+  review();approve();await f.flush()
+  assert.equal(f.find('confirm','accept'),undefined)
+  assert.equal(f.requestsFor('paint.start').length,0)
+  assert.equal(f.paints.length,0)
+  assert.equal(f.action('review').props.disabled,false)
+})
+
+test('模型变化后立即重读，改回原值也不接受旧回调。重复状态帧不打断新确认',async t=>{
+  const f=fixture(t),draft=f.jot()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  await f.use('review')
+  const approve=f.find('confirm','accept').props.onClick
+  for(const [i,model] of ['fixture-v2','fixture-v1'].entries()){
+    f.target.model=model
+    f.status({configRevision:i+2,config:{imageEnabled:true}})
+    assert.equal(f.find('confirm','accept'),undefined)
+    approve();await f.flush()
+    assert.equal(f.requestsFor('drafts.get').length,i+2)
+    assert.equal(f.requestsFor('paint.start').length,0)
+    assert.ok(f.read().includes(model))
+  }
+  await f.use('review')
+  f.status({configRevision:3,config:{imageEnabled:true}})
+  assert.equal(f.requestsFor('drafts.get').length,3)
+  await f.confirm(true)
+  assert.equal(f.requestsFor('paint.start').length,1)
+  assert.equal(f.paints.length,1)
+})
+
+test('快速切换配置只显示最新报价，旧读取晚到不能改写',async t=>{
+  const f=fixture(t),draft=f.jot(),gate=Promise.withResolvers()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  f.intercept(req=>{
+    if(req.body.action==='drafts.get'&&f.target.model==='fixture-v2'){
+      const previous=f.submit(req.body)
+      return gate.promise.then(()=>previous)
+    }
+  })
+  f.target.model='fixture-v2'
+  f.status({configRevision:2})
+  await f.flush()
+  const second=f.requestsFor('drafts.get')[1]
+  assert.equal(f.action('review').props.disabled,true)
+  f.target.model='fixture-v3'
+  f.status({configRevision:3})
+  await f.flush()
+  assert.equal(second.signal.aborted,true)
+  gate.resolve();await f.flush()
+  assert.equal(f.requestsFor('drafts.get').length,3)
+  assert.match(f.read(),/fixture-v3/)
+  assert.doesNotMatch(f.read(),/fixture-v2/)
+  assert.equal(f.requestsFor('paint.start').length,0)
+})
+
+test('等待已提交的绘制回执时切换配置，不撤销请求也不再提交',async t=>{
+  const f=fixture(t),draft=f.jot(),gate=Promise.withResolvers()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  f.intercept(req=>{
+    if(req.body.action==='paint.start'){
+      const receipt=f.submit(req.body)
+      return gate.promise.then(()=>receipt)
+    }
+  })
+  await f.use('review');await f.confirm(true)
+  f.target.enabled=false
+  f.status({configRevision:2,config:{imageEnabled:false}})
+  await f.flush()
+  assert.equal(f.requestsFor('paint.start')[0].signal.aborted,false)
+  gate.resolve();await f.flush()
+  f.finish();await settle();await f.tick()
+  assert.equal(f.requestsFor('paint.start').length,1)
+  assert.equal(f.requestsFor('paint.status').length,1)
+  assert.equal(f.paints.length,1)
 })
 
 test('变更计费配置后要重新确认，通义画幅、取消和失败都不重复发起任务', async t => {

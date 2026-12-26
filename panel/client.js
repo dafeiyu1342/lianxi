@@ -978,6 +978,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.memory.nodes': '记忆节点',
       'status.memory.review': '待裁决',
       'status.memory.audit': '审计记录',
+      'status.audit.warning': '审计链校验异常{record}，请立即停机检查备份与近期改动。',
+      'status.audit.record': '（首条异常记录 #{id}）',
       'status.tiers.title': '五层记忆',
       'status.tiers.identity': '身份与自我',
       'status.tiers.rules': '规则与约定',
@@ -1758,6 +1760,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.memory.nodes': 'Nodes',
       'status.memory.review': 'Pending review',
       'status.memory.audit': 'Audit records',
+      'status.audit.warning': 'Audit chain verification failed{record}. Stop the service and check backups and recent changes.',
+      'status.audit.record': ' (first invalid record #{id})',
       'status.tiers.title': 'Memory layers',
       'status.tiers.identity': 'Identity and self',
       'status.tiers.rules': 'Rules',
@@ -2677,6 +2681,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 /* 提示块 */
 .lx-notice{margin:0;padding:9px 12px;border-radius:6px;background:var(--lx-mood-soft);color:var(--lx-mood-color);font-size:11.5px;line-height:1.65;border:1px solid var(--lx-line)}
 .lx-notice[data-lianxi-notice=error]{background:transparent;color:var(--lx-danger);border-color:var(--lx-danger)}
+.lx-notice[data-lianxi-audit-warning]{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){.lx-notice[data-lianxi-audit-warning]{animation:lxStatusReveal .16s ease}}
 .lx-notice-detail{margin:0;color:var(--lx-muted);font-size:10.5px;line-height:1.7;overflow-wrap:anywhere}
 
 /* 开关 / 行 */
@@ -4387,7 +4393,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       let stop = null
       let last = null
       let lastError = null
+      let quoteEpoch = 0
       return {
+        quoteEpoch: () => quoteEpoch,
         subscribe(onStatus, onError) {
           const listener = { onStatus, onError }
           listeners.add(listener)
@@ -4397,6 +4405,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (stop === null) {
             stop = subscribeStatus(
               (status) => {
+                // 在发出通知前作废旧确认。即使 React 合并了连续两帧，改回原值也不复用授权。
+                if (status?.configRevision !== last?.configRevision || status?.studio !== last?.studio ||
+                    status?.config?.engineEnabled !== last?.config?.engineEnabled ||
+                    status?.config?.imageEnabled !== last?.config?.imageEnabled ||
+                    status?.config?.imageProtocol !== last?.config?.imageProtocol) quoteEpoch++
                 last = status
                 lastError = null
                 for (const item of [...listeners]) item.onStatus(status)
@@ -5004,6 +5017,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const gallery = tab === 'gallery'
       const notes = tab === 'notes'
       const draw = tab === 'draw'
+      const enabled = snapshot.config?.engineEnabled !== false && snapshot.config?.imageEnabled !== false
+      const quoteEpoch = statusHub.quoteEpoch()
+      const stale = draw && item && view.quoteEpoch !== quoteEpoch
+      const approval = confirm?.accept === 'checked' || confirm?.accept === 'send'
+      const canApprove = () => enabled && view.quoteEpoch === statusHub.quoteEpoch() && data?.ready && data.configToken
       const total = draw ? snapshot.paintings?.drafts : gallery ? snapshot.paintings?.count : null
       // 仅切换当前工作区的显示。不延迟授权、删除或权限收回，也不截取宿主的其他页面。
       function present(change) {
@@ -5133,10 +5151,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             }
             rememberJob(result)
           }
-          setView({ tab:next, item:detail, data:next === 'draw' ? result : null,
+          setView({ tab:next, item:detail, data:next === 'draw' ? result : null, quoteEpoch,
             filter:next === tab ? filter : {}, error:feedback })
         })
       }
+      useEffect(() => {
+        if (!stale || !allowed || !visible || denied) return
+        if (approval) dismiss()
+        // 只替换过期的读请求。已提交的任务仍凭原编号查询和取消。
+        if (request.current?.action === 'drafts.get') stop()
+        if (request.current || job?.state === 'running' || item.state === 'succeeded') return
+        patch({quoteEpoch,data:{enabled,ready:false}})
+        open(item.id,'draw','config-changed')
+      }, [stale,quoteEpoch,visible,allowed,denied,busy,job?.state])
       function edit(base) {
         if (base?.kind === 'draft') return
         setDraft(base ? { base,book:base.book,title:base.title,text:base.text } : { base,book:'',title:'',text:'' })
@@ -5246,7 +5273,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }, [visible,allowed,draw,data,busy,confirm,job])
 
       function review() {
-        if (!draw || item?.source !== 'lianxi' || !data.ready || !data.configToken || busy) return
+        if (!draw || item?.source !== 'lianxi' || !canApprove() || busy) return
         const details = [item.title, t('studio.fee',{target:data.target}),
           tr('drawingModel') + ' · ' + data.model + ' (' + data.protocol + ')',
           sizeText(item.size,t),tr('disclaimer'),'',item.text].join('\n')
@@ -5303,7 +5330,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         item && !view.editing && h('button',{type:'button',className:'lx-studio-back',disabled:foreground,
           'data-lianxi-studio-action':'back',onClick:()=>present(back)},h(Glyph,{name:'left',size:17}),tr('back')),
         draw && h(DrawingDesk,{
-          t, meta:data, draft:item, job, busy, button, review, cancel:cancelJob,
+          t, meta:stale || !enabled ? {enabled,ready:false} : data, draft:item, job, busy, button, review, cancel:cancelJob,
           refresh:() => open(item.id),
           check:() => track('paint.status',{requestId:job.requestId}),
           inspect:() => open(job.paintingId,'gallery'),
@@ -5337,11 +5364,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('h5',null,tr(legacy ? 'oldRecord' : 'inspiration')),
             h('p',{className:'lx-studio-paper',dir:'auto'},legacy ? item.prompt : item.description)),
           view.zoom && h(StudioZoom,{item,t,legacy,close:() => patch({zoom:false})})),
-        confirm && h(ConfirmDialog,{
+        confirm && (!approval || canApprove()) && h(ConfirmDialog,{
           key:confirm.accept,title:confirm.title,body:confirm.body,confirmLabel:tr(confirm.accept),cancelLabel:tr('cancel'),
           onCancel:dismiss,onConfirm:() => {
             // 同一确认只消费一次，切换项目或关闭后旧回调失效。
-            if (decision.current !== confirm) return
+            if (decision.current !== confirm || (approval && !canApprove())) return
             dismiss()
             confirm.execute()
           },
@@ -5417,6 +5444,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tools = snapshot.tools || null
       const embed = snapshot.embed || null
       const studio = snapshot.studio === true && !window.__LIANXI_PREVIEW__
+      const audit = studio && snapshot.opsHealth?.audit
       const retention = snapshot.retention || null
       const recallState = snapshot.recall || null
 
@@ -5430,6 +5458,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return h('div', { className: 'lx-page', 'data-lianxi-status': 'ready', 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'status', conn: error ? 'offline' : 'online' }),
         error && h('p', { className: 'lx-quiet-fail', role: 'status' }, t('overview.offline')),
+        audit?.ok === false && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-notice': 'error', 'data-lianxi-audit-warning': true },
+          t('status.audit.warning', { record: Number.isSafeInteger(audit.firstBadId) ? t('status.audit.record', { id:audit.firstBadId }) : '' })),
         h('div', { className: 'lx-dashboard' },
           h('div', { className: 'lx-story' },
             h(FacePanel, { status: snapshot, portrait: frame.portrait, activity, t }),
@@ -7165,9 +7195,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const load = useCallback(async () => {
         const revision = ++configLoad.current
+        const previous = configRevisionRef.current
         const result = await getJson('/config')
         if (revision !== configLoad.current) return
         if (result.ok === true) {
+          if (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current) {
+            // 首帧可能在初次 GET 途中到达，此时还没有其他读取接替它。
+            if (previous !== configRevisionRef.current) return load()
+            return
+          }
           setConfig(result.config === undefined ? null : result.config)
           setSecret(result.secret === undefined ? null : result.secret)
           setSecrets(result.secrets === undefined || result.secrets === null ? {} : result.secrets)
@@ -7229,10 +7265,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       ), [])
 
       const apply = useCallback(async (patch, inline = false) => {
+        const sequence = ++configLoad.current
+        const previous = configRevisionRef.current
         setPending(true)
         setNotice(null)
         const result = await postJson('/config', { patch })
         setPending(false)
+        // SSE 触发的新读取优先。旧宿主没有版本号时也按请求先后判断。
+        if (sequence !== configLoad.current || previous !== configRevisionRef.current ||
+            (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current)) {
+          if (!inline && result.ok && Number.isSafeInteger(result.configRevision) &&
+              result.configRevision === configRevisionRef.current) setNotice({kind:'ok',text:t('settings.saved')})
+          return result.ok === true
+        }
         if (result.ok === true) {
           setConfig(result.config === undefined ? null : result.config)
           if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })

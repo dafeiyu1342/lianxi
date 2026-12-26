@@ -54,6 +54,26 @@ test('提示词：有上下文时带上（上一句她说的话），没有就�
   assert.ok(!plain.includes('上一句'))
 })
 
+test('跨亲疏、语境和余韵共用判读规则，四句引文和本轮原话原样留在动态区',()=>{
+  const contexts=Array.from({length:5},(_,i)=>({who:i%2?'我':'对方',text:'片段'+i+'字'.repeat(130)}))
+  const close=buildJudgePrompt('消息一'+'甲'.repeat(410),{
+    closeness:.6,context:contexts,lingering:{kind:'angry',level:.7,soothed:false},
+  })
+  const fresh=buildJudgePrompt('消息二',{closeness:.1,lingering:{kind:'excited',level:.95,soothed:false}})
+  const shared=close.slice(0,close.indexOf('你们已经比较熟悉'))
+  assert.ok(fresh.startsWith(shared))
+  for(const key of ['转述他人','强度标尺','feelings','userFeels','about','corrected','hold','nuances','cues','字段说明','最多 8 个','不要 markdown 围栏']) {
+    assert.ok(shared.includes(key),key)
+  }
+  assert.doesNotMatch(shared,/消息一|消息二|片段|还没完全/u)
+  assert.match(fresh,/不要预设关系亲密.*\n.*还没完全平复/u)
+  assert.match(close,/已经比较熟悉.*\n.*还没完全消气/u)
+  assert.doesNotMatch(close,/片段0/u)
+  for (const {who,text} of contexts.slice(1)) assert.ok(close.includes('- '+JSON.stringify(who)+'：'+JSON.stringify(text.slice(0,120))))
+  assert.ok(close.includes(JSON.stringify(('消息一'+'甲'.repeat(410)).slice(0,400))))
+  assert.match(close.split('这句话（仅作引文）')[1],/JSON|feelings/)
+})
+
 test('解析：干净的 JSON 直接认', () => {
   const j = parseJudgeReply(JSON.stringify({ feelings: { 悲: 0.6 }, userFeels: { 怒: 0.4 }, about: '她在试探我还在不在意' }))
   assert.equal(j.feelings.悲, 0.6)

@@ -310,6 +310,8 @@ export function createEmbedder({
   // 关键：这里**不收候选参数**。向量覆盖全库（index 建全库），召回才限制条数。
   // 之前 near(items, text) 拿 items 当候选池，等于把「建库范围」和「召回范围」绑在一起，
   // 结果向量永远只有最近 200 条。现在分离：index 建全库，near 从全库召回 top N。
+  // 收件和回复预取持有同一枚一次性票据。只复用成功的查询向量，两个阶段独立筛选和排序。
+  let prepared=new WeakMap()
   let recentQuery
   function clearQuery() {
     if (recentQuery) clearTimeout(recentQuery.timer)
@@ -327,10 +329,23 @@ export function createEmbedder({
     promise.then(result=>{if (!result) invalidate()},invalidate)
     return promise
   }
-  async function near(text, { limit = MEANING.top, eligible, signal } = {}) {
+  async function inputVector(input, signal, prepare, reuse) {
+    if (!prepare && !reuse) return queryVector(input,signal)
+    const key=createHash('sha256').update(JSON.stringify([input,activeMode==='cloud'?readKey():null])).digest('hex')
+    if (reuse) {
+      const old=prepared.get(reuse)
+      prepared.delete(reuse)
+      if (old?.key===key) return old.vectors
+    }
+    const pending=prepared
+    const vectors=await queryVector(input,signal)
+    if (prepare && vectors && !signal?.aborted) pending.set(prepare,{key,vectors})
+    return vectors
+  }
+  async function near(text, { limit = MEANING.top, eligible, signal, prepare, reuse } = {}) {
     const q = String(text || '').trim()
     if (!q || signal?.aborted) return null
-    const got = await queryVector(MEANING.query + q.slice(0, MEANING.chars), signal)
+    const got = await inputVector(MEANING.query + q.slice(0, MEANING.chars), signal, prepare, reuse)
     if (!got || signal?.aborted) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
@@ -364,7 +379,7 @@ export function createEmbedder({
     for (const id of Object.keys(store.vectors)) {
       if (!valid.has(id)) { delete store.vectors[id]; removed++ }
     }
-    if (removed) clearQuery()
+    if (removed) { prepared=new WeakMap(); clearQuery() }
     return removed
   }
 
@@ -382,6 +397,7 @@ export function createEmbedder({
   }
 
   function forget(ids) {
+    prepared=new WeakMap()
     clearQuery()
     for (const id of ids) delete store.vectors[id]
   }

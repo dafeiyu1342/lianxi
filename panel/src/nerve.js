@@ -166,7 +166,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (section) {
       let timer
       try {
-        await Promise.race([section.prime(windowId, text, result?.memoryId, signal),
+        await Promise.race([section.prime(windowId, text, result?.memoryId, signal, turn.framed ? turn.lifetime.signal : undefined),
           new Promise((resolve) => { timer = setTimeout(resolve, 250) })])
       } finally { clearTimeout(timer) }
     }

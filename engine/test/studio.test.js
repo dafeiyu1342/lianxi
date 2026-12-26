@@ -167,12 +167,14 @@ test('取消与晚到结果不入画册，网络失败不暗中重发',async t=>
   act('paint.start',job)
   await next()
   assert.equal(calls.length,1)
+  const during=act('drafts.get',{id:job.draftId})
   assert.equal(act('paint.cancel',{requestId:job.requestId}).job.state,'cancelled')
   release(image())
   await next()
   assert.equal((await wait(job.requestId)).state,'cancelled')
   assert.equal(act('paint.start',job).job.state,'cancelled')
   assert.equal(act('paint.start',{...job,requestId:randomUUID()}).reason,'config-changed')
+  assert.equal(act('paint.start',{...job,requestId:randomUUID(),configToken:during.configToken}).reason,'config-changed')
   const refreshed=act('drafts.get',{id:job.draftId})
   assert.notEqual(refreshed.configToken,job.configToken)
   assert.equal(refreshed.latest.draftId,job.draftId)
@@ -180,6 +182,29 @@ test('取消与晚到结果不入画册，网络失败不暗中重发',async t=>
   assert.equal(act('drafts.get',{id:sibling.draftId}).latest,null)
   assert.equal(act('paintings.list').total,0)
   assert.equal(calls.length,1)
+})
+
+test('另一个实例不会把在途画稿当成中断任务，也不能重复出图或删除该稿',async t=>{
+  let release
+  const fix=setup(t,()=>new Promise(resolve=>{release=resolve}))
+  const {act,ticket,calls,wait,restart,dataRoot}=fix
+  const job=await ticket()
+  assert.ok(act('paint.start',job).ok)
+  const other=createBrain({dataRoot,paintFetch(){calls.push('unexpected');return image()}})
+  try {
+    const q=other.studio.run({action:'drafts.get',id:job.draftId})
+    assert.equal(q.active.state,'running')
+    assert.equal(other.studio.run({action:'paint.start',...job,configToken:q.configToken,requestId:randomUUID()}).reason,'busy')
+    assert.equal(other.studio.run({action:'notes.remove',id:job.draftId,expectedVersion:1}).reason,'busy')
+    assert.equal(act('paint.status',{requestId:job.requestId}).job.state,'running')
+  } finally {other.studio.close();other.store.close()}
+  release(image())
+  const result=await wait(job.requestId)
+  assert.equal(result.state,'succeeded')
+  restart()
+  assert.deepEqual(act('paint.start',job).job,result)
+  assert.equal(calls.length,1)
+  assert.equal(act('paintings.list').total,1)
 })
 
 test('画图遇上进程退出，重启后核对落盘结果或标为未知，绝不据此自动重发',async t=>{

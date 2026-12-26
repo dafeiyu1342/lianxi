@@ -1,6 +1,8 @@
 // 数据入口与模型工具分开。只有宿主所有者可以浏览、改写和提交外部画图。
 // lianxi_jot 只能向此模块添加当前轮的本地原创新条目。
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { dirname, join } from 'node:path'
 import { NOTEBOOK_LIMITS } from '../memory/notebook.js'
 import { MAX_PAINTINGS } from '../memory/paintings.js'
 import { ensureStudioSchema } from './studio-store.js'
@@ -85,11 +87,32 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     }
   }
 
-  // 重启后先对照画册。只有已落盘作品能证明生成完毕。其余中断任务保留待核对状态，不再发送。
-  for (const row of store.prepare("SELECT request_id FROM studio_requests WHERE state='running'").all()) {
-    const originals=ledger.originals()
-    const saved=paintings.albumEntries().find(p=>p.requestId===row.request_id && p.persisted && originals.has(p.id))
-    finish.run(saved?'succeeded':'unknown',saved?.id || null,saved?null:'unknown',tick(),row.request_id)
+  // 直接创建大脑时没有 boot 的单写者锁。单独锁住外部请求，不阻塞主库的聊天事务。
+  const running=store.prepare("SELECT request_id FROM studio_requests WHERE kind='paint' AND state='running'")
+  const {file}=store.prepare("SELECT file FROM pragma_database_list WHERE name='main'").get()
+  function claimService() {
+    const lock=new DatabaseSync(file==='' ? ':memory:' : join(dirname(file),'.studio.sqlite'))
+    try {
+      lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE')
+      return lock
+    } catch (error) {
+      lock.close()
+      if (error.errcode===5) return null // SQLITE_BUSY，另一实例仍在绘制
+      throw error
+    }
+  }
+  // 只有取得锁才能判定上次任务已中断。仅文件和已签回执均可核对时恢复成功。
+  const interrupted=running.get()
+  if (interrupted) {
+    const lock=claimService()
+    if (lock) {
+      try {
+        const id=interrupted.request_id
+        const originals=ledger.originals()
+        const saved=paintings.albumEntries().find(p=>p.requestId===id && p.persisted && originals.has(p.id))
+        finish.run(saved?'succeeded':'unknown',saved?.id || null,saved?null:'unknown',tick(),id)
+      } finally { lock.close() }
+    }
   }
 
   function addPage(fields,requestId,source,size) {
@@ -129,13 +152,14 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     } catch { /* 未配置 */ }
     const ready=!!(enabled && model && secret && target)
     const configToken=page && createHmac('sha256',seed)
-      .update(JSON.stringify([enabled,protocol,model,endpoint,secret,page.id,page.version,page.size,page.text,page.lastRequest])).digest('hex')
+      .update(JSON.stringify([enabled,protocol,model,endpoint,secret,page.id,page.version,page.size,page.text,page.lastRequest,page.state])).digest('hex')
     return {enabled,ready,model,protocol,target,...(configToken ? {configToken}:{})}
   }
   function jobInfo(page) {
     const last=page ? (page.lastRequest ? getJob(page.lastRequest) : null) : currentJob(latest.get())
     const missing=last?.paintingId && !ledger.originals().has(last.paintingId)
-    return {...quote(page),active:active?getJob(active.id):null,latest:missing?null:last}
+    const activeId=active?.id ?? running.get()?.request_id
+    return {...quote(page),active:activeId?getJob(activeId):null,latest:missing?null:last}
   }
   function currentJob(row) {
     if (row?.kind!=='paint') return null
@@ -157,6 +181,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     if (closed || active!==task) return
     pendingResult={request_id:task.id,state,result_id:paintingId||null,reason:reason||null,updated:tick()}
     flush()
+    task.lock.close()
     active=null
     signal()
   }
@@ -192,6 +217,17 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     if (ledger.hasTicket(requestId) || paintings.albumEntries().some(p=>p.requestId===requestId)) return fail('conflict')
     if (active) return fail('busy')
     if (!flush()) return fail('storage')
+    if (running.get()) return fail('busy')
+    const lock=claimService()
+    if (!lock) return fail('busy')
+    let decision
+    try { decision=approve(body,fingerprint,lock) }
+    finally { if (!active) lock.close() }
+    if (!decision.ok) return decision
+    void generate(active,decision.page)
+    return ok({job:getJob(requestId)})
+  }
+  function approve({requestId,draftId,expectedVersion,configToken},fingerprint,lock) {
     const page=ledger.draft(draftId)
     if (!page) return fail('not-artist')
     if (page.state==='succeeded' || page.completed) return fail('already-drawn')
@@ -203,7 +239,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     if (page.text.length>(current.protocol==='dashscope'?800:4000)) return fail('invalid')
     if (ledger.originals().size>=MAX_PAINTINGS) return fail('capacity')
     const artist={medium:'service',title:page.title,description:page.text,draftId,draftVersion:page.version}
-    const task={id:requestId,controller:new AbortController(),artist,
+    const task={id:requestId,controller:new AbortController(),artist,lock,
       size:current.protocol==='dashscope'?page.size.replace('x','*'):page.size}
     // 先持久化本次批准和任务，确认写入后才发到服务端。
     transaction(()=>{
@@ -211,14 +247,13 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       ledger.plan(requestId,artist,tick())
     })
     active=task
-    void generate(task,page)
-    return ok({job:getJob(requestId)})
+    return ok({page})
   }
 
   // 仅由引擎自己的画笔提交。此通道无法调用模型、使用服务密钥或读用户上传的图片。
   function saveLocal(artist,bytes,key) {
     if (closed || typeof artistKey!=='symbol' || key!==artistKey || artist?.medium!=='local') return fail('invalid')
-    if (active) return fail('busy')
+    if (active || running.get()) return fail('busy')
     if (ledger.originals().size>=MAX_PAINTINGS) return fail('capacity')
     if (imageFormat(bytes)!=='png') return fail('bad-image')
     const requestId=randomUUID()
@@ -280,7 +315,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       return result
     }
     if (action==='notes.remove' && isNote && validVersion(expectedVersion) && match('id','expectedVersion')) {
-      if (active?.artist?.draftId===id) return fail('busy')
+      if (active?.artist?.draftId===id || ledger.draft(id)?.state==='running') return fail('busy')
       const result=transaction(()=>{
         const removed=notebook.remove(id,expectedVersion)
         if (removed===true) ledger.forget(id)
@@ -326,6 +361,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     onClose?.()
     // 进程离开后上游有可能已受理，保留 running 供下次启动核对，严禁自动重提。
     active?.controller.abort()
+    active?.lock.close()
     active=null
   }
   return {

@@ -178,7 +178,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
 
   // 在原始输入事务中计数。没有上一条有效输出或三道开关不齐时，不查询任何技能表。
-  function receive(windowId,revision,text,at,eligible) {
+  function receive(windowId,revision,text,at,eligible,permitted=false) {
     const prior=pending.get(windowId)
     pending.delete(windowId)
     if (!eligible || !prior || !collect() || at<prior.at || at-prior.at>30*60000) return
@@ -196,7 +196,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       return report(error)
     }
     sequence++
-    if (saved && prior.sample && prior.epoch===epoch && config.skillModelReviewEnabled===true) {
+    if (saved && permitted && prior.sample && prior.epoch===epoch && config.skillModelReviewEnabled===true) {
       const sample=feedbackExcerpt(prior.sample,text)
       if (sample) {
         prune()
@@ -499,7 +499,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
         row.decided_by=action==='activate'?'manual':actor
       }
       row.state=states[action]
-      const grant=action==='activate'?'manual':action==='approve' && automatic()?'active':fromEngine?'auto':null
+      // 人工导出永不隐式取得使用许可，即使另一窗口在确认期间打开自主采纳。
+      const grant=action==='activate'?'manual':fromEngine ? (action==='approve'?'active':'auto') : null
       update(row,revision,actor,action,charge,grant)
       if ((!fromEngine && action==='approve') || (exported && action==='rollback')) {
         undo=draftFile(dataRoot,row,action==='approve')

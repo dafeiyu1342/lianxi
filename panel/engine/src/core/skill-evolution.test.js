@@ -323,7 +323,7 @@ test('只自动采纳新候选，四步各计一次，重启后仅在本私聊�
   for(const dir of ['skills','skill-drafts'])assert.ok(!existsSync(join(f.root,dir)))
 })
 
-test('自动开关不追认以前的人工候选或导出。打开后明确人工批准才启用，两个模式共用额度',async t=>{
+test('开关变化不会把导出确认变成启用。明确授权后才应用，两个模式共用额度',async t=>{
   const f=fixture(t,enabled)
   const row=await f.candidate()
   assert.equal(row.autoEligible,false)
@@ -346,7 +346,11 @@ test('自动开关不追认以前的人工候选或导出。打开后明确人�
   const rated2=f.act('evaluate',f.act('draft',next).state.items[0]).state.items[0]
   f.b.config.skillAutoAdoptEnabled=true
   const approval=f.act('approve',rated2,{confirmed:true})
-  assert.equal(approval.state.items[0].active,true)
+  assert.equal(approval.state.items[0].active,false)
+  assert.deepEqual(f.active(),[])
+  const activated=f.act('activate',approval.state.items[0],{confirmed:true})
+  assert.equal(activated.state.items[0].active,true)
+  assert.equal(activated.state.quota.used,8)
   assert.deepEqual(f.active(),['concise-reply'])
   assert.equal(approval.state.quota.used,8)
   assert.equal(f.act('approve',rated2,{confirmed:true}).reason,'stale')

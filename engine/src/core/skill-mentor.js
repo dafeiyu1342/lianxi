@@ -254,10 +254,11 @@ export async function reviewSkill(args) {
       draft:next && originalAnswer(cases[i],answers[1][i],i===0 ? changedHint : cases[i].before)})
   }
   const currentScore=scores.filter(c=>c.current).length, draftScore=scores.filter(c=>c.draft).length
-  if (draftScore!==scores.length) return hold('regression')
-  // 本地同档平分或基线仅被格式拦截，均不能冒充第一题的真实盲判提升。
-  if (!improved || draftScore<=currentScore) return hold('unchanged')
   const stale=blocked()
   if (stale) return hold(stale)
-  return {status:'passed',choice:choice.id,currentScore,draftScore,total:scores.length,checks:scores}
+  // 只有完整判定才显示逐项结果。只保留本地题名和判定，不持久化模型返回的句子。
+  const report={currentScore,draftScore,total:scores.length,checks:scores}
+  if (draftScore!==scores.length) return {...hold('regression'),...report}
+  if (!improved || draftScore<=currentScore) return {...hold('unchanged'),...report}
+  return {status:'passed',choice:choice.id,...report}
 }

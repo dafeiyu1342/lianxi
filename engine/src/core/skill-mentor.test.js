@@ -141,13 +141,24 @@ test('非法选择、越界证据、污染模拟或不完整盲评均只返回�
   assert.equal(same.calls.length,1)
 })
 
+function checkHeld(result,reason) {
+  assert.equal(result.status,'held')
+  assert.equal(result.reason,reason)
+  assert.equal(result.total,3)
+  assert.equal(result.currentScore,result.checks.filter(c=>c.current).length)
+  assert.equal(result.draftScore,result.checks.filter(c=>c.draft).length)
+  assert.deepEqual(result.checks.map(c=>c.name),checks.map(c=>c.name))
+  assert.ok(result.checks.every(c=>Object.keys(c).length===3))
+  assert.ok(!Object.hasOwn(result,'choice'))
+}
+
 test('任何退步、无改善、裸相同答复异判，以及缺少保护对照不能通过',async()=>{
   const same=fixture(n=>n===4?{ok:true,text:JSON.stringify({checks:checks.map(()=>({a:true,b:true}))})}:undefined)
-  assert.deepEqual(await same.run(),{status:'held',reason:'unchanged'})
+  checkHeld(await same.run(),'unchanged')
   const loss=fixture((n,answer)=>{
     if(n===4)answer.checks[1]={a:false,b:false}
   })
-  assert.deepEqual(await loss.run(),{status:'held',reason:'regression'})
+  checkHeld(await loss.run(),'regression')
   const biased=fixture((n,answer)=>{
     if(n===4)answer.checks[1]={a:true,b:false}
   })
@@ -196,7 +207,7 @@ test('只有未更改的保护题偶然得分提高，不能替换原方法', as
     if(n===2)a.answers=['没有改进','建议先去找人问问。','我就想让你听我说完']
     if(n===3)a.answers=['没有改进','先刷借书卡。','我就想让你听我说完']
   })
-  assert.deepEqual(await f.run(),{status:'held',reason:'unchanged'})
+  checkHeld(await f.run(),'unchanged')
 })
 
 test('收件时提前脱敏，只保存规定词语，随后合成纠正样本需重新核验',()=>{
@@ -229,7 +240,7 @@ test('二级同范围换做法仍要真改善，只有第一题追加新方法',
   assert.deepEqual(b.slice(1),a.slice(1))
   const same=fixture((n,a)=>{if(n===4)a.checks=a.checks.map(()=>({a:true,b:true}))})
   configure(same)
-  assert.deepEqual(await same.run(),{status:'held',reason:'unchanged'})
+  checkHeld(await same.run(),'unchanged')
   for(const alter of [o=>o.level=1,o=>o.checks[0].before='',o=>o.checks[0].name='相近情境',o=>o.checks[2].after='额外提示']){
     const bad=fixture()
     configure(bad)
@@ -258,11 +269,11 @@ test('复读问题、照搬材料、保留题添字都不得因盲判误判而�
       if(which==='facts')a.answers[0]=f.calls[2].data.cases[0].facts
       if(which==='extra')a.answers[2]=checks[2].input
     })
-    assert.deepEqual(await f.run(),{status:'held',reason:'regression'})
+    checkHeld(await f.run(),'regression')
   }
   const biased=fixture((n,a)=>{
     if(n===2)a.answers[0]=checks[0].input
     if(n===4)a.checks=a.checks.map(()=>({a:true,b:true}))
   })
-  assert.deepEqual(await biased.run(),{status:'held',reason:'unchanged'})
+  checkHeld(await biased.run(),'unchanged')
 })

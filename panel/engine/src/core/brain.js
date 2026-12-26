@@ -749,6 +749,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return count
   }
 
+  function skillReviewPermit() {
+    return config.engineEnabled===true && config.selfEvolutionEnabled===true && config.skillModelReviewEnabled===true &&
+      config.reviewEnabled===true && config.auditEnabled===true && !config.workModeEnabled ? skills.epoch : null
+  }
+
   function receive(opts = {}) {
     const receivedAt = now()
     if (config.engineEnabled === false) return Promise.resolve({ ok: true, disabled: true })
@@ -761,7 +766,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return Promise.resolve({ ok: true, source: 'automation', routed: 'automation', ...(invalid ? { invalid: true } : {}) })
     }
     if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
+    // 先固定收件时的授权，排队、判读和回复期间重新打开开关也不能溯及这条消息。
+    const permit=skillReviewPermit()
+    const consent=permit!==null && (!Object.hasOwn(opts,'reviewAtEnqueue') || opts.reviewAtEnqueue===permit)
     const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
+      skillEpoch:skills.epoch, modelConsent:consent,
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
     const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
@@ -952,8 +961,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
-      const eligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined
-      skills.receive(windowId, next.head.revision, payload, at,eligible)
+      const eligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
+      skills.receive(windowId, next.head.revision, payload, at,eligible,input.modelConsent)
       if (eligible && config.skillAutoAdoptEnabled===true) afterCommit.push(()=>skills.advance(windowId))
       store.exec('RELEASE receive_human')
     } catch (error) {
@@ -975,7 +984,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
       id:memoryId,skillRevision:key && !sameTurn ? next.head.revision : null,
       skillQuestion:!work && !workLocal && !lookingBack && !sameTurn && config.selfEvolutionEnabled ? payload.slice(0,2001) : '',
-      skillEpoch:skills.epoch,modelConsent:config.skillModelReviewEnabled===true,skillReply:null,offered:[],
+      skillEpoch:input.skillEpoch,modelConsent:input.modelConsent,skillReply:null,offered:[],
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
@@ -2050,7 +2059,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, resetSkillReview:skills.reset,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillReviewPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,

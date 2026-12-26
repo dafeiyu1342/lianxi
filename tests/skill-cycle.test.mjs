@@ -346,3 +346,37 @@ test('过期父版不能在普通来信时继续扣额，0 次不能从旧导出
   g.brain.config.skillDailyLimit=0
   assert.equal(g.act('activate',g.state().items[0]).reason,'limit')
 })
+
+test('消息先入队后授权：等待判读不能追认先前的对话，重新授权时也不能沿用旧批次',async t=>{
+  for (const when of ['processing','reopened','inbox','feedback']) {
+    const f=fixture(t,{skillModelReviewEnabled:when==='reopened'||when==='feedback'})
+    const prompts=practice(f)
+    const judge=Promise.withResolvers()
+    const permission=when==='inbox' ? {reviewAtEnqueue:null} : {}
+    if (when==='inbox') {
+      f.brain.config.skillModelReviewEnabled=true
+      f.brain.resetSkillReview()
+    }
+    const first=f.send('请陪陪我，今天很难过。',a,{judged:judge.promise,...permission})
+    await new Promise(resolve=>setImmediate(resolve))
+    if (when!=='inbox' && when!=='feedback') {
+      if (when==='reopened') {
+        f.brain.config.skillModelReviewEnabled=false
+        f.brain.resetSkillReview()
+      }
+      f.brain.config.skillModelReviewEnabled=true
+      f.brain.resetSkillReview()
+    }
+    judge.resolve(null)
+    const entry=await first,id=randomUUID()
+    f.brain.noteReply(cases.listen[1],{windowId:a,eventId:id,excludeId:entry.memoryId})
+    await f.brain.endTurn(a,{turnId:id,turn:1,seq:11})
+    await f.send(cases.listen[2],a,when==='feedback'?{reviewAtEnqueue:null}:{})
+    f.brain.endTurn(a)
+    await f.train('listen',2)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(prompts.length,0,when)
+    assert.ok(f.state().items.every(row=>row.active===false))
+    if (when==='feedback') assert.equal(f.state().items[0].modelReview.reason,'privacy')
+  }
+})

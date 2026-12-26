@@ -911,6 +911,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.nav': '鲢汐面板',
       'overview.status': '此刻',
       'overview.work': '工作',
+      'overview.skills': '技能',
+      'overview.skillEntry': '打开技能面板',
+      'overview.ownerSkills': '这里是鲢汐的技能面板。学习记录、草案和授权只有宿主所有者可以查看。',
+      'overview.retryLoad': '重新载入',
       'overview.settings': '设置',
       'overview.memory': '记忆',
       'overview.nodes': '节点',
@@ -1198,7 +1202,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.sense': '按需感知状态',
       'settings.features.sense.hint': '平时不发送状态。问到鲢汐的感受时，模型可以读取当下心情、精力和睡意。',
       'settings.features.evolution': '持续进化',
-      'settings.features.evolution.hint': '允许提出参数建议、整理表达规则。自主采纳需在「记忆维护 → 技能进化」单独开启。',
+      'settings.features.evolution.hint': '允许整理原私聊中的陪伴和做事方法。打开技能面板查看进度或设置自主采纳。',
       'settings.emotion.title': '情绪与脾气表现',
       'settings.emotion.perspective': '换位提示',
       'settings.emotion.perspective.hint': '加一句简短指引，倾诉时先听，工作时先说明能核实的结论。不会增加模型请求。',
@@ -1645,6 +1649,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.field.save': '保存',
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
+      'settings.confirm.skillModelReviewEnabled.title': '允许用已连接的模型复盘技能？',
+      'settings.confirm.skillModelReviewEnabled.body': '仅使用授权后同一私聊的必要脱敏片段。模型服务商可能收到这些片段并收费。不会发送其他会话、冷档、本子、画稿或工具记录。关闭后停止新的复盘并丢弃待处理片段。',
       'settings.confirm.selfEvolutionEnabled.title': '开启持续进化？',
       'settings.confirm.selfEvolutionEnabled.body': '允许整理明确纠正、对指定参数提出建议。参数变更需人工审批，不会自动修改代码。已授权的自主采纳会随此开关恢复。',
       'settings.confirm.reviewEnabled.title': '关闭审批裁决？',
@@ -1749,6 +1755,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.nav': 'Lianxi panel',
       'overview.status': 'Now',
       'overview.work': 'Work',
+      'overview.skills': 'Skills',
+      'overview.skillEntry': 'Open skills',
+      'overview.ownerSkills': 'Only the host owner can view learning progress, drafts and permissions here.',
+      'overview.retryLoad': 'Reload',
       'overview.settings': 'Settings',
       'overview.memory': 'Memories',
       'overview.nodes': 'Nodes',
@@ -2483,6 +2493,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.field.save': 'Save',
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
+      'settings.confirm.skillModelReviewEnabled.title': 'Allow skill reviews with the connected model?',
+      'settings.confirm.skillModelReviewEnabled.body': 'Only necessary, redacted excerpts from this private chat after consent may reach the provider. Fees may apply. Other chats, archives, notes, art drafts and tool records stay out. Turning this off stops reviews and discards pending excerpts.',
       'settings.confirm.selfEvolutionEnabled.title': 'Turn on self evolution?',
       'settings.confirm.selfEvolutionEnabled.body': 'Collect clear corrections and suggest changes. Settings changes require manual approval. No code is modified. Authorized auto-adoption will resume.',
       'settings.confirm.reviewEnabled.title': 'Turn off review & ruling?',
@@ -2586,7 +2598,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-signature img{box-shadow:0 0 0 2px var(--lx-card),0 0 0 3px var(--lx-line)}
 .lx-motif-c{fill:var(--lx-gold)}
 .lx-shell-nav{display:flex;gap:5px;border-radius:30px;padding:5px;background:var(--lx-haze);border:1px solid var(--lx-card);box-shadow:var(--lx-shadow)}
-.lx-shell .lx-shell-nav-item{transition:transform .15s,opacity .15s;min-height:36px;border-radius:24px;padding:7px 23px;font-size:14px;font-weight:550;color:var(--lx-muted)}
+.lx-page .lx-open-skills{min-height:44px;margin-top:8px;transition:transform .15s}
+.lx-page .lx-open-skills:active{transform:scale(.97)}
+.lx-shell .lx-shell-nav-item{transition:transform .15s,opacity .15s;min-height:44px;border-radius:24px;padding:7px 15px;font-size:14px;font-weight:550;color:var(--lx-muted)}
 .lx-shell .lx-shell-nav-item:active{transform:scale(.97)}
 .lx-shell-nav-item:hover,.lx-deck-btn:hover{color:var(--lx-accent);background:var(--lx-soft)}
 .lx-shell .lx-shell-nav-item[aria-current=page]{background:linear-gradient(115deg,var(--lx-accent-hi),var(--lx-leaf));color:var(--lx-white);box-shadow:0 3px 9px color-mix(in srgb,var(--lx-accent-hi) 22%, transparent)}
@@ -3315,10 +3329,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
   .lx-story .lx-portrait-frame{aspect-ratio:1/.89}
   .lx-story .lx-face-actions .lx-mini-btn{flex-direction:row;gap:10px}
 }
+@container lx (max-width:365px){.lx-shell-nav-item .lx-glyph{display:none}}
 @container lx (max-width:720px){
   .lx-shell-top{grid-template-columns:1fr auto;gap:16px;padding:18px var(--lx-gutter)}
   .lx-shell-nav{grid-row:2;grid-column:1/-1;width:100%;border-radius:20px;padding:4px}
-  .lx-shell .lx-shell-nav-item{flex:1;min-height:44px;padding:8px 4px;border-radius:15px}
+  .lx-shell .lx-shell-nav-item{flex:1;min-height:44px;gap:4px;padding:8px 2px;border-radius:15px;text-wrap:nowrap}
   .lx-shell .lx-shell-extra .lx-icon-button{width:44px;height:44px}
   .lx-page .lx-studio :is(input,textarea,select){font-size:16px}
   .lx-shell-extra{gap:14px}
@@ -4268,6 +4283,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const pages = [
         { id: 'status', icon: 'heart', body: StatusBody },
         { id: 'work', icon: 'tool', body: WorkBody },
+        { id: 'skills', icon: 'spark', body: SettingsBody },
         { id: 'settings', icon: 'sliders', body: SettingsBody },
       ]
       const current = pages.find((v) => v.id === view) || pages[0]
@@ -4294,7 +4310,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 savePreference('lianxi.theme', night ? 'day' : 'night')
                 setNight(!night)
               } }, h(Glyph, { name: night ? 'sun' : 'moon' })))),
-        h('main', { className: 'lx-shell-main' }, h(current.body, { t, studioDirty })),
+        h('main', { className: 'lx-shell-main' }, h(current.body, {
+          key: view, t, studioDirty, skillsOnly:view==='skills', onSkills:()=>go('skills'),
+        })),
         leaveTarget && h(ConfirmDialog, {
           title:t('studio.leaveTitle'), body:t('studio.leaveBody'),
           cancelLabel:t('studio.stay'), confirmLabel:t('studio.leave'),
@@ -6200,7 +6218,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // ---- 面板二：设置 ----
     const GOVERNANCE_GUARDS = ['reviewEnabled', 'auditEnabled']
-    const DANGER_GUARDS = ['selfEvolutionEnabled','autoEssayEnabled','skillAutoAdoptEnabled']
+    const DANGER_GUARDS = ['selfEvolutionEnabled','autoEssayEnabled','skillAutoAdoptEnabled','skillModelReviewEnabled']
 
     function SwitchRow({ label, hint, checked, disabled, danger, onChange }) {
       return h('div', { className: 'lx-row', 'data-lianxi-row': 'switch' },
@@ -7600,7 +7618,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
-    function SettingsBody({ t }) {
+    function SettingsBody({ t, skillsOnly=false, onSkills }) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
       const [secrets, setSecrets] = useState({})
@@ -7762,11 +7780,28 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h(PageHead, { t, part: 'settings', conn: 'loading' }),
           h('p', { className: 'lx-notice' },
             notice === null ? t('settings.loading') : t('settings.unavailable')),
+          notice && h('button',{type:'button',className:'lx-light-act',onClick:()=>load()},t('overview.retryLoad')),
         )
       }
 
       // 专用配置响应只向所有者附带密钥状态，普通状态帧中的开关不代表写权限。
       const owner = secret !== null
+      const confirmation = confirming !== null && h(ConfirmDialog, {
+        key: confirming.key,
+        title: t('settings.confirm.' + confirming.key + '.title'),
+        body: t('settings.confirm.' + confirming.key + '.body'),
+        confirmLabel: t('settings.confirm.accept'),
+        cancelLabel: t('settings.confirm.cancel'),
+        onConfirm: confirmYes,
+        onCancel: () => setConfirming(null),
+      })
+      if (skillsOnly) return h('div', { className:'lx-page lx-skills-page', 'data-lianxi-skills': owner ? 'ready' : 'restricted' },
+        confirmation,
+        notice && h('p',{className:'lx-notice','data-lianxi-notice':notice.kind,role:'status'},notice.text),
+        owner ? h(SkillPanel,{t,config,active:true,standalone:true,pending,toggle,apply})
+          : h('p',{className:'lx-notice',role:'status'},t('overview.ownerSkills')))
+      const openSkills=onSkills && h('button',{type:'button', className:'lx-light-act lx-open-skills',
+        'data-lianxi-open-skills':true,onClick:onSkills},h(Glyph,{name:'spark',size:17}),t('overview.skillEntry'))
       const SETTINGS_TABS = [
         { id: 'core', label: t('tab.settings.core'), icon: 'heart' },
         { id: 'ai', label: t('tab.settings.ai'), icon: 'spark' },
@@ -7792,6 +7827,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const searchNeedle = settingsSearch.trim().toLocaleLowerCase()
       const settingsMatches = searchNeedle ? SETTINGS_SEARCH_ITEMS.filter((item) => `${item.title} ${item.hints}`.toLocaleLowerCase().includes(searchNeedle)) : []
       const goToSetting = (item) => {
+        if (item.id==='skill-evolution' && onSkills) return onSkills()
         setSubTab(item.pane)
         setSettingsSearch('')
         if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -7807,15 +7843,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'settings', conn: 'online' }),
-        confirming !== null && h(ConfirmDialog, {
-          key: confirming.key,
-          title: t('settings.confirm.' + confirming.key + '.title'),
-          body: t('settings.confirm.' + confirming.key + '.body'),
-          confirmLabel: t('settings.confirm.accept'),
-          cancelLabel: t('settings.confirm.cancel'),
-          onConfirm: confirmYes,
-          onCancel: () => setConfirming(null),
-        }),
+        confirmation,
 
         h('header', { className: 'lx-preferences-intro' },
           h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
@@ -7909,6 +7937,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onChange: (next) => toggle('selfEvolutionEnabled', next),
             }),
+            owner && openSkills,
           ),
 
           // 情绪与脾气表现
@@ -8248,7 +8277,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
-          h(SkillPanel, { t, config, active:subTab === 'gov', pending, toggle, apply }),
+          onSkills
+            ? h('section',{className:'lx-section','data-lianxi-group':'skill-evolution'},
+                h('h3',{className:'lx-section-title'},t('settings.skills.title')),openSkills)
+            : h(SkillPanel, { t, config, active:subTab === 'gov', pending, toggle, apply }),
 
           typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive' },
             h('h3', { className:'lx-section-title' }, t('settings.archive.title')),

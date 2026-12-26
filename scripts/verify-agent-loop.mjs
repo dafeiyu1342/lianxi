@@ -610,7 +610,11 @@ try {
   const stableId = 'fixture:web:event-1'
   const first = '今天特别开心，我生日是四月二日。WEB_ONLY_Z8'
   const webFirst = await send(web, first, { id: stableId })
-  const webRedelivery = await send(web, first, { id: stableId })
+  const beforeReplay = calls.length
+  web.agent.followup({ role:'user', source:{kind:'user'}, id:stableId, content:[{type:'text',text:first}] })
+  await web.agent.whenIdle()
+  assert.equal(calls.length, beforeReplay, 'an answered Web event must not start another model request')
+  assert.equal(brain.status().experience.revision, webFirst.experienceRevision, 'same ID must not commit twice')
   const webSecond = await send(web, '我好难过，之前说过我的生日是哪天？')
   const mood = webFirst.context.match(/(?:^|\n)Mood\n([^\n]+)/u)?.[1]
   assert.ok(mood && mood.length<=160,'ordinary emotional input carries a bounded mood cue')
@@ -619,8 +623,6 @@ try {
   assert.match(webSecond.context, /\[User\b[^\]]*\] .*四月二日。WEB_ONLY_Z8/)
   assert.doesNotMatch(webSecond.context, /我好难过/)
   assert.doesNotMatch(webSecond.context, /【鲢汐参考】|【鲢汐此刻】/)
-  assert.equal(webRedelivery.experienceRevision, webFirst.experienceRevision, 'same ID must not commit twice')
-  assert.ok(webRedelivery.receiveDelta === 0 || webRedelivery.receiveResults[0]?.duplicate === true)
   assert.equal(webFirst.receiveDelta, 1)
   assert.equal(webSecond.receiveDelta, 1)
 
@@ -639,7 +641,7 @@ try {
   assert.match(qqNoId.context, /\[User\b[^\]]*\] .*九月六日。QQ_ONLY_T2/)
   assert.doesNotMatch(qqNoId.context, /QQ_NO_ID_V3|WEB_ONLY_Z8|四月二日/)
 
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 6)
   assert.equal(receives.length, 5, 'same-ID redelivery must not reach brain twice')
   let maxRefs = 0
   const rounds = 100, baseline = calls.length

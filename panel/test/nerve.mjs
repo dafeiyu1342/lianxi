@@ -570,6 +570,83 @@ const engineRoot = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const { createBrain } = await import(pathToFileURL(join(engineRoot, 'src/core/brain.js')))
 const liveRoute = await import(pathToFileURL(join(engineRoot, 'src/core/nerve-route.js')))
 
+test('网页只跳过同号同文且有完整答复的重放，保留中断和新请求', async t => {
+  const ctx = mockCtx(), brain = mockBrain()
+  brain.receive = async () => ({ ok: true, duplicate: true })
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const msg = { ...userMsg('还在吗').data, id: 'request', role: 'user' }
+  const output = { type: 'assistant/message', data: { turn: 1, message: { ...assistantMsg('我在').data.message, source: {kind:'model'} } } }
+  const end = { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } }
+  const events = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: msg }, output, end]
+  const agent = { session: { id: 'web:fixture', snapshotEvents: () => events } }
+  const admit = async (...messages) => (await ctx.listeners['agent/pre-step']({agent, turn:2}, () => ({kind:'enter', messages}))).messages
+  const edited = { ...msg, content: userMsg('修改后的新问题').data.content }
+  const fresh = { ...msg, id: 'new' }
+  assert.deepEqual(await admit(msg, fresh, edited), [fresh, edited])
+  assert.deepEqual(await admit(msg), [])
+  end.data.reason.kind = 'aborted'
+  assert.deepEqual(await admit(msg), [msg])
+  end.data.reason.kind = 'completed'
+  output.data.interrupted = true
+  assert.deepEqual(await admit(msg), [msg])
+  output.data.interrupted = false
+  output.data.message.content.push({type:'tool-call'})
+  assert.deepEqual(await admit(msg), [msg])
+})
+
+for (const restart of [false, true]) {
+  test('网页首步前中断退回的原件只补记回复编号，不恢复工具或记忆权限，重建接线=' + restart, async t => {
+    const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-returned-'))
+    writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({
+      embedMode: 'off', modelEnabled: false, sleepEnabled: false, backupEnabled: false,
+    }))
+    const ctx = mockCtx()
+    const msg = { ...userMsg('还在吗').data, id: 'host-original', role: 'user' }
+    const inserted = { type: 'agent/inbox/spliced', data: { inserted: [msg] } }
+    const events = [inserted]
+    const session = { id: 'web:fixture', snapshotEvents: () => events }
+    let brain, nerve
+    function start() {
+      brain = createBrain({ dataRoot, chatFetch: () => assert.fail('unexpected network') })
+      nerve = createNerve({ ctx, brain, route: liveRoute })
+      nerve.start()
+    }
+    const close = () => { nerve.stop(); brain.studio.close(); brain.store.close() }
+    start()
+    t.after(() => { close(); rmSync(dataRoot, { recursive: true, force: true }) })
+    const admit = async turn => {
+      await nerve.handleEvent(session, { type: 'turn/start', data: { turn } })
+      const d = await ctx.listeners['agent/pre-step']({ agent: { session }, turn }, () => ({ kind: 'enter', messages: [msg] }))
+      assert.deepEqual(d.messages, [msg])
+    }
+    const reply = id => nerve.handleEvent(session, { type: 'assistant/message',
+      data: { message: { ...assistantMsg('我在').data.message, id, source: { kind: 'model' } } } })
+    const count = () => brain.store.prepare('SELECT count(*) AS n FROM observed_replies').get().n
+    await admit(1)
+    const size = brain.memory.count()
+    events.push(inserted)
+    await nerve.handleEvent(session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted' } } })
+    if (restart) { close(); start() }
+    await admit(2)
+    await reply('unrelated')
+    assert.equal(count(), 0)
+    events.push({ type: 'user/message', data: msg })
+    await nerve.handleEvent(session, events.at(-1))
+    assert.equal(brain.senseState(session.id), '')
+    assert.equal(brain.claimSearch(session.id).ok, false)
+    await reply('response')
+    await reply('response')
+    assert.equal(count(), 1)
+    await admit(3)
+    await reply('replay')
+    assert.equal(count(), 1)
+    assert.equal(brain.memory.count(), size)
+    assert.equal(brain.store.prepare('SELECT count(*) AS n FROM experiences').get().n, 1)
+  })
+}
+
 async function deliveryFixture(t, handler = () => {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-contact-'))
   writeFileSync(join(dataRoot, 'config.json'), JSON.stringify({

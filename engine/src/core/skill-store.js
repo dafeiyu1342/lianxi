@@ -2,6 +2,7 @@ import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync,
   readFileSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { safeSkillDraft } from './skill-rules.js'
+import { draftText } from './skill-context.js'
 
 export function ensureSkillSchema(db) {
   db.exec(
@@ -20,6 +21,26 @@ export function ensureSkillSchema(db) {
   )
 }
 
+// 新版候选与正在使用的版本共存，验证通过前不替换原规则。
+export function ensureSkillHistory(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS skill_versions (
+      proposal_id TEXT PRIMARY KEY REFERENCES skill_proposals(id),
+      details TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS skill_usage (
+      proposal_id TEXT NOT NULL REFERENCES skill_proposals(id),
+      reply_key TEXT NOT NULL, offered_at INTEGER NOT NULL,
+      corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1)),
+      PRIMARY KEY(proposal_id, reply_key)
+    );
+    CREATE INDEX IF NOT EXISTS skill_by_category ON skill_proposals(owner_hash,category,state);
+    CREATE UNIQUE INDEX IF NOT EXISTS skill_pending ON skill_proposals(owner_hash,category)
+      WHERE state IN ('candidate','drafted','evaluated');
+    DROP INDEX IF EXISTS skill_active;
+  `)
+}
+
 const stat = file => lstatSync(file,{throwIfNoEntry:false})
 function privateDirectory(dir) {
   const s=stat(dir)
@@ -30,7 +51,7 @@ function privateDirectory(dir) {
 // 只发布已核准的固定内容。既有目录（包括空目录）、其他人的文件和链接一概不接管。
 export function draftFile(root,row,publish) {
   const {category,slug,draft_markdown:text}=row
-  if (!safeSkillDraft(category,slug,text)) throw Error('unsafe-draft')
+  if (row.policy ? draftText({category,level:row.policy.level,choice:row.policy.choice},slug)!==text : !safeSkillDraft(category,slug,text)) throw Error('unsafe-draft')
   const base=resolve(root)
   privateDirectory(base)
   const parent=join(base,'skill-drafts'), dir=join(parent,slug), file=join(dir,'SKILL.md')

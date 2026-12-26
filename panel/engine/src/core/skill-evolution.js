@@ -3,14 +3,18 @@ import {createHmac, randomUUID} from 'node:crypto'
 import {eventKey, sessionKey} from './experience.js'
 import {contactWindow} from './outreach.js'
 import {getOrCreateAuditSecret} from './credentials.js'
-import {correctionCategory, replyIssues, skillMarkdown, safeSkillDraft, compareSkill} from './skill-rules.js'
+import {skillMarkdown, safeSkillDraft, compareSkill} from './skill-rules.js'
+import {policyPlan, policyCorrection, policyIssues, POLICY_CATEGORIES} from './skill-policy.js'
+import {decideSkills, method, draftText, methodChoices, compareSkills, relatedTo, relations, affectsChecks} from './skill-context.js'
+import {skillSource, feedbackExcerpt, reviewSkill} from './skill-mentor.js'
+import {containsCredential} from '../memory/archive.js'
 import {draftFile} from './skill-store.js'
 import {getMeta,setMeta} from './store.js'
 import {dateIn} from './tz.js'
 
-const states = {draft:'drafted', evaluate:'evaluated', approve:'approved', reject:'rejected', rollback:'rolled_back'}
-const transitions = {candidate:['draft','reject'],drafted:['evaluate','reject'],evaluated:['approve','reject'],
-  approved:['rollback'],rejected:[],rolled_back:[]}
+const states = {draft:'drafted', evaluate:'evaluated', retry:'evaluated', approve:'approved', activate:'approved', reject:'rejected', rollback:'rolled_back'}
+const transitions = {candidate:['draft','reject'],drafted:['evaluate','reject'],evaluated:['approve','activate','reject','retry'],
+  approved:['activate','rollback'],rejected:[],rolled_back:[]}
 const owner = peer => peer?.principal?.kind==='owner' && !peer.signal?.aborted
 const fail = reason => ({ok:false,reason})
 const fields=['id','slug','category','owner_hash','state','draft_markdown','evidence_count','current_score',
@@ -18,28 +22,56 @@ const fields=['id','slug','category','owner_hash','state','draft_markdown','evid
 const nextAction={candidate:'draft',drafted:'evaluate',evaluated:'approve'}
 const meterKey='skill:meter:v1'
 const free=action=>action==='reject'||action==='rollback'
+const isPending=state=>Object.hasOwn(nextAction,state)
+const lifetime=30*60000
+const planOf=row=>row.policy ? {...policyPlan(row.category,row.policy.level),choice:row.policy.choice} : policyPlan(row.category)
+const generation=row=>row.policy ? row.policy.version : 1
+const fixedText=row=>row.policy ? draftText(planOf(row),row.slug) : skillMarkdown(row.category,row.slug)
 const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft',
-  'invalid-limit','limit','clock'].includes(error.message)?error.message:'verification-failed')
+  'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model'].includes(error.message)?error.message:'verification-failed')
 
 function valid(body) {
   if (!body || typeof body!=='object' || Array.isArray(body) || typeof body.action!=='string' ||
       !Object.hasOwn(states,body.action) || typeof body.id!=='string' || !/^[a-f0-9-]{36}$/u.test(body.id) ||
       !Number.isSafeInteger(body.revision) || body.revision<0) return false
-  const decision=['approve','reject','rollback'].includes(body.action)
+  const decision=['approve','activate','reject','rollback','retry'].includes(body.action)
   return (!decision || body.confirmed===true) && Object.keys(body).length===(decision?4:3)
 }
 
-export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now}) {
-  const pending=new Map()
+export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,model,llm,canRead}) {
+  const pending=new Map(), excerpts=new Map(), jobs=new Map()
+  let epoch=0, sequence=0
   const enabled=()=>config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
   const collect=()=>enabled() && config.engineEnabled!==false && !config.workModeEnabled
   const automatic=()=>enabled() && config.skillAutoAdoptEnabled===true
   const sign=parts=>createHmac('sha256',getOrCreateAuditSecret(store)).update(JSON.stringify(parts)).digest('hex')
-  const seal=row=>sign(['skill-proposal-v1',...fields.map(key=>row[key])])
+  // 旧记录保留原有验签和导出格式。新记录将方案、父版、依据与复核结果一起签名。
+  const seal=row=>row.policy
+    ? sign(['skill-proposal-v2',...fields.map(key=>row[key]),row.policy])
+    : sign(['skill-proposal-v1',...fields.map(key=>row[key])])
+  const details=store.prepare('SELECT details FROM skill_versions WHERE proposal_id=?')
+  const writeDetails=store.prepare('INSERT INTO skill_versions(proposal_id,details) VALUES(?,?) '+
+    'ON CONFLICT(proposal_id) DO UPDATE SET details=excluded.details')
+  // 导出只保留文件，不能挤掉用户正在使用的旧版。暂停的授权占据原位，不能隐式复活更旧版本。
+  const approved=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND category=? AND state='approved' ORDER BY rowid DESC")
+  const hasGrant=row=>granted(row,'manual') || granted(row,'active')
+  function current(scope,category,except) {
+    for (const raw of approved.iterate(scope,category)) {
+      if (raw.id===except) continue
+      const row=checked(raw)
+      if (hasGrant(row)) return row
+    }
+    return null
+  }
+  const scopeLabel=scope=>sign(['skill-scope',scope]).slice(0,6).toUpperCase()
   const get=id=>store.prepare('SELECT * FROM skill_proposals WHERE id=?').get(id)
   function checked(row) {
-    if (!row || row.seal!==seal(row) ||
-        (row.redaction_ok===1 && !safeSkillDraft(row.category,row.slug,row.draft_markdown))) throw Error('integrity')
+    if (!row) throw Error('integrity')
+    const version=details.get(row.id)
+    if (version) row.policy=JSON.parse(version.details)
+    if (row.seal!==seal(row)) throw Error('integrity')
+    if (row.redaction_ok===1 && (row.policy ? fixedText(row)!==row.draft_markdown
+      : !safeSkillDraft(row.category,row.slug,row.draft_markdown))) throw Error('integrity')
     return row
   }
 
@@ -65,7 +97,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     if (!Number.isSafeInteger(at)) throw Error('clock')
     const raw=getMeta(store,meterKey)
     const last=store.prepare("SELECT record_hash,payload FROM audit_log WHERE op IN "+
-      "('skill_candidate','skill_draft','skill_evaluate','skill_approve') ORDER BY id DESC LIMIT 1").get()
+      "('skill_candidate','skill_draft','skill_evaluate','skill_approve','skill_retry','skill_activate') ORDER BY id DESC LIMIT 1").get()
     let times=[]
     if (raw!==null) {
       let data
@@ -92,7 +124,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
   }
 
   function record(row,action,actor,charge) {
-    const receipt=audit.record('skill_'+action,{force:true,payload:{id:row.id,revision:row.revision,state:row.state,
+    const op=action==='activate' && !charge ? 'enable' : action
+    const receipt=audit.record('skill_'+op,{force:true,payload:{id:row.id,revision:row.revision,state:row.state,
       actor,category:row.category,evidence:row.evidence_count,current:row.current_score,draft:row.draft_score,
       seal:row.seal,...(charge?{meter:{at:charge.at,day:charge.quota.day,used:charge.quota.used+1}}:{})}})
     const last=receipt.recordHash
@@ -106,7 +139,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
   // 只认仍可见的同一私聊原件、已收录的助手输出和独立真人回执。解绑不合并历史样本。
   function evidence(scope,category,id) {
     return store.prepare(
-      'SELECT f.revision FROM skill_feedback f '+
+      'SELECT f.revision,b.at,a.memory_id AS previous,b.memory_id AS feedback,f.reply_key AS answer,'+
+      'x.session AS session,x.content AS question,y.content AS correction FROM skill_feedback f '+
       'JOIN experiences a ON a.revision=f.prior_revision AND a.session_hash=f.owner_hash '+
       'JOIN experiences b ON b.revision=f.revision AND b.session_hash=f.owner_hash '+
       'JOIN observed_replies r ON r.event_key=f.reply_key '+
@@ -114,18 +148,32 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
       "WHERE f.owner_hash=? AND f.category=? AND f.proposal_id IS ? AND a.source='human' AND b.source='human' "+
       "AND a.event_key IS NOT NULL AND b.event_key IS NOT NULL AND a.revision<b.revision "+
       "AND x.silenced=0 AND y.silenced=0 AND x.layer='contextual' AND y.layer='contextual' "+
+      "AND x.session=y.session AND x.sensitivity IN ('internal','public') AND y.sensitivity IN ('internal','public') "+
+      "AND x.verification_state IS NOT 'rejected' AND y.verification_state IS NOT 'rejected' "+
       'ORDER BY f.revision DESC LIMIT 3'
-    ).all(scope,category,id)
+    ).all(scope,category,id).filter(r=>sessionKey(r.session)===scope &&
+      (!canRead || (canRead(r.previous,r.session) && canRead(r.feedback,r.session))))
   }
 
-  function reply(windowId,revision,eventId,text) {
+  const proof=refs=>sign(['skill-evidence',...refs.map(r=>[r.revision,r.at,r.previous,r.feedback,r.answer,r.question,r.correction])])
+
+  function reply(windowId,revision,eventId,text,question='',offered=[],permitted=false) {
     pending.delete(windowId)
     if (!collect() || !contactWindow(windowId) || !Number.isSafeInteger(revision)) return
     const replyKey=eventKey(windowId,eventId,'reply')
     if (!replyKey) return
-    const issues=replyIssues(text)
+    const issues=policyIssues(text,question)
+    if (offered.length) sequence++
+    for (const id of offered) {
+      const row=get(id)
+      if (row && row.owner_hash===sessionKey(windowId) && row.state==='approved') {
+        store.prepare('INSERT OR IGNORE INTO skill_usage(proposal_id,reply_key,offered_at) VALUES(?,?,?)').run(id,replyKey,now())
+      }
+    }
     if (!issues.length) return
-    pending.set(windowId,{revision,replyKey,issues,at:now()})
+    const sample=permitted && config.skillModelReviewEnabled===true && !containsCredential(question) &&
+      !containsCredential(text) ? skillSource(question,text) : null
+    pending.set(windowId,{revision,replyKey,issues,at:now(),sample,epoch})
     if (pending.size>100) pending.delete(pending.keys().next().value)
   }
 
@@ -134,17 +182,29 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     const prior=pending.get(windowId)
     pending.delete(windowId)
     if (!eligible || !prior || !collect() || at<prior.at || at-prior.at>30*60000) return
-    const category=correctionCategory(text,prior.issues)
+    const category=policyCorrection(text,prior.issues)
     if (!category) return
     // 额度用尽或技能数据不可核验都不能让正常的真人消息回滚。
+    let saved
     store.exec('SAVEPOINT skill_collect')
     try {
       if (!limit()) throw Error('limit')
-      feedback(windowId,prior,revision,at,category)
+      saved=feedback(windowId,prior,revision,at,category)
       store.exec('RELEASE skill_collect')
     } catch (error) {
       store.exec('ROLLBACK TO skill_collect; RELEASE skill_collect')
       return report(error)
+    }
+    sequence++
+    if (saved && prior.sample && prior.epoch===epoch && config.skillModelReviewEnabled===true) {
+      const sample=feedbackExcerpt(prior.sample,text)
+      if (sample) {
+        prune()
+        const pair=store.prepare('SELECT a.memory_id AS previous,b.memory_id AS feedback FROM experiences a,experiences b '+
+          'WHERE a.revision=? AND b.revision=?').get(prior.revision,revision)
+        if (pair) excerpts.set(revision,{sample,at,scope:sessionKey(windowId),...pair})
+        if (excerpts.size>96) excerpts.delete(excerpts.keys().next().value)
+      }
     }
   }
 
@@ -171,23 +231,27 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     // 同一窗口的下一条输入才有资格纠正上一答复，即使中间消息由另一实例写入。
     if (store.prepare('SELECT 1 FROM experiences WHERE session_hash=? AND revision>? AND revision<? LIMIT 1')
       .get(scope,prior.revision,revision)) return
-    if (store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state NOT IN ('rejected','rolled_back')")
+    // 同类候选正在复核时，新的纠正仍计入实际收到过该提示的那一版。
+    store.prepare('UPDATE skill_usage SET corrected=1 WHERE reply_key=? AND proposal_id IN '+
+      '(SELECT id FROM skill_proposals WHERE owner_hash=? AND category=?)').run(prior.replyKey,scope,category)
+    if (store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state IN ('candidate','drafted','evaluated')")
       .get(scope,category)) return
     if (automatic() && waiting(scope,category)) return
     const result=store.prepare('INSERT OR IGNORE INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
       .run(revision,prior.revision,prior.replyKey,scope,category)
     if (!result.changes) return
     const refs=evidence(scope,category,null)
-    if (refs.length!==3) return
+    if (refs.length!==3) return true
     if (!audit.verify().ok) throw Error('integrity')
     const charge=meter()
     if (!charge.quota.remaining) {
       if (!automatic()) throw Error('limit')
       const key=waitKey(scope,category)
       saveMeta(key,waitingSeal(key,refs))
-      return
+      return true
     }
     propose(scope,category,refs,charge)
+    return true
   }
 
   function propose(scope,category,refs,charge) {
@@ -195,11 +259,17 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     const row={id,slug:category+'-'+id,category,owner_hash:scope,state:'candidate',draft_markdown:'',
       evidence_count:refs.length,current_score:null,draft_score:null,redaction_ok:0,created_at:charge.at,
       decided_at:null,decided_by:null,revision:0}
+    const parent=current(scope,category)
+    const prior=parent && sourcesValid(parent) ? planOf(parent) : null
+    const previous=store.prepare('SELECT count(*) AS n FROM skill_proposals WHERE owner_hash=? AND category=?').get(scope,category).n
+    row.policy={version:previous+1,level:prior?2:1,base:prior,parent:parent?.id ?? null,parentSeal:parent?.seal ?? null,
+      proof:proof(refs),review:config.skillModelReviewEnabled===true?'waiting':'local',choice:null}
     row.seal=seal(row)
     const insert=store.prepare('INSERT INTO skill_proposals('+fields.join(',')+',seal) VALUES ('+fields.map(()=>'?').join(',')+',?)')
     if (insert.run(...fields.map(k=>row[k]),row.seal).changes!==1) throw Error('proposal')
     if (store.prepare('UPDATE skill_feedback SET proposal_id=? WHERE revision IN (?,?,?) AND proposal_id IS NULL')
       .run(id,...refs.map(x=>x.revision)).changes!==3) throw Error('evidence')
+    writeDetails.run(id,JSON.stringify(row.policy))
     const saved=checked(get(id))
     if (saved.seal!==row.seal) throw Error('integrity')
     if (automatic()) saveMeta(grantKey(row),permission(row,'auto'))
@@ -207,41 +277,134 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     record(row,'candidate','engine',charge)
   }
 
-  const sourcesValid=row=>evidence(row.owner_hash,row.category,row.id).length===row.evidence_count
-  function usable(row) {
-    if (!automatic() || !collect() || row.state!=='approved' || !granted(row,'active') || !sourcesValid(row)) return false
-    const run=compareSkill(row.category)
-    return row.current_score===run.currentScore && row.draft_score===run.draftScore &&
-      run.draftScore>run.currentScore && run.draftScore===run.checks.length
+  const refsOf=row=>evidence(row.owner_hash,row.category,row.id)
+  function sourcesValid(row,refs=refsOf(row)) {
+    return refs.length===row.evidence_count && (!row.policy || proof(refs)===row.policy.proof)
+  }
+  const newest=row=>hasGrant(row) ? current(row.owner_hash,row.category)?.id===row.id
+    : approved.get(row.owner_hash,row.category)?.id===row.id
+  const checkedRun=row=>row.policy
+    ? compareSkills(planOf(row),row.policy.base,row.policy.peers)
+    : compareSkill(row.category)
+  function passed(row) {
+    if (row.draft_score===null) return false
+    const run=checkedRun(row)
+    if (row.draft_score!==run.draftScore || row.current_score!==run.currentScore || run.draftScore!==run.checks.length) return false
+    if (row.policy ? !run.passed && !refining(row,run) : run.currentScore>=run.draftScore) return false
+    const result=row.policy?.model
+    return !row.policy || row.policy.review==='local' || (result?.status==='passed' &&
+      result.total>0 && result.draftScore===result.total && result.currentScore<result.draftScore)
+  }
+  // 同一覆盖范围上的后续改进不能靠重复相同的本地题得分，只接受独立盲评证实的方法改进。
+  function refining(row,run) {
+    return row.policy.review==='waiting' && row.policy.level===2 && row.policy.base?.level===2 &&
+      !run.regressed && run.currentScore===run.draftScore && run.draftScore===run.checks.length
+  }
+  function authorized(row) {
+    return granted(row,'manual') || (automatic() && granted(row,'active'))
+  }
+  function eligibleRules(scope) {
+    if (!collect()) return []
+    return POLICY_CATEGORIES.map(c=>current(scope,c)).filter(row=>row && authorized(row) && sourcesValid(row) && passed(row))
+      .sort((a,b)=>a.category.localeCompare(b.category))
   }
 
-  function activeRules(windowId) {
-    if (!automatic() || !collect() || !contactWindow(windowId)) return []
+  // 只用同一原窗中已核验、可能联动的版次。无关技能变更不使待审项过期。
+  function basis(row) {
+    const peers=eligibleRules(row.owner_hash).filter(other=>relatedTo(row.category,other.category))
+    const affected=peers.filter(p=>affectsChecks(planOf(row),row.policy?.base,planOf(p)))
+    return {peers:peers.map(planOf),key:sign(affected.map(p=>[p.id,p.seal]))}
+  }
+  function parentChanged(row) {
+    if (!row.policy) return false
+    const prior=current(row.owner_hash,row.category,row.id)
+    return (prior?.seal ?? null)!==row.policy.parentSeal || !!(row.policy.base && !sourcesValid(prior))
+  }
+  function changed(row) {
+    return row.policy && (parentChanged(row) || row.policy.context!==basis(row).key)
+  }
+  function resolve(windowId,message) {
+    if (!collect() || !contactWindow(windowId)) return {hint:'',ids:[],categories:[]}
     try {
-      const rows=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND state='approved' ORDER BY category")
-        .all(sessionKey(windowId))
-      if (!rows.length) return []
+      const rules=eligibleRules(sessionKey(windowId))
+      if (!rules.length) return {hint:'',ids:[],categories:[]}
       if (!audit.verify().ok) throw Error('integrity')
-      return rows.map(checked).filter(usable).map(row=>row.category)
-    } catch (error) {report(error);return []}
+      const categories=rules.map(r=>r.category)
+      if (message===undefined) return {categories}
+      const result=decideSkills(rules.map(planOf),message)
+      return {hint:result.hint,ids:rules.filter(r=>result.applied.includes(r.category)).map(r=>r.id),categories}
+    } catch (error) {report(error);return {hint:'',ids:[],categories:[]}}
+  }
+  const activeRules=windowId=>resolve(windowId).categories
+
+  function prune() {
+    const at=now()
+    for (const [key,entry] of excerpts) if (at<entry.at || at-entry.at>=lifetime) excerpts.delete(key)
+    for (const [key,entry] of pending) if (at<entry.at || at-entry.at>=lifetime) pending.delete(key)
+  }
+  function samplesFor(row,refs) {
+    prune()
+    const samples=refs.map(r=>excerpts.get(r.revision)).filter(x=>x?.scope===row.owner_hash)
+    return samples.length===3 ? samples.map(x=>x.sample) : null
+  }
+  function progress() {
+    const rows=store.prepare('SELECT owner_hash,category FROM skill_feedback WHERE proposal_id IS NULL '+
+      'GROUP BY owner_hash,category ORDER BY max(revision) DESC LIMIT 80').all()
+    return rows.flatMap(({owner_hash:scope,category})=>{
+      if (!POLICY_CATEGORIES.includes(category)) return []
+      const refs=evidence(scope,category,null)
+      if (!refs.length) return []
+      return [{scope:scopeLabel(scope),category,count:refs.length,required:3,lastAt:refs[0].at,
+        improving:!!current(scope,category),waiting:refs.length===3}]
+    })
   }
 
-  function view(row,healthy=true) {
-    checked(row)
-    const {id,slug,category,state,revision,evidence_count:evidenceCount}=row
-    const result={id,slug,category,state,revision,evidenceCount,active:healthy && usable(row),
-      adoptedBy:state==='approved'?row.decided_by:null,
-      autoEligible:healthy && Object.hasOwn(nextAction,state) && granted(row,'auto') && sourcesValid(row)}
+  const useStats=store.prepare('SELECT count(*) AS applied,count(*) FILTER(WHERE corrected=1) AS corrected '+
+    'FROM skill_usage WHERE proposal_id=?')
+  function view(raw,healthy=true) {
+    const row=checked(raw)
+    const {id,slug,category,state,revision,evidence_count:evidenceCount,policy}=row
+    const refs=refsOf(row), valid=sourcesValid(row,refs)
+    const latest=state!=='approved' || newest(row)
+    const online=healthy && collect()
+    const active=state==='approved' && latest && online && valid && authorized(row) && passed(row)
+    const pendingReview=state==='evaluated' && policy?.model?.status==='pending'
+    const modelReview=pendingReview ? (jobs.has(id)?{status:'running'}:{status:'held',reason:'cancelled'}) : policy?.model
+    const relatedChanged=online && (isPending(state) || (state==='approved' && !active)) &&
+      (parentChanged(row) || (row.current_score!==null && changed(row)))
+    const blocker=!latest?'superseded':!valid?'withdrawn':!online?'paused':relatedChanged?'related-changed'
+      : state==='evaluated' && modelReview && modelReview.status!=='passed'?'model'
+      : state==='evaluated' && !passed(row)?'regression':state==='approved' && !active?'inactive':null
+    const plan=planOf(row)
+    const partners=online ? eligibleRules(row.owner_hash).filter(p=>relatedTo(category,p.category)).map(planOf) : []
+    const links=relations(plan,partners)
+    for (const prior of policy?.peers ?? []) {
+      if (!partners.some(p=>p.category===prior.category)) links.push({category:prior.category,decision:'keep',
+        reason:'对方已停用或撤回，本条只按自身条件判断。'})
+    }
+    const result={id,slug,category,state,revision,evidenceCount,active,latest,blocker,
+      scope:scopeLabel(row.owner_hash),version:generation(row),level:plan.level,method:method(plan),
+      previousVersion:policy?.parent?generation(checked(get(policy.parent))):null,
+      previousMethod:policy?.base?method(policy.base):null,
+      adoptedBy:state==='approved'?(row.decided_by==='engine'?'engine':'owner'):null,
+      exported:state==='approved' && row.decided_by==='owner',
+      autoEligible:online && isPending(state) && granted(row,'auto') && valid && !relatedChanged && !blocker,
+      canRollback:state==='approved' && (latest || (row.decided_by==='owner' && !hasGrant(row))),
+      canActivate:online && valid && latest && !active && !relatedChanged && config.skillDailyLimit!==0 &&
+        (state==='approved'||state==='evaluated') && passed(row),
+      canRetry:!!(online && state==='evaluated' && !jobs.has(id) && valid && policy && !parentChanged(row) &&
+        (relatedChanged || (modelReview?.status==='held' && samplesFor(row,refs)))),
+      evidence:refs.map(({at})=>({at})),usage:{...useStats.get(id)},links}
+    if (modelReview) result.modelReview=modelReview
     if (row.redaction_ok) result.markdown=row.draft_markdown
     if (row.draft_score!==null) {
-      const run=compareSkill(category)
+      const run=checkedRun(row)
       if (run.currentScore!==row.current_score || run.draftScore!==row.draft_score) throw Error('evaluation')
       Object.assign(result,run)
     }
     return result
   }
 
-  // 只在所有者主动查看时读取。关闭后已存在的待处理项仍允许拒绝或撤回。
   const openItems=store.prepare("SELECT * FROM skill_proposals WHERE state NOT IN ('rejected','rolled_back') ORDER BY rowid DESC")
   function overview(peer) {
     if (!owner(peer)) return fail('forbidden')
@@ -249,9 +412,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
       if (!enabled()) return {ok:true,state:{enabled:false,items:openItems.all().map(row=>view(row,false))}}
       const rows=store.prepare("SELECT * FROM skill_proposals ORDER BY state IN ('rejected','rolled_back'),rowid DESC LIMIT 100").all()
       const healthy=audit.verify().ok
-      const state={enabled:true,autoAdopt:automatic(),items:rows.map(row=>view(row,healthy))}
+      const state={enabled:true,autoAdopt:automatic(),items:rows.map(row=>view(row,healthy)),progress:progress()}
       try { state.quota=meter().quota }
-      catch (error) {state.quotaError=failure(error).reason}
+      catch (error) { state.quotaError=failure(error).reason }
       if (!healthy) state.quotaError='integrity'
       return {ok:true,state}
     } catch { return fail('integrity') }
@@ -262,7 +425,39 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     if (!valid(body)) return fail('invalid')
     if (!enabled() && !free(body.action)) return fail('disabled')
     const result=change(body,'owner')
+    if (result.ok) registerReview(result.row,false)
     return result.ok?overview(peer):result
+  }
+
+  function update(row,revision,actor,action,charge,permissionKind) {
+    row.revision++
+    row.seal=seal(row)
+    const saved=store.prepare('UPDATE skill_proposals SET '+fields.map(k=>k+'=?').join(',')+',seal=? WHERE id=? AND revision=?')
+      .run(...fields.map(k=>row[k]),row.seal,row.id,revision)
+    if (saved.changes!==1) throw Error('stale')
+    if (row.policy) writeDetails.run(row.id,JSON.stringify(row.policy))
+    if (checked(get(row.id)).seal!==row.seal) throw Error('integrity')
+    if (permissionKind) saveMeta(grantKey(row),permission(row,permissionKind))
+    else store.prepare('DELETE FROM meta WHERE key=?').run(grantKey(row))
+    record(row,action,actor,charge)
+    if (!audit.verify().ok) throw Error('integrity')
+  }
+
+  function evaluate(row) {
+    if (row.policy) {
+      if (parentChanged(row)) throw Error('related-changed')
+      const {key,peers}=basis(row)
+      Object.assign(row.policy,{peers,context:key,choice:null})
+      row.draft_markdown=fixedText(row)
+    }
+    const run=checkedRun(row)
+    row.current_score=run.currentScore
+    row.draft_score=run.draftScore
+    if (row.policy?.review==='waiting') {
+      const blocked=!config.skillModelReviewEnabled?'cancelled':!run.passed && !refining(row,run)?'regression':
+        !samplesFor(row,refsOf(row))?'privacy':!model?.connected()?'not-connected':null
+      row.policy.model=blocked?{status:'held',reason:blocked}:{status:'pending'}
+    }
   }
 
   function change(body,actor,scope) {
@@ -279,42 +474,39 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
       if (fromEngine && (!automatic() || !collect() || row.owner_hash!==scope ||
           nextAction[row.state]!==action || !granted(row,'auto'))) throw Error('stale')
       if (!transitions[row.state].includes(action)) throw Error('bad-state')
+      if (row.state==='approved' && !newest(row) && !(action==='rollback' && exported && !hasGrant(row))) throw Error('stale')
       if (!audit.verify().ok) throw Error('integrity')
       if (!free(action) && !sourcesValid(row)) throw Error('withdrawn')
-      const charge=free(action)?null:ticket()
+      if (!free(action) && !collect()) throw Error('disabled')
+      const activating=action==='activate' && row.state==='approved'
+      if (activating && authorized(row)) throw Error('bad-state')
+      if (!free(action) && parentChanged(row)) throw Error('related-changed')
+      if (activating && !limit()) throw Error('limit')
+      if (action==='retry' && !view(row).canRetry) throw Error('bad-state')
+      const charge=free(action)||activating?null:ticket()
       if (action==='draft') {
-        row.draft_markdown=skillMarkdown(row.category,row.slug)
-        if (!safeSkillDraft(row.category,row.slug,row.draft_markdown)) throw Error('unsafe-draft')
+        row.draft_markdown=fixedText(row)
         row.redaction_ok=1
       }
-      if (action==='evaluate') {
-        const run=compareSkill(row.category)
-        row.current_score=run.currentScore
-        row.draft_score=run.draftScore
+      if (action==='evaluate' || action==='retry') evaluate(row)
+      if (action==='approve' || action==='activate') {
+        if (changed(row)) throw Error('related-changed')
+        if (row.policy?.model && row.policy.model.status!=='passed') throw Error('review-required')
+        if (!passed(row)) throw Error('regression')
       }
-      if (action==='approve') {
-        const result=view(row)
-        if (!(result.draftScore>result.currentScore && result.draftScore===result.checks.length)) throw Error('regression')
-      }
-      if (action==='approve' || free(action)) {
+      if (!activating && (action==='approve' || action==='activate' || free(action))) {
         row.decided_at=now()
-        row.decided_by=actor
+        row.decided_by=action==='activate'?'manual':actor
       }
       row.state=states[action]
-      row.revision++
-      row.seal=seal(row)
-      const update=store.prepare('UPDATE skill_proposals SET '+fields.map(k=>k+'=?').join(',')+',seal=? WHERE id=? AND revision=?')
-      if (update.run(...fields.map(k=>row[k]),row.seal,id,revision).changes!==1) throw Error('stale')
-      if (checked(get(id)).seal!==row.seal) throw Error('integrity')
-      if (action==='approve' && automatic()) saveMeta(grantKey(row),permission(row,'active'))
-      else if (fromEngine) saveMeta(grantKey(row),permission(row,'auto'))
-      else store.prepare('DELETE FROM meta WHERE key=?').run(grantKey(row))
-      record(row,action,actor,charge)
-      if (!audit.verify().ok) throw Error('integrity')
+      const grant=action==='activate'?'manual':action==='approve' && automatic()?'active':fromEngine?'auto':null
+      update(row,revision,actor,action,charge,grant)
       if ((!fromEngine && action==='approve') || (exported && action==='rollback')) {
         undo=draftFile(dataRoot,row,action==='approve')
       }
       store.exec('RELEASE skill_review')
+      sequence++
+      if (free(action)) jobs.get(id)?.controller.abort()
       return {ok:true,row}
     } catch (error) {
       try { store.exec('ROLLBACK TO skill_review; RELEASE skill_review') }
@@ -327,13 +519,89 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
     }
   }
 
-  // 只能由已准入的原窗触发。一次只做有限的两个类别，每一步独立提交，次日可续。
+  // 模型任务不占有数据库写锁。重启后不补发，任何过期回调都不能替换新版本。
+  function reset() {
+    sequence++
+    epoch++
+    pending.clear()
+    excerpts.clear()
+    for (const job of jobs.values()) job.controller.abort()
+    jobs.clear()
+  }
+  const checkJob=job=>{
+    if (job.controller.signal.aborted || job.epoch!==epoch || !collect() || !config.skillModelReviewEnabled ||
+        store.isOpen===false || (job.auto && !automatic()) || !limit()) return 'changed'
+    const row=checked(get(job.id))
+    if (row.seal!==job.seal || !audit.verify().ok || changed(row)) return 'changed'
+    const refs=refsOf(row)
+    return sourcesValid(row,refs) && samplesFor(row,refs)!==null ? true : 'withdrawn'
+  }
+  function interrupt(windowId) {
+    for (const job of jobs.values()) {
+      if (job.scope===sessionKey(windowId) && job.started) job.controller.abort()
+    }
+  }
+  function registerReview(row,auto) {
+    if (row.state!=='evaluated'||row.policy?.model?.status!=='pending') return
+    const job={id:row.id,seal:row.seal,epoch,scope:row.owner_hash,auto,controller:new AbortController()}
+    jobs.set(row.id,job)
+    if (!auto) void runReview(job)
+  }
+  async function runReview(job) {
+    if (job.started) return
+    job.started=true
+    const {id,controller,scope,auto}=job
+    try {
+      const row=checked(get(id))
+      const valid=()=>checkJob(job)
+      if (valid()!==true) return
+      const run=checkedRun(row)
+      const refine=refining(row,run)
+      const changedCase=refine?run.checks[0]:run.checks.find(c=>!c.current && c.draft)
+      // 本地全量情境通过后，单独让模型比较改进点、例外与保留原话三个场景。
+      const checks=[changedCase,...run.checks.filter(c=>c.name==='本轮例外'||c.name==='保留原话')]
+      const choices=methodChoices(row.category).filter(c=>!refine || c.id!==row.policy.base.choice)
+      const answer=await reviewSkill({category:row.category,level:row.policy.level,refine,checks,
+        samples:samplesFor(row,refsOf(row)),choices,config,model,llm,
+        signal:controller.signal,valid})
+      if (valid()!==true) return
+      store.exec('SAVEPOINT skill_model')
+      let latest
+      try {
+        if (valid()!==true) throw Error('stale')
+        latest=checked(get(id))
+        latest.policy.model=answer
+        if (answer.status==='passed') {
+          latest.policy.choice=answer.choice
+          latest.draft_markdown=fixedText(latest)
+          if (!passed(latest)) throw Error('regression')
+        }
+        update(latest,latest.revision,'engine','model',null,auto?'auto':null)
+        store.exec('RELEASE skill_model')
+      } catch (error) {
+        store.exec('ROLLBACK TO skill_model; RELEASE skill_model')
+        throw error
+      }
+      if (auto && answer.status==='passed') change({id,revision:latest.revision,action:'approve'},'engine',scope)
+    } catch (error) { report(error) }
+    finally { if (jobs.get(id)===job) jobs.delete(id); sequence++ }
+  }
+  async function finish(windowId,completed) {
+    const scope=sessionKey(windowId)
+    for (const job of jobs.values()) {
+      if (job.scope!==scope || !job.auto || job.started) continue
+      if (completed) await runReview(job)
+      else { job.controller.abort(); jobs.delete(job.id) }
+    }
+  }
+
+  // 只在原窗有新输入时推进。恢复受额度限制的候选不会重发模型任务。
   function advance(windowId) {
     let steps=0
     if (!automatic() || !collect() || !contactWindow(windowId)) return {ok:true,steps}
     try {
       const scope=sessionKey(windowId)
-      for (const category of ['concise-reply','answer-first']) {
+      for (const category of POLICY_CATEGORIES) {
         const refs=waiting(scope,category)
         if (!refs) continue
         store.exec('SAVEPOINT skill_resume')
@@ -341,6 +609,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
           if (!audit.verify().ok) throw Error('integrity')
           propose(scope,category,refs,ticket())
           store.exec('RELEASE skill_resume')
+          sequence++
           steps++
         } catch (error) {
           store.exec('ROLLBACK TO skill_resume; RELEASE skill_resume')
@@ -348,18 +617,30 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now})
         }
       }
       const pendingRows=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND state IN "+
-        "('candidate','drafted','evaluated') ORDER BY rowid LIMIT 2").all(scope)
+        "('candidate','drafted','evaluated') ORDER BY rowid LIMIT ?").all(scope,POLICY_CATEGORIES.length)
       for (let row of pendingRows) {
-        if (!granted(checked(row),'auto') || !sourcesValid(row)) continue
-        while (Object.hasOwn(nextAction,row.state)) {
+        if (!granted(checked(row),'auto') || !sourcesValid(row) || parentChanged(row)) continue
+        while (isPending(row.state)) {
+          if (row.state==='evaluated' && (!passed(row)||changed(row))) break
           const result=change({action:nextAction[row.state],id:row.id,revision:row.revision},'engine',scope)
           if (!result.ok) return {...result,steps}
           steps++
           row=result.row
+          registerReview(row,true)
         }
       }
       return {ok:true,steps}
     } catch (error) {return {...report(error),steps}}
   }
-  return {reply,receive,advance,api:{overview,act,activeRules}}
+  // 原件撤回或更正后，相关复盘在下一次发请求前重新验源，不触碰无关窗口。
+  function sourcesChanged(ids) {
+    sequence++
+    for (const [id,entry] of excerpts) {
+      if (!ids.has(entry.previous) && !ids.has(entry.feedback)) continue
+      excerpts.delete(id)
+      for (const job of jobs.values()) if (job.scope===entry.scope) job.controller.abort()
+    }
+  }
+  return {reply,receive,advance,finish,reset,interrupt,resolve,sourcesChanged,get epoch(){return epoch},
+    api:{overview,act,activeRules,get sequence(){return sequence}}}
 }

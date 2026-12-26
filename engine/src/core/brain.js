@@ -125,6 +125,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     retireContact: (session, proof) => outreach.retireClosed(session, proof) ? outreach.reconcile : null,
     onDetach(ids) {
       turnMemory.forget(ids)
+      skills.sourcesChanged(ids)
       tunnel.detachMemories(ids)
       embedSlots.local.embedder?.forget(ids)
       embedSlots.cloud.embedder?.forget(ids)
@@ -148,7 +149,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const tuningKey = Symbol()
   const review = createReview(store, audit, tuningKey)
   const evolution = createEvolution({ store, config, review, audit, tuningKey, now })
-  const skills = createSkillEvolution({ store, config, audit, dataRoot:root, now })
   const emotion = createEmotion({ now })
   const neurochem = createNeurochem()
   const psyche = createPsyche({ now, timezone: () => config.timezone })   // 聊天天数按配置时区分界
@@ -238,6 +238,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     llm, hostLlm,
     ...(chatFetch === undefined ? {} : { fetchFn: chatFetch }),
     ...(chatSleep === undefined ? {} : { sleep: chatSleep }),
+  })
+
+  const skills=createSkillEvolution({store,config,audit,dataRoot:root,now,llm,model,
+    canRead(id,session) {
+      const original=memory.getForReply(id,[session])
+      return !!original && !localWork(original) && validSource(original,memory,[session])
+    },
   })
 
   // 情绪来源的模型版（规格 2.5）：接上模型就让它读这句话的言外之意（反话、试探、阴阳），
@@ -415,17 +422,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
   }
   // 只把固定表达约束用于本轮原私聊。不会加载导出文件或把纠正原文交回模型。
-  function skillHint(windowId) {
+  function skillHint(windowId,onOffer) {
     const turn=activeTurns.get(windowId)
-    if (!config.skillAutoAdoptEnabled || !turn?.id || turn.localReply || turn.blocked ||
-        !turn.skillRevision || turn.turnSignal?.aborted || store.isOpen===false) return ''
-    const rules=skills.api.activeRules(windowId)
-    if (!rules.length) return ''
-    const instructions=[]
-    if (rules.includes('answer-first')) instructions.push('有明确结论时先说结论，保留依据。')
-    if (rules.includes('concise-reply')) instructions.push('需要简答时省去末尾可选示例，保留答案和限定条件。')
-    if (!instructions.length) return ''
-    return instructions.join('')+'明确要求详细说明、原文或原格式时服从当前要求。保留风险提示、操作边界和代码。'
+    if (!turn?.id || turn.localReply || turn.blocked || !turn.skillRevision || turn.skillEpoch!==skills.epoch ||
+        turn.turnSignal?.aborted || store.isOpen===false) return ''
+    const {hint,ids}=skills.resolve(windowId,turn.skillQuestion)
+    // 只读预览不计使用。宿主确认本轮实际接收提示后，才交给正常完成的回复结算。
+    if (hint && onOffer) onOffer(()=>{
+      if (activeTurns.get(windowId)===turn && !turn.turnSignal?.aborted && turn.skillEpoch===skills.epoch) turn.offered=ids
+    })
+    return hint
   }
 
   function claimSearch(windowId) {
@@ -443,6 +449,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     activeTurns.delete(windowId)
     cognition.forgetEvidence(windowId)
     if (completed && turn?.receipt) turnMemory.finish(windowId,completed,turn.receipt)
+    const accepted=!!turn?.receipt && (completed ? completed.turnId===turn.receipt.id : !turn.turnSignal)
+    if (accepted && turn.skillReply && turn.skillEpoch===skills.epoch) {
+      const {eventId,text}=turn.skillReply
+      skills.reply(windowId,turn.skillRevision,eventId,text,turn.skillQuestion,turn.offered,turn.modelConsent)
+    }
+    return skills.finish(windowId,accepted)
   }
   // 每次落笔前和写盘前都核对同一轮，切窗、撤销或查档不能借用旧轮的权限。
   async function drawOwn(windowId,plan,signal) {
@@ -757,6 +769,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (incoming) {
       queuedInputs++
       writer.interrupt()
+      skills.interrupt(input.windowId)
     }
     return serial.run(() => {
       if (incoming) queuedInputs--
@@ -883,7 +896,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
             ...(correction?.bound ? ['bound-correction'] : []),
             ...(correction?.bound && correction.bareDate ? ['bound-ellipsis'] : []),
             ...(correction ? ['corrects:' + correction.key, ...correction.targets.map(m => 'replaces:' + m.id)] : [])] }).id
-        if (correction) markReplaced(memory, correction, memoryId)
+        if (correction) {
+          markReplaced(memory, correction, memoryId)
+          afterCommit.push(()=>skills.sourcesChanged(new Set(correction.targets.map(m=>m.id))))
+        }
         if (memory.affairs.observe({ id:memoryId },afterCommit) && outreach.retireClosed(windowId,memoryId)) {
           // 结案与撤销未发提醒一同提交，提交后才更新内循环。
           afterCommit.push(outreach.reconcile)
@@ -957,7 +973,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (memoryId) wrote.push(memoryId)
     if (retained) wrote.push(retained.id)
     activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
-      id:memoryId,skillRevision:key ? next.head.revision : null,
+      id:memoryId,skillRevision:key && !sameTurn ? next.head.revision : null,
+      skillQuestion:!work && !workLocal && !lookingBack && !sameTurn && config.selfEvolutionEnabled ? payload.slice(0,2001) : '',
+      skillEpoch:skills.epoch,modelConsent:config.skillModelReviewEnabled===true,skillReply:null,offered:[],
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
@@ -1770,7 +1788,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (originals.some(m=>m.session!==windowId)) return result
         if (originals.some(localWork)) workLocal=true
       }
-      if (turn?.id && !workLocal && options.windowId===windowId) skills.reply(windowId,turn.skillRevision,eventId,text)
+      if (turn?.id && !workLocal && options.windowId===windowId && turn.skillRevision && config.selfEvolutionEnabled) {
+        turn.skillReply={eventId,text:text.slice(0,2001)}
+      }
       const retained = !containsExpressionCue(text) && learn.retain(text,
         { origin:'self',windowId,at,workLocal,evidence:sources })
       if (retained && receipt) receipt.wrote.push(retained.id)
@@ -2015,7 +2035,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
-    onClose:()=>{ writer.close(); artist.close() },
+    onClose:()=>{ skills.reset(); writer.close(); artist.close() },
     notify:notifyStudio})
   const artist=createArtist({studio,artistKey,config,now,
     frame() {
@@ -2030,7 +2050,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,

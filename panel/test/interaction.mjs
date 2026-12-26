@@ -582,7 +582,7 @@ globalThis.fetch = online
   await refresh()
   await press(pick('skill-view','pending'))
   check('提供来源、版本、作用、关联及合成例句逐项对照',
-    ['窗 B8','第 2 版','第 1 版','每次一个动作','分列步骤','已应用 4 次','兼容','原始示例','改后示例','不加提示'].every(x=>html().includes(x)))
+    ['窗 B8','第 2 版','第 1 版','每次一个动作','分列步骤','已提供提示 4 次','兼容','原始示例','改后示例','不加提示'].every(x=>html().includes(x)))
   await press(action('activate'))
   const approval=pick('confirm','accept')
   check('未开启自动采纳也可明确启用，确认前未写',calls.every(v=>v==='GET') && html().includes('不导出文件'))

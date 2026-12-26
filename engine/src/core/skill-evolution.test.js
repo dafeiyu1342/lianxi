@@ -522,13 +522,14 @@ test('所有者接手后只允许手动推进，候选阶段审计失败不扣�
   assert.equal(f.overview().items[0].state,'drafted')
 })
 
-test('6 到 7 迁移先留完整副本，重启不会再迁，不吞旧记录', t=>{
+test('6 逐级迁至最新格式先留完整副本，重启不会再迁，不吞旧记录', t=>{
   const dir=mkdtempSync(join(tmpdir(),'lx-v6-')),db=openStore(dir)
   t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
   setMeta(db,'SCHEMA_VERSION','6')
   setMeta(db,'fixture','preserved')
-  assert.equal(SCHEMA_VERSION,7)
-  assert.deepEqual(migrate(db,dir),{migrated:true,from:6,to:7})
+  assert.equal(SCHEMA_VERSION,8)
+  assert.deepEqual(migrate(db,dir),{migrated:true,from:6,to:8})
+  for (const table of ['skill_versions','skill_usage']) assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0)
   assert.equal(getMeta(db,'fixture'),'preserved')
   assert.equal(db.prepare('SELECT count(*) n FROM skill_proposals').get().n,0)
   assert.equal(migrate(db,dir).migrated,false)

@@ -215,6 +215,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const input = inputFor(windowId, msg)
         if (!input) {
           const kind = msg?.source?.kind
+          if (kind==='runtime-context') section?.admitted?.(windowId,msg.source)
           // 宿主动态上下文和时间提示可以跟在真人消息之后，不属于新的发起方。
           if (!['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt', 'compact-checkpoint'].includes(kind)) {
             finishInput(windowId)

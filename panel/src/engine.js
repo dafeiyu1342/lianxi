@@ -29,7 +29,7 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
 const AUDIT_FIELDS = [
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
   'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
-  'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
+  'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
   'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider', 'imageProtocol',
@@ -43,7 +43,7 @@ const AUDIT_FIELDS = [
 
 function governanceValues(config, patch) {
   const result = {}
-  for (const key of ['selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+  for (const key of ['selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled',
     'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
@@ -159,7 +159,7 @@ function statusConfig(config) {
   const safe = {}
   for (const key of [
     'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
-    'skillAutoAdoptEnabled', 'autoEssayEnabled', 'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+    'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
@@ -577,7 +577,8 @@ export class EngineHost {
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
     const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
-    return { ...publicStatus(status), configRevision: this.configRevision, studio:!!this.brain.studio }
+    return { ...publicStatus(status), configRevision:this.configRevision, studio:!!this.brain.studio,
+      skillRevision:this.brain.skillEvolution?.sequence }
   }
 
   /** Owner-only configuration view. Never use this in /status or SSE. */
@@ -635,6 +636,8 @@ export class EngineHost {
           (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
+      if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',
+        'engineEnabled','workModeEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) this.brain.resetSkillReview?.()
       this.configRevision++
       return publicConfig(live)
     } catch {

@@ -33,6 +33,7 @@ export const DEFAULT_CONFIG = {
   archiveRecallEnabled: true,
   selfEvolutionEnabled: false,   // 持续进化：默认关，需用户拍板（高危）
   skillAutoAdoptEnabled: false,  // 仅在原私聊采用通过固定回测的表达规则。
+  skillModelReviewEnabled: false, // 本人单独授权后才允许已连接模型复核脱敏片段。
   skillDailyLimit: 30,           // 整理、起草、回测和采纳共享。0 暂停推进。
   quietStart: '22:00',
   quietEnd: '07:00',

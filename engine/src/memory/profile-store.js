@@ -1,5 +1,6 @@
 // 档案只保存主人录入的字段、来源指针和审核状态。原话及反思在使用时回原层取证。
 import { createHmac } from 'node:crypto'
+import { getMeta,setMeta } from '../core/store.js'
 import { getOrCreateAuditSecret } from '../core/credentials.js'
 
 export function ensureProfileSchema(db) {
@@ -9,24 +10,32 @@ export function ensureProfileSchema(db) {
       payload TEXT NOT NULL, seal TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS profile_by_scope ON profile_entries(scope,kind);
+    CREATE UNIQUE INDEX IF NOT EXISTS profile_current ON profile_entries(scope,kind,json_extract(payload,'$.slot'))
+      WHERE json_extract(payload,'$.state')='active';
   `)
 }
 
 export function createProfileStore(db,audit) {
   const sign=parts=>createHmac('sha256',getOrCreateAuditSecret(db)).update(JSON.stringify(parts)).digest('hex')
   const selected=db.prepare('SELECT * FROM profile_entries WHERE scope=? AND kind=? ORDER BY id')
-  const scopes=db.prepare('SELECT DISTINCT scope FROM profile_entries WHERE scope!=?')
+  const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND json_extract(payload,'$.state')!='removed'")
+  const watched=db.prepare(`SELECT * FROM profile_entries WHERE scope=? AND kind=?
+    AND json_extract(payload,'$.state')='active' AND json_extract(payload,'$.slot')=?`)
+  const versionKey=(scope,kind)=>'profiles:version:'+scope+':'+kind
   const put=db.prepare(`INSERT INTO profile_entries(id,scope,kind,payload,seal) VALUES (?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,seal=excluded.seal
     WHERE scope=excluded.scope AND kind=excluded.kind`)
   const erase=db.prepare('DELETE FROM profile_entries WHERE scope=? AND kind=? AND id=?')
   const stamp=(id,scope,kind,payload)=>sign(['profile-entry',id,scope,kind,payload])
 
-  function read(scope,kind) {
-    return selected.all(scope,kind).map(({id,payload,seal})=>{
-      if (stamp(id,scope,kind,payload)!==seal) throw Error('profile-integrity')
-      return {...JSON.parse(payload),id}
-    })
+  function verify({scope,kind,id,payload,seal}) {
+    if (stamp(id,scope,kind,payload)!==seal) throw Error('profile-integrity')
+    return {...JSON.parse(payload),id}
+  }
+  const read=(scope,kind)=>selected.all(scope,kind).map(verify)
+  function current(scope,kind,key) {
+    const found=watched.get(scope,kind,key)
+    return found && verify(found)
   }
 
   // 上层事务把替换、撤销、审计一起提交。审计中不含姓名、字段、项目名或聊天内容。
@@ -36,9 +45,12 @@ export function createProfileStore(db,audit) {
     const seal=stamp(id,scope,kind,payload)
     const result=remove ? erase.run(scope,kind,id) : put.run(id,scope,kind,payload,seal)
     if (result.changes!==1) throw Error('profile-integrity')
-    const receipt=audit.record('profile_'+action,{force:true,payload:{actor:'owner',id,seal}})
+    const actor=action==='pause'?'engine':'owner'
+    const receipt=audit.record('profile_'+action,{force:true,payload:{actor,id,seal}})
     if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
+    // 即使新增后又删空，旧页的提交许可也不能复用。
+    setMeta(db,versionKey(scope,kind),receipt.recordHash)
   }
 
-  return {read,write,sign,scopes:()=>scopes.all('local').map(row=>row.scope)}
+  return {read,write,current,sign,version:(scope,kind)=>getMeta(db,versionKey(scope,kind)),scopes:()=>scopes.all('local').map(row=>row.scope)}
 }

@@ -14,6 +14,8 @@ export function createProfileSources({store,memory,config,book}) {
     WHERE e.event_key IS NOT NULL AND e.source IN ('human','work') AND n.layer='contextual'
       AND (n.silenced=0 OR n.id IN (SELECT id FROM memory_settled WHERE reason='consolidated')) AND n.session IS NOT NULL
     GROUP BY e.session_hash,n.session ORDER BY lastAt DESC`)
+  const head=store.prepare('SELECT max(revision) AS id FROM experiences WHERE session_hash=?')
+  const cursor=session=>session ? head.get(sessionKey(session)).id : null
   const recent=store.prepare(`SELECT revision,memory_id AS id FROM experiences WHERE session_hash=?
     AND event_key IS NOT NULL AND memory_id IS NOT NULL AND source IN ('human','work')
     ORDER BY revision DESC LIMIT 128`)
@@ -61,10 +63,12 @@ export function createProfileSources({store,memory,config,book}) {
     return {proof:self ? {id,hash} : {id,hash,revision},source,fields:{project:fields.project,field:fields.field,value:fields.value}}
   }
 
-  function candidates(kind,session) {
+  function candidates(kind,session,notices) {
     if (kind!=='self' && !contactWindow(session)) return []
     const ids=kind==='self' ? insights.all() : recent.all(sessionKey(session))
+    const seen=new Set(ids.map(i=>i.id))
+    for (const notice of notices) if (!seen.has(notice.id)) ids.push(notice)
     return ids.map(({id,revision})=>sourceFor(id,kind,session,revision)).filter(Boolean)
   }
-  return {scopeOf,scopes,sourceFor,candidates}
+  return {scopeOf,scopes,sourceFor,candidates,cursor}
 }

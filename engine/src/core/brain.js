@@ -975,6 +975,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
+      if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
       expressionStyle.receive(windowId, payload, at, next.head.revision)
       skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
       skills.receive(windowId, next.head.revision, payload, at,skillEligible,input.modelConsent)

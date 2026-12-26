@@ -98,17 +98,63 @@ test('以配置时区的日历为准，明天、下周和明确钟点前不主�
   assert.equal(isContactRequest('她说“提醒我喝水”'), false)
 })
 
-test('本人要做的事可以含亲属，但第三人、转述、假设和问句不能替本人约定', () => {
+test('本人要做的事可以含亲属，但第三人、转述、假设和问句不能替本人约定', async t => {
+  const {brain,requestCount}=fixture(t)
+  for (const s of ['提醒我明天发小买药','明天提醒我发型师去看医生','提醒我买票只是打个比方']) {
+    const {memoryId}=await receive(brain,'a',s)
+    assert.equal(brain.memory.affairs.status(memoryId),null,s)
+    assert.equal(requestCount(),0,s)
+  }
   for (const s of ['提醒我外婆买药','明天提醒我舅舅买药','通知我同桌开会','明天联系我表姐',
+    '明天提醒我发小买药','提醒我明天发型师预约顾客','明天通知我发言人开会',
+    '明天提醒我买票只是打个比方','提醒我买票只是举个例','提醒我买票仅仅是打一个比喻',
     '提醒我买票好不好','提醒我买票算不算命令','提醒我买票只是假设','提醒我买票是她说的',
     '提醒我买票是小林说的','明天提醒我买票是假如的情况','提醒我买票可以吗','明天提醒我买票行不行',
     '他说明天提醒我买票','如果明天提醒我买票会怎样','引用：明天提醒我买票']) {
     assert.equal(isContactRequest(s),false,s)
   }
   for (const s of ['明天提醒我给外婆买药','麻烦你明天提醒我买票','麻烦帮我明天提醒我还书',
+    '明天提醒我发邮件','提醒我明天发一条消息','提醒我发送报告','明天提醒我给发小买药',
+    '提醒我发货','明天提醒我写比喻句',
     '明天请提醒我去取书','请提醒我明天去买票','明天通知我','明天来找我','明天联系我']) {
     assert.equal(isContactRequest(s),true,s)
   }
+})
+
+test('按约定在配置时区的实际日期撤回，跨过午夜后不把昨天说的明天当成明天',async t=>{
+  const {brain,advance}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const add=async (text,sid='a')=>(await receive(brain,sid,text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const today=await add('明天提醒我交电费')
+  const tomorrow=await add('后天下午三点提醒我买票')
+  advance(10*60*MINUTE) // 上海次日零点，UTC 尚未跨日。
+  const sameDay=await add('提醒我明天去还书')
+  const later=await add('后天提醒我散步')
+  const notify=await add('明天通知我')
+  const bound=await add('明天提醒我买票','b')
+  await add('取消明天的提醒吗？')
+  assert.deepEqual(pending(),[today,tomorrow,sameDay,later,notify,bound])
+  await add('取消明天的提醒')
+  assert.deepEqual(pending(),[today,later,notify,bound])
+  assert.equal(brain.memory.affairs.status(tomorrow).state,'open')
+  await add('撤销今天的提醒')
+  assert.deepEqual(pending(),[later,notify,bound])
+  await add('取消后天的提醒')
+  assert.deepEqual(pending(),[notify,bound])
+})
+
+test('按日撤回覆盖跨午夜的半小时提醒，不撤同窗其他日期和绑定窗约定',async t=>{
+  const {brain,advance,requestCount}=fixture(t,{privateSessionGroups:[['a','b']]})
+  advance((9*60+45)*MINUTE)
+  await receive(brain,'a','提醒我半小时后买票')
+  await receive(brain,'b','提醒我半小时后买票')
+  await receive(brain,'a','取消今天的提醒')
+  assert.equal(requestCount(),2)
+  await receive(brain,'a','取消明天的提醒')
+  assert.equal(requestCount(),1)
+  await receive(brain,'b','取消明天的提醒')
+  assert.equal(requestCount(),0)
+  assert.equal(brain.loop.status().promised,0)
 })
 
 test('时点必须完整解析。相对时间、跨年日期与汉字分秒不提前一毫秒', () => {

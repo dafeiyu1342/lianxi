@@ -1,0 +1,150 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  POLICY_CATEGORIES, policyPlan, policySummary, policyMarkdown, policyIssues, policyCorrection, decidePolicy, comparePolicy,
+} from './skill-policy.js'
+
+const all=level=>POLICY_CATEGORIES.map(category=>policyPlan(category,level))
+const decide=message=>decidePolicy(all(2),message)
+
+test('六类纠正都要和刚才的答复吻合，兼容旧两类独立纠正',()=>{
+  const pairs=[
+    ['concise-reply','这是一段很长的合成回复。'.repeat(16),'你的回答太长了'],
+    ['concise-reply','入口在右边。\n补充示例：沿右边的小路走。','太啰嗦了，说重点就好'],
+    ['answer-first','左侧有路标。\n结论：向左。','你的回答太绕了，先说结论。'],
+    ['answer-first','路上要半小时。所以，最好现在出发。','下次直接告诉我结论吧'],
+    ['listen-first','你应该先去问问，再列个计划。','我只想让你听我说，别急着给建议'],
+    ['listen-first','建议你跟他谈谈。','别讲道理了，先听我说完'],
+    ['one-step','先打开设置，再找到外观，最后点保存。','别一下子给我这么多步骤，一次只说一步'],
+    ['one-step','1. 准备工具\n2. 装配','一步一步来就好'],
+    ['verify-first','已经全部处理好了。','你先核实再告诉我'],
+    ['verify-first','测试已经通过了。','没确认就别说完成了'],
+    ['confirm-scope','我直接把整个文件都改了。','先问清楚范围，别自作主张'],
+    ['confirm-scope','我顺便把其他页面也改了。','以后改之前先问我'],
+    ['listen-first','建议你先去理一理，再问问他。','别急着提建议，先听我说'],
+    ['listen-first','我来分析一下。','我只是想让你听我说完，不要急着出主意'],
+    ['one-step','第一步：准备。\n第二步：装配。','不要一次给我一堆步骤'],
+    ['one-step','先保存，然后退出，最后重启。','一步一步来'],
+    ['verify-first','我已经帮你处理好了。','还没核实就说好了'],
+    ['verify-first','资料都整理好了。','别没检查就说好了'],
+    ['confirm-scope','我顺手把剩下的也改了。','你直接动手了，下次先确认范围'],
+  ]
+  for(const [category,reply,feedback] of pairs) {
+    const issues=policyIssues(reply,'刚才我有点难过')
+    assert.equal(policyCorrection(feedback,issues),category,feedback+' / '+issues)
+    assert.equal(policyCorrection(feedback,[]),undefined)
+  }
+  for (const feedback of ['他说先听我说完','“你回答太长了”','你说的先说结论是什么意思？',
+    '如果你回答太长了','你的回答太长了，顺便发消息给他','下次先问我\n然后直接删掉','这次只说一步','今天只想听听你的建议']) {
+    assert.equal(policyCorrection(feedback,POLICY_CATEGORIES),undefined,feedback)
+  }
+  for (const reply of ['我在听。','还没确认完成。','~~~\n1. 第一项\n2. 第二项\n~~~','“建议你先走。”',
+    '你可以慢慢说，我先听。','你可以继续讲。','他建议你试试。','我没有说你应该这样做。','别急着给建议。']) {
+    assert.deepEqual(policyIssues(reply),[],reply)
+  }
+  assert.ok(!policyIssues('建议你直接和他谈谈。','给我一个建议').includes('listen-first'))
+  assert.ok(!policyIssues('先准备，再安装，最后检查。','所有步骤一次列完').includes('one-step'))
+  assert.ok(!policyIssues('第一项核实了，测试已通过，回执可见。').includes('verify-first'))
+})
+
+test('不把拒绝建议、明确退出某种做法理解成用户主动要求它',()=>{
+  for(const input of ['我不想要任何建议','你能不能不要提建议，只听我说就好','我现在心情很差，别告诉我怎么办']) {
+    assert.deepEqual(decide(input).applied,['listen-first'],input)
+  }
+  assert.ok(decide('进度怎样了？').applied.includes('verify-first'))
+  assert.ok(decide('你先确认我想改哪一段，别碰其他').applied.includes('confirm-scope'))
+  assert.ok(decide('我刚才做完了，下一步呢？').applied.includes('one-step'))
+  assert.ok(!decide('别告诉我下一步，先让我自己想想').applied.includes('one-step'))
+  assert.ok(!decide('不要先确认范围，先出方案').applied.includes('confirm-scope'))
+  assert.ok(!decide('不要再告诉我第一步了，请告诉我整体思路').applied.includes('one-step'))
+})
+
+test('仅在当轮需要时联动，倾听和明确求助的先后顺序可解释',()=>{
+  const plans=all(2)
+  const linked=decidePolicy(plans,'先听我说，再告诉我下一步怎么做')
+  assert.deepEqual(linked.applied,['listen-first','one-step'])
+  assert.match(linked.hint,/先.*感受.*一步/u)
+  assert.deepEqual(decidePolicy([...plans].reverse(), '先听我说，再告诉我下一步怎么做'),linked)
+  const listen=decidePolicy(plans,'我心里很难过，先听我说，别分析也别给建议')
+  assert.deepEqual(listen.applied,['listen-first'])
+  assert.equal(listen.skipped.length,5)
+  assert.ok(listen.skipped.every(row=>row.reason))
+  assert.deepEqual(plans,all(2))
+  assert.ok(decide('别安慰我，直接告诉我第一步怎么做').applied.includes('one-step'))
+  assert.ok(!decide('别安慰我，直接告诉我第一步怎么做').applied.includes('listen-first'))
+  const progress=decide('先说结论，核实过了吗？简短点')
+  assert.deepEqual(new Set(progress.applied),new Set(['verify-first','answer-first','concise-reply']))
+  assert.match(progress.hint,/未核实/)
+  assert.match(progress.hint,/保留风险提示/)
+  assert.ok(decide('先确认范围，下一步怎么做？').applied.includes('confirm-scope'))
+  assert.ok(!decide('把全部步骤详细讲一遍，不要只给第一步').applied.includes('one-step'))
+  assert.ok(!decide('先别下结论，能否把来龙去脉详细讲讲？').applied.includes('answer-first'))
+  assert.ok(decide('先说结论，再详细解释').applied.includes('answer-first'))
+  assert.ok(!decide('先说结论，再详细解释').applied.includes('concise-reply'))
+  for(const text of ['再回答一次吧','再问一次']) assert.match(decide(text).hint,/有明确结论时先说结论，保留依据/)
+})
+
+test('普通叙述、引文、代码、只要原文和紧急场景不带风格指令',()=>{
+  for(const input of ['','晚上好','好呀','我在听雨','我喜欢这个建议','同学建议先听课再做笔记',
+    '今天听到有人说“先听我说，别给建议”','老师说先说结论也可以','这本书的结论挺有意思',
+    '他今天很难过','我把第一步做完了','这本书里有一句话','我说先说结论是个举例','你之前说先听我说，后来呢？',
+    '“先确认范围”是个短语','昨天我写了「请只给我下一步」','我已经不难过了','文章里写的是：先说结论',
+    '逐字引用，先说结论，再给下一步','请保持原格式，简单点','只要代码，先给结论',
+    '~~~\n先听我说\n~~~','着火了，只给我下一步','快救命！先给结论']) {
+    assert.equal(decide(input).hint,'',input)
+  }
+  assert.ok(decide('他说“先说结论”，我只想让你听我说').applied.includes('listen-first'))
+  assert.ok(!decide('他说“先说结论”，我只想让你听我说').applied.includes('answer-first'))
+  assert.deepEqual(decidePolicy([],'先说结论'),{hint:'',applied:[],skipped:[]})
+})
+
+test('强度由核准方案固定，拒绝越界选项，任何文字都不能直接进入草稿或提示',()=>{
+  assert.equal(POLICY_CATEGORIES.length,6)
+  for(const category of POLICY_CATEGORIES) {
+    const first=policyPlan(category),second=policyPlan(category,2)
+    assert.deepEqual(first,{category,level:1})
+    assert.notDeepEqual(policySummary(first),policySummary(second))
+    const draft=policyMarkdown(second,category+'-sample')
+    for(const field of ['title','scope','method','exception']) {
+      const text=policySummary(second)[field]
+      assert.ok(text && draft.includes(text))
+    }
+    assert.match(draft,/不执行/)
+    assert.throws(()=>policyMarkdown(first,'../file'))
+    for(const level of [0,3,1.5,true,'1',null]) assert.throws(()=>policyPlan(category,level))
+  }
+  for(const category of ['__proto__','invalid','constructor',null]) assert.throws(()=>policyPlan(category))
+  assert.throws(()=>decidePolicy([{category:'one-step',level:3}],'下一步怎么做'))
+  const result=decide('先说结论，材料是合成样品松露紫')
+  assert.doesNotMatch(JSON.stringify(result),/松露紫/)
+  assert.ok(!decidePolicy(all(1),'今天我心里特别难过').applied.includes('listen-first'))
+  assert.ok(decide('今天我心里特别难过').applied.includes('listen-first'))
+})
+
+test('从无到有、再改进和降级都用实际决策，不允许自比进步或撤掉已通过保护',()=>{
+  for(const category of POLICY_CATEGORIES) {
+    const base=policyPlan(category),better=policyPlan(category,2)
+    for(const peers of [[],all(1),all(2)]) {
+      const rest=peers.filter(p=>p.category!==category)
+      for (const [plan,current] of [[base,null],[better,base],[better,null]]) {
+        const result=comparePolicy(plan,current,peers)
+        assert.ok(result.passed,category+' '+JSON.stringify(result.checks.filter(c=>!c.draft)))
+        assert.equal(result.regressed,false)
+        assert.equal(result.improved,true)
+        assert.ok(result.draftScore>result.currentScore)
+        assert.ok(result.checks.some(c=>!c.after))
+        for(const row of result.checks) {
+          assert.ok(row.name && row.input && row.draft)
+          assert.equal(row.before,decidePolicy(current?[...rest,current]:rest,row.input).hint)
+          assert.equal(row.after,decidePolicy([...rest,plan],row.input).hint)
+        }
+      }
+      const same=comparePolicy(better,better,peers)
+      assert.equal(same.improved,false)
+      assert.equal(same.passed,false)
+      const down=comparePolicy(base,better,peers)
+      assert.equal(down.regressed,true)
+      assert.equal(down.passed,false)
+    }
+  }
+})

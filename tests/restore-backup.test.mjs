@@ -199,6 +199,23 @@ test('元数据、配置、凭据、SQLite 或审计损坏即拒绝，校验不�
   assert.equal(call('--list').slots[0].valid,false)
 })
 
+test('试启动子进程静默退出 0 但没有成功回执时，绝不替换原目录',async t=>{
+  const {home,root,engine}=await fixture(t)
+  engine.stop()
+  const before=digest(root)
+  const skip=`
+    import child from 'node:child_process'
+    import {syncBuiltinESMExports} from 'node:module'
+    child.spawnSync=()=>({status:0,stdout:''})
+    syncBuiltinESMExports()
+  `
+  for (const flag of ['--dry-run','--confirm']) {
+    const r=run(home,['--data-root',root,'--slot','0',flag],skip)
+    assert.deepEqual(r,{status:1,ok:false,reason:'incompatible-engine'})
+    assert.equal(digest(root),before)
+  }
+})
+
 test('库文件完整但事件列被改名时，列表、预演和确认都应拒绝且不触碰原件',async t=>{
   const {root,slot,engine,call}=await fixture(t)
   engine.stop()

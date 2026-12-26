@@ -228,19 +228,22 @@ function checkStartup(copy, temp) {
     if (process.env[name]) env[name] = process.env[name]
   }
   const entry = new URL('../engine/src/index.js',import.meta.url).href
-  const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-',entry], {
-    cwd:trial, env, timeout:30000, stdio:['pipe','ignore','ignore'], input:`
+  // stdin 可能在受限终端中直接 EOF，空脚本同样会返回 0。启动与关闭都成功才给回执。
+  const runTrial = `
       const deny = () => { process.exitCode = 1; throw Error('offline') }
       globalThis.fetch = deny
-      const {boot} = await import(process.argv[2])
+      const {boot} = await import(process.argv[1])
       const app = boot({dataRoot:process.cwd(),chatFetch:deny,paintFetch:deny,searchFetch:deny})
       try {
         app.brain.view({countsOnly:true})
         if (!app.brain.audit.verify().ok || (!app.restored.ok && app.restored.reason !== 'no_snapshots')) process.exitCode=1
       } finally { app.stop() }
-    `,
+      if (!process.exitCode) process.stdout.write('lianxi-startup-ok')
+    `
+  const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',runTrial,entry], {
+    cwd:trial, env, timeout:30000, stdio:['ignore','pipe','ignore'], encoding:'utf8',
   })
-  requireSafe(probe.status === 0,'incompatible-engine')
+  requireSafe(probe.status === 0 && probe.stdout==='lianxi-startup-ok','incompatible-engine')
 }
 
 function staged(root, slot, identity, confirm) {

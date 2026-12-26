@@ -112,7 +112,8 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
   const disable = db.prepare('UPDATE memory_archive SET withdrawn=1 WHERE id=?')
   const dropTerms = db.prepare('DELETE FROM archive_terms WHERE node_id=?')
   const dropVector = db.prepare('DELETE FROM vectors WHERE node_id=?')
-  const mute = db.prepare('UPDATE nodes SET silenced=1 WHERE id=?')
+  const mute = db.prepare(`UPDATE nodes SET silenced=1,
+    tags=CASE WHEN layer='archive' THEN '["archive-withdrawn"]' ELSE tags END WHERE id=?`)
   const stash = db.prepare('INSERT INTO memory_archive(id,session,archived_at,original_layer,payload) VALUES (?,?,?,?,?)')
   const stub = db.prepare(`UPDATE nodes SET layer='archive',content='',tags='[]',silenced=1,verification_basis=NULL,
     condition_space='{}',non_applicable_conditions='[]' WHERE id=?`)
@@ -148,10 +149,17 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     return ids
   }
 
-  // 只计未撤回且同窗的档案占位。统计不读取冷档正文。
-  const count = db.prepare(`SELECT layer,count(*) AS n FROM nodes n WHERE
-    (layer='archive' AND silenced=1 AND EXISTS (SELECT 1 FROM memory_archive a
-      WHERE a.id=n.id AND a.session IS n.session AND a.withdrawn=0))
+  // 旧版撤回只标在冷档侧。开库时补齐一次空占位标识，日常统计只读热表。
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='archive_withdrawn_stubs'").get()) {
+    transaction(() => db.exec(`
+      UPDATE nodes SET tags='["archive-withdrawn"]' WHERE layer='archive' AND NOT EXISTS (
+        SELECT 1 FROM memory_archive a WHERE a.id=nodes.id AND a.session IS nodes.session AND a.withdrawn=0
+      );
+      INSERT INTO meta(key,value) VALUES ('archive_withdrawn_stubs','1');
+    `))
+  }
+  const count = db.prepare(`SELECT layer,count(*) AS n FROM nodes WHERE
+    (layer='archive' AND silenced=1 AND tags='[]')
     OR (layer!='archive' AND (silenced=0 OR id IN (SELECT id FROM memory_settled))) GROUP BY layer`)
   function tiers() {
     const rows = new Map(count.all().map(r => [r.layer,r.n]))

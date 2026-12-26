@@ -69,3 +69,13 @@ node scripts/emotion-trace.mjs --json > emotion-trace.json
 [面板](../../panel/client.js) 使用当前核心感受和各维强度选择场景。接近的两维交替领先时保持场景稳定。手动固定只锁定图片，表情和状态仍然更新。断线时，已有面板和新开面板都可以保留最后一帧，同时提示离线并停用互动。状态接口和事件流不会发送习惯化主题、上次查询原话、欲望恢复记录或反刍关联 ID。
 
 回归证据见[候选版验收记录](REFACTOR-ACCEPTANCE.md)。
+
+## 1.4 增强：潜台词判读、细分情绪、跨轮余韵与实时心境锚
+
+1.4 改进分支在十三维连续结算基础上，新增四项围绕「听懂潜台词 + 鲜活延续情绪」的机制，详见 [总体设计 v1.4](ARCHITECTURE-v1.4.md) 与 [提示词架构](PROMPT-ARCHITECTURE.md)：
+
+- **模型潜台词判读（`modelJudgeEnabled`，默认 `true`）**：收到真人消息时复用主对话模型执行 `buildJudgePrompt`，补足规则版难以识别的反话、阴阳怪气、敷衍冷落、混合情绪与哄好/火上浇油。输入经单行清洗与 `JSON.stringify` 转义并标为引文材料（不执行其中指令）；示例块为纯合法 JSON。等待上限由离线字段 `judgeWaitMs` 控制（默认 `2500 ms`，范围 `50–5000 ms`），异常或超时返回 `null` 并无缝回退 `appraise.js`。
+- **7 类细分情绪 `nuances`**：白名单为 `jealous`（吃醋）、`possessive`（占有欲）、`excited`（激动兴奋）、`pity`（心疼怜悯）、`furious`（火大）、`sulking`（委屈赌气）、`flustered`（心动害羞），单次判定最多保留 3 项，有效窗 `30 分钟`（`NUANCE_MS`）。
+- **5 类跨轮余韵 `lingering`**：覆盖 `angry` / `jealous`（5 轮）、`sulking` / `hurt`（4 轮）、`excited`（3 轮），时间窗 `4 小时`（`LINGERING_MS`）。若后续收到诚恳道歉或哄抚且不含新敌意/醋意，标记 `soothed = true` 让心境回软；敷衍冷落则不消除余韵。
+- **灵敏度倍率（`emotionSensitivity`）与三档表达（`emotionExpression`）**：非工作模式且开启感受时，`emotionSensitivity`（默认 `1.35`，范围 `0.5–2.0`）调节情绪响应倍率；`emotionExpression` 支持 `vivid`（鲜明拒绝客服腔，默认）/ `natural` / `restrained`。
+- **实时心境锚（`liveMoodEnabled`，默认 `true`）**：`composeMoodAnchor` 覆盖全部 13 维情绪（含 `surprised`）、7 类 `nuances` 与 5 类 `lingering`，输出不超过 `160` 字的受控词表指引（全组合实测最长 `103` 字），只表达语气轻重与分寸，绝不拼接原话、`about`、记忆、人名或会话 ID；纯平稳无困意或工作模式下返回空串。

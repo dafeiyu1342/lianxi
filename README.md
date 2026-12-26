@@ -18,9 +18,21 @@
 
 ## 鲢汐怎么知道自己累了？
 
-心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带「鲢汐此刻」。你问“你现在累吗？”时，模型可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
+心情、精力、睡意一直在本地更新，影响表情、作息和主动联系。普通聊天不再每轮附带完整状态表或关系分；在开启「实时心境锚（`liveMoodEnabled`）」且非工作模式下，确有明显情绪波动或困意时，会附带一段 `<= 160` 字的受控词表语气指引（绝不拼接原话、人名或会话 ID；纯平稳时为空）。你问“你现在累吗？”时，模型仍可在私聊中调用只读工具 `lianxi_state`。工具只返回当前感受，不接受查询词、联系人或会话编号。
 
-「设置 → 日常节律」里可以分别切换「按需感知状态」和「对话中引用记忆」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
+「设置 → 日常节律」里可以分别切换「按需感知状态」「对话中引用记忆」「实时心境锚」和「潜台词判读」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
+
+## 1.4 改进分支核心能力
+
+相比早期预览基线，当前分支（`feat/lianxi-1.4-improvements`，数据库格式 4）已整合以下能力：
+
+- **潜台词判读与实时心境锚**：复用对话模型读取反话、吃醋、委屈与跨轮余韵（区分诚恳哄好与敷衍），并按 `vivid` / `natural` / `restrained` 三档输出 `<= 160` 字受控语气锚；无模型或超时自动退回本地规则。
+- **按需公开联网检索（`lianxi_search`）**：单回合限 3 次，支持 Tavily → 必应 → 360 降级；结果按不可信外部摘要清洗截断且禁传私密信息。
+- **Owner 五层记忆管理后台**：新增 `/api/lianxi/memory-vault`（仅限所有者且同源），支持五层与四态事项分页检索、保护开关、撤回、档案恢复与手动归档。
+- **破 200 条检索上限与双通道嵌入**：最近 200 条满额时自动按关键词、更正标签、受控字段与时间约定扩展检索；本地（默认 1024 维 `Xenova/bge-large-zh-v1.5`）与云端 OpenAI 兼容 `/embeddings` 并存热切换（含 `/api/lianxi/embed-test` 探活与独立加密密钥 `secret:embed`）。
+- **治理开关、滚动备份与热更新**：接通 `reviewEnabled`、`auditEnabled`、`encryptionEnabled`（AES-256-GCM）、每 12h 三格滚动全量备份与预算/意志力/分桶比例/时区热更新；入睡时清零 `awakeMs` 并以独立 `sleepDriveMs` 防止重启误醒。
+
+完整架构与契约见 [总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)。
 
 ## 旧事什么时候进档案？
 
@@ -130,7 +142,8 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 
 ## 设计与来源
 
-- [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
+- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[提示词架构与回归清单](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [14 项路线图施工提示词](docs/design/ROADMAP-PROMPTS.md)。
+- [重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**
 

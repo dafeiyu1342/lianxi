@@ -332,7 +332,11 @@ test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时�
       try {
         await mod.apply(ctx, config)
         assert.deepEqual(warnings, [], '独立包加载内嵌引擎不应产生告警: ' + warnings.join('; '))
-        assert.equal(sections.length, 2, '旧宿主分别接收固定规则和动态短参考')
+        assert.deepEqual(sections.map(s => s.name).sort(),
+          [mod.SECTION_NAME, 'lianxi:cognition-rules', 'lianxi:perspective'])
+        const hint = sections.find(s => s.name === 'lianxi:perspective')
+        assert.equal(hint.interpolate, false)
+        assert.equal(hint.text(), '', '旧宿主默认不输出换位提示')
         assert.equal(typeof sections.find(s => s.name === mod.SECTION_NAME)?.text, 'function')
         assert.equal(typeof sections.find(s => s.name === 'lianxi:cognition-rules')?.text, 'string')
 

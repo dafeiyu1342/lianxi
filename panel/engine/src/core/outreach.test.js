@@ -98,6 +98,81 @@ test('以配置时区的日历为准，明天、下周和明确钟点前不主�
   assert.equal(isContactRequest('她说“提醒我喝水”'), false)
 })
 
+test('本人要做的事可以含亲属，但第三人、转述、假设和问句不能替本人约定', () => {
+  for (const s of ['提醒我外婆买药','明天提醒我舅舅买药','通知我同桌开会','明天联系我表姐',
+    '提醒我买票好不好','提醒我买票算不算命令','提醒我买票只是假设','提醒我买票是她说的',
+    '提醒我买票是小林说的','明天提醒我买票是假如的情况','提醒我买票可以吗','明天提醒我买票行不行',
+    '他说明天提醒我买票','如果明天提醒我买票会怎样','引用：明天提醒我买票']) {
+    assert.equal(isContactRequest(s),false,s)
+  }
+  for (const s of ['明天提醒我给外婆买药','麻烦你明天提醒我买票','麻烦帮我明天提醒我还书',
+    '明天请提醒我去取书','请提醒我明天去买票','明天通知我','明天来找我','明天联系我']) {
+    assert.equal(isContactRequest(s),true,s)
+  }
+})
+
+test('时点必须完整解析。相对时间、跨年日期与汉字分秒不提前一毫秒', () => {
+  const base=Date.parse('2026-12-31T14:00:00+08:00')
+  const due=(s,ms)=>contactDue(s,base,base+ms,'Asia/Shanghai')
+  for (const [s,minutes] of [
+    ['提醒我半小时后买票',30],['半个小时后通知我',30],['提醒我大后天买票',58*60],
+    ['大后天下午三点半提醒我买票',3*1440+90],['请明天十五点三十分提醒我买票',1530],
+    ['提醒我明天15:30买票',1530],['麻烦你明天下午三点半提醒我买票',1530],
+    ['下周一14:00通知我',5760],['明天二十三点五十九分提醒我买票',2039],
+  ]) {
+    assert.equal(due(s,minutes*MINUTE-1),false,s)
+    assert.equal(due(s,minutes*MINUTE),true,s)
+  }
+  for (const time of ['明天15:300','明天15:3','明天15:','明天15:30:00','明天25:99',
+    '三点六十分','两小时后','下个月','三天后','两周后','一分钟后','半天后','明天三点半分']) {
+    for (const s of [time+'提醒我买票','提醒我'+time+'买票']) {
+      assert.equal(isContactRequest(s),false,s)
+      assert.equal(due(s,10*1440*MINUTE),false,s)
+    }
+  }
+})
+
+test('未移交的提醒被撤销后，即使伪造旧编号也不能在重启前后重新取得移交权',async t=>{
+  const {brain,dataRoot,requestCount,now}=fixture(t)
+  const sid='web:outreach'
+  const original=await receive(brain,sid,'请提醒我买去杭州的车票')
+  const msg=enqueueRequest(brain,original)
+  assert.equal(brain.speakIntent().ok,true)
+  await receive(brain,sid,'不用提醒我买去杭州的车票了')
+  assert.equal(requestCount(),0)
+  assert.equal(brain.speakStatus(msg.id,sid).state,'cancelled')
+  assert.equal(brain.beginSpeak(msg),false)
+  assert.equal(brain.putDownSpeak(msg),false)
+  brain.store.close()
+  const restored=createBrain({dataRoot,now})
+  t.after(()=>restored.store.close())
+  restored.recoverExperiences()
+  enqueueRequest(restored,original)
+  assert.equal(restored.speakIntent().ok,false)
+  assert.equal(restored.loop.status().promised,0)
+})
+
+test('撤回与草稿一起回滚，不误伤已交给宿主的其他约定',async t=>{
+  const {brain,requestCount}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const a=await receive(brain,'a','提醒我买票')
+  const b=await receive(brain,'b','提醒我买票')
+  const handed=enqueueRequest(brain,b,'b')
+  assert.ok(brain.acceptSpeak(brain.speakIntent().intent))
+  const draft=enqueueRequest(brain,a,'a')
+  brain.store.exec("CREATE TEMP TRIGGER stop_removal BEFORE DELETE ON contact_requests BEGIN SELECT RAISE(ABORT,'blocked'); END")
+  await assert.rejects(receive(brain,'a','取消提醒'),/blocked/)
+  assert.equal(requestCount(),1)
+  assert.equal(brain.pendingSpeak(),1)
+  assert.equal(brain.speakStatus(draft.id,'a').state,'generated')
+  brain.store.exec('DROP TRIGGER stop_removal')
+  await receive(brain,'a','取消提醒')
+  assert.equal(requestCount(),0)
+  assert.equal(brain.pendingSpeak(),0)
+  assert.equal(brain.speakStatus(draft.id,'a').state,'cancelled')
+  assert.equal(brain.speakStatus(handed.id,'b').state,'queued')
+  assert.equal(brain.memory.affairs.status(a.memoryId).state,'open')
+})
+
 test('未到期的请求不花模型预算，也不挡住另一会话已经到期的提醒', async (t) => {
   const { brain, calls, requestCount, advance } = fixture(t, { connected: true })
   await receive(brain, 'later', '明天提醒我去取书')

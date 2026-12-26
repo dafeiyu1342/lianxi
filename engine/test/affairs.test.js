@@ -489,6 +489,43 @@ test('两窗同名事项独立，关闭一件不影响另一窗，重复投递�
   assert.equal(f.state(b),'open')
 })
 
+test('撤销提醒按原窗完整主题处理，不取消事项、同名绑定窗或独立通知',async t=>{
+  const f=contactFixture(t)
+  const ticket=await f.say('麻烦你明天提醒我买去杭州的车票')
+  const other=await f.say('明天提醒我买去上海的车票')
+  const linked=await f.say('明天提醒我买去杭州的车票','b')
+  const independent=await f.say('明天通知我')
+  for (const s of ['不用提醒我买票了','如果不用提醒我买去杭州的车票了','她说取消提醒','取消提醒吗？','不要取消提醒']) {
+    await f.say(s)
+    assert.deepEqual(f.pending(),[ticket,other,linked,independent],s)
+  }
+  await f.say('不用提醒我买去杭州的车票了')
+  assert.deepEqual(f.pending(),[other,linked,independent])
+  assert.equal(f.state(ticket),'open')
+  await f.say('别再提醒我买去上海的车票了')
+  f.restart()
+  assert.deepEqual(f.pending(),[linked,independent])
+  for (const id of [ticket,other,linked]) assert.equal(f.state(id),'open')
+})
+
+test('无主题撤回仅清本窗提醒，其他约定继续，重新打开事项不恢复旧提醒',async t=>{
+  for (const stop of ['取消提醒','取消所有提醒','不要再提醒我了','不用再提醒我了']) {
+    const f=contactFixture(t)
+    const first=await f.say('明天提醒我买票')
+    const second=await f.say('提醒我半小时后还书')
+    const keep=await f.say('明天联系我')
+    const linked=await f.say('明天提醒我还书','b')
+    assert.deepEqual(f.pending(),[first,second,keep,linked])
+    await f.say(stop)
+    await f.say('重新打开：买票')
+    f.restart()
+    assert.deepEqual(f.pending(),[keep,linked],stop)
+    assert.equal(f.state(first),'open')
+    assert.equal(f.state(second),'open')
+    assert.equal(f.brain.loop.status().promised,1)
+  }
+})
+
 test('所有者按原件结案只撤销对应的未发提醒，立即重开与重启均不恢复',async t=>{
   const f=contactFixture(t)
   const a=await f.say('明天提醒我交电费','a')

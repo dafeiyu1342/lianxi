@@ -829,6 +829,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let memoryId = null
     let retained = null
     let declined = false
+    let withdrawnReminders
     let result, next, correction
     store.exec('SAVEPOINT receive_human')
     const finishCapture = deferCapture()
@@ -893,8 +894,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         for (const t of j.wants) loop.desire.want(t, { amount: 0.6, wanting })
         for (const t of j.got) satisfyWant(t)
       }
-      if (/^(?:请|以后|先|你)*(?:不用|别|不要|停止)(?:再)?(?:提醒我|通知我)(?:了)?$/u.test(directive)) declined = true
-      outreach.observe(windowId, memoryId, payload, declined)
+      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
@@ -920,7 +920,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const sessions = visibleSessions(config, windowId)
     for (let i = speakQueue.length - 1; i >= 0; i--) {
       const intent = speakQueue[i]
-      if (sessions.includes(intent.windowId) && (declined || intent.kind === 'spontaneous')) speakQueue.splice(i, 1)
+      if (withdrawnReminders ? intent.windowId === windowId && withdrawnReminders.has(intent.requestId) :
+        sessions.includes(intent.windowId) && (declined || intent.kind === 'spontaneous')) speakQueue.splice(i, 1)
     }
     lastHumanWindow = windowId
     firstUnscopedReply = false

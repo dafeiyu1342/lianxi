@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
-import { contactPhrase } from '../core/outreach.js'
+import { contactPhrase, reminderWithdrawal } from '../core/outreach.js'
 import { archiveDays } from './archive.js'
 
 const DAY = 86400_000
@@ -23,7 +23,7 @@ const uncertain = /[“”「」『』"'‘’\x60\r\n]|假如|如果|假设|打
 const question = /[?？]|吗|是否|怎么|如何|什么时|几时|能不能|可不可以|有没有|是不是|了没|[吧呢么]$/u
 const negative = /没|未|不|别|暂缓|尚欠|差点|尚待|还差|还要等|无法/u
 const habit = /平时|总是|经常|习惯|每[天日周月年晚]|一直|喜欢|偏好|讨厌|希望|有空|有机会|想要|想去|或许/u
-const when = /^(?:(?:今天|明天|后天|大后天|今晚|明早|明晚|(?:[本下这]?周|星期)[一二三四五六日天末]|本周|下周|下个?月|(?:[零一二三四五六七八九十\d]+月)?[零一二三四五六七八九十\d]+[号日]|早上|上午|中午|下午|傍晚|晚上|[一二两三四五六七八九十\d]+点半?|\d{1,2}:\d\d)(?:前|之前|后)?\s*)+/u
+const when = /^(?:(?:今天|明天|后天|大后天|今晚|明早|明晚|半个?小时后|稍后|待会儿?|(?:[本下这]?周|星期)[一二三四五六日天末]|本周|下周|下个?月|(?:[零一二三四五六七八九十\d]+月)?[零一二三四五六七八九十\d]+[号日]|早上|上午|中午|下午|傍晚|晚上|[一二两三四五六七八九十\d]+点半?|\d{1,2}:\d\d)(?:前|之前|后)?\s*)+/u
 const verbs = '购买|买|领取|取|办理|补办|申办|办|提交|递交|交付|缴费|续费|充值|缴纳|缴|交|支付|付|归还|续借|还|预订|预定|预约|订|送还|送|寄出|寄|发送|发|打印|拟写|编写|写|准备|整理|核对|检查|签署|签|审核|修改|修复|更新|备份|上传|导出|发布|部署|迁移|验收|测试|续签|报名|完成|处理|见面|碰头|会合|集合|开会|赴约|参加|致电|打电话|联系|提醒|通知|陪|报销|复诊|换证|取药|体检|取件|挂号|退票|改签|退货|退款|开发票|开票|对账|跟进|清理|打扫|修理|更换|安装|升级|配置|拿快递'
 const duties = verbs + '|复查|回电话|回电|接|打疫苗|补材料|面试'
 const correction = /^(?:我们|我)?(?:(?:刚才|之前|上次|先前)?(?:说错了|记错了|弄错了)|(?:更正|纠正)(?:一下)?|不对)[,:\s]*/u
@@ -108,7 +108,8 @@ function intent(item) {
   let lead = text.replace(/^(?:好的?|说定了),\s*/u,'').replace(when,'')
     .replace(/^(我们|咱们|我)(.+)$/u, (_, who, rest) => who + rest.replace(when,''))
   if (item.kind === 'human') {
-    const request = lead.replace(/^(?:请你?(?:帮我)?|帮我)/u,'').replace(when,'')
+    if (reminderWithdrawal(text)) return null
+    const request = lead.replace(/^(?:(?:请|拜托|麻烦)你?(?:帮我)?|帮我)/u,'').replace(when,'')
     if (/^(?:提醒我|通知我)/u.test(request)) {
       // 共用联系请求的句式判定，但只索引所托事项，不在这里登记或发送提醒。
       if (!contactPhrase(text)) return null
@@ -228,7 +229,7 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
   function observe(m) {
     if (!m?.id || byId.get(m.id)) return false
     const row = source.get(m.id), item = read(row)
-    if (item?.kind !== 'human') return false
+    if (item?.kind !== 'human' || reminderWithdrawal(item.text)) return false
     const update = mention(item.text)
     if (!update) return false
     let found

@@ -1,11 +1,17 @@
 // 主动联系只保留可核对的原始记忆引用。普通的「记得」「下周」仍可被学习，不能替用户约定联系。
 import { getMeta, setMeta } from './store.js'
-import { visibleSessions, groupSession } from './experience.js'
+import { visibleSessions, groupSession, sessionKey } from './experience.js'
 import { hourIn, ymdIn } from './tz.js'
 import { createDelivery, SPEAK_TTL } from './contact-delivery.js'
 
-const ACTION = /(?:提醒我|通知我|联系我|来找我)(?!吗)/u
-const WHEN = /^(今天|明天|后天|下周[一二三四五六日天]?)?(早上|上午|中午|下午|傍晚|晚上)?(?:([零一二两三四五六七八九十\d]{1,3})(?:[:：](\d\d)|点(?:(半|[零一二三四五六七八九十\d]{1,3})分?)?))?/u
+const ACTION = /提醒我|通知我|联系我|来找我/u
+const POLITE = /^(?:(?:请|麻烦|拜托|帮我|你|答应我|记得|说好了?|别忘了?)[,\s]*)+/u
+const INDIRECT = /[?？]|[吗么嘛呢]$|是不是|是否|算不算|好不好|行不行|能不能|可不可以|有没有|如果|假如|假设|比如|例子|举例|引用|转述|这句话|这几个字|什么意思|怎么(?:说|理解|翻译)|(?:是|听|据).{1,12}(?:说|写|提议)的/u
+const WHEN = /^(今天|明天|大后天|后天|下周[一二三四五六日天]?)?(早上|上午|中午|下午|傍晚|晚上)?(?:([零一二两三四五六七八九十]{1,3}|\d{1,2})(?::(\d\d)|点(?:(半)|([零一二三四五六七八九十]{1,3}|\d{1,2})分?)?))?/u
+const LATER = /^(?:稍后|待会儿?|半个?小时后)/u
+// “我”后直接接人名或身份称呼时，不能推断对方要提醒本人。只认明确的动作或时间。
+const SELF_ACTION = /^(?:给|替|为|帮|把|向|跟|去|带|记得|要|需要|该|别忘|喝|倒|浇|吃|用|取|领|拿|购?买|续|付|交|缴|还|寄|发|看|读|写|回|开|打|收|出|关|查|借|做|跑|睡|起床|准备|整理|检查|提交|处理|参加|预约|复查|复诊|体检|挂号|散步|休息|运动|洗|遛|喂|换|修|预订|订|叫|接|送|报名|打印|签|完成|打扫|清理|备份|更新|充电|充值)/u
+const normalize = s => s.normalize('NFKC').trim().replace(/[。.!…~]+$/u,'').trim()
 const ATTEMPT = 'outreach:attempt'
 const SENT = 'outreach:sent'
 const HANDOFF = 'outreach:handoff'
@@ -46,42 +52,56 @@ function numberOf(s) {
 
 // 先辨认说话对象和句式。能登记具体事项，不表示能算出主动联系的时间。
 export function contactPhrase(text) {
-  const s = String(text).trim()
-  if (s.length > 240 || /[？?]|[吗么嘛呢][。！!…]*$|不用|不要|取消|不必|别再|不需要/u.test(s)) return null
-  if (/这句话|这几个字|什么意思|怎么(?:说|理解|翻译)|是(?:一?个)?例子/u.test(s)) return null
+  if (typeof text !== 'string' || text.length > 240) return null
+  const s = normalize(text)
+  if (INDIRECT.test(s) || /不用|不要|取消|撤销|不必|别再|不需要/u.test(s)) return null
   const action = ACTION.exec(s)
   if (!action) return null
-  const tail = s.slice(action.index + action[0].length)
-  // “提醒我妈”中的“我”是所属关系；“提醒我给妈妈买药”才是请求提醒本人。
-  if (/^\s*(?:们|妈|爸|父亲|母亲|家人|家里人|爱人|丈夫|妻子|老婆|老公|对象|孩子|儿子|女儿|爷爷|奶奶|哥哥?|姐姐?|弟弟?|妹妹?|朋友|同事|同学|老师|老板|领导)/u.test(tail)) return null
-  const after = tail.replace(/^(?:一下)?[，,：:\s]*/u, '')
-  if (/^(?:的|了|过|吗|么|嘛|是不是|是否|有没有|能不能|可不可以)/u.test(after)) return null
-  const before = s.slice(0, action.index).replace(/请|帮我|你|记得|答应我|说好了?|别忘了?|[，,\s]/gu, '')
-  return { before, after }
+  const before = s.slice(0,action.index).replace(POLITE,'').replace(/(?:[,\s]|请|你|帮我|记得|别忘了?)+$/u,'')
+  const after = s.slice(action.index+action[0].length).replace(/^(?:一下)?[,:\s]*/u,'')
+  if (after && !SELF_ACTION.test(after) && !LATER.test(after) &&
+      !/^(?:[今明后][天早晚]|大后天|下个?月|[本下这]?周|星期|早上|上午|中午|下午|晚上|傍晚|[零一二两三四五六七八九十\d])/u.test(after)) return null
+  return { before, after, action:action[0] }
 }
 
 function contactTime(text) {
   const phrase = contactPhrase(text)
   if (!phrase) return null
   // “明天提醒我取书”和“提醒我明天取书”都尊重时间。动作前后各有时间时，取明确修饰动作的前者。
-  const { before, after } = phrase
+  const { before, after, action } = phrase
   const timing = (before || after).replace(/^([今明后])晚/u, '$1天晚上').replace(/^([今明后])早/u, '$1天早上')
-  const later = timing.match(/^(?:稍后|待会儿?)/u)
-  if (later && (!before || timing === later[0])) return { delay: 30 * 60e3 }
+  const later = LATER.exec(timing)
   const m = WHEN.exec(timing)
-  if (!m || (before && m[0] !== timing)) return null
-  // 不支持的时间或残缺的时分宁可不登记，也不当成可以立即联系。
-  const rest = timing.slice(m[0].length)
-  if (/^(?:[零一二两三四五六七八九十\d]+(?:年|月|日|号|天|个?小?时|分钟|周|点|[:：])|下个?月|周[一二三四五六日天]|星期|每(?:天|周|月)|月底|过几天|[:：])/u.test(rest)) return null
-  const [, day, period, hh, mm, cn] = m
+  const stamp = later ? later[0] : m[0]
+  if (before && stamp !== timing) return null
+  // 必须完整消费时间字段。残留数字、冒号和未支持的时间表达都不能降为立即提醒。
+  const topic = before ? after : timing.slice(stamp.length).replace(/^[,\s]+/u,'')
+  if (topic && !SELF_ACTION.test(topic)) {
+    // 动作前已有确定时点时，动作后的“下周的安排”等仅表示话题。
+    const qualifier = WHEN.exec(topic)[0]
+    if (!before || !qualifier || !/^的.+/u.test(topic.slice(qualifier.length))) return null
+  }
+  if (later) return { action, topic, delay: 30 * 60e3 }
+  const [, day, period, hh, mm, half, cn] = m
   let hour = hh ? numberOf(hh) : ({ 早上: 6, 上午: 8, 中午: 12, 下午: 13, 傍晚: 17, 晚上: 18 })[period] ?? 0
-  const minute = numberOf(mm || cn)
+  const minute = numberOf(mm || half || cn)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
   if (hh && hour < 12 && /下午|傍晚|晚上|中午/u.test(period)) hour += 12
-  return { day, hour, minute }
+  return { action, topic, day, hour, minute }
 }
 
 export function isContactRequest(text) { return !!contactTime(text) }
+
+// 只处理独立的撤回指令。未给主题时撤回本窗同类请求，提醒和通知互不代替。
+export function reminderWithdrawal(text) {
+  if (typeof text !== 'string' || text.length > 240) return null
+  const s = normalize(text).replace(POLITE,'').replace(/^(?:以后|先)/u,'').replace(/[了啦]$/u,'')
+  if (INDIRECT.test(s)) return null
+  const m = /^(?:(?:取消|撤销|停止)(?:所有|全部)?|(?:不用|不要|不必|不需要|别)(?:再)?)(提醒|通知)我?(?:一下)?[,:\s]*(.*)$/u.exec(s)
+  if (m) return { action:m[1]+'我', topic:m[2].trim() }
+  const suffix = /^(?:取消|撤销)(.+)的(提醒|通知)$/u.exec(s)
+  return suffix ? { action:suffix[2]+'我', topic:suffix[1].trim() } : null
+}
 
 function calendarDay(at, zone) {
   const { year, month, day } = ymdIn(at, zone)
@@ -94,7 +114,7 @@ export function contactDue(text, created, at, zone = null) {
   if (rule.delay) return at - created >= rule.delay
   const tz = zone || undefined
   const start = calendarDay(created, tz)
-  let days = rule.day === '明天' ? 1 : rule.day === '后天' ? 2 : 0
+  let days = rule.day === '大后天' ? 3 : rule.day === '后天' ? 2 : rule.day === '明天' ? 1 : 0
   if (rule.day?.startsWith('下周')) {
     const weekday = (new Date(start * 86400e3).getUTCDay() + 6) % 7
     days = 7 - weekday + '一二三四五六日'.indexOf((rule.day[2] || '一').replace('天', '日'))
@@ -113,6 +133,10 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   const remove = store.prepare('DELETE FROM contact_requests WHERE memory_id = ?')
   const cancel = store.prepare('DELETE FROM contact_requests WHERE memory_id IN (SELECT id FROM nodes WHERE session = ?)')
   const insert = store.prepare('INSERT OR IGNORE INTO contact_requests(memory_id) VALUES (?)')
+  const inWindow = store.prepare(`SELECT n.id,n.content FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
+    WHERE n.session=?`)
+  const unsent = store.prepare(`SELECT id FROM contact_delivery WHERE scope=? AND request_key=?
+    AND submitted IS NULL AND phase IN ('generating','generated')`)
   const requests = store.prepare(`SELECT r.memory_id AS id FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
     WHERE ? IS NULL OR n.session=?`)
 
@@ -152,6 +176,27 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
   function observe(windowId, memoryId, text, declined) {
+    const stop = !declined && contactWindow(windowId) && reminderWithdrawal(text)
+    if (stop) {
+      const withdrawn = new Set()
+      const prefix = '[' + windowId + '] '
+      for (const row of inWindow.all(windowId)) {
+        if (!row.content.startsWith(prefix)) continue
+        const source = row.content.slice(prefix.length)
+        const original = contactPhrase(source)
+        if (ACTION.exec(source)?.[0] !== stop.action) continue
+        if (stop.topic && (!original || (stop.topic !== original.before+original.after &&
+            stop.topic !== contactTime(source)?.topic))) continue
+        if (remove.run(row.id).changes !== 1) throw new Error('无法撤回提醒')
+        // 草稿可能刚被宿主取走但尚未移交，仍以原窗和原请求核对。
+        for (const draft of unsent.all(sessionKey(windowId),sessionKey(row.id))) {
+          if (!delivery.move(draft.id,windowId,'cancelled')) throw new Error('无法撤回提醒草稿')
+        }
+        withdrawn.add(row.id)
+      }
+      reconcile()
+      return withdrawn
+    }
     // 同一私聊已有新输入，撤回尚未进入宿主回合的旧话。不撤销无关会话的约定。
     const sessions = visibleSessions(config, windowId)
     for (const session of sessions) delivery.cancel(session)

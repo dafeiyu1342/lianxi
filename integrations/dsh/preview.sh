@@ -22,9 +22,12 @@ env_args=(env -i "PATH=$PATH" "HOME=$trial/home" "DSH_HOME=$trial/home/.dsh"
 cd "$trial/work"
 dsh_command=(node "$trial/dsh/lib/bin.js")
 "${env_args[@]}" "${dsh_command[@]}" plugin --profile web add --offline --ignore-scripts "$bundle"
-"${env_args[@]}" "${dsh_command[@]}" --profile web --dump-config |
-  node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{if(!s.includes("@local/lianxi-panel"))process.exitCode=1})'
+# 新 HOME 未必有系统文档目录。让宿主只在本次副本中创建默认工作区。
+"${env_args[@]}" node -p 'JSON.stringify([{id:"workspace-controller",config:{documentsDirectory:process.cwd()}}])' > "$trial/workspace.yml"
+web=("${dsh_command[@]}" --profile web --patch "$trial/workspace.yml")
+"${env_args[@]}" "${web[@]}" --dump-config |
+  node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{if(!s.includes("@local/lianxi-panel")||!s.includes("documentsDirectory:"))process.exitCode=1})'
 echo '已在独立配置中识别鲢汐插件。'
 if [[ $1 == --web ]]; then
-  exec "${env_args[@]}" "${dsh_command[@]}" --profile web --host 127.0.0.1 --port 0 --no-open
+  exec "${env_args[@]}" "${web[@]}" --host 127.0.0.1 --port 0 --no-open
 fi

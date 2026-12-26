@@ -66,7 +66,9 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.4.tgz
 ```
 
-将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录。脚本不会复制现有账户、聊天、模型配置或密钥。使用完毕按 Ctrl+C 停止，保留输出的试用目录以便核对。详见[副本校验与限制](../integrations/dsh/README.md)。
+将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录，默认工作区位于该目录的 `work/deepseek-harness/default-workspace`。脚本不会复制现有账户、聊天、模型配置或密钥。
+
+第一次打开网页时，如果显示「预览版说明」，点「继续」。只想浏览面板时，关闭「开始使用」弹窗，即可从侧栏打开「鲢汐 · 设置」，无需登录或填写密钥。使用完毕按 Ctrl+C 停止，保留输出的试用目录以便核对。详见[副本校验与限制](../integrations/dsh/README.md)。
 
 **只使用原版 DSH** 可以直接安装插件。感受工具同样可用，但普通参考会进入动态快照，档案正文不开放。
 

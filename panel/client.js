@@ -2052,7 +2052,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.sense': 'On-demand self-check',
       'settings.features.sense.hint': 'When asked, the model can check current mood, energy and sleepiness. No automatic status messages.',
       'settings.features.evolution': 'Self evolution',
-      'settings.features.evolution.hint': 'Allow settings suggestions and draft rules. Turn on automatic adoption separately under Skill evolution.',
+      'settings.features.evolution.hint': 'Human approval is required for settings changes. Code never changes automatically. You can separately allow automatic adoption of checked reply rules.',
       'settings.emotion.title': 'Emotion & temperament',
       'settings.emotion.perspective': 'Perspective hint',
       'settings.emotion.perspective.hint': 'Add a short cue to listen first or lead with verified facts at work. No extra model call.',

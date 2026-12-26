@@ -631,6 +631,9 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
+          (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
+          MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       this.configRevision++
       return publicConfig(live)

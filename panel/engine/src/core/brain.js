@@ -760,6 +760,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const first = experience.seen(key)
     if (first) return { ok: true, source: 'human', routed: 'human', revision: first.revision, memoryId: first.memoryId, duplicate: true }
     experience.setProcessing(true)
+    writer.interrupt()
     bus.emit('experience:processing', { processing: true })
     try {
       const [assessment, semantic] = await Promise.all([
@@ -1175,6 +1176,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function forceAsleep() {
     if (clock.snapshot().asleep) return false
+    writer.interrupt()
     clock.fallAsleep()
     if (sleepSince === null) sleepSince = now()
     return true
@@ -1494,6 +1496,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // stayAsleep：整理完不立刻醒，保持睡着（自动睡眠用；由 tickAll 在睡够 / 睡满时叫醒）。默认整理完就醒（手动调用 / 测试）。
   async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false } = {}) {
     let finished = false
+    writer.interrupt()
     const tidyOnly = reason === 'alarm' && !stayAsleep
     if (tidyOnly) clock.tick()
     const awakeBeforeTidy = tidyOnly ? clock.state().awakeMs : null
@@ -1997,7 +2000,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     frame() {
       const {hour,asleep,tired}=clock.snapshot()
       return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
-        ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating && !activeTurns.size}
+        ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating &&
+          !activeTurns.size && !experience.snapshot().processing}
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
@@ -2016,7 +2020,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, drawOwn, ops, skillEvolution:skills.api, skillHint,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,

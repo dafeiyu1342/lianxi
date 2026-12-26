@@ -127,3 +127,37 @@ test('技能按剩余额度续办，表达提示仅在原私聊当前轮生效�
   assert.equal(state().quota.used,4)
   assert.equal(section.render(a),'')
 })
+
+test('消息还在判读时打断随笔，不能抢写或重发模型请求',async t=>{
+  let now=Date.UTC(2026,5,2,12)
+  const pending=Promise.withResolvers(),judge=Promise.withResolvers()
+  const dataRoot=scratch(t,{modelEnabled:true,chatApiEndpoint:'https://local.invalid/v1',
+    chatModel:'fixture',museEnabled:true,autoEssayEnabled:true})
+  let calls=0
+  const brain=createBrain({dataRoot,now:()=>now,async chatFetch(){
+    const content=++calls===1?'在':await pending.promise
+    return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
+  }})
+  t.after(()=>{brain.studio.close();brain.store.close()})
+  setSecret(brain.store,'main',randomUUID())
+  assert.ok(await brain.model.connect())
+  brain.loop.tick=()=>({state:'awake',reason:'urge',action:{type:'muse'}})
+  now+=25*60000
+  await brain.tickAll()
+  assert.equal(calls,2)
+  const input=brain.receive({windowId:'private',eventId:'incoming',payload:'我想和你说句话。',judged:judge.promise,meaning:[]})
+  try {
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.ok(brain.experience.snapshot().processing)
+    pending.resolve(JSON.stringify({title:'小舟',text:'我想折一只纸船，让它安静地漂到月亮旁。'}))
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(brain.notebook.count(),0)
+    assert.equal(brain.store.prepare("SELECT state FROM studio_requests WHERE kind='note'").get().state,'cancelled')
+    assert.equal((await brain.writeEssay(randomUUID())).reason,'busy')
+    assert.equal(brain.llm.usage().buckets.muse.used,1)
+    assert.equal(calls,2)
+  } finally {
+    judge.resolve(null)
+    assert.ok((await input).ok)
+  }
+})

@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.3<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.4<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -36,7 +36,19 @@
 
 ## 1.4 整合预览
 
-本版把记忆管理、情绪、工具和创作放在同一套引擎里。
+### 看看这一轮参考了什么
+
+在网页私聊里，宿主所有者可以点开回复下方的[逐轮记忆条](docs/design/TURN-MEMORY.md)。查看哪些原话进了本轮参考、这次写下了什么、有没有按要求翻档。只显示已完成的回复，点开才取正文。切换会话、权限变化或记录撤回时会重新核对。
+
+![合成会话的逐轮记忆条，显示本轮读取和写入的近期经历](panel/docs/images/turn-details.png)
+
+### 让鲢汐学习可复用的做法
+
+在「设置 → 日常节律」开启持续进化，保持审批裁决和审计链开启。同一个私聊中多次明确要求更简洁或先说结论时，可到「设置 → 记忆维护 → 技能草案」查看[候选和同题回测](docs/design/SKILL-EVOLUTION.md)。确认采纳只会导出一份本地文件。没有你的确认，鲢汐不会自行安装或执行技能。
+
+[查看审批界面](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
+
+### 日常陪伴与工具
 
 - **潜台词判读与实时心境锚**：复用对话模型读取反话、吃醋、委屈与跨轮余韵（区分诚恳哄好与敷衍），并按 `vivid` / `natural` / `restrained` 三档输出 `<= 160` 字受控语气锚；无模型或超时自动退回本地规则。
 - **按需公开联网检索（`lianxi_search`）**：单回合限 3 次，支持 Tavily → 必应 → 360 降级；结果按不可信外部摘要清洗截断且禁传私密信息。
@@ -80,11 +92,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[整合预览源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆主分支。
+1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-roadmap.zip)，或按说明克隆 `feat/lianxi-roadmap`。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从左栏打开「鲢汐 · 状态」，切换「此刻」「工作」「设置」。右栏保留「状态」和「设置」两个快捷入口。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 6（格式 5 增本子与操作凭据，格式 6 增本地画师与原创作品署名账本）。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 7，新增技能草案与反馈表。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -99,7 +111,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 6 (schema 5 adds notebook/studio requests; schema 6 adds the local artist signing ledger). Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 7. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -129,7 +141,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
-| 真实 LLM / 画图 / 搜索 API | 使用模拟响应检查格式与降级，未调用付费服务 |
+| 模型、画图和搜索 | 使用本地模型做合成样本试验，以模拟服务核对外部通道的错误处理。未调用付费服务 |
 | 时间演化 | [7 个虚拟日与 2,080 条合成记忆](docs/design/EVAL-AND-SOAK-REPORT.md)。长期实机运行仍待验证 |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
@@ -148,7 +160,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 6。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 7。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 

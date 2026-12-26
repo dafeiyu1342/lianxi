@@ -14,13 +14,16 @@
 
 ## 2. 核心架构与运行时提示词地图
 
-整合预览版（`1.4.0-preview.3`，数据库格式 `SCHEMA_VERSION = 6`）：
+整合预览版（`1.4.0-preview.4`，数据库格式 `SCHEMA_VERSION = 7`）：
 
 | 层级 | 模块路径 | 职责与核心提示词 / 工具 |
 |---|---|---|
 | 情绪判读 | `engine/src/emotion/judge.js`、`engine/src/emotion/appraise.js` | `buildJudgePrompt` / `parseJudgeReply`（合法 JSON 示例 + 单行转义引文）与规则兜底、`NUANCES` 别名及 `expression` 倾向源头 |
 | 实时心境锚 | `engine/src/emotion/mood-anchor.js` | `composeMoodAnchor`：`<= 160` 字受控词表行为指引，全覆盖 13 维（含 `surprised`）与 7 类 `nuances`、5 类 `lingering`；绝不拼接原文/人名/`about`/会话 ID |
 | 可选换位提示 | `panel/src/cognition.js` | `renderPerspectiveHint` 默认关闭，独立固定系统段，最多 60 字，不写入记忆 |
+| 技能草案 | `engine/src/core/skill-evolution.js`、`panel/src/skill-evolution.js` | 仅记录明确纠正的类别与回执。所有者确认后导出私有草稿，绝不自动安装 |
+| 逐轮记忆条 | `engine/src/core/turn-memory.js`、`panel/src/memory-vault.js` | 仅在原会话、回合与最终助手事件完全一致时供同源所有者查阅 |
+| 模型协议 | `engine/src/core/providers.js` | 保持业务提示不变，超时与取消停止等待，避免回显认证值与重复发送 |
 | 静态规则与短引文 | `engine/src/brief.js` | `BRIEF_RULES`（纯英文 58 词，`<= 64` 上限，无禁词）、`expressionHints`（受控表达倾向）、`composeBrief`（预算分级记忆引文） |
 | 认知组装 | `engine/src/cognition.js` | `createCognition`、`compose()`（`LIMITS.total = 1500`）、`renderBrief`、`renderMood`、`ANSWER_GROUNDING_RULES` |
 | 睡眠整理 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt`（复述变短变淡）、`buildReframePrompt`（第一人称重评）、`buildGeneralizePrompt`（稳定规律提炼），输入单行 JSON 转义 |
@@ -42,7 +45,7 @@
    - 本仓库为公开仓库：严禁写入本机绝对路径、私人称呼、真实账号/QQ 号、真实邮箱、API Key/Token、私钥或内网 IP；提交前必须通过 `npm run sensitive:check`（0 命中）。
 3. **数据库迁移与回退边界**：
    - 任何表结构变更必须在 `engine/src/core/version.js` 走 `N -> N+1` 迁移并附带自动备份与回滚路径，不得就地覆盖旧格式。
-   - 升级生产数据目录 `<dataRoot>`（如从格式 3 迁至格式 6）前必须停机全量备份、隔离演练升级与回退，经宿主所有者确认后方可执行。
+   - 升级生产数据目录 `<dataRoot>`（如从格式 3 迁至格式 7）前必须停机全量备份、隔离演练升级与回退，经宿主所有者确认后方可执行。
 4. **提示词契约保护**：
    - 改 `BRIEF_RULES` 前后核对：纯英文无汉字、`split(/\s+/u).length <= 64`、禁含 `style|mood|emotion|sleep|energy|work mode|proactive|tone|clock`（不区分大小写）、保留全部必需子串。
    - 改 `composeMoodAnchor` 保持 `<= 160` 字、零隐私泄露、中性无困意返回 `''`。

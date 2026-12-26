@@ -5,7 +5,12 @@
 | [../AGENTS.md](../AGENTS.md) | 编程 Agent 与贡献者协作规范、提示词地图与同步铁律 |
 | [design/ARCHITECTURE-v1.4.md](design/ARCHITECTURE-v1.4.md) | **现行总体设计方案 v1.4**（三层架构、核心子系统、表全景与分支边界） |
 | [design/STUDIO.md](design/STUDIO.md) | 随笔本、画室、画册、本地画师 `artist/`、`art-ledger.js` 与验收边界 |
+| [模型与向量接口](design/PROVIDERS.md) | 宿主与兼容通道、预算、取消和错误处理 |
+| [技能草案](design/SKILL-EVOLUTION.md) | 纠正、起草、离线对照、人工导出与撤回 |
+| [逐轮记忆条](design/TURN-MEMORY.md) | 原件、权限与失效时机 |
 | [TODO.md](TODO.md) | P0/P1/P2 待办清单与里程碑索引 |
+| [分支核对](design/BRANCH-STATUS.md) | 旧分支状态与保留范围 |
+| [本地模型采样](design/LOCAL-PROMPT-REVIEW.md) | 30 条合成请求、换位对照与费用开关 |
 | [提示词架构与回归清单](design/PROMPT-ARCHITECTURE.md) | 运行时提示词/工具全景表、优化原则与回归清单 |
 | [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 11 项工作的设计、执行步骤与验收条件 |
 | [INSTALL.md](INSTALL.md) | 源码和插件包安装、私聊授权、旧库升级与回滚 |

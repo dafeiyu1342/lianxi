@@ -651,9 +651,10 @@ export async function apply(ctx, config) {
         if (!sameOrigin(req) || peer?.signal?.aborted) return sendJson(res, 403, { ok:false, reason:'forbidden' })
         const status = engine.status()
         if (status === null) return sendJson(res, 503, { ok: false, reason: 'engine-unavailable' })
-        if (!owner(peer)) return sendJson(res, 200, { ok:true, config:jsonSafe(status.config) })
+        if (!owner(peer)) return sendJson(res, 200, { ok:true, config:jsonSafe(status.config), configRevision:status.configRevision })
         return sendJson(res, 200, {
           ok: true,
+          configRevision: status.configRevision,
           config: jsonSafe(engine.ownerConfig()),
           // 兼容字段：以前「主密钥」单独存 secret.key。现在统一走凭据库（和画图/搜索一样），
           // 因为模型密钥（secret:main）就是从那里读的——两条路分叉会让面板存的密钥模型读不到。
@@ -939,7 +940,7 @@ export async function apply(ctx, config) {
       try {
         // 四把都走凭据库（main / image / search / embed 同一个 setSecret）；模型密钥读的就是 secret:main。
         const secret = engine.writeNamedSecret(name, value)
-        if (name === 'embed') publishChange('config')
+        if (name === 'embed' || name === 'image') publishChange('config')
         return sendJson(res, 200, { ok: true, name, secret: jsonSafe(secret) })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'write-failed' })
@@ -1113,7 +1114,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   try {
     const next = engine.saveConfig(clean, { actor: owner(peer) ? 'owner' : 'authenticated' })
     const visible = owner(peer) ? next : engine.status()?.config
-    return { status: 200, body: { ok: true, config: jsonSafe(visible) } }
+    return { status: 200, body: { ok: true, config: jsonSafe(visible), configRevision:engine.configRevision } }
   } catch {
     return fail(500, 'config-save-failed')
   }

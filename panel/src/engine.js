@@ -620,6 +620,8 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
+        .some(key=>live[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
       this.configRevision++
       return publicConfig(live)
     } catch {
@@ -1202,7 +1204,9 @@ export class EngineHost {
    */
   writeNamedSecret(name, value) {
     if (this.brain === null) throw new Error('引擎未加载')
-    return this.brain.saveSecret(name, value)
+    const state=this.brain.saveSecret(name, value)
+    if (name==='image') this.configRevision++
+    return state
   }
 
   // ---- 下面是旧的「主密钥存 secret.key 文件」那套，现已不用 ----

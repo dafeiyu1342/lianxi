@@ -532,6 +532,21 @@ try {
     check('拒绝跨稿使用确认凭据和过期版本',
       (await studio({...run,configToken:b.body.configToken})).body.reason==='config-changed' &&
       (await studio({...run,expectedVersion:page.version+1})).body.reason==='draft-changed' && requests.length===0)
+    for (const imageModel of ['alternate-image',a.body.model]) {
+      const saved=await post('config',{patch:{imageModel}})
+      const current=await call('/api/lianxi/config',{},ownerPeer)
+      check('画图模型保存、读取和推送的修订号一致',saved.status===200 &&
+        saved.body.configRevision===current.body.configRevision && current.body.configRevision===(await panelStatus()).configRevision)
+    }
+    check('模型切回原值不恢复旧确认',(await studio(run)).body.reason==='config-changed' && requests.length===0)
+    run.configToken=(await studio({action:'drafts.get',id:page.id})).body.configToken
+    const revision=(await panelStatus()).configRevision
+    for (const value of ['rotated-synthetic-image','synthetic-image-fixture']) {
+      check('成功保存画图密钥',(await post('secret',{name:'image',value})).status===200)
+    }
+    check('密钥切回原值不恢复旧确认，并推送配置修订号',
+      (await panelStatus()).configRevision>revision && (await studio(run)).body.reason==='config-changed' && requests.length===0)
+    run.configToken=(await studio({action:'drafts.get',id:page.id})).body.configToken
     const submitted = await studio(run)
     const repeated = await studio(run)
     const active = (await studio({action:'drafts.get',id:page.id})).body

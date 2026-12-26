@@ -63,6 +63,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   ensureStudioSchema(store)
   const ledger=createArtLedger(store,notebook,paintings)
   const seed=randomBytes(32)
+  let confirmationRevision=0
   let active=null, closed=false, pendingResult=null
   const read=store.prepare('SELECT * FROM studio_requests WHERE request_id=?')
   const imported=store.prepare('SELECT * FROM studio_imports WHERE request_id=?')
@@ -152,7 +153,8 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     } catch { /* 未配置 */ }
     const ready=!!(enabled && model && secret && target)
     const configToken=page && createHmac('sha256',seed)
-      .update(JSON.stringify([enabled,protocol,model,endpoint,secret,page.id,page.version,page.size,page.text,page.lastRequest,page.state])).digest('hex')
+      .update(JSON.stringify([confirmationRevision,enabled,protocol,model,endpoint,secret,page.id,page.version,
+        page.size,page.text,page.lastRequest,page.state])).digest('hex')
     return {enabled,ready,model,protocol,target,...(configToken ? {configToken}:{})}
   }
   function jobInfo(page) {
@@ -368,6 +370,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     run(body) { try { return run(body) } catch { return fail('storage') } },
     counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal,
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
+    invalidateQuotes() { confirmationRevision++ },
     jot(fields,requestId,key,size='1024x1024') {
       if (closed || typeof artistKey!=='symbol' || key!==artistKey || !sizes.includes(size) ||
         !validRequest(requestId) || !exact(fields,['text','kind','title','book'])) return fail('invalid')

@@ -1722,7 +1722,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   /** 密钥状态：只回「配没配」和掩码，绝不回显明文。 */
   function secretState(name) { return readSecretState(store, name, { dataRoot: root }) }
-  function saveSecret(name, value) { return setSecret(store, name, value, { encrypt: config.encryptionEnabled === true, dataRoot: root }) }
+  function saveSecret(name, value) {
+    const result=setSecret(store, name, value, { encrypt: config.encryptionEnabled === true, dataRoot: root })
+    if (name==='image') studio.invalidateQuotes()
+    return result
+  }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */
   function imageSetup() {

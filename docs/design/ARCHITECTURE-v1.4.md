@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）现行总体设计方案 v1.4
 
-> 对应 1.4.0-preview.6，数据库格式 8。
+> 对应 1.4.0-preview.7，数据库格式 9。
 > 本文档统领当前 1.4 预览分支的完整架构、子系统设计、数据契约与演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
@@ -51,7 +51,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
                                     v
 +------------------------------------------------------------------------+
 |  本地持久化层：<dataRoot>/（升级前停机全量备份）                          |
-|  - state.db (+ WAL)         : SCHEMA_VERSION = 8 业务与治理表           |
+|  - state.db (+ WAL)         : SCHEMA_VERSION = 9 业务与治理表           |
 |  - config.json              : 精确字段合并配置（含 .config.pending 恢复）|
 |  - 凭据库 + .credentials.key : AES-256-GCM 加密 main/image/search/embed |
 |  - paintings/       : 图片与元数据，署名另由数据库回执核对             |
@@ -91,6 +91,8 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - 任一通道缺依赖、未配齐或失败时均 fail-open 退回字面与关键词检索。
 - **Owner 专属五层记忆管理后台（`panel/src/memory-vault.js`）**：路由 `GET/POST /api/lianxi/memory-vault`，强校验 `owner` 身份与同源请求（非 Owner/跨站一律 403）。支持按五层/四态分页检索，以及 `protect`（保护开关）、`withdraw`（撤回）、`restore-archive`（恢复档案）、`sweep-archive`（立即执行一批归档）与 `affair-state`（手动改写 `open`/`done`/`cancelled`）。
 
+[档案册](PROFILES.md)按同一私聊分开管理用户和具名项目。自我页只读显示当前生效的方法、独立反思与主人补充。档案记录用编号、签名和当前可见性核对来源。日常对话不增加档案正文，明确查问还要通过单条授权与单次请求检查。
+
 ### 3.4 工具、工作模式与外部服务边界
 
 | 能力 | 入口 / 路由 | 核心约束 |
@@ -101,7 +103,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 | 工作模式安全摘要 | `panel/src/work-note.js` | 仅记录白名单且过敏感名过滤的工具摘要；工作记录严格隔离在来源会话 |
 | 宿主单次请求投影 | `integrations/dsh/lianxi-request.mjs` | 剔除旧快照、转义 `</system-reminder>`；支持原私聊显式翻档（最多 2 条） |
 
-### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 8`）
+### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 9`）
 
 - **治理开关全接通**：
   - `writeGate`（`warn | enforce | off`）与 `reviewEnabled`（写闸复核与参数审批；关闭前需二次确认，参数仍允许拒绝/回退）。
@@ -110,9 +112,9 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - 滚动全量备份（`backupEnabled` / `backupIntervalHours` 默认 12h / `backupSlots` 默认 3）：备份至 `<dataRoot>.backup/slot-{0,1,2}`，实际备份年龄由巡检报告给出。恢复需停机并先在副本预演。
 - **原子配置写入与热更新**：`saveConfig(patch)` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **68 个允许字段**（13 个模型连接字段 + 40 个 Owner 字段 + 15 个常规字段），任一非法整批拒绝；支持实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`perspectiveHintEnabled`、`backup*` 等。
 - **面板路由清单**：`GET /api/lianxi/ops`（同源所有者只读）、`GET /api/lianxi/status`、`POST /api/lianxi/studio`、`GET /api/lianxi/painting`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/skill-evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
-- **SQLite 表全景（`SCHEMA_VERSION = 8`）**：
+- **SQLite 表全景（`SCHEMA_VERSION = 9`）**：
   - 核心与事件：`meta`、`events`
-  - 记忆与向量：`nodes`、`vectors`
+  - 记忆与向量：`nodes`、`vectors`、`profile_entries`
   - 事项、档案与来源：`memory_affairs`、`memory_archive`、`archive_terms`、`memory_settled`、`memory_sources`
   - 因果学习：`cause_evidence`、`cause_edges`
   - 经历、关系与表达：`experiences`、`observed_replies`、`quiet_sessions`、`contact_days`、`relationship_days`、`expression_pending`、`expression_feedback`
@@ -141,7 +143,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 ### 4.3 升级与回退
 
-按格式 3 → 4 → 5 → 6 → 7 → 8 逐级迁移，依次加入冷档和事项、即时本子和请求记录、原创署名账本、技能反馈与提案、技能版本及使用记录。已有旧图保留在旧资料。回滚须恢复旧版程序和完整的迁移前目录。详见[升级说明](../INSTALL.md#6-升级备份回滚)与[工作室契约](STUDIO.md)。
+按格式 3 → 4 → 5 → 6 → 7 → 8 → 9 逐级迁移，依次加入冷档和事项、即时本子和请求记录、原创署名账本、技能反馈与提案、技能版本及使用记录、档案条目。已有旧图保留在旧资料。回滚须恢复旧版程序和完整的迁移前目录。详见[升级说明](../INSTALL.md#6-升级备份回滚)与[工作室契约](STUDIO.md)。
 
 ### 4.4 跨模块约束
 

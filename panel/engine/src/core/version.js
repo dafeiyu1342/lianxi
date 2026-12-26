@@ -12,13 +12,14 @@ import { mkdirSync } from 'node:fs'
 import { migrateContacts } from './experience.js'
 import { ensureAuditSchema } from '../governance/audit.js'
 import { ensureArchiveSchema } from '../memory/archive.js'
+import { ensureProfileSchema } from '../memory/profile-store.js'
 import { ensureAffairsSchema } from '../memory/affairs.js'
 import { ensureNotebookSchema } from '../memory/notebook.js'
 import { ensureArtistSchema, ensureStudioSchema } from './studio-store.js'
 import { ensureSkillSchema, ensureSkillHistory } from './skill-store.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 8
+export const SCHEMA_VERSION = 9
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -47,6 +48,8 @@ registerMigration(5, 6, ensureArtistSchema)
 registerMigration(6, 7, ensureSkillSchema)
 // 技能版本独立保存。保留旧审批和签名，不重新分析历史聊天。
 registerMigration(7, 8, ensureSkillHistory)
+// 档案只建立空索引。升级不读历史正文，也不替主人确认任何资料。
+registerMigration(8, 9, ensureProfileSchema)
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0
@@ -61,6 +64,7 @@ export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   if (current === 0 && !migrations.some((m) => m.from === 0)) {
     if (target >= 7) ensureSkillSchema(db)
     if (target >= 8) ensureSkillHistory(db)
+    if (target >= 9) ensureProfileSchema(db)
     setMeta(db, 'SCHEMA_VERSION', String(target))
     return { migrated: false, from: 0, to: target, fresh: true }
   }

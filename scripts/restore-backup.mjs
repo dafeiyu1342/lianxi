@@ -11,6 +11,7 @@ import { DEFAULT_CONFIG } from '../engine/src/core/config.js'
 import { getSecret, SECRET_NAMES } from '../engine/src/core/credentials.js'
 import { createRollingBackup, inspectBackupSlot } from '../engine/src/core/rolling-backup.js'
 import { getMeta } from '../engine/src/core/store.js'
+import { validProfileEntries } from '../engine/src/memory/profile-store.js'
 import { SCHEMA_VERSION } from '../engine/src/core/version.js'
 import { createAudit } from '../engine/src/governance/audit.js'
 
@@ -171,6 +172,7 @@ function verify(dir, expected) {
     if (schema >= 6) tables.push('art_signing_key','art_drafts','art_intents')
     if (schema >= 7) tables.push('skill_proposals','skill_feedback')
     if (schema >= 8) tables.push('skill_versions','skill_usage')
+    if (schema >= 9) tables.push('profile_entries')
     const present = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
     requireSafe(tables.every(t => present.get(t)), 'incomplete-schema')
     if (schema >= 7) {
@@ -188,6 +190,7 @@ function verify(dir, expected) {
     requireSafe(key,'audit-key-missing')
     const audit = createAudit(db,key).verify()
     requireSafe(audit.ok, 'audit-failed')
+    if (schema >= 9) requireSafe(validProfileEntries(db,key),'profile-integrity')
     for (const name of SECRET_NAMES) {
       if (getMeta(db,'secret:'+name)) requireSafe(getSecret(db,name,{dataRoot:dir}), 'credential-unavailable')
     }

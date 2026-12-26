@@ -22,6 +22,7 @@ import { responseTerms, sourceText, validSource } from './memory/reply.js'
 import { REPLY_DEFAULTS, excerpt } from './memory/excerpt.js'
 import { correctionInfo, correctionSubject } from './memory/corrections.js'
 import { ARCHIVE_LIMIT, archiveRequest } from './memory/archive.js'
+import { profileQuery } from './memory/profile-fields.js'
 import { AFFAIR_LABELS } from './memory/affairs.js'
 import { BRIEF_RULES, composeBrief, expressionHints } from './brief.js'
 import { normalizeNuances } from './emotion/appraise.js'
@@ -486,6 +487,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   const api = {
     build, render, renderBrief, renderMood, styleBrief, briefRules:BRIEF_RULES, prime, recall, attach, noteCandidates,
     isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
+    isProfileRequest: message => !!profileQuery(message),
     takeReplyEvidence, forgetEvidence, forgetMemories,
   }
   return api

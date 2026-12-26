@@ -23,7 +23,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object} [options.config]
  * @param {(windowId:string, onOffer?:Function)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config, skillHint } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint, profileHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
@@ -35,8 +35,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     const s = String(text ?? '').trim().slice(0, 4000)
     if (!sid || !s) return
     said.delete(sid)
-    const archive = cognition?.isArchiveRequest?.(s, sid) === true
-    said.set(sid, { message: s, excludeId, archive, at: Date.now() })
+    const profile = cognition?.isProfileRequest?.(s) === true
+    const archive = profile || cognition?.isArchiveRequest?.(s, sid) === true
+    said.set(sid, { message: s, excludeId, archive, profile, at: Date.now() })
     if (said.size > 100) said.delete(said.keys().next().value)
     return s
   }
@@ -52,6 +53,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         cognition.forgetEvidence?.(sid)
         return
       }
+      if (said.get(sid)?.profile) {
+        cognition.forgetEvidence?.(sid)
+        return
+      }
       await cognition.prime(s, { windowId: sid, excludeId })
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
@@ -63,8 +68,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     const at = Date.now()
     if (last && (last.at > at || at - last.at >= 30_000)) said.delete(windowId)
     try {
-      const { message = '', excludeId, archive } = said.get(windowId) ?? {}
+      const { message = '', excludeId, archive, profile } = said.get(windowId) ?? {}
       if (archive && !canUseArchive(windowId, signal)) return ''
+      if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
         const memoryText = cognition.renderBrief({ windowId, message, excludeId })

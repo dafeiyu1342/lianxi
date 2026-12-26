@@ -34,6 +34,19 @@ Mnemon 的[默认三层策略](https://github.com/omdsh-dev/dsh-mnemon/blob/bb37
 
 对照起点可查 [preview.5 记忆管理](https://github.com/dafeiyu1342/lianxi/blob/0850d3beeac251443a4633eb1ff28cf453b5e2f4/engine/src/memory/memory.js)、[档案](https://github.com/dafeiyu1342/lianxi/blob/0850d3beeac251443a4633eb1ff28cf453b5e2f4/engine/src/memory/archive.js)和[逐轮回执](https://github.com/dafeiyu1342/lianxi/blob/0850d3beeac251443a4633eb1ff28cf453b5e2f4/engine/src/core/turn-memory.js)。新版范围见[记忆分层与查档](MEMORY-TIERS.md)。这次没有接管 Mnemon 的数据，也没有将聊天、工作记录、本子和画册合并为统一的复盘材料。
 
+## preview.7 的档案册
+
+查阅 [Mnemon 存储说明](https://github.com/omdsh-dev/dsh-mnemon/blob/bb3781be30b1be4301757357d03bd5cdc8895b6c/docs/zh-CN/reference/storage-model.md)、[运行时资料](https://github.com/omdsh-dev/dsh-mnemon/blob/bb3781be30b1be4301757357d03bd5cdc8895b6c/plugins/dsh-mnemon-source-runtime/src/controller.ts)和[项目文档模块](https://github.com/omdsh-dev/dsh-mnemon/tree/bb3781be30b1be4301757357d03bd5cdc8895b6c/plugins/dsh-mnemon-source-documents)后，选择了按资料用途拆分、保留来源和处理修订的做法。
+
+| 用途 | Mnemon | 鲢汐的处理 |
+|---|---|---|
+| 个人资料 | 用户画像与工作记忆分开，按照配置选取使用范围 | 每个私聊单独核对本人原话。已绑定窗口的档案也不合并 |
+| 项目资料 | 独立项目文档、来源和修订记录 | 按项目名分组管理目标、约定、决策和进度。替换前对照，旧版进历史 |
+| 助手自我 | 此次核对的运行时目标包括用户与工作记忆 | 结合鲢汐已有自我模型，另设反思、主人补充和当前私聊真正生效的方法 |
+| 进入上下文 | 运行时按配置生成资料投影，项目文档另行查阅 | 不附整份档案。明确查问时只允许单次使用获准字段 |
+
+操作与边界见[档案册](PROFILES.md)。两者的数据、工具、存储目录和授权保持独立。
+
 ## 怎样读验收结果
 
 源码对照说明机制差异。本地回测检查提示选择，模拟接口测试检查授权和流程，真实模型对合成情境的回答只代表该次运行。三者都不能替代真实私聊效果判断。具体结果和操作入口见[技能进化与撤回](SKILL-EVOLUTION.md)。本次未以记忆题库衡量检索质量变化。

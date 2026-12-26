@@ -31,6 +31,8 @@ import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
 import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
 import { archiveDays, archiveRequest } from '../memory/archive.js'
+import { createProfiles } from '../memory/profiles.js'
+import { profileQuery } from '../memory/profile-fields.js'
 import { validSource } from '../memory/reply.js'
 import { createCognition } from '../cognition.js'
 import { createCause } from '../memory/cause.js'
@@ -247,6 +249,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
 
+  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods})
+
   // 情绪来源的模型版（规格 2.5）：接上模型就让它读这句话的言外之意（反话、试探、阴阳），
   // 读不出来（没接 / 超时 / 回废话）就返回 null，reactTo 退回规则版。它只递判定，不直接动情绪。
   const judge = createJudge({
@@ -432,6 +436,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (activeTurns.get(windowId)===turn && !turn.turnSignal?.aborted && turn.skillEpoch===skills.epoch) turn.offered=ids
     })
     return hint
+  }
+
+  // 档案查询只承认本轮真人私聊中的独立请求。触发词、窗口与回合信号都必须相同。
+  function profileHint(windowId,text,signal) {
+    const turn=activeTurns.get(windowId)
+    if (!signal || signal.aborted || turn?.profileSignal!==signal || turn.turnSignal?.aborted || turn.profileText!==text) return ''
+    return profiles.reference(windowId,text)
   }
 
   function claimSearch(windowId) {
@@ -886,7 +897,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const before = coreState()
     const will = willpower.snapshot()
     const verdict = checkWrite('contextual', [], effectiveWriteGate(config))
-    const lookingBack = !!archiveRequest(payload,windowId)
+    const profile=profileQuery(payload)
+    const lookingBack = !!profile || !!archiveRequest(payload,windowId)
     const afterCommit = []
     let memoryId = null
     let retained = null
@@ -910,6 +922,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
             ...(correction ? ['corrects:' + correction.key, ...correction.targets.map(m => 'replaces:' + m.id)] : [])] }).id
         if (correction) {
           markReplaced(memory, correction, memoryId)
+          if (correction.bound) profiles.revokeCorrected(correction.targets)
           afterCommit.push(()=>skills.sourcesChanged(new Set(correction.targets.map(m=>m.id))))
         }
         if (memory.affairs.observe({ id:memoryId },afterCommit) && outreach.retireClosed(windowId,memoryId)) {
@@ -963,6 +976,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
+      if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
       expressionStyle.receive(windowId, payload, at, next.head.revision)
       skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
       skills.receive(windowId, next.head.revision, payload, at,skillEligible,input.modelConsent)
@@ -988,6 +1002,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       id:memoryId,skillRevision:skillEligible ? next.head.revision : null,
       skillQuestion:skillEligible ? payload.slice(0,2001) : '',
       skillEpoch:input.skillEpoch,modelConsent:input.modelConsent,skillReply:null,offered:[],
+      profileText:profile && key && !sameTurn && (!work || profile.kind==='project') ? payload.trim() : null,
+      profileSignal:profile ? input.signal : null,
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
@@ -2065,7 +2081,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
-    turnMemory:turnMemory.view,
+    turnMemory:turnMemory.view,profiles,profileHint,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。

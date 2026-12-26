@@ -161,7 +161,7 @@ export class StatusWatcher {
     const status = this.read()
     if (status === null) return
     // 没变就不推——这是「变化驱动」的核心。
-    if (!hasPerceptibleChange(this.lastPushed, status)) return
+    if (reason!=='profiles' && !hasPerceptibleChange(this.lastPushed, status)) return
     this.lastPushed = status
     for (const listener of [...this.subscribers]) {
       try {

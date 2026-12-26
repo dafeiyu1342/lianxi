@@ -6,6 +6,8 @@ import {syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
+import {createHmac} from 'node:crypto'
+import {getOrCreateAuditSecret} from './credentials.js'
 import {createBrain} from './brain.js'
 import {openStore,setMeta,getMeta} from './store.js'
 import {migrate,SCHEMA_VERSION} from './version.js'
@@ -323,7 +325,7 @@ test('只自动采纳新候选，四步各计一次，重启后仅在本私聊�
   for(const dir of ['skills','skill-drafts'])assert.ok(!existsSync(join(f.root,dir)))
 })
 
-test('自动开关不追认以前的人工候选或导出。打开后明确人工批准才启用，两个模式共用额度',async t=>{
+test('开关变化不会把导出确认变成启用。明确授权后才应用，两个模式共用额度',async t=>{
   const f=fixture(t,enabled)
   const row=await f.candidate()
   assert.equal(row.autoEligible,false)
@@ -346,11 +348,38 @@ test('自动开关不追认以前的人工候选或导出。打开后明确人�
   const rated2=f.act('evaluate',f.act('draft',next).state.items[0]).state.items[0]
   f.b.config.skillAutoAdoptEnabled=true
   const approval=f.act('approve',rated2,{confirmed:true})
-  assert.equal(approval.state.items[0].active,true)
+  assert.equal(approval.state.items[0].active,false)
+  assert.deepEqual(f.active(),[])
+  const activated=f.act('activate',approval.state.items[0],{confirmed:true})
+  assert.equal(activated.state.items[0].active,true)
+  assert.equal(activated.state.quota.used,8)
   assert.deepEqual(f.active(),['concise-reply'])
   assert.equal(approval.state.quota.used,8)
   assert.equal(f.act('approve',rated2,{confirmed:true}).reason,'stale')
   assert.equal(f.overview().quota.used,8)
+})
+
+test('旧版人工导出的自动许可不代替原窗确认，文件和额度不被改写',async t=>{
+  const f=fixture(t)
+  const candidate=await f.candidate()
+  const rated=f.act('evaluate',f.act('draft',candidate).state.items[0]).state.items[0]
+  const saved=f.act('approve',rated,{confirmed:true}).state.items[0]
+  const path=join(f.root,'skill-drafts',saved.slug,'SKILL.md')
+  const {seal}=f.b.store.prepare('SELECT seal FROM skill_proposals WHERE id=?').get(saved.id)
+  // preview.5 手动确认导出的同时，若另一窗口已开自主采纳，也会签发 active。
+  const old=createHmac('sha256',getOrCreateAuditSecret(f.b.store)).update(JSON.stringify(['skill-grant-v1','active',seal])).digest('hex')
+  setMeta(f.b.store,'skill:grant:'+saved.id,old)
+  f.restart()
+  f.b.config.skillAutoAdoptEnabled=true
+  assert.deepEqual(f.active(),[])
+  const exported=f.overview().items[0]
+  assert.equal(exported.active,false)
+  assert.equal(exported.canActivate,true)
+  assert.ok(f.act('activate',exported,{confirmed:true}).ok)
+  f.restart()
+  assert.deepEqual(f.active(),['concise-reply'])
+  assert.equal(f.overview().quota.used,4)
+  assert.equal(readFileSync(path,'utf8'),saved.markdown)
 })
 
 test('达到额度后保留进度，本地午夜只续原窗口，时区切换按同一组实际动作重算',async t=>{
@@ -522,13 +551,14 @@ test('所有者接手后只允许手动推进，候选阶段审计失败不扣�
   assert.equal(f.overview().items[0].state,'drafted')
 })
 
-test('6 到 7 迁移先留完整副本，重启不会再迁，不吞旧记录', t=>{
+test('6 逐级迁至最新格式先留完整副本，重启不会再迁，不吞旧记录', t=>{
   const dir=mkdtempSync(join(tmpdir(),'lx-v6-')),db=openStore(dir)
   t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
   setMeta(db,'SCHEMA_VERSION','6')
   setMeta(db,'fixture','preserved')
-  assert.equal(SCHEMA_VERSION,7)
-  assert.deepEqual(migrate(db,dir),{migrated:true,from:6,to:7})
+  assert.equal(SCHEMA_VERSION,8)
+  assert.deepEqual(migrate(db,dir),{migrated:true,from:6,to:8})
+  for (const table of ['skill_versions','skill_usage']) assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0)
   assert.equal(getMeta(db,'fixture'),'preserved')
   assert.equal(db.prepare('SELECT count(*) n FROM skill_proposals').get().n,0)
   assert.equal(migrate(db,dir).migrated,false)

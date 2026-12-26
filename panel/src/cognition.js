@@ -21,7 +21,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object|null} options.cognition - 引擎侧的 createCognition()；没有就整块不注册
  * @param {object} [options.logger]
  * @param {object} [options.config]
- * @param {(windowId:string)=>string} [options.skillHint]
+ * @param {(windowId:string, onOffer?:Function)=>string} [options.skillHint]
  */
 export function createSection({ cognition = null, logger = null, config, skillHint } = {}) {
   const said = new Map()
@@ -56,7 +56,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId, signal) {
+  function render(sessionId, signal, onOffer) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
@@ -74,8 +74,8 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         const sections=[]
         if (mem) sections.push('Memory\n' + mem)
         if (mood) sections.push('Mood\n' + mood)
-        if (!archive && config?.skillAutoAdoptEnabled===true && skillHint) {
-          const hint=skillHint(windowId)
+        if (!archive && config?.selfEvolutionEnabled===true && skillHint) {
+          const hint=skillHint(windowId,onOffer)
           if (hint) sections.push('Reply style (only while present in the latest context)\n' + hint)
         }
         return sections.join('\n\n')
@@ -133,16 +133,21 @@ export function createSection({ cognition = null, logger = null, config, skillHi
             return ''
           }
           const single = slot?.version === 1 && slot.phase === 'request'
-          const value = render(sid, single ? context.signal : undefined)
+          let delivered
+          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm})
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
-            try { slot.accept(sid, text) }
-            catch {
+            try {
+              if (delivered) slot.accept(sid,text,delivered)
+              else slot.accept(sid,text)
+            } catch {
               cognition.forgetEvidence?.(sid)
               logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入')
             }
             return ''
           }
+          const turn=said.get(sid)
+          if (turn) turn.offer=delivered ? {text,delivered} : null
           return text
         },
       })
@@ -158,5 +163,13 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     }
   }
 
-  return { register, prime, render, note, said, sessionIdOf }
+  // 原版宿主只把已准入的快照写进当前会话。按来源和完整文本核对，不能凭用户引用确认。
+  function admitted(sessionId,source) {
+    if (source?.kind!=='runtime-context'||source.form!=='snapshot'||!Array.isArray(source.sections)) return
+    const turn=said.get(sessionId)
+    if (!turn?.offer || !source.sections.some(s=>s.name===SECTION_NAME && s.text===turn.offer.text)) return
+    turn.offer.delivered()
+    turn.offer=null
+  }
+  return { register, prime, render, note, said, sessionIdOf, admitted }
 }

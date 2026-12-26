@@ -74,6 +74,15 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
             return readTurn(params,engine.brain.turnMemory,fail,body => sendJson(res,200,body))
           } catch { return fail(500,'storage-error') }
         }
+        if (view === 'detail') {
+          const tier = params.get('tier'), id = params.get('id')
+          if (params.size !== 3 || !TIERS.has(tier) || !validId(id)) return fail(400, 'invalid-query')
+          if (typeof vault.detail !== 'function') return fail(503, 'unsupported')
+          try {
+            const item = vault.detail(tier,id)
+            return item ? sendJson(res,200,{ok:true,view,item}) : fail(404,'not-found')
+          } catch { return fail(500,'storage-error') }
+        }
         if (view !== 'tiers' && view !== 'affairs') return fail(400, 'invalid-query')
         const q = params.get('q') ?? ''
         if (q.length > 100) return fail(400, 'invalid-query')
@@ -84,8 +93,10 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
         try {
           if (view === 'tiers') {
             const tier = params.get('tier') ?? 'recent'
-            if (!TIERS.has(tier)) return fail(400, 'invalid-query')
-            const list = vault.list({ tier, q, limit: limitP.value, offset: offsetP.value })
+            if (tier === 'hot' ? !q.trim() : !TIERS.has(tier)) return fail(400, 'invalid-query')
+            const preview = params.get('preview')
+            if (preview !== null && preview !== '1' && preview !== '0') return fail(400, 'invalid-query')
+            const list = vault.list({ tier, q, limit: limitP.value, offset: offsetP.value, preview: preview === '1' })
             if (!list?.ok) return fail(reasonStatus(list?.reason), list?.reason || 'bad-request')
             return sendJson(res, 200, {
               ok: true,
@@ -97,12 +108,14 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
               items: list.items,
             })
           }
+          if (params.has('preview')) return fail(400,'invalid-query')
           const state = params.get('state') ?? 'all'
           if (!AFFAIR_FILTER_STATES.has(state)) return fail(400, 'invalid-query')
           const list = vault.listAffairs({
             states: state === 'all' ? undefined : [state],
             q,
             limit: limitP.value,
+            offset: offsetP.value,
           })
           return sendJson(res, 200, {
             ok: true,

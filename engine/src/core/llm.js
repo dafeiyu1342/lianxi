@@ -184,7 +184,7 @@ export function createLLM({
    * @param {{ purpose?: string, gate?: 'daily'|'sleep' }} [options]
    */
   async function call(prompt, { purpose = 'chat', gate = bucketOf(purpose) === 'sleep' ? 'sleep' : 'daily',
-    signal, timeoutMs, system } = {}) {
+    signal, timeoutMs, system, responseFormat } = {}) {
     if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
     if (!checkBudget(gate)) {
       // fail-closed：不调 provider，也不消耗额度
@@ -202,7 +202,8 @@ export function createLLM({
       return { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
     }
     const result = await runProvider({ signal, timeoutMs: timeoutMs ?? 600_000 }, async requestSignal => {
-      const text = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal })
+      const text = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
+        ...(responseFormat && {responseFormat}) })
       return typeof text === 'string' && text.trim() ? { ok:true, text } : { ok:false, errorCode:'bad_response' }
     })
     return result.ok ? { ...result, purpose, gate } : { ...result, reason:providerReason(result), gate, purpose }

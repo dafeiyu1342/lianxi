@@ -1,5 +1,6 @@
 // 独立的所有者通道。请求不能提交草稿正文、文件路径、样本或分数。
 const codes = new Map([
+  ['superseded',409],['related-changed',409],['review-required',409],['model',409],['busy',409],
   ['limit',429],['invalid-limit',409],['clock',409],
   ['forbidden',403],['invalid',400],['disabled',409],['stale',409],['bad-state',409],
   ['withdrawn',409],['regression',409],['unsafe-draft',409],['integrity',409],['verification-failed',409],

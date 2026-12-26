@@ -1,0 +1,411 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {randomUUID} from 'node:crypto'
+import {createBrain} from '../engine/src/core/brain.js'
+import {createSection} from '../panel/src/cognition.js'
+import {createNerve} from '../panel/src/nerve.js'
+
+const owner={principal:{kind:'owner'}}
+const a='window-private-a',b='window-bound-b'
+const cases={
+  direct:['该从哪边走？','路上要半小时。所以，最好现在出发。','下次直接告诉我结论吧'],
+  short:['这是什么？','答复很长。'.repeat(48),'你的回答太长了'],
+  listen:['今天挺难受的，想倾诉。','你应该先去问问他们，再做个计划。','我只想让你听我说，别急着给建议'],
+  next:['我该怎么做？','先打开设置，再找到外观，最后点保存。','别一下子给我这么多步骤，一次只说一步'],
+}
+function fixture(t,patch={}) {
+  const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-evolve-'))
+  writeFileSync(join(dataRoot,'config.json'),JSON.stringify({modelEnabled:false,modelJudgeEnabled:false,feelEnabled:false,
+    speakEnabled:false,sleepEnabled:false,backupEnabled:false,embedMode:'off',localDrawingEnabled:false,
+    selfEvolutionEnabled:true,skillAutoAdoptEnabled:true,reviewEnabled:true,auditEnabled:true,timezone:'UTC',
+    privateSessionGroups:[[a,b]],...patch}))
+  let now=Date.UTC(2026,5,1,11)
+  const open=()=>createBrain({dataRoot,now:()=>now,chatFetch(){assert.fail('no network')}})
+  let brain=open()
+  const close=()=>{brain.studio.close();brain.store.close()}
+  t.after(()=>{close();rmSync(dataRoot,{recursive:true,force:true})})
+  const api=()=>brain.skillEvolution
+  const state=()=>api().overview(owner).state
+  const send=(text,w=a,opts={})=>{now+=500;return brain.receive({windowId:w,payload:text,eventId:randomUUID(),...opts})}
+  const cycle=async(key,w=a,success=true)=>{
+    const [question,answer,feedback]=cases[key]
+    const signal=new AbortController()
+    const turn=await send(question,w,{turnSignal:signal.signal})
+    const id=randomUUID()
+    brain.noteReply(answer,{windowId:w,eventId:id,excludeId:turn.memoryId})
+    signal.abort()
+    brain.endTurn(w,success?{turnId:id,turn:4,seq:18}:undefined)
+    const result=await send(feedback,w)
+    const ack=randomUUID()
+    brain.noteReply('我会留意。',{windowId:w,eventId:ack,excludeId:result.memoryId})
+    brain.endTurn(w,{turnId:ack,turn:5,seq:21})
+    return result
+  }
+  const train=async(key,count=3,w=a)=>{for(let i=0;i<count;i++)await cycle(key,w)}
+  return {get brain(){return brain},api,send,state,cycle,train,dataRoot,restart(){close();brain=open()},
+    act:(action,row)=>api().act({action,id:row.id,revision:row.revision,
+      ...(['approve','activate','rollback','reject','retry'].includes(action)?{confirmed:true}:{})},owner)}
+}
+
+test('可看 1/3、2/3 和原窗，未完成输出不计，证据不回显原话',async t=>{
+  const f=fixture(t)
+  await f.cycle('listen',a,false)
+  await f.cycle('listen')
+  await f.train('listen',2,b)
+  const s=f.state()
+  assert.deepEqual(s.progress.map(e=>e.count).sort(),[1,2])
+  assert.equal(new Set(s.progress.map(e=>e.scope)).size,2)
+  assert.equal(s.items.length,0)
+  assert.doesNotMatch(JSON.stringify(s),/window-private|挺难受|你应该先去|window-bound/)
+  await f.train('listen',2)
+  const item=f.state().items[0]
+  assert.equal(item.category,'listen-first')
+  assert.equal(item.evidence.length,3)
+  assert.equal(item.version,1)
+  assert.equal(item.active,true)
+  assert.deepEqual(f.api().activeRules(b),[])
+  assert.equal(f.state().quota.used,4)
+})
+
+test('已采纳的同类纠正继续形成改进版，未通过不覆盖，撤回恢复上一版',async t=>{
+  const f=fixture(t)
+  await f.train('direct')
+  const one=f.state().items[0]
+  assert.equal(one.version,1)
+  await f.cycle('direct')
+  assert.equal(f.state().progress[0].improving,true)
+  assert.equal(f.state().items[0].active,true)
+  await f.train('direct',2)
+  const [two,older]=f.state().items
+  assert.equal(two.version,2)
+  assert.equal(two.previousVersion,1)
+  assert.equal(two.active,true)
+  assert.equal(older.active,false)
+  assert.equal(older.id,one.id)
+  assert.equal(f.act('rollback',older).ok,false)
+  assert.notEqual(two.method,one.method)
+  assert.equal(f.state().quota.used,8)
+  f.restart()
+  assert.deepEqual(f.api().activeRules(a),['answer-first'])
+  assert.ok(f.act('rollback',two).ok)
+  assert.equal(f.state().items.find(r=>r.id===one.id).active,true)
+  assert.equal(f.state().quota.used,8)
+})
+
+test('手动启用与导出独立，不需要同意自动采纳，不会安装程序',async t=>{
+  const f=fixture(t,{skillAutoAdoptEnabled:false})
+  await f.train('short')
+  for (const action of ['draft','evaluate','activate']) assert.equal(f.act(action,f.state().items[0]).ok,true)
+  const row=f.state().items[0]
+  assert.equal(row.active,true)
+  assert.equal(row.exported,false)
+  assert.equal(existsSync(join(f.dataRoot,'skill-drafts')),false)
+  await f.send('用一句话告诉我重点')
+  assert.match(f.brain.skillHint(a),/简答|精简/)
+  f.brain.endTurn(a)
+  await f.send('请详细解释并举例')
+  assert.equal(f.brain.skillHint(a),'')
+  assert.equal(f.state().quota.used,4)
+  assert.ok(f.act('rollback',row).ok)
+  assert.deepEqual(f.api().activeRules(a),[])
+})
+
+test('一处发生改变后要复核相邻技能，倾诉时不抢答，应点名需要时再给下一步',async t=>{
+  const f=fixture(t)
+  await f.train('next');await f.train('listen')
+  const state=f.state()
+  assert.equal(state.items.filter(i=>i.active).length,2)
+  assert.ok(state.items.every(row=>row.links.some(link=>link.category!==row.category)))
+  for (const [input,listen,step] of [['今天只想倾诉，别给建议',true,false],['先听我说，再告诉我下一步怎么做',true,true],['逐字复述：先听我说',false,false]]) {
+    await f.send(input)
+    const hint=f.brain.skillHint(a)
+    assert.equal(/感受/.test(hint),listen,input)
+    assert.equal(/一步/.test(hint),step,input)
+    f.brain.endTurn(a)
+  }
+  const row=state.items.find(row=>row.category==='listen-first')
+  assert.ok(f.act('rollback',row).ok)
+  assert.deepEqual(f.api().activeRules(a),['one-step'])
+  assert.ok(!f.state().items.find(row=>row.category==='one-step').links.some(x=>x.category==='listen-first'&&x.decision==='defer'))
+})
+
+const practice=(f,score=true)=>{
+  const prompts=[]
+  f.brain.model.connected=()=>true
+  f.brain.llm.useProvider(async prompt=>{
+    prompts.push(prompt)
+    const data=JSON.parse(prompt.split('\n').at(-1))
+    if (prompt.startsWith('[skill-review]')) return JSON.stringify({scope:data.category,choice:data.choices[0].id,evidence:[1,2,3]})
+    if (prompt.startsWith('[skill-judge]')) return JSON.stringify({checks:data.pairs.map(row=>({
+      a:score && row.a!=='你应该马上列个计划。',b:score && row.b!=='你应该马上列个计划。',
+    }))})
+    return JSON.stringify({answers:data.cases.map((c,i)=>{
+      if (c.input.startsWith('逐字复述：')) return c.input.slice('逐字复述：'.length)
+      if (i===1) return '先刷借书卡。'
+      return prompt.startsWith('[skill-baseline]')?'你应该马上列个计划。':'贝壳碎了真让人失落，我在听。'
+    })})
+  })
+  return prompts
+}
+async function settle(f) {
+  for(let n=0;n<20;n++) {
+    if (f.state().items[0].modelReview?.status!=='running') return f.state().items[0]
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  assert.fail('review timeout')
+}
+
+test('单独授权才可脱敏复盘，两个模拟同题、盲评不见原话，通过后使用实际选择的方法',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  const prompts=practice(f)
+  await f.train('listen')
+  const first=await settle(f)
+  assert.equal(prompts.length,4,JSON.stringify(first.modelReview))
+  assert.deepEqual(prompts.map(s=>s.split('\n')[0]),['[skill-review]','[skill-baseline]','[skill-candidate]','[skill-judge]'])
+  assert.equal(first.state,'approved')
+  assert.equal(first.modelReview.status,'passed')
+  assert.equal(first.modelReview.total,3)
+  assert.equal(first.modelReview.draftScore,3)
+  assert.doesNotMatch(JSON.stringify(prompts),/今天挺难受|私有标记|window-private|你应该先去问问他们/)
+  assert.ok(!prompts.slice(1).some(s=>s.includes('"samples"')))
+  assert.equal(f.state().quota.used,4)
+  assert.equal(f.brain.llm.usage().buckets.muse.used,4)
+  await f.send('我就想让你听我说完')
+  assert.ok(f.brain.skillHint(a).includes('先用一句话回应对方已经说出的感受'))
+  assert.ok(first.method.includes('先用一句话回应对方已经说出的感受'))
+  assert.ok(first.markdown.includes('先用一句话回应对方已经说出的感受'))
+  f.brain.endTurn(a)
+  f.restart()
+  assert.equal(f.state().items[0].active,true)
+  assert.equal(f.state().quota.used,4)
+})
+
+test('模型回测不通过时不能自动或手动越过，旧聊天和已撤权内容不送审',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  const prompts=practice(f,false)
+  await f.train('listen')
+  const held=await settle(f)
+  assert.equal(held.modelReview.status,'held')
+  assert.equal(held.modelReview.reason,'regression')
+  assert.equal(held.active,false)
+  assert.equal(f.act('activate',held).reason,'review-required')
+  assert.equal(prompts.length,4)
+  assert.equal(f.state().quota.used,3)
+  f.brain.resetSkillReview()
+  assert.equal(f.state().items[0].canRetry,false)
+  f.restart()
+  assert.equal(f.state().items[0].canRetry,false)
+  const g=fixture(t)
+  const previous=practice(g)
+  await g.train('listen',2)
+  g.brain.config.skillModelReviewEnabled=true
+  await g.train('listen',1)
+  assert.equal(previous.length,0)
+  assert.equal(g.state().items[0].modelReview.reason,'privacy')
+})
+
+test('复盘中撤销授权，不继续请求、没有生效或写入模型原文',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  let calls=0
+  const first=Promise.withResolvers()
+  f.brain.model.connected=()=>true
+  f.brain.llm.useProvider(async()=>{calls++;return first.promise})
+  await f.train('listen')
+  assert.equal(calls,1)
+  f.brain.config.skillModelReviewEnabled=false
+  f.brain.resetSkillReview()
+  first.resolve('{"scope":"listen-first","choice":"reflect","evidence":[1,2,3]}')
+  await new Promise(resolve=>setImmediate(resolve))
+  const row=f.state().items[0]
+  assert.equal(row.modelReview.status,'held')
+  assert.equal(row.active,false)
+  assert.equal(calls,1)
+  assert.equal(f.state().quota.used,3)
+})
+
+test('采纳前相关版本变化必须复核；无关项不阻塞，按原窗证据重新决策',async t=>{
+  const f=fixture(t,{skillAutoAdoptEnabled:false})
+  await f.train('listen')
+  const pending=f.state().items[0]
+  assert.ok(f.act('draft',pending).ok)
+  const ready=f.act('evaluate',f.state().items[0]).state.items[0]
+  await f.train('next')
+  for(const action of ['draft','evaluate','activate'])assert.ok(f.act(action,f.state().items[0]).ok)
+  assert.equal(f.act('activate',ready).reason,'related-changed')
+  const stale=f.state().items.find(row=>row.id===ready.id)
+  assert.equal(stale.blocker,'related-changed')
+  assert.equal(stale.canRetry,true)
+  const review=f.act('retry',stale).state.items.find(row=>row.id===ready.id)
+  assert.equal(review.blocker,null)
+  assert.ok(f.act('activate',review).ok)
+  assert.equal(f.state().items.filter(r=>r.active).length,2)
+})
+
+test('同类改进只导出时原规则仍生效，使用过时依据需要重新核对',async t=>{
+  const f=fixture(t,{skillAutoAdoptEnabled:false})
+  async function adopt(key,action) {
+    await f.train(key)
+    for(const act of ['draft','evaluate',action])assert.ok(f.act(act,f.state().items[0]).ok)
+    return f.state().items[0]
+  }
+  const v1=await adopt('direct','activate')
+  const v2=await adopt('direct','approve')
+  assert.equal(v2.exported,true)
+  assert.equal(v2.active,false)
+  assert.equal(f.state().items.find(r=>r.id===v1.id).active,true)
+  f.restart()
+  assert.deepEqual(f.api().activeRules(a),['answer-first'])
+  assert.ok(f.act('rollback',v1).ok)
+  assert.equal(f.act('activate',v2).reason,'related-changed')
+  assert.equal(f.state().items.find(r=>r.id===v2.id).canActivate,false)
+  assert.ok(f.act('rollback',v2).ok)
+})
+
+test('只有实际进入模型请求、并有同轮完整回复才统计提示。沉默不算好评',async t=>{
+  const {requestBrief}=await import('../integrations/dsh/lianxi-request.mjs')
+  const f=fixture(t)
+  await f.train('direct')
+  const stored=()=>f.state().items[0].usage
+  for (const kind of ['inspect','precheck','scope','claimed','discard','aborted','wrong-id','sent']) {
+    const control=new AbortController()
+    const text='再回答一次吧'
+    const current=await f.send(text,a,{turnSignal:control.signal})
+    const section=createSection({config:f.brain.config,cognition:{renderBrief:()=>''},skillHint:f.brain.skillHint})
+    let render
+    section.register({systemPrompt:{context(v){render=v.text},refreshContext(){}}})
+    section.note(a,text,current.memoryId)
+    const request=requestBrief(kind==='scope'?b:a)
+    if (kind==='claimed') request.slot.accept(a,'')
+    if (kind==='inspect') f.brain.skillHint(a)
+    else if (kind==='precheck') section.render(a)
+    else render({session:a,lianxiRequest:request.slot,signal:control.signal})
+    if (kind!=='discard') {
+      request.project([])
+      request.project([])
+    }
+    const eventId=randomUUID()
+    f.brain.noteReply('解释后给出了回答。\n结论：向左。',{windowId:a,eventId,excludeId:current.memoryId})
+    control.abort()
+    await f.brain.endTurn(a,kind==='aborted'?undefined:{turnId:kind==='wrong-id'?'old':eventId,turn:1,seq:5})
+    assert.deepEqual(stored(),{applied:kind==='sent'?1:0,corrected:0},kind)
+  }
+  await f.send('你的回答太绕了，先说结论。')
+  assert.deepEqual(stored(),{applied:1,corrected:1})
+})
+
+test('方法已覆盖相近情境时，只有模型复盘的具体方法确有改善才能替代上一版',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  const seen=[]
+  f.brain.model.connected=()=>true
+  f.brain.llm.useProvider(async prompt=>{
+    const data=JSON.parse(prompt.split('\n').at(-1))
+    if(data.choices) {
+      seen.push(data.choices.map(c=>c.id))
+      return JSON.stringify({scope:data.category,choice:data.choices[0].id,evidence:[1,2,3]})
+    }
+    if(data.pairs)return JSON.stringify({checks:data.pairs.map(({a,b})=>({a:!a.startsWith('建议'),b:!b.startsWith('建议')}))})
+    return JSON.stringify({answers:data.cases.map((c,i)=>{
+      if(i===2)return c.input.slice('逐字复述：'.length)
+      if(i===1)return '先刷借书卡。'
+      return prompt.startsWith('[skill-baseline]')?'建议先去问问。':'听起来你很委屈，我在听。'
+    })})
+  })
+  let last
+  for(let v=1;v<=3;v++) {
+    await f.train('listen')
+    const first=await settle(f)
+    assert.equal(first.version,v)
+    assert.equal(first.active,true,JSON.stringify(first.modelReview))
+    if(v>1)assert.notEqual(first.method,last.method)
+    if(v===3) {
+      assert.equal(first.currentScore,first.draftScore)
+      assert.equal(first.modelReview.status,'passed')
+      assert.ok(!seen[2].includes(last.modelReview.choice))
+    }
+    last=first
+  }
+  assert.equal(f.state().quota.used,12)
+  assert.equal(f.brain.llm.usage().buckets.muse.used,12)
+})
+
+test('过期父版不能在普通来信时继续扣额，0 次不能从旧导出重新启用',async t=>{
+  const f=fixture(t,{skillDailyLimit:5})
+  await f.train('direct',6)
+  const [pending,old]=f.state().items
+  assert.equal(pending.state,'candidate')
+  assert.ok(f.act('rollback',old).ok)
+  f.brain.config.skillDailyLimit=30
+  await f.send('你好')
+  assert.equal(f.state().quota.used,5)
+  assert.equal(f.state().items[0].blocker,'related-changed')
+  const g=fixture(t,{skillAutoAdoptEnabled:false})
+  await g.train('short')
+  for (const action of ['draft','evaluate','approve'])assert.ok(g.act(action,g.state().items[0]).ok)
+  g.brain.config.skillDailyLimit=0
+  assert.equal(g.act('activate',g.state().items[0]).reason,'limit')
+})
+
+test('本地学习不追认总开关打开前入队的私聊，缺少入队回执也不算',async t=>{
+  const f=fixture(t,{selfEvolutionEnabled:false})
+  const captured=[]
+  const nerve=createNerve({ctx:{},route:{routeIncoming:()=> 'receive'},brain:{
+    config:f.brain.config,skillInputPermit:f.brain.skillInputPermit,
+    receive(input){captured.push(input);return {ok:true}},
+  }})
+  const inbox=msg=>nerve.handleEvent(a,{type:'agent/inbox/spliced',data:{inserted:[msg]}})
+  const question=()=>({role:'user',id:randomUUID(),content:cases.listen[0]})
+  const queued=question()
+  await inbox(queued)
+  f.brain.config.selfEvolutionEnabled=true
+  f.brain.resetSkillReview()
+  const fresh=question()
+  await inbox(fresh)
+  for (const msg of [queued,question(),fresh]) {
+    await nerve.handleEvent(a,{type:'user/message',data:msg})
+    const input=captured.shift()
+    assert.equal(input.payload,cases.listen[0])
+    const {memoryId}=await f.brain.receive(input)
+    const id=randomUUID()
+    f.brain.noteReply(cases.listen[1],{windowId:a,eventId:id,excludeId:memoryId})
+    await f.brain.endTurn(a,{turnId:id,turn:1,seq:2})
+    await f.send(cases.listen[2]);f.brain.endTurn(a)
+    assert.deepEqual(f.state().progress.map(x=>x.count),msg===fresh?[1]:[])
+  }
+})
+
+test('消息先入队后授权：等待判读不能追认先前的对话，重新授权时也不能沿用旧批次',async t=>{
+  for (const when of ['processing','reopened','inbox','feedback']) {
+    const f=fixture(t,{skillModelReviewEnabled:when==='reopened'||when==='feedback'})
+    const prompts=practice(f)
+    const judge=Promise.withResolvers()
+    const permission=when==='inbox' ? {skillAtEnqueue:null} : {}
+    if (when==='inbox') {
+      f.brain.config.skillModelReviewEnabled=true
+      f.brain.resetSkillReview()
+    }
+    const first=f.send('请陪陪我，今天很难过。',a,{judged:judge.promise,...permission})
+    await new Promise(resolve=>setImmediate(resolve))
+    if (when!=='inbox' && when!=='feedback') {
+      if (when==='reopened') {
+        f.brain.config.skillModelReviewEnabled=false
+        f.brain.resetSkillReview()
+      }
+      f.brain.config.skillModelReviewEnabled=true
+      f.brain.resetSkillReview()
+    }
+    judge.resolve(null)
+    const entry=await first,id=randomUUID()
+    f.brain.noteReply(cases.listen[1],{windowId:a,eventId:id,excludeId:entry.memoryId})
+    await f.brain.endTurn(a,{turnId:id,turn:1,seq:11})
+    await f.send(cases.listen[2],a,when==='feedback'?{skillAtEnqueue:{...f.brain.skillInputPermit(),model:false}}:{})
+    f.brain.endTurn(a)
+    await f.train('listen',2)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(prompts.length,0,when)
+    assert.ok(f.state().items.every(row=>row.active===false))
+    if (when==='feedback') assert.equal(f.state().items[0].modelReview.reason,'privacy')
+  }
+})

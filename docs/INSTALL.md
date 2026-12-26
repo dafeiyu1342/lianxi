@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.4.0-preview.5<!--/v-->
+版本 <!--v-->1.4.0-preview.6<!--/v-->
 
-> **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 7，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
+> **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 8，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 请从[候选分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-roadmap)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
+> 请从[候选分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-evolution-review)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch feat/lianxi-roadmap --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch feat/lianxi-evolution-review --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -63,7 +63,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 **需要单次记忆参考和按主题翻档时**，从预览包或源码根目录运行下面的命令。脚本只操作新建目录，支持已核对的 DSH 0.3.0-rc.4 安装。复制的宿主和插件共需约 1 GB 空间。可预先将 `TMPDIR` 指向数据盘上的可写目录。示例使用 Linux、Bash、Node.js 和 pnpm。
 
 ```bash
-bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
+bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.6.tgz
 ```
 
 将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录，默认工作区位于该目录的 `work/deepseek-harness/default-workspace`。脚本不会复制现有账户、聊天、模型配置或密钥。
@@ -78,7 +78,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
 (
   set -eu
   umask 077
-  package="$PWD/local-lianxi-panel-1.4.0-preview.5.tgz"
+  package="$PWD/local-lianxi-panel-1.4.0-preview.6.tgz"
   test -f "$package"
   trial=$(mktemp -d)
   mkdir -p "$trial/home" "$trial/work" "$trial/data"
@@ -109,7 +109,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
    export LIANXI_ENGINE_ROOT=/绝对路径/lianxi/engine
    export LIANXI_DATA_ROOT=$HOME/.lianxi-engine
    ```
-3. 重启 DSH 以加载插件和环境变量。点击「鲢汐 · 状态」，在面板的**此刻 / 工作 / 设置**导航间切换。
+3. 重启 DSH 以加载插件和环境变量。点击「鲢汐 · 状态」，在面板的**此刻 / 工作 / 技能 / 设置**导航间切换。
 
 用反向代理挂在子目录时，保留 DSH 页面的同源 `<base href="./">`，让代理向宿主转发请求时剥去该前缀。例如浏览器访问 `/ui/api/lianxi/events`，宿主收到 `/api/lianxi/events`。保留浏览器可见的 Host，转发 WebSocket 升级请求，确保 Cookie 路径匹配页面，允许 SSE 持续推送且不缓存推送流。独立 Web 实例已验证根路径和 `/ui/` 两种入口。
 
@@ -164,7 +164,9 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
 
 所有者可在「设置 → 日常节律 → 情绪与脾气表现」切换换位提示。默认关闭，开启后宿主在下一次请求组装时读取受控短句。关闭时宿主撤销该指引，已存在的会话历史不会被改写。
 
-在「设置 → 日常节律」开启持续进化，再到「记忆维护 → 技能进化」开启自主采纳。保留审批裁决和审计链。两个开关默认关闭。每天默认 30 次，整理、起草、回测、采纳各扣 1 次，设为 0 暂停推进。「用量与草案」可查看本日余量和每条规则。查看、拒绝、撤回免费。[技能进化](design/SKILL-EVOLUTION.md)只影响产生纠正的私聊。撤回后，独立副本不再把该提示送进下一次请求，原版宿主会保留历史并发出新的上下文替换通知。
+点顶部「技能」即可查看进度、待审核、使用中和历史。开启持续进化，保留审批裁决和审计链后才会整理新纠正。在「授权与每日限额」里可以分别打开自主采纳和模型复盘，默认都关闭。每天默认共用 30 次，整理、起草、回测和采纳各扣 1 次。可调 0–300，设 0 暂停推进。查看、拒绝和撤回不扣次数。
+
+「用于原私聊」需明确确认。「仅导出文件」只保存本地草案。选择模型复盘时，第一次请求可带授权后必要的脱敏方法词，一次完整复盘最多调用 4 次已连接的模型，另计模型额度，可能收费。跨窗不共用。[技能进化](design/SKILL-EVOLUTION.md)撤回后，独立副本不再把撤回的提示送进下一次请求，原版宿主保留历史并发出上下文替换通知。
 
 ### 可选的宿主验证
 
@@ -198,7 +200,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
 ## 6. 升级、备份、回滚
 
 1. 停止宿主和自动重启，确认没有进程占用写锁。分别保存原版程序、**完整数据目录**和同级的 `<dataRoot>.backup`（若有）。保留数据库及其日志、配置、快照、画作和隐藏文件（包括已有的 `.credentials.key`）。若使用 `LIANXI_ENCRYPTION_KEY` 或 `LIANXI_AUDIT_SECRET`，请单独保管原值，恢复时使用原凭据环境。
-2. 优先在目录副本上试升级。首次打开 v1 至 v6 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 7。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案，不回扫旧对话。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
+2. 优先在目录副本上试升级。首次打开 v1 至 v7 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 8。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案。v8 增加技能版本及使用记录，保留旧审批和额度，不回扫旧对话。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
 4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。旧版不能直接打开新版数据库，单独替换数据库也无法恢复同期的凭据和快照。
 
@@ -209,6 +211,8 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.5.tgz
 上一版格式 6 在 Node 22.13 和 24.24 上各完成 21 个隔离步骤。使用 `v1.3.0` 的非空合成库，核对逐级迁移、重启、备份失败、末步中断后续升和旧版恢复读写。每组均保留 7 条记忆、4 份回执、8 条审计、2 篇随笔、1 张旧图和 3 项测试凭据。真实数据目录仍需停机备份并单独确认切换。
 
 格式 7 的隔离演练另从 `v1.3.0` 与格式 6 候选版启动。Node 22.13 和 24.24 共完成 58 个阶段，核对旧数据、配置、凭据、审计、草案目录、中断续升和整套回退。结果仅适用于合成库，实际切换前仍要独立备份并确认。
+
+格式 8 从 `preview.5` 的非空合成库升级。Node 22.13 和 24.24 分别覆盖旧候选、已起草和已回测三种待审状态。六组均核对了原文件、记录、审批、额度、故障回滚与恢复。旧版人工导出物仍保留在本地，要使用请在「技能 → 历史」明确确认。仅靠当时开启的自主采纳不再启用这类文件。
 
 ### 审计检查和停机恢复
 

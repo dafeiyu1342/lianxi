@@ -911,6 +911,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.nav': '鲢汐面板',
       'overview.status': '此刻',
       'overview.work': '工作',
+      'overview.skills': '技能',
+      'overview.skillEntry': '打开技能面板',
+      'overview.ownerSkills': '这里是鲢汐的技能面板。学习记录、草案和授权只有宿主所有者可以查看。',
+      'overview.retryLoad': '重新载入',
       'overview.settings': '设置',
       'overview.memory': '记忆',
       'overview.nodes': '节点',
@@ -965,7 +969,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': '表达倾向仅在当前对话中使用。',
       'status.experience.unknownTime': '暂无时间',
       'status.loop.nextWake': '下次醒来',
-      'status.memory.title': '记忆 & 治理',
+      'status.memory.title': '记忆与事项',
+      'status.memory.stats': '记录统计',
+      'status.memory.private': '只有面板所有者能查看记忆和事项的内容。',
       'status.memory.nodes': '记忆节点',
       'status.memory.review': '待裁决',
       'status.memory.audit': '审计记录',
@@ -977,14 +983,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tiers.knowledge': '长期知识',
       'status.tiers.recent': '近期经历',
       'status.tiers.archive': '沉淀档案',
-      'status.tiers.help': '这里只显示数量。第 5 层不参与日常联想，翻档需要支持单次注入的宿主。',
+      'status.tiers.help': '按关键词查找前四层。沉淀档案需单独打开。',
       'status.affairs.title': '近期事项',
       'status.affairs.open': '待办',
       'status.affairs.stale': '久未确认',
       'status.affairs.done': '已办',
       'status.affairs.cancelled': '已取消',
-      'status.affairs.help': '仅统计有明确依据的事项。工具成功只计这一步。久未确认的事项保留，不会自动结案或催办。',
-      'vault.title': '五层记忆与事项管理（所有者）',
+      'status.affairs.help': '久未确认的事项仍会保留。单步工作记录只说明这一步的结果。',
+      'vault.archiveHelp': '这里只查沉淀档案。档案不参与日常联想。',
+      'vault.title': '查找与管理',
       'turnMemory.summary': '本轮读取 {read} · 写入 {wrote} · 翻档 {archive}',
       'turnMemory.hint': '仅列出本轮最终参考与留存的记录，不含预取和中间步骤。',
       'turnMemory.read': '参考',
@@ -992,15 +999,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'turnMemory.archive': '翻档',
       'turnMemory.missing': '该记录已撤回或不可用。',
       'turnMemory.loading': '正在核对记录…',
-      'vault.mode.tiers': '五层浏览',
-      'vault.mode.affairs': '事项管理',
-      'vault.all': '全部',
-      'vault.searchPlaceholder': '按关键词筛选…',
+      'vault.mode.tiers': '查常用四层',
+      'vault.mode.affairs': '全部事项',
+      'vault.hot': '常用四层',
+      'vault.searchPlaceholder': '在{scope}中查找',
       'vault.search': '搜索',
+      'vault.reset': '清除搜索',
       'vault.refresh': '刷新',
       'vault.sweep': '整理到期档案',
       'vault.loading': '正在读取…',
       'vault.empty': '当前分类下没有记录。',
+      'vault.noMatch': '当前范围内没有匹配的记录。',
+      'vault.missing': '记录已更改或不可用，请刷新列表。',
+      'vault.changed': '记忆或事项已更新，请刷新查看。',
       'vault.expand': '展开全文',
       'vault.collapse': '收起',
       'vault.protect': '保护',
@@ -1008,7 +1019,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.protectedBadge': '已保护',
       'vault.anchorBadge': '锚点',
       'vault.withdraw': '撤回',
-      'vault.restore': '恢复到热层',
+      'vault.restore': '恢复到常用记忆',
       'vault.removeArchive': '彻底移除',
       'vault.markDone': '标为已办',
       'vault.markCancelled': '取消事项',
@@ -1016,7 +1027,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.workImmutable': '单步工作记录不可改状态',
       'vault.prev': '上一页',
       'vault.next': '下一页',
-      'vault.pageInfo': '共 {total} 条',
+      'vault.pageInfo': '第 {start}–{end} 条，共 {total} 条',
+      'vault.confirm.sweepTitle': '整理所有到期记录？',
+      'vault.confirm.sweepBody': '符合归档条件的记录会移到沉淀档案。操作范围包括搜索结果之外的记录。',
       'vault.confirm.withdrawTitle': '撤回这条记忆？',
       'vault.confirm.withdrawBody': '撤回后它将不再参与对话检索和联想（不影响历史消息与已有备份）。确认撤回？',
       'vault.confirm.removeArchiveTitle': '彻底移除这条归档？',
@@ -1025,15 +1038,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.confirm.cancel': '取消',
       'vault.done.protect': '已更新保护状态。',
       'vault.done.withdraw': '已撤回该记录。',
-      'vault.done.restore-archive': '已恢复到热层。',
+      'vault.done.restore-archive': '已恢复到常用记忆。',
       'vault.done.sweep-archive': '已整理 {n} 条到期档案。',
       'vault.done.affair-state': '已更新事项状态。',
       'vault.err.denied': '仅宿主所有者可访问五层记忆管理。',
       'vault.err.unavailable': '当前预览环境或旧引擎不支持五层记忆管理。',
       'vault.err.failed': '操作未完成，请刷新后重试。',
-      'vault.origin.user': '用户',
-      'vault.origin.self': '鲢汐',
+      'vault.origin.user': '用户原话',
+      'vault.origin.self': '鲢汐原话',
+      'vault.origin.work': '工作记录',
+      'vault.origin.derived': '派生记录',
       'vault.origin.unknown': '来源未知',
+      'vault.superseded': '旧值，已更正',
+      'vault.invalid': '已失效',
+      'vault.archivedAt': '归档于 {date}',
+      'vault.mentionedAt': '上次提到 {date}',
       'vault.reason.recent': '近期保留',
       'vault.reason.detailed': '详细保留 2 周期',
       'vault.reason.reused': '反复引用 3 周期',
@@ -1198,7 +1217,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.sense': '按需感知状态',
       'settings.features.sense.hint': '平时不发送状态。问到鲢汐的感受时，模型可以读取当下心情、精力和睡意。',
       'settings.features.evolution': '持续进化',
-      'settings.features.evolution.hint': '允许提出参数建议、整理表达规则。自主采纳需在「记忆维护 → 技能进化」单独开启。',
+      'settings.features.evolution.hint': '允许整理原私聊中的陪伴和做事方法。打开技能面板查看进度或设置自主采纳。',
       'settings.emotion.title': '情绪与脾气表现',
       'settings.emotion.perspective': '换位提示',
       'settings.emotion.perspective.hint': '加一句简短指引，倾诉时先听，工作时先说明能核实的结论。不会增加模型请求。',
@@ -1279,33 +1298,33 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rollbackDone': '已回退修改。',
       'settings.skills.title': '技能进化',
       'settings.skills.auto': '允许鲢汐自主采纳',
-      'settings.skills.autoHint': '仅新候选可自主推进。固定回测全部通过且有改善后，在原私聊生效。关闭后暂停使用。',
+      'settings.skills.autoHint': '只推进新候选。关闭后暂停自主采纳的规则，手动启用的仍可使用。',
       'settings.skills.limit': '每天共用次数',
-      'settings.skills.cost': '整理、起草、回测、采纳各用 1 次。0 暂停推进，查看、拒绝和撤回免费。',
+      'settings.skills.cost': '整理候选、起草、回测和采纳共用次数。设为 0 暂停推进，查看、拒绝和撤回不计次。',
       'settings.skills.usage': '今日已用 {used} / {limit} 次 · 剩余 {left} 次',
       'settings.skills.exhausted': '可用次数为 0。调整限额或等待次日，已有进度保留。',
       'settings.skills.meterError': '无法核实额度或审计状态，已暂停推进。',
       'settings.skills.applied': '原私聊生效中',
       'settings.skills.dormant': '未用于回复',
       'settings.skills.automatic': '鲢汐自主采纳',
-      'settings.skills.manual': '由你采纳并导出',
+      'settings.skills.manual': '由你导出到本机',
+      'settings.skills.exported': '已导出',
       'settings.skills.autoPending': '可自主推进',
       'settings.skills.manualPending': '由你审核',
       'settings.skills.withdrawAuto': '停用这条规则。自主采纳没有安装或导出文件。',
-      'settings.skills.confirmActive': '导出到本机，并在原私聊中使用通过回测的表达规则。',
       'settings.skills.confirmFile': '只在本机导出 SKILL.md，不安装或自动启用。',
       'settings.skills.rejectHint': '拒绝后，这批纠正不再用于采纳。',
-      'settings.confirm.skillAutoAdoptEnabled.title': '允许鲢汐自己整理和采纳表达规则？',
+      'settings.confirm.skillAutoAdoptEnabled.title': '允许鲢汐自己改进陪伴和做事方法？',
       'settings.confirm.skillAutoAdoptEnabled.body': '只在原私聊里使用通过回测的规则，不会安装代码。已有手动候选不会自动批准。可以随时关闭或逐条撤回。',
       'settings.skills.raw': '查看 SKILL.md 原文',
       'settings.skills.readable': '返回阅读视图',
       'settings.skills.pass': '通过',
       'settings.skills.miss': '未通过',
-      'settings.skills.scope': '同一私聊三次明确纠正后才整理候选。只调整结论位置和可选示例，不安装程序。',
+      'settings.skills.scope': '只在原私聊整理回复方式。你能检查改动、决定是否启用，也能随时撤回。',
       'settings.skills.disabled': '持续进化、审批裁决和审计链需同时开启。暂停时仍可查看、拒绝或撤回。',
       'settings.skills.refresh': '用量与草案',
       'settings.skills.empty': '暂无符合条件的纠正。',
-      'settings.skills.concise-reply': '精简可选示例',
+      'settings.skills.concise-reply': '精简回复',
       'settings.skills.answer-first': '结论前置',
       'settings.skills.count': '已核实 {n} 次纠正',
       'settings.skills.candidate': '候选',
@@ -1316,16 +1335,116 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.rolled_back': '已撤回',
       'settings.skills.draft': '起草',
       'settings.skills.evaluate': '同题回测',
-      'settings.skills.approve': '采纳并导出',
+      'settings.skills.approve': '仅导出文件',
       'settings.skills.reject': '拒绝',
       'settings.skills.rollback': '撤回',
-      'settings.skills.approveTitle': '确认采纳并导出？',
+      'settings.skills.approveTitle': '仅导出到本机？',
       'settings.skills.rejectTitle': '确认拒绝此项候选？',
       'settings.skills.rollbackTitle': '撤回这条表达规则？',
       'settings.skills.rollbackHint': '停止使用此规则，收回未改动的本地导出。另行安装的副本需要单独处理。',
-      'settings.skills.scores': '离线示例通过数 · 原答 {before} · 草案 {after}',
-      'settings.skills.explain': '比较固定示例的文字整理结果，不代表模型实测质量。',
+      'settings.skills.scores': '离线回测 · 原方案 {before} · 本版 {after}',
+      'settings.skills.explain': '用合成问题检查是否选对了表达提示。这里没有生成模型回复。',
       'settings.skills.failed': '本次操作未确认。请刷新核对来源、审计和导出目录。',
+      'settings.skills.workspace': '技能进度',
+      'settings.skills.progress': '收集中',
+      'settings.skills.pending': '待审核',
+      'settings.skills.active': '使用中',
+      'settings.skills.history': '历史',
+      'settings.skills.options': '授权与每日限额',
+      'settings.skills.refreshNow': '刷新',
+      'settings.skills.refreshed': '已刷新技能记录。',
+      'settings.skills.saved': '已更新这条技能。',
+      'settings.skills.enable': '开启{feature}',
+      'settings.skills.off': '暂停整理纠正',
+      'settings.skills.offHelp': '开启持续进化、审批裁决和审计链后，鲢汐才能从新纠正中整理技能。',
+      'settings.skills.learning': '如何教鲢汐',
+      'settings.skills.examples': '在私聊里紧接着指出上条回复的问题。同一类纠正经核实三次，才会整理出候选。',
+      'settings.skills.progressEmpty': '还没有正在积累的纠正。',
+      'settings.skills.pendingEmpty': '现在没有等待你审核的技能。',
+      'settings.skills.activeEmpty': '还没有用于回复的技能。',
+      'settings.skills.historyEmpty': '已导出、暂停、拒绝及撤回的记录会出现在这里。',
+      'settings.skills.listen-first': '先倾听',
+      'settings.skills.one-step': '一次一步',
+      'settings.skills.verify-first': '先核实',
+      'settings.skills.confirm-scope': '先确认再操作',
+      'settings.skills.example.concise-reply': '你的回答太长了',
+      'settings.skills.example.answer-first': '你的回答太绕了，先说结论',
+      'settings.skills.example.listen-first': '别讲道理了，先听我说完',
+      'settings.skills.example.one-step': '一步一步来就好',
+      'settings.skills.example.verify-first': '你先核实再告诉我',
+      'settings.skills.example.confirm-scope': '以后改之前先问我',
+      'settings.skills.progressCount': '已核实 {count} / {required} 次',
+      'settings.skills.improving': '改进已有技能',
+      'settings.skills.waiting': '等待可用额度',
+      'settings.skills.updated': '最近纠正 {at}',
+      'settings.skills.private': '原私聊 · {scope}',
+      'settings.skills.version': '第 {n} 版',
+      'settings.skills.level': '等级 {n}',
+      'settings.skills.previous': '上一版 · 第 {n} 版',
+      'settings.skills.latest': '最新版',
+      'settings.skills.method': '本版做法',
+      'settings.skills.beforeMethod': '原有做法',
+      'settings.skills.evidence': '纠正日期',
+      'settings.skills.usageCount': '已提供提示 {applied} 次，随后同类纠正 {corrected} 次',
+      'settings.skills.reason.unchanged': '新方法没有明确改善，保留原有做法。',
+      'settings.skills.recheck': '重新回测关联',
+      'settings.skills.recheckTitle': '按最新关联规则再检查一次？',
+      'settings.skills.recheckHint': '重新对照合成情境，使用 1 次技能额度，不调用模型。',
+      'settings.skills.ready': '还没开始学习。可以先浏览下面的示例。',
+      'settings.skills.pausedMode': '引擎暂停或处于工作模式。恢复日常陪伴后继续学习。',
+      'settings.skills.links': '关联判断',
+      'settings.skills.keep': '保留',
+      'settings.skills.defer': '暂缓',
+      'settings.skills.review': '待复核',
+      'settings.skills.pause': '暂停',
+      'settings.skills.proposal': '查看草案',
+      'settings.skills.input': '合成提问',
+      'settings.skills.before': '原方案提示',
+      'settings.skills.after': '本版提示',
+      'settings.skills.noHint': '不加提示',
+      'settings.skills.activate': '用于原私聊',
+      'settings.skills.activateTitle': '在原私聊中启用？',
+      'settings.skills.activateHint': '仅在这条规则所属的私聊中用于回复，不导出文件。',
+      'settings.skills.activeByOwner': '由你启用',
+      'settings.skills.exportOnly': '未启用',
+      'settings.skills.withdrawRule': '停止在原私聊中使用这条规则。',
+      'settings.skills.allowModel': '允许模型复盘',
+      'settings.skills.modelHint': '只提取授权后原私聊里的方法词。一次复盘最多 4 次模型请求，使用日常和走神额度，服务商可能收费。',
+      'settings.skills.modelTitle': '模型复盘',
+      'settings.skills.model.pending': '等待复盘',
+      'settings.skills.model.running': '正在复盘',
+      'settings.skills.model.passed': '复盘通过',
+      'settings.skills.model.held': '暂缓采纳',
+      'settings.skills.model.wait': '复盘仍未结束，稍后可手动刷新。',
+      'settings.skills.model.scores': '原答 {a} · 草案 {b} · 共 {total} 项',
+      'settings.skills.retry': '重新复盘',
+      'settings.skills.retryTitle': '确认重新请求模型复盘？',
+      'settings.skills.retryHint': '会再次向已连接的模型提交授权后的必要脱敏片段，可能产生费用。',
+      'settings.skills.reason.not-connected': '对话模型未连接。',
+      'settings.skills.reason.budget': '模型可用额度不足。',
+      'settings.skills.reason.incomplete': '复盘资料不完整。',
+      'settings.skills.reason.cancelled': '本次复盘已取消。',
+      'settings.skills.reason.withdrawn': '纠正依据已撤回。',
+      'settings.skills.reason.privacy': '脱敏检查未通过。',
+      'settings.skills.reason.bad-response': '无法核对模型返回的结果。',
+      'settings.skills.reason.regression': '没有通过全部检查或未见改善。',
+      'settings.skills.reason.changed': '依据已更新，请重新核对。',
+      'settings.skills.reason.unavailable': '模型复盘暂不可用。',
+      'settings.skills.reason.timeout': '复盘超时。',
+      'settings.skills.reason.unknown': '复盘结果需要核对。',
+      'settings.skills.reason.paused': '技能进化已暂停。',
+      'settings.skills.reason.superseded': '已有更新版本。',
+      'settings.skills.reason.related-changed': '关联规则已改变，请重新核对。',
+      'settings.skills.reason.review-required': '还需要人工复核。',
+      'settings.skills.reason.limit': '已达到今天的次数上限。',
+      'settings.skills.reason.inactive': '这条规则暂未用于回复。',
+      'settings.skills.reason.model': '模型复盘尚未通过，保留原有做法。',
+      'settings.skills.reason.stale': '记录已变化，请刷新后重新核对。',
+      'settings.skills.reason.integrity': '审计或资料校验失败，请先核对记录。',
+      'settings.skills.reason.forbidden': '需要面板所有者权限。',
+      'settings.skills.reason.unsupported': '当前版本暂不支持技能进化。',
+      'settings.skills.activateKept': '用于原私聊，不另存文件。本机已有的导出保持不变。',
+      'settings.skills.retryDisabled': '重新复盘需要单独授权并连接对话模型。',
       'settings.governance.title': '治理',
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
@@ -1645,6 +1764,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.field.save': '保存',
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
+      'settings.confirm.skillModelReviewEnabled.title': '允许用已连接的模型复盘技能？',
+      'settings.confirm.skillModelReviewEnabled.body': '仅取授权后原私聊里的必要方法词。初审、两次模拟和盲评最多调用 4 次已连接的模型，可能收费。其他会话、冷档、本子、画稿和工具记录不发送。关闭后停止复盘并丢弃待处理片段。',
       'settings.confirm.selfEvolutionEnabled.title': '开启持续进化？',
       'settings.confirm.selfEvolutionEnabled.body': '允许整理明确纠正、对指定参数提出建议。参数变更需人工审批，不会自动修改代码。已授权的自主采纳会随此开关恢复。',
       'settings.confirm.reviewEnabled.title': '关闭审批裁决？',
@@ -1749,6 +1870,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.nav': 'Lianxi panel',
       'overview.status': 'Now',
       'overview.work': 'Work',
+      'overview.skills': 'Skills',
+      'overview.skillEntry': 'Open skills',
+      'overview.ownerSkills': 'Only the host owner can view learning progress, drafts and permissions here.',
+      'overview.retryLoad': 'Reload',
       'overview.settings': 'Settings',
       'overview.memory': 'Memories',
       'overview.nodes': 'Nodes',
@@ -1819,7 +1944,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': 'Expression tendency is used only in the current conversation.',
       'status.experience.unknownTime': 'No time available',
       'status.loop.nextWake': 'Next wake',
-      'status.memory.title': 'Memory & governance',
+      'status.memory.title': 'Memories & tasks',
+      'status.memory.stats': 'Record counts',
+      'status.memory.private': 'Only the panel owner can read memories and tasks.',
       'status.memory.nodes': 'Nodes',
       'status.memory.review': 'Pending review',
       'status.memory.audit': 'Audit records',
@@ -1831,14 +1958,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tiers.knowledge': 'Knowledge',
       'status.tiers.recent': 'Recent events',
       'status.tiers.archive': 'Archive',
-      'status.tiers.help': 'Only counts appear here. Routine recall skips the archive. Retrieval requires a host with per-request context.',
+      'status.tiers.help': 'Enter a keyword to search the first four layers. Open the archive separately.',
       'status.affairs.title': 'Recent tasks',
       'status.affairs.open': 'Open',
       'status.affairs.stale': 'Unconfirmed',
       'status.affairs.done': 'Done',
       'status.affairs.cancelled': 'Cancelled',
-      'status.affairs.help': 'Counts reflect explicit evidence. Tool results cover individual steps. Inactive tasks stay open without prompting you.',
-      'vault.title': 'Memory & task manager (owner)',
+      'status.affairs.help': 'Unconfirmed tasks stay open. Work records cover individual steps.',
+      'vault.archiveHelp': 'This search only covers the archive. Routine recall skips archived memories.',
+      'vault.title': 'Find and manage',
       'turnMemory.summary': 'Read {read} · Saved {wrote} · Archived sources {archive}',
       'turnMemory.hint': 'Final references and saved entries only. Previews and intermediate steps are excluded.',
       'turnMemory.read': 'Read',
@@ -1846,15 +1974,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'turnMemory.archive': 'Archive',
       'turnMemory.missing': 'This record was withdrawn or is unavailable.',
       'turnMemory.loading': 'Checking record…',
-      'vault.mode.tiers': 'Layers',
-      'vault.mode.affairs': 'Tasks',
-      'vault.all': 'All',
-      'vault.searchPlaceholder': 'Filter by keyword…',
+      'vault.mode.tiers': 'Search active layers',
+      'vault.mode.affairs': 'All tasks',
+      'vault.hot': 'Active layers',
+      'vault.searchPlaceholder': 'Search in {scope}',
       'vault.search': 'Search',
+      'vault.reset': 'Clear search',
       'vault.refresh': 'Refresh',
       'vault.sweep': 'Archive due',
       'vault.loading': 'Loading…',
       'vault.empty': 'No entries in this view.',
+      'vault.noMatch': 'No matches in this view.',
+      'vault.missing': 'This record has changed or is unavailable. Refresh the list.',
+      'vault.changed': 'Memories or tasks changed. Refresh to see the latest entries.',
       'vault.expand': 'Expand',
       'vault.collapse': 'Collapse',
       'vault.protect': 'Protect',
@@ -1870,7 +2002,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.workImmutable': 'Single tool record is immutable',
       'vault.prev': 'Prev',
       'vault.next': 'Next',
-      'vault.pageInfo': '{total} total',
+      'vault.pageInfo': '{start}–{end} of {total}',
+      'vault.confirm.sweepTitle': 'Archive all due records?',
+      'vault.confirm.sweepBody': 'All eligible records will move to the archive, including records outside the search results.',
       'vault.confirm.withdrawTitle': 'Withdraw this memory?',
       'vault.confirm.withdrawBody': 'It will stop appearing in recall and associations. Existing chat history and backups are unchanged.',
       'vault.confirm.removeArchiveTitle': 'Remove this archived memory?',
@@ -1885,9 +2019,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.err.denied': 'Owner access required.',
       'vault.err.unavailable': 'Memory manager is unavailable in this preview or engine version.',
       'vault.err.failed': 'Request failed. Refresh and try again.',
-      'vault.origin.user': 'User',
-      'vault.origin.self': 'Lianxi',
+      'vault.origin.user': 'User’s words',
+      'vault.origin.self': 'Lianxi’s words',
+      'vault.origin.work': 'Work record',
+      'vault.origin.derived': 'Derived record',
       'vault.origin.unknown': 'Unknown',
+      'vault.superseded': 'Previous value, corrected',
+      'vault.invalid': 'No longer valid',
+      'vault.archivedAt': 'Archived {date}',
+      'vault.mentionedAt': 'Last mentioned {date}',
       'vault.reason.recent': 'Recent',
       'vault.reason.detailed': 'Detailed (2 periods)',
       'vault.reason.reused': 'Reused (3 periods)',
@@ -2133,20 +2273,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rollbackDone': 'Change rolled back.',
       'settings.skills.title': 'Skill evolution',
       'settings.skills.auto': 'Let Lianxi adopt rules',
-      'settings.skills.autoHint': 'New candidates can advance automatically. Only improvements that pass every check guide the original chat. Turning this off pauses their use.',
+      'settings.skills.autoHint': 'Apply eligible new candidates automatically. Turning this off pauses automatically adopted rules. Manually enabled rules stay in use.',
       'settings.skills.limit': 'Shared daily limit',
-      'settings.skills.cost': 'Collecting, drafting, checking and adopting each use one action. Set 0 to pause. Viewing, rejecting and withdrawing are free.',
+      'settings.skills.cost': 'Collection, drafting, comparison and adoption share this limit. Set it to zero to pause. Viewing, rejecting and withdrawing are free.',
       'settings.skills.usage': 'Used {used} of {limit} today · {left} left',
       'settings.skills.exhausted': 'No actions left. Raise the limit or wait until tomorrow. Progress is saved.',
       'settings.skills.meterError': 'The budget or audit could not be verified. Progress is paused.',
       'settings.skills.applied': 'Active in the original private chat',
       'settings.skills.dormant': 'Not in use',
       'settings.skills.automatic': 'Adopted by Lianxi',
-      'settings.skills.manual': 'Approved and exported by you',
+      'settings.skills.manual': 'Exported locally by you',
+      'settings.skills.exported': 'Exported',
       'settings.skills.autoPending': 'Eligible for automatic review',
       'settings.skills.manualPending': 'Manual review',
       'settings.skills.withdrawAuto': 'Disable this rule. Auto-adoption did not install or export a file.',
-      'settings.skills.confirmActive': 'Export locally and apply the checked rule in the original private chat.',
       'settings.skills.confirmFile': 'Export SKILL.md locally without installing or activating it.',
       'settings.skills.rejectHint': 'Rejecting excludes these corrections from adoption.',
       'settings.confirm.skillAutoAdoptEnabled.title': 'Let Lianxi draft and adopt rules?',
@@ -2155,11 +2295,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.readable': 'Show formatted draft',
       'settings.skills.pass': 'Pass',
       'settings.skills.miss': 'Fail',
-      'settings.skills.scope': 'Three verified corrections in one private chat can start a draft. Only answer order and optional examples may change. No software is installed.',
+      'settings.skills.scope': 'Review how replies change in the original private chat. You decide when to enable or withdraw a rule.',
       'settings.skills.disabled': 'Enable self evolution, review and the audit log to proceed. You can still inspect, reject or withdraw items while paused.',
       'settings.skills.refresh': 'Usage and drafts',
       'settings.skills.empty': 'No eligible corrections yet.',
-      'settings.skills.concise-reply': 'Trim optional examples',
+      'settings.skills.concise-reply': 'Shorten replies',
       'settings.skills.answer-first': 'Lead with the answer',
       'settings.skills.count': '{n} verified corrections',
       'settings.skills.candidate': 'Candidate',
@@ -2170,16 +2310,116 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.rolled_back': 'Withdrawn',
       'settings.skills.draft': 'Draft',
       'settings.skills.evaluate': 'Compare offline',
-      'settings.skills.approve': 'Approve and export',
+      'settings.skills.approve': 'Export only',
       'settings.skills.reject': 'Reject',
       'settings.skills.rollback': 'Withdraw',
-      'settings.skills.approveTitle': 'Approve and export?',
+      'settings.skills.approveTitle': 'Export locally only?',
       'settings.skills.rejectTitle': 'Reject this candidate?',
       'settings.skills.rollbackTitle': 'Withdraw this rule?',
       'settings.skills.rollbackHint': 'Stop using the rule and remove its unchanged local export. Remove any separately installed copies yourself.',
-      'settings.skills.scores': 'Offline checks passed · Original {before} · Draft {after}',
-      'settings.skills.explain': 'These checks measure text edits on fixed examples. They do not measure model quality.',
+      'settings.skills.scores': 'Offline checks · Original {before} · Draft {after}',
+      'settings.skills.explain': 'These sample questions check which instructions are selected. No model replies were generated.',
       'settings.skills.failed': 'Could not confirm the result. Refresh and check the evidence, audit log and export folder.',
+      'settings.skills.workspace': 'Skill activity',
+      'settings.skills.progress': 'Learning',
+      'settings.skills.pending': 'To review',
+      'settings.skills.active': 'In use',
+      'settings.skills.history': 'History',
+      'settings.skills.options': 'Permissions and daily limit',
+      'settings.skills.refreshNow': 'Refresh',
+      'settings.skills.refreshed': 'Skill records refreshed.',
+      'settings.skills.saved': 'Skill updated.',
+      'settings.skills.enable': 'Enable {feature}',
+      'settings.skills.off': 'Learning paused',
+      'settings.skills.offHelp': 'Enable evolution, review and auditing to learn from new corrections.',
+      'settings.skills.learning': 'How to guide Lianxi',
+      'settings.skills.examples': 'Point out a problem in the previous reply in the same private chat. Three verified corrections of the same kind can lead to a candidate. Examples in Chinese follow.',
+      'settings.skills.progressEmpty': 'No corrections are being collected.',
+      'settings.skills.pendingEmpty': 'No skills currently need your review.',
+      'settings.skills.activeEmpty': 'No skills are currently guiding replies.',
+      'settings.skills.historyEmpty': 'Exports, paused rules, rejections and withdrawals appear here.',
+      'settings.skills.listen-first': 'Listen first',
+      'settings.skills.one-step': 'One step at a time',
+      'settings.skills.verify-first': 'Verify first',
+      'settings.skills.confirm-scope': 'Ask before acting',
+      'settings.skills.example.concise-reply': '你的回答太长了',
+      'settings.skills.example.answer-first': '你的回答太绕了，先说结论',
+      'settings.skills.example.listen-first': '别讲道理了，先听我说完',
+      'settings.skills.example.one-step': '一步一步来就好',
+      'settings.skills.example.verify-first': '你先核实再告诉我',
+      'settings.skills.example.confirm-scope': '以后改之前先问我',
+      'settings.skills.progressCount': '{count} / {required} verified',
+      'settings.skills.improving': 'Refining an existing skill',
+      'settings.skills.waiting': 'Waiting for available quota',
+      'settings.skills.updated': 'Last correction {at}',
+      'settings.skills.private': 'Private chat · {scope}',
+      'settings.skills.version': 'Version {n}',
+      'settings.skills.level': 'Level {n}',
+      'settings.skills.previous': 'Previous · Version {n}',
+      'settings.skills.latest': 'Latest',
+      'settings.skills.method': 'This version',
+      'settings.skills.beforeMethod': 'Earlier approach',
+      'settings.skills.evidence': 'Correction dates',
+      'settings.skills.usageCount': 'Hints provided {applied} · Follow-up corrections {corrected}',
+      'settings.skills.reason.unchanged': 'No clear improvement. The previous method is unchanged.',
+      'settings.skills.recheck': 'Recheck related skills',
+      'settings.skills.recheckTitle': 'Compare with the latest related rules?',
+      'settings.skills.recheckHint': 'Runs local cases again using one skill action and no model requests.',
+      'settings.skills.ready': 'Learning has not started. Browse the examples below.',
+      'settings.skills.pausedMode': 'The engine is paused or work mode is on. Learning will resume in companion mode.',
+      'settings.skills.links': 'Related rules',
+      'settings.skills.keep': 'Keep',
+      'settings.skills.defer': 'Defer',
+      'settings.skills.review': 'Review',
+      'settings.skills.pause': 'Pause',
+      'settings.skills.proposal': 'View draft',
+      'settings.skills.input': 'Sample question',
+      'settings.skills.before': 'Original instruction',
+      'settings.skills.after': 'Revised instruction',
+      'settings.skills.noHint': 'No instruction added',
+      'settings.skills.activate': 'Use in this chat',
+      'settings.skills.activateTitle': 'Use this in the original private chat?',
+      'settings.skills.activateHint': 'Apply this rule only to replies in its original private chat. No file will be exported.',
+      'settings.skills.activeByOwner': 'Enabled by you',
+      'settings.skills.exportOnly': 'Not enabled',
+      'settings.skills.withdrawRule': 'Stop using this rule in its original private chat.',
+      'settings.skills.allowModel': 'Allow model review',
+      'settings.skills.modelHint': 'Requires a connected chat model. Only necessary redacted excerpts from the original chat after consent are sent. Provider fees may apply.',
+      'settings.skills.modelTitle': 'Model review',
+      'settings.skills.model.pending': 'Queued',
+      'settings.skills.model.running': 'Running',
+      'settings.skills.model.passed': 'Passed',
+      'settings.skills.model.held': 'On hold',
+      'settings.skills.model.wait': 'Review is still pending. Refresh later to check again.',
+      'settings.skills.model.scores': 'Original {a} · Draft {b} · {total} items',
+      'settings.skills.retry': 'Retry review',
+      'settings.skills.retryTitle': 'Request another model review?',
+      'settings.skills.retryHint': 'This will resend the authorized redacted excerpts to the connected model. Fees may apply.',
+      'settings.skills.reason.not-connected': 'The chat model is disconnected.',
+      'settings.skills.reason.budget': 'Insufficient model budget.',
+      'settings.skills.reason.incomplete': 'Review material is incomplete.',
+      'settings.skills.reason.cancelled': 'Review cancelled.',
+      'settings.skills.reason.withdrawn': 'Supporting corrections were withdrawn.',
+      'settings.skills.reason.privacy': 'Privacy checks failed.',
+      'settings.skills.reason.bad-response': 'Model result could not be verified.',
+      'settings.skills.reason.regression': 'Checks failed or the draft showed no improvement.',
+      'settings.skills.reason.changed': 'Evidence changed. Review again.',
+      'settings.skills.reason.unavailable': 'Model review is unavailable.',
+      'settings.skills.reason.timeout': 'Review timed out.',
+      'settings.skills.reason.unknown': 'Review result needs verification.',
+      'settings.skills.reason.paused': 'Skill evolution is paused.',
+      'settings.skills.reason.superseded': 'A newer version exists.',
+      'settings.skills.reason.related-changed': 'Related rules changed. Review again.',
+      'settings.skills.reason.review-required': 'Manual review is required.',
+      'settings.skills.reason.limit': 'Daily limit reached.',
+      'settings.skills.reason.inactive': 'This rule is currently inactive.',
+      'settings.skills.reason.model': 'Awaiting model review.',
+      'settings.skills.reason.stale': 'The record changed. Refresh and review again.',
+      'settings.skills.reason.integrity': 'Audit or record validation failed. Check the records.',
+      'settings.skills.reason.forbidden': 'Only the panel owner can access skills.',
+      'settings.skills.reason.unsupported': 'Skill evolution is unavailable in this version.',
+      'settings.skills.activateKept': 'Use this in the original private chat. Keep the existing export unchanged.',
+      'settings.skills.retryDisabled': 'Retry requires review permission and a connected chat model.',
       'settings.governance.title': 'Governance',
       'settings.governance.review': 'Review & ruling',
       'settings.governance.audit': 'Audit chain',
@@ -2483,6 +2723,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.field.save': 'Save',
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
+      'settings.confirm.skillModelReviewEnabled.title': 'Allow skill reviews with the connected model?',
+      'settings.confirm.skillModelReviewEnabled.body': 'Only necessary, redacted excerpts from this private chat after consent may reach the provider. Fees may apply. Other chats, archives, notes, art drafts and tool records stay out. Turning this off stops reviews and discards pending excerpts.',
       'settings.confirm.selfEvolutionEnabled.title': 'Turn on self evolution?',
       'settings.confirm.selfEvolutionEnabled.body': 'Collect clear corrections and suggest changes. Settings changes require manual approval. No code is modified. Authorized auto-adoption will resume.',
       'settings.confirm.reviewEnabled.title': 'Turn off review & ruling?',
@@ -2586,7 +2828,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-signature img{box-shadow:0 0 0 2px var(--lx-card),0 0 0 3px var(--lx-line)}
 .lx-motif-c{fill:var(--lx-gold)}
 .lx-shell-nav{display:flex;gap:5px;border-radius:30px;padding:5px;background:var(--lx-haze);border:1px solid var(--lx-card);box-shadow:var(--lx-shadow)}
-.lx-shell .lx-shell-nav-item{transition:transform .15s,opacity .15s;min-height:36px;border-radius:24px;padding:7px 23px;font-size:14px;font-weight:550;color:var(--lx-muted)}
+.lx-page .lx-open-skills{min-height:44px;margin-top:8px;transition:transform .15s}
+.lx-page .lx-open-skills:active{transform:scale(.97)}
+.lx-shell .lx-shell-nav-item{transition:transform .15s,opacity .15s;min-height:44px;border-radius:24px;padding:7px 15px;font-size:14px;font-weight:550;color:var(--lx-muted)}
 .lx-shell .lx-shell-nav-item:active{transform:scale(.97)}
 .lx-shell-nav-item:hover,.lx-deck-btn:hover{color:var(--lx-accent);background:var(--lx-soft)}
 .lx-shell .lx-shell-nav-item[aria-current=page]{background:linear-gradient(115deg,var(--lx-accent-hi),var(--lx-leaf));color:var(--lx-white);box-shadow:0 3px 9px color-mix(in srgb,var(--lx-accent-hi) 22%, transparent)}
@@ -2876,58 +3120,93 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution-entry .lx-evolution-actions{margin-inline-start:auto}
 .lx-evolution .lx-light-act,.lx-evolution .lx-primary{padding:8px 12px;min-height:44px;border-radius:12px;font-size:13px}
 .lx-evolution button:disabled{cursor:default;opacity:.5;box-shadow:none;transform:none}
+.lx-skill-panel{font-size:14px;line-height:1.6}
+.lx-skill-panel[data-standalone=true]{width:100%;max-width:880px;margin-inline:auto}
+.lx-skill-panel .lx-sub{font-size:13px}
+.lx-skill-panel p{margin:0}
+.lx-page .lx-skill-panel button{min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.lx-skill-head,.lx-skill-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:5px 12px}
+.lx-skill-head strong{font-size:16px}
+.lx-skill-scope,.lx-skill-meta{font-size:12px;color:var(--lx-muted)}
+.lx-skill-meta{justify-content:flex-start}
+.lx-skill-meta b{color:var(--lx-accent)}
+.lx-skill-note,.lx-skill-examples{padding:13px 15px;background:var(--lx-soft);border-radius:14px;display:grid;gap:7px;font-size:13px}
+.lx-skill-note .lx-evolution-actions{justify-content:flex-start}
+.lx-skill-panel h4{font-size:14px}
+.lx-skill-examples dl{margin:0;display:grid;gap:6px 16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.lx-skill-examples dl>div{border-top:1px solid var(--lx-line);padding-top:7px}
+.lx-skill-examples dt,.lx-skill-copy b,.lx-skill-checks b{display:block;color:var(--lx-muted);font-size:12px;font-weight:500}
+.lx-skill-examples dd{margin:1px 0 0}
+.lx-skill-groups{display:grid;gap:6px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.lx-page .lx-skill-groups button{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:8px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px}
+.lx-page .lx-skill-groups button[aria-pressed=true]{color:var(--lx-accent);background:var(--lx-accent-soft);box-shadow:inset 0 0 0 1.5px currentColor;font-weight:600}
+.lx-skill-groups b{font-variant-numeric:tabular-nums}
+.lx-skill-track{display:flex;gap:4px}
+.lx-skill-track i{flex:1;height:5px;border-radius:4px;background:var(--lx-line)}
+.lx-skill-track i[data-filled=true]{background:var(--lx-accent)}
+.lx-skill-panel code{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-skill-preview{margin:6px 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:var(--lx-soft);font:inherit;line-height:1.6}
 .lx-skill-meter{margin:4px 0;padding:10px 12px;border-radius:12px;background:var(--lx-soft);color:var(--lx-ink);font-size:14px;font-variant-numeric:tabular-nums}
 .lx-page [data-lianxi-group=skill-evolution] .lx-input{min-height:44px;font-size:16px}
 .lx-page [data-lianxi-group=skill-evolution] .lx-row{min-height:44px}
 .lx-skill-item{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding-top:12px;border-top:1px solid var(--lx-line)}
 .lx-skill-item .lx-evolution-actions{justify-content:flex-end}
-.lx-skill-item summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:11px 0}
+.lx-skill-panel summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:11px 0;color:var(--lx-accent);font-size:13px}
+.lx-skill-options{border-top:1px solid var(--lx-line)}
+.lx-skill-options>summary{font-weight:600}
 .lx-skill-item .lx-skill-source{justify-self:start}
 .lx-skill-preview>div+div{margin-top:10px}
 .lx-skill-preview h4{margin:0 0 2px}
 .lx-skill-checks{list-style:none;padding:0;margin:6px 0}
-.lx-skill-checks li{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0}
+.lx-skill-checks li{display:grid;gap:6px;padding:10px 0;font-size:13px}
+.lx-skill-checks p,.lx-skill-copy{white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-skill-checks li+li{border-top:1px solid var(--lx-line)}
 .lx-skill-checks span{font-size:12px;font-weight:600;color:var(--lx-ink)}
-@media(prefers-reduced-motion:no-preference){.lx-skill-item,.lx-skill-meter{animation:lx-skill-enter .18s ease-out}.lx-skill-item button{transition:transform .15s}.lx-skill-item button:active:not(:disabled){transform:scale(.97)}}
+@container lx (max-width:500px){.lx-skill-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:no-preference){
+  .lx-skill-item,.lx-skill-meter,.lx-skill-panel [role=status],.lx-skill-panel details[open]>:not(summary),.lx-skill-examples{animation:lx-skill-enter .18s ease-out}
+  .lx-skill-panel button,.lx-skill-panel summary{transition:transform .15s,opacity .15s}
+  .lx-skill-panel button:active:not(:disabled),.lx-skill-panel summary:active{transform:scale(.97)}
+}
 @keyframes lx-skill-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .lx-evolution-propose{display:flex;flex-wrap:wrap;gap:9px}
 .lx-evolution-propose label{display:grid;flex:1 1 150px;gap:4px;color:var(--lx-muted);font-size:12px}
 .lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
 .lx-page .lx-evolution-propose :is(input,select){font-size:16px;width:100%;box-sizing:border-box;min-height:44px}
 .lx-page .lx-evolution-propose [aria-invalid=true]{border-color:var(--lx-danger)}
-.lx-vault-mgr{margin:16px 0 0;padding:12px;border-radius:14px;background:var(--lx-soft);display:grid;gap:10px}
-.lx-vault-mgr h4{margin:0;font-size:14px;font-weight:600}
-.lx-vault-tabs,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.lx-vault-toolbar input{flex:1 1 140px;min-width:0;min-height:44px;font-size:16px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
-.lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:12.5px}
+.lx-vault-mgr{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.lx-vault-mgr h4,.lx-memory-counts h4{margin:0;font-size:14px;font-weight:600}
+.lx-vault-head,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lx-vault-head{justify-content:space-between}
+.lx-vault-toolbar input{flex:1 1 114px;min-width:0;min-height:44px;font-size:16px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
+.lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:13px;overflow-wrap:anywhere;white-space:normal}
 .lx-page .lx-vault-mgr button{min-width:44px}
-.lx-vault-mgr button[aria-pressed=true]{border-color:var(--lx-accent);color:var(--lx-ink);font-weight:600}
+.lx-vault-mgr button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--lx-accent);color:var(--lx-ink);font-weight:600;background:var(--lx-accent-soft)}
+.lx-vault-mgr .lx-sub{margin:0;line-height:1.55}
+.lx-vault-stats summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:13px;color:var(--lx-muted)}
+.lx-vault-results{display:grid;gap:8px}
+.lx-vault-results .lx-vault-head{scroll-margin-top:12px}
 @media(prefers-reduced-motion:no-preference){
-  .lx-vault-mgr .lx-light-act{transition:transform .14s ease,opacity .14s ease}
-  .lx-vault-mgr .lx-light-act:active{transform:scale(.97)}
-  .lx-vault-entry{animation:lxFadeIn .18s ease-out}
+  .lx-vault-mgr button,.lx-vault-stats summary{transition:transform .14s ease,opacity .14s ease}
+  .lx-vault-mgr button:active,.lx-vault-stats summary:active{transform:scale(.97)}
+  .lx-vault-entry,.lx-vault-stats[open]>.lx-cards,.lx-vault-mgr [role=status]{animation:lxFadeIn .18s ease-out}
 }
-.lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.lx-vault-entry{padding:10px;border-radius:12px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:6px}
-.lx-vault-content{margin:0;font-size:13px;line-height:1.55;color:var(--lx-ink);white-space:pre-wrap;word-break:break-word}
-.lx-vault-meta{font-size:11.5px;color:var(--lx-muted)}
-.lx-vault-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:var(--lx-soft);color:var(--lx-muted);font-size:11px}
+.lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.lx-vault-entry{padding:12px;border-radius:14px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:9px}
+.lx-vault-content{margin:0;font-size:14px;line-height:1.65;color:var(--lx-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.lx-vault-meta{font-size:12px;color:var(--lx-muted)}
+.lx-vault-meta time{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.lx-vault-pill{display:inline-flex;align-items:center;padding:3px 7px;border-radius:8px;background:var(--lx-soft);color:var(--lx-muted);font-size:12px}
+.lx-vault-pill[data-old]{color:var(--lx-danger);font-weight:600}
 .lx-relationship{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;padding:14px 0;border-radius:14px;background:var(--lx-soft)}
 .lx-relationship div{text-align:center;padding:0 6px;min-width:0}
 .lx-relationship div+div{border-inline-start:1px solid var(--lx-line)}
 .lx-relationship dt{font-size:12px;color:var(--lx-muted)}
 .lx-relationship dd{font:650 20px var(--lx-sans);font-variant-numeric:tabular-nums;margin:4px 0 0;color:var(--lx-ink)}
-.lx-memory-counts{margin:14px 0 0}
-.lx-memory-counts h4{font-size:14px;font-weight:600;margin:0 0 8px}
-.lx-memory-counts dl{padding:6px 12px;margin:0;background:var(--lx-soft);border-radius:14px}
-.lx-memory-counts dl>div{display:flex;align-items:baseline;gap:8px;padding:8px 0}
-.lx-memory-counts dl>div+div{border-block-start:1px solid var(--lx-line)}
-.lx-memory-counts dt{font-size:13px;overflow-wrap:anywhere}
-.lx-memory-counts dt span{display:inline-block;font-size:11px;font-variant-numeric:tabular-nums;color:var(--lx-muted);margin-right:10px}
-.lx-memory-counts dd{margin:0 0 0 auto;font:650 15px var(--lx-sans);font-variant-numeric:tabular-nums}
-.lx-memory-counts p{margin-top:7px}
+.lx-memory-counts{display:grid;gap:6px}
+.lx-memory-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));gap:6px}
+.lx-page .lx-memory-option{display:flex;gap:5px;align-items:center;justify-content:space-between;text-align:start;min-height:44px;padding:7px 10px;border:0;border-radius:11px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px;overflow-wrap:anywhere}
+.lx-memory-option b{font-size:15px;color:var(--lx-accent);font-variant-numeric:tabular-nums}
 
 /* 输入 */
 .lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
@@ -3315,10 +3594,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
   .lx-story .lx-portrait-frame{aspect-ratio:1/.89}
   .lx-story .lx-face-actions .lx-mini-btn{flex-direction:row;gap:10px}
 }
+@container lx (max-width:365px){.lx-shell-nav-item .lx-glyph{display:none}}
 @container lx (max-width:720px){
   .lx-shell-top{grid-template-columns:1fr auto;gap:16px;padding:18px var(--lx-gutter)}
   .lx-shell-nav{grid-row:2;grid-column:1/-1;width:100%;border-radius:20px;padding:4px}
-  .lx-shell .lx-shell-nav-item{flex:1;min-height:44px;padding:8px 4px;border-radius:15px}
+  .lx-shell .lx-shell-nav-item{flex:1;min-height:44px;gap:4px;padding:8px 2px;border-radius:15px;text-wrap:nowrap}
   .lx-shell .lx-shell-extra .lx-icon-button{width:44px;height:44px}
   .lx-page .lx-studio :is(input,textarea,select){font-size:16px}
   .lx-shell-extra{gap:14px}
@@ -4268,6 +4548,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const pages = [
         { id: 'status', icon: 'heart', body: StatusBody },
         { id: 'work', icon: 'tool', body: WorkBody },
+        { id: 'skills', icon: 'spark', body: SettingsBody },
         { id: 'settings', icon: 'sliders', body: SettingsBody },
       ]
       const current = pages.find((v) => v.id === view) || pages[0]
@@ -4294,7 +4575,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 savePreference('lianxi.theme', night ? 'day' : 'night')
                 setNight(!night)
               } }, h(Glyph, { name: night ? 'sun' : 'moon' })))),
-        h('main', { className: 'lx-shell-main' }, h(current.body, { t, studioDirty })),
+        h('main', { className: 'lx-shell-main' }, h(current.body, {
+          key: view, t, studioDirty, skillsOnly:view==='skills', onSkills:()=>go('skills'),
+        })),
         leaveTarget && h(ConfirmDialog, {
           title:t('studio.leaveTitle'), body:t('studio.leaveBody'),
           cancelLabel:t('studio.stay'), confirmLabel:t('studio.leave'),
@@ -4697,21 +4980,32 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className:'lx-sub' }, t('status.relationship.note')))
     }
 
-    function MemoryCounts({ data, kind, t }) {
-      const layers = kind === 'tiers'
-      const keys = layers ? ['identity','rules','knowledge','recent','archive'] : ['open','stale','done','cancelled']
-      if (!data || !keys.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) return null
-      const tr = key => t('status.' + kind + '.' + key)
-      return h('div', { className:'lx-memory-counts', 'data-lianxi-counts':kind },
-        h('h4', null, tr('title')),
-        h('dl', null, keys.map((key,index) => h('div', { key },
-          h('dt', null, layers && h('span', null, '0' + (index + 1)), tr(key)),
-          h('dd', null, String(data[key]))))),
-        h('p', { className:'lx-sub' }, tr('help')))
-    }
-
     const VAULT_TIERS = ['identity', 'rules', 'knowledge', 'recent', 'archive']
-    const VAULT_AFFAIR_FILTERS = ['all', 'open', 'stale', 'done', 'cancelled']
+    const VAULT_STATES = ['open', 'stale', 'done', 'cancelled']
+    const VAULT_RECENT = { mode:'tiers', key:'recent', query:'', offset:0 }
+    const validCounts = (data, keys) => data && keys.every(k => Number.isSafeInteger(data[k]) && data[k] >= 0)
+
+    function MemoryCounts({ data, kind, t, selected, onSelect, busy }) {
+      const layers = kind === 'tiers'
+      const keys = layers ? VAULT_TIERS : VAULT_STATES
+      if (!validCounts(data,keys)) return null
+      const all = layers ? 'hot' : 'all'
+      const attr = layers ? 'data-lianxi-vault-tier' : 'data-lianxi-vault-state'
+      const tr = key => t('status.' + kind + '.' + key)
+      const action = key => onSelect && {
+        type:'button', disabled:busy, 'aria-pressed':selected === key, [attr]:key,
+        onClick:() => onSelect(kind,key),
+      }
+      return h('div', { className:'lx-memory-counts', 'data-lianxi-counts':kind },
+        h('div', { className:'lx-vault-head' },
+          h('h4', null, tr('title')),
+          onSelect && h('button', { ...action(all), className:'lx-light-act', 'data-lianxi-vault-mode':kind },
+            layers && h(Glyph,{name:'search',size:15}), t('vault.mode.' + kind))),
+        h('div', { className:'lx-memory-options', role:'group', 'aria-label':tr('title'),
+          [layers ? 'data-lianxi-vault-tiers' : 'data-lianxi-vault-states']:true },
+          keys.map(key => h(onSelect ? 'button' : 'span', { key, className:'lx-memory-option', ...action(key) },
+            h('span', null, tr(key)), h('b', null, String(data[key]))))))
+    }
 
     function TurnMemory({sessionId,turn,seq,t}) {
       if (window.__LIANXI_PREVIEW__ || typeof sessionId !== 'string' || !sessionId.trim() ||
@@ -4816,32 +5110,51 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     function MemoryVaultManager({ t, tiers, affairs, active }) {
-      const [mode, setMode] = useState('tiers')
-      const [tier, setTier] = useState('recent')
-      const [stateFilter, setStateFilter] = useState('all')
+      const [filter, setFilter] = useState(VAULT_RECENT)
+      const {mode, key, query, offset} = filter
       const [draftQ, setDraftQ] = useState('')
-      const [query, setQuery] = useState('')
-      const [offset, setOffset] = useState(0)
       const [items, setItems] = useState([])
       const [total, setTotal] = useState(0)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [expanded, setExpanded] = useState({})
+      const [detail, setDetail] = useState(null)
       const [confirm, setConfirm] = useState(null)
       const reqRef = useRef(null)
+      const detailReq = useRef(null)
+      const writeReq = useRef(null)
+      const results = useRef(null)
+      const input = useRef(null)
       const limit = 25
-      const visible = active && !!tiers && !!affairs
+      const layers = mode === 'tiers'
+      const hot = layers && key === 'hot'
+      const waiting = hot && !query
+      const scope = hot ? t('vault.hot') : !layers && key === 'all' ? t('vault.mode.affairs') : t('status.' + mode + '.' + key)
       const canFetch = typeof fetch === 'function' && window.__LIANXI_PREVIEW__ !== true
+      const visible = active && canFetch && validCounts(tiers,VAULT_TIERS) && validCounts(affairs,VAULT_STATES)
+      const tr = (name,args) => t('vault.' + name,args)
 
-      const load = useCallback(async (opts = {}) => {
-        if (!active || !tiers || !affairs) return
-        if (!canFetch) { setError('unavailable'); return }
-        const nextMode = opts.mode ?? mode
-        const nextTier = opts.tier ?? tier
-        const nextState = opts.state ?? stateFilter
-        const nextQ = opts.q ?? query
-        const nextOffset = opts.offset ?? offset
+      function closeDetail() {
+        detailReq.current?.abort()
+        detailReq.current = null
+        setDetail(null)
+      }
+      function discard() {
+        closeDetail()
+        setItems([])
+        setTotal(0)
+        setConfirm(null)
+        setNotice('')
+        setError('')
+      }
+      function denied() {
+        discard()
+        setDraftQ('')
+        setError('denied')
+      }
+
+      async function load() {
+        if (!visible || waiting) return
         const controller = new AbortController()
         reqRef.current?.abort()
         reqRef.current = controller
@@ -4849,50 +5162,136 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setError('')
         setItems([])
         setTotal(0)
-        setExpanded({})
+        closeDetail()
         try {
-          const qs = nextMode === 'tiers'
-            ? `?view=tiers&tier=${encodeURIComponent(nextTier)}&q=${encodeURIComponent(nextQ)}&limit=${limit}&offset=${nextOffset}`
-            : `?view=affairs&state=${encodeURIComponent(nextState)}&q=${encodeURIComponent(nextQ)}&limit=50`
-          const res = await fetch(API_BASE + '/memory-vault' + qs, {
+          const params = new URLSearchParams({ view:mode, q:query, limit, offset })
+          if (layers) {
+            params.set('tier',key)
+            params.set('preview','1')
+          } else params.set('state',key)
+          const res = await fetch(API_BASE + '/memory-vault?' + params, {
             method:'GET', signal:controller.signal, cache:'no-store', mode:'same-origin', redirect:'error',
           })
           const data = await res.json().catch(() => null)
           if (reqRef.current !== controller) return
-          if (res.ok !== false && data?.ok === true && Array.isArray(data.items)) {
-            setItems(data.items)
-            setTotal(Number(data.total) || data.items.length)
-          } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
-            setItems([]); setTotal(0); setError('denied')
-          } else if (res.status === 404 || res.status === 405 || res.status === 503 || data?.reason === 'unsupported') {
-            setItems([]); setTotal(0); setError('unavailable')
-          } else {
-            setError('failed')
+          if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') return denied()
+          if (res.status === 404 || res.status === 405 || res.status === 503 || data?.reason === 'unsupported') {
+            setError('unavailable')
+            return
           }
+          if (!res.ok || !data?.ok || data.view !== mode || (layers ? data.tier : data.state) !== key ||
+              !Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < data.items.length ||
+              !data.items.every(item => typeof item?.id === 'string' && item.id && (layers
+                ? (hot ? VAULT_TIERS.includes(item.tier) && item.tier !== 'archive' : item.tier === key)
+                  && typeof item.preview === 'string' && (typeof item.content === 'string' ||
+                    (Number.isSafeInteger(item.chars) && item.chars >= item.preview.length))
+                : typeof item.content === 'string' && VAULT_STATES.includes(item.state) && (key === 'all' || key === item.state)))) {
+            setError('failed')
+            return
+          }
+          if (offset && data.total <= offset) {
+            setFilter({...filter,offset:Math.max(0,Math.ceil(data.total / limit) - 1) * limit})
+            return
+          }
+          setItems(data.items)
+          setTotal(data.total)
         } catch {
           if (reqRef.current === controller) setError('failed')
         } finally {
           if (reqRef.current === controller) { reqRef.current = null; setBusy(false) }
         }
-      }, [active, tiers, affairs, canFetch, mode, tier, stateFilter, query, offset])
+      }
 
       useEffect(() => {
         if (!visible) {
-          setItems([])
-          setConfirm(null)
-          setNotice('')
+          discard()
+          setDraftQ('')
+          setFilter(VAULT_RECENT)
+          setBusy(false)
           return
         }
         load()
-        return () => { reqRef.current?.abort(); reqRef.current = null }
-      }, [visible, mode, tier, stateFilter, query, offset])
+        return () => {
+          reqRef.current?.abort()
+          reqRef.current = null
+          detailReq.current?.abort()
+          detailReq.current = null
+        }
+      }, [visible, filter])
 
-      if (!visible) return null
+      // 其它页面撤回时，先收起全文和旧摘要。只提示刷新，不自动重查。
+      useEffect(() => {
+        if (!visible || waiting) return
+        let previous
+        return statusHub.subscribe((status,reason) => {
+          const counts = status?.memoryTiers
+          const removed = counts && previous && VAULT_TIERS.some(k => counts[k] < previous[k])
+          previous = counts
+          if (!removed && reason !== 'memory') return
+          discard()
+          if (writeReq.current && writeReq.current === reqRef.current) return
+          reqRef.current?.abort()
+          reqRef.current = null
+          setBusy(false)
+          setNotice(tr('changed'))
+        },discard)
+      }, [visible,waiting])
+
+      function choose(nextMode,nextKey) {
+        discard()
+        if (nextKey !== 'hot') setDraftQ('')
+        setFilter({mode:nextMode,key:nextKey,query:'',offset:0})
+        if (nextKey === 'hot') input.current?.focus()
+      }
+      const groups = ['tiers','affairs'].map(kind => h(MemoryCounts, {
+        key:kind, t, kind, data:kind === 'tiers' ? tiers : affairs, selected:mode === kind ? key : null,
+        onSelect:visible ? choose : null, busy,
+      }))
+      if (!visible) return h('div', null, groups, active && !canFetch && h('p',{className:'lx-sub'},tr('err.unavailable')))
+
+      async function expand(item) {
+        const {id,tier} = item
+        closeDetail()
+        if (detail?.id === id || busy) return
+        // 兼容仍随列表返回全文的旧版接口。跨层结果只按记录的实际所属层读取。
+        if (typeof item.content === 'string') return setDetail({id,content:item.content})
+        const controller = new AbortController()
+        detailReq.current = controller
+        setDetail({id,pending:true})
+        try {
+          const params = new URLSearchParams({view:'detail',tier,id})
+          const res = await fetch(API_BASE + '/memory-vault?' + params, {
+            method:'GET', signal:controller.signal, cache:'no-store', mode:'same-origin', redirect:'error',
+          })
+          const data = await res.json().catch(() => null)
+          if (detailReq.current !== controller) return
+          if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') return denied()
+          if (!res.ok || !data?.ok || data.view !== 'detail' || data.item?.id !== id || data.item.tier !== tier || typeof data.item.content !== 'string') {
+            if (res.status === 404 || data?.reason === 'not-found' || data?.ok) {
+              setDetail(null)
+              setItems(rows => rows.filter(row => row.id !== id))
+              setTotal(n => n - 1)
+              setNotice(tr('missing'))
+            } else setDetail({id,error:true})
+            return
+          }
+          // 详情重新通过了来源和权限检查。用本次状态替换目录中的旧标记，收起后不留全文。
+          const {content,...fresh}=data.item
+          setItems(rows=>rows.map(row=>row.id===id ? fresh : row))
+          setDetail({id,content})
+        } catch {
+          if (detailReq.current === controller) setDetail({id,error:true})
+        } finally {
+          if (detailReq.current === controller) detailReq.current = null
+        }
+      }
 
       async function mutate(payload) {
-        if (!canFetch || busy || reqRef.current) return
+        if (!visible || busy || reqRef.current) return
+        closeDetail()
         const controller = new AbortController()
         reqRef.current = controller
+        writeReq.current = controller
         setBusy(true)
         setConfirm(null)
         setError('')
@@ -4906,90 +5305,87 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const data = await res.json().catch(() => null)
           if (reqRef.current !== controller) return
           if (res.ok !== false && data?.ok === true) {
-            if (payload.action === 'sweep-archive') setNotice(t('vault.done.sweep-archive', { n: data.result?.moved ?? 0 }))
-            else setNotice(t('vault.done.' + payload.action))
+            if (payload.action === 'sweep-archive') {
+              if (!Number.isSafeInteger(data.result?.moved)) throw Error('invalid archive count')
+              setNotice(tr('done.sweep-archive', { n:data.result.moved }))
+            } else setNotice(tr('done.' + payload.action))
             await load()
           } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
-            setItems([])
-            setTotal(0)
-            setError('denied')
+            denied()
+          } else if (res.status === 404 || data?.reason === 'not-found') {
+            discard()
+            setNotice(tr('missing'))
           } else {
             setError('failed')
           }
         } catch {
           if (reqRef.current === controller) setError('failed')
         } finally {
+          if (writeReq.current === controller) writeReq.current = null
           if (reqRef.current === controller) { reqRef.current = null; setBusy(false) }
         }
       }
 
-      const submitSearch = (event) => {
-        event?.preventDefault?.()
-        setOffset(0)
-        setQuery(draftQ.trim().slice(0, 100))
+      const submitSearch = event => {
+        event.preventDefault()
+        const q = draftQ.trim()
+        if (busy || (hot && !q)) return
+        discard()
+        setFilter({...filter,query:q,offset:0})
       }
-      const toggleExpand = (id) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }))
-      const fmtDate = (ts) => Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : ''
-
-      return h('div', { className: 'lx-vault-mgr', 'data-lianxi-vault-mgr': true },
-        h('div', { className: 'lx-evolution-title' },
-          h('h4', null, t('vault.title')),
-          h('div', { className: 'lx-vault-actions' },
-            (mode === 'tiers' && (tier === 'recent' || tier === 'archive')) && h('button', {
-              type: 'button', className: 'lx-light-act', disabled: busy,
-              'data-lianxi-vault-action': 'sweep-archive',
-              onClick: () => mutate({ action: 'sweep-archive' }),
-            }, t('vault.sweep')),
-            h('button', {
-              type: 'button', className: 'lx-light-act', disabled: busy,
-              'data-lianxi-vault-action': 'refresh',
-              onClick: () => load(),
-            }, t('vault.refresh')))),
-        h('div', { className: 'lx-vault-tabs' },
-          h('button', {
-            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'tiers',
-            'data-lianxi-vault-mode': 'tiers',
-            onClick: () => { setMode('tiers'); setOffset(0); setNotice('') },
-          }, t('vault.mode.tiers')),
-          h('button', {
-            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'affairs',
-            'data-lianxi-vault-mode': 'affairs',
-            onClick: () => { setMode('affairs'); setOffset(0); setNotice('') },
-          }, t('vault.mode.affairs'))),
-        mode === 'tiers'
-          ? h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-tiers': true }, VAULT_TIERS.map((name, i) => h('button', {
-            key: name, type: 'button', className: 'lx-light-act', 'aria-pressed': tier === name,
-            'data-lianxi-vault-tier': name,
-            onClick: () => { setTier(name); setOffset(0); setNotice('') },
-          }, '0' + (i + 1) + ' ' + t('status.tiers.' + name) + ' (' + (tiers[name] ?? 0) + ')')))
-          : h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-states': true }, VAULT_AFFAIR_FILTERS.map((st) => h('button', {
-            key: st, type: 'button', className: 'lx-light-act', 'aria-pressed': stateFilter === st,
-            'data-lianxi-vault-state': st,
-            onClick: () => { setStateFilter(st); setOffset(0); setNotice('') },
-          }, st === 'all' ? t('vault.all') : t('status.affairs.' + st) + ' (' + (affairs[st] ?? 0) + ')'))),
-        h('form', { className: 'lx-vault-toolbar', onSubmit: submitSearch },
-          h('input', {
-            type: 'text', value: draftQ, maxLength: 100, autoComplete:'off', spellCheck:false,
-            placeholder: t('vault.searchPlaceholder'),
-            'aria-label': t('vault.searchPlaceholder'),
-            'data-lianxi-vault-search': true,
-            onChange: (e) => setDraftQ(e.target.value),
-          }),
-          h('button', { type: 'submit', className: 'lx-light-act', disabled: busy }, t('vault.search'))),
-        busy && h('p', { className: 'lx-sub', role: 'status' }, t('vault.loading')),
-        error && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-vault-error': error }, t('vault.err.' + error)),
-        notice && h('p', { className: 'lx-notice', role: 'status' }, notice),
-        !busy && !error && items.length === 0 && h('p', { className: 'lx-sub', 'data-lianxi-vault-empty': true }, t('vault.empty')),
+      const page = next => {
+        discard()
+        setFilter({...filter,offset:next})
+        results.current?.scrollIntoView?.({block:'start'})
+        results.current?.focus?.({preventScroll:true})
+      }
+      const date = (at,label) => {
+        if (!Number.isFinite(at)) return null
+        const time = new Date(at)
+        if (!Number.isFinite(time.getTime())) return null
+        const value = time.toLocaleDateString(t('status.experience.locale'))
+        return h('time', {dateTime:time.toISOString()}, label ? tr(label,{date:value}) : value)
+      }
+      const hint = hot ? t('status.tiers.help') : key === 'archive' ? tr('archiveHelp') : !layers ? t('status.affairs.help') : null
+      const searchText = tr('searchPlaceholder',{scope})
+      return h('div', { className:'lx-vault-mgr', 'data-lianxi-vault-mgr':true },
+        groups,
+        h('div', { className:'lx-vault-results', role:'region', 'aria-label':tr('title') },
+          h('div', { className:'lx-vault-head', ref:results, tabIndex:-1 },
+            h('h4', null, scope),
+            h('div', {className:'lx-vault-actions'},
+              layers && (key === 'recent' || key === 'archive') && h('button', {
+                type:'button', className:'lx-light-act', disabled:busy, 'data-lianxi-vault-action':'sweep-archive',
+                onClick:() => setConfirm({ title:tr('confirm.sweepTitle'), body:tr('confirm.sweepBody'), payload:{action:'sweep-archive'} }),
+              }, tr('sweep')),
+              !waiting && h('button', {
+                type:'button', className:'lx-light-act', disabled:busy, 'data-lianxi-vault-action':'refresh',
+                onClick:() => { setNotice(''); load() },
+              }, tr('refresh')))),
+          hint && h('p',{className:'lx-sub'},hint),
+          h('form', { className:'lx-vault-toolbar', onSubmit:submitSearch, role:'search' },
+            h('input', {
+              ref:input, type:'search', value:draftQ, maxLength:100, autoComplete:'off', spellCheck:false,
+              placeholder:searchText, 'aria-label':searchText, 'data-lianxi-vault-search':true,
+              onChange:e => setDraftQ(e.target.value),
+            }),
+            h('button', { type:'submit', className:'lx-primary', disabled:busy || (hot && !draftQ.trim()) }, tr('search')),
+            query && h('button',{ type:'button', className:'lx-light-act', disabled:busy,
+              'data-lianxi-vault-action':'clear', onClick:() => { setDraftQ(''); choose(mode,key) } },tr('reset'))),
+          busy && h('p',{className:'lx-sub',role:'status'},tr('loading')),
+          error && h('p',{className:'lx-notice',role:'alert','data-lianxi-vault-error':error},tr('err.'+error)),
+          notice && h('p',{className:'lx-notice',role:'status'},notice),
+          !busy && !waiting && !error && !notice && !items.length && h('p',{className:'lx-sub',role:'status','data-lianxi-vault-empty':true},
+            tr(query ? 'noMatch' : 'empty')),
+          items.length > 0 && h('p',{className:'lx-sub',role:'status'},
+            tr('pageInfo',{start:offset+1,end:offset+items.length,total}))),
         items.length > 0 && h('ul', { className: 'lx-vault-list', 'data-lianxi-vault-list': true }, items.map((item) => {
-          const text = String(item.content || '')
-          const long = text.length > 120
-          const isOpen = !!expanded[item.id]
           if (mode === 'affairs') {
             return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
-              h('p', { className: 'lx-vault-content' }, text),
+              h('p', { className: 'lx-vault-content', dir:'auto' }, item.content),
               h('div', { className: 'lx-vault-meta' },
                 h('span', { className: 'lx-vault-pill' }, t('status.affairs.' + item.state)),
-                fmtDate(item.lastMentionAt) && h('span', null, fmtDate(item.lastMentionAt)),
+                date(item.lastMentionAt,'mentionedAt'),
                 !item.mutable && h('span', null, t('vault.workImmutable'))),
               item.mutable && h('div', { className: 'lx-vault-actions' },
                 (item.state === 'open' || item.state === 'stale') && h('button', {
@@ -5008,21 +5404,32 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   onClick: () => mutate({ action: 'affair-state', id: item.id, state: 'open' }),
                 }, t('vault.reopen'))))
           }
-          const isArchive = tier === 'archive'
-          const originKey = item.origin === 'user' || item.origin === 'self' ? item.origin : 'unknown'
+          const isArchive = item.tier === 'archive'
+          const current = detail?.id === item.id ? detail : null
+          const long = (typeof item.content === 'string' ? item.content.length : item.chars) > item.preview.length
+          const source = item.recordType === 'work' ? 'work'
+            : item.derived === true || ['derived','retelling'].includes(item.recordType) ? 'derived'
+            : item.recordType === 'speech' && ['user','self'].includes(item.origin) ? item.origin : 'unknown'
+          const old = item.validity === 'superseded' || item.validity === 'invalid'
           const reason = item.archiveDecision?.reason
-          return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
-            h('p', { className: 'lx-vault-content' }, isOpen || !long ? text : (item.preview || text.slice(0, 120)) + '…'),
-            h('div', { className: 'lx-vault-meta' },
-              h('span', { className: 'lx-vault-pill' }, item.layer),
-              h('span', { className: 'lx-vault-pill' }, t('vault.origin.' + originKey)),
-              item.layer === 'anchor' && h('span', { className: 'lx-vault-pill' }, t('vault.anchorBadge')),
-              item.protected && h('span', { className: 'lx-vault-pill' }, t('vault.protectedBadge')),
-              reason && t('vault.reason.' + reason) !== 'vault.reason.' + reason && h('span', { className: 'lx-vault-pill' }, t('vault.reason.' + reason)),
-              fmtDate(isArchive ? item.archivedAt : item.createdAt) && h('span', null, fmtDate(isArchive ? item.archivedAt : item.createdAt))),
+          return h('li', { key:item.id, className:'lx-vault-entry', 'data-lianxi-vault-item':item.id },
+            h('div', {className:'lx-vault-meta'},
+              h('span',{className:'lx-vault-pill'},t('status.tiers.' + item.tier)),
+              h('span',{className:'lx-vault-pill'},tr('origin.' + source)),
+              old && h('strong',{className:'lx-vault-pill','data-old':item.validity},tr(item.validity)),
+              date(item.createdAt)),
+            h('p', {className:'lx-vault-content',dir:'auto'},
+              current?.content !== undefined ? current.content : item.preview + (long ? '…' : '')),
+            current?.pending && h('p',{className:'lx-sub',role:'status'},tr('loading')),
+            current?.error && h('p',{className:'lx-notice',role:'alert'},tr('err.failed')),
+            (item.layer === 'anchor' || item.protected || reason || isArchive) && h('div', {className:'lx-vault-meta'},
+              item.layer === 'anchor' && h('span',{className:'lx-vault-pill'},tr('anchorBadge')),
+              item.protected && h('span',{className:'lx-vault-pill'},tr('protectedBadge')),
+              reason && tr('reason.'+reason) !== 'vault.reason.' + reason && h('span',null,tr('reason.'+reason)),
+              isArchive && date(item.archivedAt,'archivedAt')),
             h('div', { className: 'lx-vault-actions' },
-              long && h('button', { type: 'button', className: 'lx-light-act', onClick: () => toggleExpand(item.id) },
-                isOpen ? t('vault.collapse') : t('vault.expand')),
+              long && h('button', { type:'button', className:'lx-light-act', disabled:busy, 'aria-expanded':!!current,
+                'data-lianxi-vault-action':'expand', onClick:() => expand(item) },tr(current ? 'collapse' : 'expand')),
               !isArchive && h('button', {
                 type: 'button', className: 'lx-light-act', disabled: busy,
                 'data-lianxi-vault-action': item.protected ? 'unprotect' : 'protect',
@@ -5037,7 +5444,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   payload: { action: 'withdraw', id: item.id },
                 }),
               }, t('vault.withdraw')),
-              isArchive && h('button', {
+              isArchive && !old && h('button', {
                 type: 'button', className: 'lx-light-act', disabled: busy,
                 'data-lianxi-vault-action': 'restore-archive',
                 onClick: () => mutate({ action: 'restore-archive', id: item.id }),
@@ -5052,12 +5459,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 }),
               }, t('vault.removeArchive'))))
         })),
-        mode === 'tiers' && total > limit && h('div', { className: 'lx-vault-actions' },
-          h('span', { className: 'lx-sub' }, t('vault.pageInfo', { total })),
-          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset === 0,
-            onClick: () => setOffset(Math.max(0, offset - limit)) }, t('vault.prev')),
-          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset + limit >= total,
-            onClick: () => setOffset(offset + limit) }, t('vault.next'))),
+        total > limit && h('div', { className:'lx-vault-actions' },
+          h('button', { type:'button', className:'lx-light-act', disabled:busy || offset === 0,
+            'data-lianxi-vault-action':'prev', onClick:() => page(Math.max(0,offset - limit)) }, tr('prev')),
+          h('span', {className:'lx-sub'},tr('pageInfo',{start:offset+1,end:offset+items.length,total})),
+          h('button', { type:'button', className:'lx-light-act', disabled:busy || offset + limit >= total,
+            'data-lianxi-vault-action':'next', onClick:() => page(offset + limit) }, tr('next'))),
         confirm && h(ConfirmDialog, {
           title: confirm.title,
           body: confirm.body,
@@ -6126,23 +6533,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             // ─── 子界面 04：本子·治理（记忆&治理 + 本子 + 画册 + 日志清理） ───
             h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vault', hidden: subTab !== 'vault' },
               h(Studio, { t, snapshot, visible:subTab === 'vault', studioDirty }),
-              // 记忆 & 治理
               h('section', { className: 'lx-section', 'data-lianxi-memory': true },
-                h('h3', { className: 'lx-section-title' }, t('status.memory.title')),
-                h('div', { className: 'lx-cards' },
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'memory' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.memory || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.nodes'))),
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'review' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.reviewPending || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.review'))),
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'audit' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.auditCount || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.audit'))),
-                ),
-                h(MemoryCounts, { data:snapshot.memoryTiers, kind:'tiers', t }),
-                h(MemoryCounts, { data:snapshot.affairs, kind:'affairs', t }),
-                snapshot.memoryTiers && h(MemoryVaultManager, { t, tiers:snapshot.memoryTiers, affairs:snapshot.affairs, active:subTab === 'vault' }),
+                h('h3', { className: 'lx-section-title' }, h(Glyph,{name:'book'}), t('status.memory.title')),
+                snapshot.memoryTiers
+                  ? h(MemoryVaultManager, { t, tiers:snapshot.memoryTiers, affairs:snapshot.affairs, active:subTab === 'vault' && !error })
+                  : h('p',{className:'lx-sub'},t('status.memory.private')),
+                h('details',{className:'lx-vault-stats'},
+                  h('summary',null,t('status.memory.stats')),
+                  h('div', { className: 'lx-cards' },
+                    [['memory',snapshot.memory,'nodes'], ['review',snapshot.reviewPending,'review'], ['audit',snapshot.auditCount,'audit']]
+                      .map(([key,value,label]) => Number.isSafeInteger(value) && h('div', { key,className:'lx-card', 'data-lianxi-card':key },
+                        h('span', { className:'lx-card-value' }, String(value)),
+                        h('span', { className:'lx-card-label' }, t('status.memory.' + label)))))),
               ),
 
               // 旧宿主、离线演示与非所有者只显示计数，忽略旧状态中附带的文本与外部链接。
@@ -6200,7 +6602,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // ---- 面板二：设置 ----
     const GOVERNANCE_GUARDS = ['reviewEnabled', 'auditEnabled']
-    const DANGER_GUARDS = ['selfEvolutionEnabled','autoEssayEnabled','skillAutoAdoptEnabled']
+    const DANGER_GUARDS = ['selfEvolutionEnabled','autoEssayEnabled','skillAutoAdoptEnabled','skillModelReviewEnabled']
 
     function SwitchRow({ label, hint, checked, disabled, danger, onChange }) {
       return h('div', { className: 'lx-row', 'data-lianxi-row': 'switch' },
@@ -7333,56 +7735,173 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             } })))
     }
 
-    // 仅打开所有者治理页并主动读取时才请求草稿。角色或开关改变时丢弃迟到的响应。
-    function SkillPanel({t,config,active,pending,toggle,apply}) {
+    const SKILL_TYPES = ['concise-reply','answer-first','listen-first','one-step','verify-first','confirm-scope']
+    const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','incomplete','cancelled','withdrawn','privacy','bad-response',
+      'regression','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
+      'limit','inactive','model','stale','integrity','forbidden','unsupported'])
+    const skillGroup = row => ['candidate','drafted','evaluated'].includes(row.state) ? 'pending'
+      : row.state === 'approved' && row.active ? 'active' : 'history'
+
+    // 所有者进入独立页才自动读取。旧设置栏保留手动入口，不在后台读取或提交。
+    function SkillPanel({t,config,active,pending,toggle,apply,standalone=false}) {
       const [source,setSource]=useState(null)
       const [review,setReview]=useState(null)
-      const items=review?.items
-      const quota=review?.quota
-      const automatic=config.skillAutoAdoptEnabled===true
+      const [view,setView]=useState(null)
       const [busy,setBusy]=useState(false)
-      const [failure,setFailure]=useState(false)
+      const [failure,setFailure]=useState(null)
+      const [notice,setNotice]=useState(null)
       const [confirm,setConfirm]=useState(null)
       const request=useRef(null)
+      const latest=useRef(null)
+      const intent=useRef(null)
+      const polls=useRef(0)
+      const streamRevision=useRef(null)
+      const [updated,setUpdated]=useState(0)
       const tr=(name,args)=>t('settings.skills.'+name,args)
-      const enabled=active && config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
-      const paused=!enabled || config.skillDailyLimit===0 || !!review?.quotaError || quota?.remaining===0
+      const reason=code=>tr('reason.'+(SKILL_MESSAGES.has(code) ? code : 'unknown'))
+      const automatic=config.skillAutoAdoptEnabled===true
+      const model=config.skillModelReviewEnabled===true
+      const enabled=config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
+      const quota=review?.quota
+      const exhausted=config.skillDailyLimit===0 || quota?.remaining===0
+      const suspended=config.engineEnabled===false || config.workModeEnabled===true
+      const paused=!enabled || suspended || review?.enabled===false || !!review?.quotaError
+      const running=review?.items.some(row=>['pending','running'].includes(row.modelReview?.status))
+
+      function dismiss() {
+        intent.current=null
+        setConfirm(null)
+      }
       useEffect(()=>{
         setSource(null)
         setReview(null)
-        setConfirm(null)
+        setView(null)
+        dismiss()
         setBusy(false)
-        setFailure(false)
-        return ()=>{ request.current?.abort(); request.current=null }
-      },[active,enabled,automatic,config.skillDailyLimit])
+        setFailure(null)
+        setNotice(null)
+        if (active && standalone) send(null,'open')
+        return ()=>{
+          request.current?.abort()
+          request.current=null
+          latest.current=null
+          intent.current=null
+        }
+      },[active,standalone,config.selfEvolutionEnabled,config.reviewEnabled,config.auditEnabled,
+        config.engineEnabled,config.workModeEnabled,automatic,model,config.skillDailyLimit])
+      // 只有正在查看技能的所有者订阅变更号。模型、技能详情和对话原文均不进推送。
+      useEffect(()=>{
+        if (!standalone || !active) return
+        return statusHub.subscribe(status=>{
+          if (status?.studio!==true || !Number.isSafeInteger(status.skillRevision)) return
+          const before=streamRevision.current
+          streamRevision.current=status.skillRevision
+          if (before!==null && before!==status.skillRevision) setUpdated(v=>v+1)
+        },()=>{})
+      },[standalone,active])
+      useEffect(()=>{
+        if (!active || !standalone || !updated || busy || pending || confirm) return
+        const timer=setTimeout(()=>{ setUpdated(0); send(null,'sync') },180)
+        return ()=>clearTimeout(timer)
+      },[active,standalone,updated,busy,pending,confirm])
+      useEffect(()=>{
+        if (!active || !standalone || !model || paused || !running || pending || busy || confirm || polls.current>=5) return
+        const timer=setTimeout(()=>send(null,'poll'),3000)
+        return ()=>clearTimeout(timer)
+      },[active,standalone,model,paused,running,pending,busy,confirm,review])
       if (!active) return null
-      async function send(body) {
-        if (request.current || pending || (paused && body && !['reject','rollback'].includes(body.action))) return
+
+      async function send(body,why='action') {
+        if (request.current || (body && (pending || latest.current!==review))) return
         const controller=new AbortController()
         request.current=controller
         const timer=setTimeout(()=>controller.abort(),10000)
-        setConfirm(null)
+        if (why==='poll') polls.current++
+        else if (why!=='sync') polls.current=0
+        dismiss()
         setBusy(true)
-        setFailure(false)
+        setFailure(null)
+        if (why!=='sync') setNotice(null)
         try {
           const result=await fetch(API_BASE+'/skill-evolution',{
-            method:body?'POST':'GET',signal:controller.signal,cache:'no-store',credentials:'same-origin',redirect:'error',
+            method:body?'POST':'GET',signal:controller.signal,cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',
             ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}),
           })
           const data=await result.json()
           if (request.current!==controller) return
           if (result.ok===false || !data?.ok || !Array.isArray(data.state?.items)) {
-            setFailure(data?.reason==='limit'?'exhausted':'failed')
+            const code=data?.reason
+            setFailure(code==='disabled' ? tr('disabled') : SKILL_MESSAGES.has(code) ? reason(code) : tr('failed'))
+            latest.current=null
             setReview(null)
             return
           }
+          latest.current=data.state
           setReview(data.state)
+          if (body) {
+            const changed=data.state.items.find(row=>row.id===body.id)
+            setView(changed ? skillGroup(changed) : null)
+            setNotice(tr('saved'))
+          } else if (why==='refresh') setNotice(tr('refreshed'))
         } catch {
-          if (request.current===controller) { setReview(null); setFailure('failed') }
+          if (request.current===controller) {
+            latest.current=null
+            setReview(null)
+            setFailure(tr('failed'))
+          }
         } finally {
           clearTimeout(timer)
           if (request.current===controller) {request.current=null;setBusy(false)}
         }
+      }
+
+      const stamped=at=>Number.isFinite(at) && Number.isFinite(new Date(at).getTime())
+        ? new Date(at).toLocaleDateString(t('status.experience.locale')) : null
+      function topic(row) {
+        return h('div',{className:'lx-skill-head'},
+          h('strong',null,tr(row.category)),
+          row.scope && h('span',{className:'lx-skill-scope'},tr('private',{scope:row.scope})))
+      }
+      function progress(row) {
+        const at=stamped(row.lastAt)
+        return h('li',{key:row.scope+'-'+row.category,className:'lx-skill-item','data-lianxi-skill-progress':row.category},
+          topic(row),
+          h('div',{className:'lx-skill-head'},
+            h('span',null,tr('progressCount',{count:row.count,required:row.required})),
+            at && h('span',{className:'lx-sub'},tr('updated',{at}))),
+          h('div',{className:'lx-skill-track','aria-hidden':true},
+            Array.from({length:row.required},(_,n)=>h('i',{key:n,'data-filled':n<row.count}))),
+          (row.waiting || row.improving) && h('p',{className:'lx-sub'},tr(row.waiting?'waiting':'improving')))
+      }
+      function examples() {
+        return h('div',{className:'lx-skill-examples'},
+          h('h4',null,tr('learning')),h('p',{className:'lx-sub'},tr('examples')),
+          h('dl',null,SKILL_TYPES.map(kind=>h('div',{key:kind},
+            h('dt',null,tr(kind)),h('dd',{lang:'zh'},tr('example.'+kind))))))
+      }
+
+      function comparison(row) {
+        const total=row.checks?.length
+        if (!total) return null
+        return h('details',{'data-lianxi-skill-comparison':true},
+          h('summary',null,tr('scores',{before:row.currentScore+'/'+total,after:row.draftScore+'/'+total})),
+          h('p',{className:'lx-sub'},tr('explain')),
+          h('ul',{className:'lx-skill-checks'},row.checks.map((c,index)=>h('li',{key:index},
+            h('div',{className:'lx-skill-head'},c.name,h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss'))),
+            ['input','before','after'].map(field=>typeof c[field]==='string' &&
+              h('p',{key:field,dir:'auto'},h('b',null,tr(field)),field!=='input' && c[field]==='' ? tr('noHint') : c[field]))))))
+      }
+      function reviewStatus(status) {
+        if (!status || !['pending','running','passed','held'].includes(status.status)) return null
+        const scored=[status.currentScore,status.draftScore,status.total].every(Number.isFinite)
+        return h('div',{className:'lx-skill-note','data-lianxi-skill-model':status.status},
+          h('strong',null,tr('modelTitle')+' · '+tr('model.'+status.status)),
+          scored && h('p',null,tr('model.scores',{a:status.currentScore,b:status.draftScore,total:status.total})),
+          scored && Array.isArray(status.checks) && status.checks.length===status.total &&
+            h('ul',{className:'lx-skill-checks'},status.checks.map((c,i)=>h('li',{key:i},
+              h('div',{className:'lx-skill-head'},c.name,
+                h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss')))))),
+          status.reason && h('p',null,reason(status.reason)))
       }
       function preview({id,markdown}) {
         // 只排版固定模板的二级标题。其余内容始终作为文本节点，不解析 HTML 或外部链接。
@@ -7399,65 +7918,132 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             onClick:()=>setSource(raw?null:id)},tr(raw?'readable':'raw')))
       }
       function item(row) {
-        const {id,revision,state,category}=row
-        const total=row.checks?.length
+        const {id,state,category,revision}=row
         const byLianxi=row.adoptedBy==='engine'
-        const button=(action,decision=false,locked=false)=>{
-          const intent={action,id,revision}
-          const hint=action==='rollback' ? (byLianxi?'withdrawAuto':'rollbackHint')
-            : action==='reject' ? 'rejectHint' : automatic?'confirmActive':'confirmFile'
-          return h('button',{type:'button',className:action==='approve'?'lx-primary':'lx-light-act',
-            disabled:busy||pending||locked||(paused && !['reject','rollback'].includes(action)),'data-lianxi-skill-action':action,
-            onClick:()=>decision?setConfirm({intent,category,hint}):send(intent)},tr(action))
+        const approved=state==='approved'
+        const exported=row.exported===true || (row.exported===undefined && approved && !byLianxi && !!row.slug)
+        const dates=row.evidence?.map(entry=>stamped(entry.at)).filter(Boolean)
+        const latestCheck=row.checks?.length>0 && row.draftScore===row.checks.length &&
+          (row.draftScore>row.currentScore || row.modelReview?.status==='passed')
+        const blocked=['withdrawn','superseded','regression','related-changed','model'].includes(row.blocker)
+        const button=(action,hint,locked=false)=>{
+          const readOnly=action==='reject' || action==='rollback'
+          const free=action==='activate' && approved
+          const disabled=busy || pending || locked || (!readOnly && (paused || (!free && exhausted)))
+          const choose=()=>{
+            if (disabled || request.current || latest.current!==review) return
+            const payload={action,id,revision}
+            if (!hint) return send(payload)
+            intent.current=payload
+            setConfirm({payload,hint,category,scope:row.scope})
+          }
+          const primary=action==='activate' || (action==='approve' && !row.canActivate)
+          return h('button',{type:'button',className:primary?'lx-primary':'lx-light-act',
+            disabled,'data-lianxi-skill-action':action,onClick:choose},tr(hint==='recheckHint'?'recheck':action))
         }
-        return h('li',{key:id,className:'lx-skill-item'},
-          h('strong',null,tr(category)+' · '+tr(state)),
-          h('span',{className:'lx-sub'},tr('count',{n:row.evidenceCount})),
-          state==='approved' && h('span',{className:'lx-sub','data-lianxi-adopted':byLianxi?'auto':'owner'},
-            tr(byLianxi?'automatic':'manual')+' · '+tr(row.active?'applied':'dormant')),
-          ['candidate','drafted','evaluated'].includes(state) &&
-            h('span',{className:'lx-sub'},tr(row.autoEligible && automatic?'autoPending':'manualPending')),
-          row.markdown && preview(row),
-          total>0 && h('details',null,
-            h('summary',null,tr('scores',{before:row.currentScore+'/'+total,after:row.draftScore+'/'+total})),
-            h('p',{className:'lx-sub'},tr('explain')),
-            h('ul',{className:'lx-skill-checks'},row.checks.map(c=>h('li',{key:c.name},c.name,
-              h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss')))))),
-          state==='approved' && !byLianxi && h('code',null,'skill-drafts/'+row.slug+'/SKILL.md'),
+        return h('li',{key:id,className:'lx-skill-item','data-lianxi-skill-state':state},
+          topic(row),
+          h('div',{className:'lx-skill-meta'},
+            h('b',null,tr(approved && exported && !row.active?'exported':state)),
+            Number.isSafeInteger(row.version) && h('span',null,tr('version',{n:row.version})),
+            Number.isSafeInteger(row.level) && h('span',null,tr('level',{n:row.level})),
+            row.latest===true && h('span',null,tr('latest')),
+            Number.isSafeInteger(row.evidenceCount) && h('span',null,tr('count',{n:row.evidenceCount}))),
+          approved && h('p',{className:'lx-sub','data-lianxi-adopted':byLianxi?'auto':'owner'},
+            tr(byLianxi ? 'automatic' : exported ? 'manual' : 'activeByOwner'),
+            typeof row.active==='boolean' && ' · '+tr(row.active?'applied':exported?'exportOnly':'dormant')),
+          skillGroup(row)==='pending' && h('p',{className:'lx-sub'},tr(row.autoEligible && automatic?'autoPending':'manualPending')),
+          row.previousMethod && h('p',{className:'lx-skill-copy'},
+            h('b',null,Number.isSafeInteger(row.previousVersion) ? tr('previous',{n:row.previousVersion}) : tr('beforeMethod')),row.previousMethod),
+          row.method && h('p',{className:'lx-skill-copy'},h('b',null,tr('method')),row.method),
+          Number.isSafeInteger(row.usage?.applied) && Number.isSafeInteger(row.usage?.corrected) &&
+            h('p',{className:'lx-sub'},tr('usageCount',row.usage)),
+          dates?.length>0 && h('p',{className:'lx-sub'},tr('evidence')+' · '+dates.join('、')),
+          row.links?.length>0 && h('div',{className:'lx-skill-note'},
+            h('h4',null,tr('links')),
+            row.links.map((link,i)=>h('p',{key:i},tr(link.category)+' · '+tr(link.decision),link.reason && ' · '+link.reason))),
+          row.markdown && h('details',null,h('summary',null,tr('proposal')),preview(row)),
+          comparison(row),
+          reviewStatus(row.modelReview),
+          row.blocker && row.blocker!=='model' && h('p',{className:'lx-sub'},reason(row.blocker)),
+          exported && row.slug && h('code',null,'skill-drafts/'+row.slug+'/SKILL.md'),
           h('div',{className:'lx-evolution-actions'},
-            ['candidate','drafted','evaluated'].includes(state) && button('reject',true),
-            state==='candidate' && button('draft'),
-            state==='drafted' && button('evaluate'),
-            state==='evaluated' && button('approve',true,!(row.draftScore>row.currentScore && row.draftScore===total)),
-            state==='approved' && button('rollback',true)))
+            skillGroup(row)==='pending' && button('reject','rejectHint'),
+            state==='candidate' && button('draft',null,blocked),
+            state==='drafted' && button('evaluate',null,blocked),
+            row.canRetry===true && enabled && (!row.modelReview || model) &&
+              button('retry',row.modelReview?'retryHint':'recheckHint'),
+            state==='evaluated' && button('approve','confirmFile',blocked || !latestCheck),
+            row.canActivate===true && (state==='evaluated' || approved) && button('activate',exported?'activateKept':'activateHint',
+              blocked || (state==='evaluated' && !latestCheck)),
+            approved && row.canRollback!==false && button('rollback',byLianxi?'withdrawAuto':exported?'rollbackHint':'withdrawRule')))
       }
-      return h('section',{className:'lx-section lx-evolution','data-lianxi-group':'skill-evolution'},
-        h('div',{className:'lx-evolution-title'},
-          h('h3',{className:'lx-section-title'},tr('title')),
-          h('button',{type:'button',className:'lx-light-act',disabled:pending||busy,
-            'data-lianxi-skill-action':'refresh',onClick:()=>send()},tr('refresh'))),
-        h('p',{className:'lx-sub'},tr('scope')),
+
+      const groups=[]
+      if (review) {
+        for (const name of ['pending','progress','active','history']) {
+          if (name==='progress' && !Array.isArray(review.progress) && review.enabled) continue
+          groups.push({name,items:name==='progress' ? (review.enabled ? review.progress : []) : review.items.filter(row=>skillGroup(row)===name)})
+        }
+      }
+      const current=groups.find(g=>g.name===view) || groups.find(g=>g.items.length) || groups[0]
+      const controls=h('div',{className:'lx-skill-controls'},
+        standalone && config.selfEvolutionEnabled===true && h(SwitchRow,{
+          label:t('settings.features.evolution'),checked:true,disabled:busy||pending,onChange:next=>toggle('selfEvolutionEnabled',next),
+        }),
         typeof config.skillAutoAdoptEnabled==='boolean' && h(SwitchRow,{
           label:tr('auto'),hint:tr('autoHint'),checked:automatic,
           disabled:busy||pending||(!enabled&&!automatic),onChange:next=>toggle('skillAutoAdoptEnabled',next),
+        }),
+        typeof config.skillModelReviewEnabled==='boolean' && h(SwitchRow,{
+          label:tr('allowModel'),hint:tr('modelHint'),checked:model,
+          disabled:busy||pending||(!enabled&&!model),onChange:next=>toggle('skillModelReviewEnabled',next),
         }),
         Number.isSafeInteger(config.skillDailyLimit) && h(NumberRow,{
           label:tr('limit'),value:config.skillDailyLimit,min:0,max:300,disabled:busy||pending,
           onCommit:skillDailyLimit=>apply({skillDailyLimit}),
         }),
-        h('p',{className:'lx-sub'},tr('cost')),
-        quota && !review.quotaError && h('p',{className:'lx-skill-meter',role:'status'},
+        h('p',{className:'lx-sub'},tr('cost')))
+      return h('section',{className:'lx-section lx-evolution lx-skill-panel','data-lianxi-group':'skill-evolution','data-standalone':standalone},
+        h('div',{className:'lx-evolution-title'},
+          h('h3',{className:'lx-section-title'},h(Glyph,{name:'spark'}),tr('title')),
+          h('button',{type:'button',className:'lx-light-act',disabled:pending||busy,
+            'data-lianxi-skill-action':'refresh',onClick:()=>send(null,'refresh')},tr(standalone?'refreshNow':'refresh'))),
+        h('p',{className:'lx-sub'},tr('scope')),
+        !enabled && (standalone ? h('div',{className:'lx-skill-note'},
+          h('h4',null,tr('off')),
+          h('p',null,tr('offHelp')),
+          h('div',{className:'lx-evolution-actions'},[
+            ['selfEvolutionEnabled','features.evolution'],['reviewEnabled','governance.review'],['auditEnabled','governance.audit'],
+          ].map(([key,label])=>config[key]===false && h('button',{type:'button',key,className:'lx-primary',
+            disabled:busy||pending,'data-lianxi-skill-enable':key,onClick:()=>toggle(key,true)},
+            tr('enable',{feature:t('settings.'+label)}))))) : h('p',{className:'lx-sub'},tr('disabled'))),
+        standalone && h('details',{className:'lx-skill-options'},h('summary',null,tr('options')),controls),
+        enabled && suspended && h('p',{className:'lx-notice',role:'status'},tr('pausedMode')),
+        quota && !review.quotaError && h('p',{className:'lx-skill-meter'},
           tr('usage',{used:quota.used,limit:quota.limit,left:quota.remaining})),
-        !enabled && h('p',{className:'lx-sub'},tr('disabled')),
-        enabled && paused && h('p',{className:'lx-notice',role:'status'},tr(review?.quotaError?'meterError':'exhausted')),
+        enabled && (review?.quotaError || exhausted) && h('p',{className:'lx-notice',role:'status'},
+          tr(review?.quotaError?'meterError':'exhausted')),
         busy && h('p',{className:'lx-sub',role:'status'},t('settings.evolution.loading')),
-        failure && h('p',{className:'lx-notice',role:'alert'},tr(failure)),
-        items?.length===0 && h('p',{className:'lx-sub',role:'status'},tr('empty')),
-        items?.length>0 && h('ul',{className:'lx-list lx-evolution-content'},items.map(item)),
-        confirm && h(ConfirmDialog,{title:tr(confirm.intent.action+'Title'),
-          body:tr(confirm.category)+' · '+tr(confirm.hint),
-          cancelLabel:t('settings.confirm.cancel'),confirmLabel:tr(confirm.intent.action),
-          onCancel:()=>setConfirm(null),onConfirm:()=>send({...confirm.intent,confirmed:true})}))
+        failure && h('p',{className:'lx-notice',role:'alert','data-lianxi-skill-error':true},failure),
+        notice && h('p',{className:'lx-sub',role:'status','data-lianxi-skill-notice':true},notice),
+        !busy && running && polls.current>=5 && h('p',{className:'lx-sub',role:'status'},tr('model.wait')),
+        standalone && current && h('div',{className:'lx-skill-groups',role:'group','aria-label':tr('workspace')},
+          groups.map(group=>h('button',{type:'button',key:group.name,'data-lianxi-skill-view':group.name,
+            'aria-pressed':group===current,onClick:()=>setView(group.name)},tr(group.name),h('b',null,String(group.items.length))))),
+        standalone && current && !current.items.length && h('p',{className:'lx-sub',role:'status'},tr(enabled ? current.name+'Empty' : 'ready')),
+        standalone && current && current.items.length>0 && h('ul',{className:'lx-list lx-evolution-content',key:current.name},
+          current.items.map(current.name==='progress'?progress:item)),
+        standalone && current && (current.name==='progress' || !groups.some(g=>g.items.length)) && examples(),
+        !standalone && review?.items.length===0 && h('p',{className:'lx-sub',role:'status'},tr('empty')),
+        !standalone && review?.items.length>0 && h('ul',{className:'lx-list lx-evolution-content'},review.items.map(item)),
+        !standalone && controls,
+        confirm && h(ConfirmDialog,{title:tr(confirm.hint==='recheckHint'?'recheckTitle':confirm.payload.action+'Title'),
+          body:[tr(confirm.category),confirm.scope,tr(confirm.hint)].filter(Boolean).join(' · '),
+          cancelLabel:t('settings.confirm.cancel'),confirmLabel:tr(confirm.hint==='recheckHint'?'recheck':confirm.payload.action),
+          onCancel:dismiss,onConfirm:()=>{
+            if (intent.current===confirm.payload) send({...confirm.payload,confirmed:true})
+          }}))
     }
 
     function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel }) {
@@ -7600,7 +8186,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
-    function SettingsBody({ t }) {
+    function SettingsBody({ t, skillsOnly=false, onSkills }) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
       const [secrets, setSecrets] = useState({})
@@ -7762,11 +8348,28 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h(PageHead, { t, part: 'settings', conn: 'loading' }),
           h('p', { className: 'lx-notice' },
             notice === null ? t('settings.loading') : t('settings.unavailable')),
+          notice && h('button',{type:'button',className:'lx-light-act',onClick:()=>load()},t('overview.retryLoad')),
         )
       }
 
       // 专用配置响应只向所有者附带密钥状态，普通状态帧中的开关不代表写权限。
       const owner = secret !== null
+      const confirmation = confirming !== null && h(ConfirmDialog, {
+        key: confirming.key,
+        title: t('settings.confirm.' + confirming.key + '.title'),
+        body: t('settings.confirm.' + confirming.key + '.body'),
+        confirmLabel: t('settings.confirm.accept'),
+        cancelLabel: t('settings.confirm.cancel'),
+        onConfirm: confirmYes,
+        onCancel: () => setConfirming(null),
+      })
+      if (skillsOnly) return h('div', { className:'lx-page lx-skills-page', 'data-lianxi-skills': owner ? 'ready' : 'restricted' },
+        confirmation,
+        notice && h('p',{className:'lx-notice','data-lianxi-notice':notice.kind,role:'status'},notice.text),
+        owner ? h(SkillPanel,{t,config,active:true,standalone:true,pending,toggle,apply})
+          : h('p',{className:'lx-notice',role:'status'},t('overview.ownerSkills')))
+      const openSkills=onSkills && h('button',{type:'button', className:'lx-light-act lx-open-skills',
+        'data-lianxi-open-skills':true,onClick:onSkills},h(Glyph,{name:'spark',size:17}),t('overview.skillEntry'))
       const SETTINGS_TABS = [
         { id: 'core', label: t('tab.settings.core'), icon: 'heart' },
         { id: 'ai', label: t('tab.settings.ai'), icon: 'spark' },
@@ -7792,6 +8395,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const searchNeedle = settingsSearch.trim().toLocaleLowerCase()
       const settingsMatches = searchNeedle ? SETTINGS_SEARCH_ITEMS.filter((item) => `${item.title} ${item.hints}`.toLocaleLowerCase().includes(searchNeedle)) : []
       const goToSetting = (item) => {
+        if (item.id==='skill-evolution' && onSkills) return onSkills()
         setSubTab(item.pane)
         setSettingsSearch('')
         if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -7807,15 +8411,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'settings', conn: 'online' }),
-        confirming !== null && h(ConfirmDialog, {
-          key: confirming.key,
-          title: t('settings.confirm.' + confirming.key + '.title'),
-          body: t('settings.confirm.' + confirming.key + '.body'),
-          confirmLabel: t('settings.confirm.accept'),
-          cancelLabel: t('settings.confirm.cancel'),
-          onConfirm: confirmYes,
-          onCancel: () => setConfirming(null),
-        }),
+        confirmation,
 
         h('header', { className: 'lx-preferences-intro' },
           h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
@@ -7909,6 +8505,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onChange: (next) => toggle('selfEvolutionEnabled', next),
             }),
+            owner && openSkills,
           ),
 
           // 情绪与脾气表现
@@ -8248,7 +8845,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
-          h(SkillPanel, { t, config, active:subTab === 'gov', pending, toggle, apply }),
+          onSkills
+            ? h('section',{className:'lx-section','data-lianxi-group':'skill-evolution'},
+                h('h3',{className:'lx-section-title'},t('settings.skills.title')),openSkills)
+            : h(SkillPanel, { t, config, active:subTab === 'gov', pending, toggle, apply }),
 
           typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive' },
             h('h3', { className:'lx-section-title' }, t('settings.archive.title')),

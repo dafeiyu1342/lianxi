@@ -31,13 +31,14 @@ function omitPrevious(message) {
 export const preparing = Object.freeze({ version: 1, phase: 'prepare' })
 
 export function requestBrief(sessionId) {
-  let accepted = false, reference = ''
+  let accepted = false, reference = '', delivered
   const slot = Object.freeze({
     version: 1, phase: 'request',
-    accept(id, value) {
+    accept(id, value, onDelivery) {
       if (accepted || !sessionId || id !== sessionId || typeof value !== 'string') return
       accepted = true
       reference = value
+      if (value && typeof onDelivery==='function') delivered=onDelivery
     },
   })
   return {
@@ -55,6 +56,9 @@ export function requestBrief(sessionId) {
         role: 'user',
         content: [{ type: 'text', text: OPEN + escapeClose(reference) + CLOSE }],
       })
+      const confirm=delivered
+      delivered=undefined
+      confirm?.()
       return next
     },
   }

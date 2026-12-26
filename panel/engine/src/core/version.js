@@ -15,10 +15,10 @@ import { ensureArchiveSchema } from '../memory/archive.js'
 import { ensureAffairsSchema } from '../memory/affairs.js'
 import { ensureNotebookSchema } from '../memory/notebook.js'
 import { ensureArtistSchema, ensureStudioSchema } from './studio-store.js'
-import { ensureSkillSchema } from './skill-store.js'
+import { ensureSkillSchema, ensureSkillHistory } from './skill-store.js'
 import { join } from 'node:path'
 
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 // 迁移注册表：{ from: { to, up(db), down(db) } }
 const migrations = []
@@ -45,6 +45,8 @@ registerMigration(4, 5, db => {
 registerMigration(5, 6, ensureArtistSchema)
 // 新增独立纠正回执与人工审阅记录。不回扫旧对话。
 registerMigration(6, 7, ensureSkillSchema)
+// 技能版本独立保存。保留旧审批和签名，不重新分析历史聊天。
+registerMigration(7, 8, ensureSkillHistory)
 
 export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0
@@ -58,6 +60,7 @@ export function migrate(db, dataRoot, target = SCHEMA_VERSION, options = {}) {
   // 新库（current=0 且无迁移路径）：直接标记为当前版本，不需要 0→1 迁移
   if (current === 0 && !migrations.some((m) => m.from === 0)) {
     if (target >= 7) ensureSkillSchema(db)
+    if (target >= 8) ensureSkillHistory(db)
     setMeta(db, 'SCHEMA_VERSION', String(target))
     return { migrated: false, from: 0, to: target, fresh: true }
   }

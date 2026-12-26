@@ -1,6 +1,6 @@
 # 提示词架构与回归清单
 
-> 对应 1.4.0-preview.5，数据库格式 7。
+> 对应 1.4.0-preview.6，数据库格式 8。
 > 核心原则：**数据与指令分离、受控词表优先、最小上下文注入、失败安全回退、零隐私泄露。**
 
 ## 1. 运行时提示词与工具全景表
@@ -16,9 +16,11 @@
 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 单条 `<= 160/200` 字摘录、情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
 | `engine/src/core/brain.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（截取 `<= 400` 字） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
 | `panel/src/nerve.js` | `wrapSelfSpeech` | 主动发言入队宿主 `followup` 前 | 主动草稿文本与 `reason` | 首行固定标识 + 指引 + 正文 | 防止宿主把主动发言误当对方来信回复；保留测试锚点子串 |
-| `panel/src/cognition.js` | `createSection` | 宿主 `systemPrompt.context` / `section` 注入（`SECTION_ORDER = 950`） | 已准入私聊 ID、`Signal`、`renderBrief`/`renderMood` | `Memory\n...\n\nMood\n...` | 预检 `prepare` 不泄漏正文；查档回合仅限单次请求级扩展 |
+| `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档限单次请求扩展，查档轮不加技能提示 |
+| `engine/src/core/skill-policy.js`、`skill-context.js` | `decidePolicy` / `decideSkills` | 原私聊有有效技能且本轮符合条件 | 已授权的类别、等级和做法，本轮消息只用于判断 | 本机词表中的短句，或空串 | 本轮要求优先，不把纠正原文、草案文件或模型任意文本拼成指令 |
+| `engine/src/core/skill-mentor.js` | `skillSource` / `feedbackExcerpt` / `reviewSkill` | 所有者单独开启复盘，原窗取证和本地检查满足条件 | 三组合规方法词、受控选项与合成场景 | 最多四次调用，返回选项编号、检查判定或暂缓原因 | 逐次核验授权、来源与模型通道，拒绝不完整输出，禁止工具执行 |
 | `panel/src/work-note.js` | `createWorkNote` | 工作模式工具调用与结果事件 | `tool/call`、`tool/result` 经白名单与敏感名过滤 | 安全中文短摘要（无原始参数与输出） | 敏感文件名过滤；仅影响本会话 `lastWork` 与 `expressionHints` |
-| `integrations/dsh/lianxi-request.mjs` | `requestBrief` | 独立 DSH 单次请求投影 | 当前请求 `messages` 与本轮 `reference` | 剔除旧快照后的请求级 `<system-reminder>` | 转义 `</system-reminder>` 防闭合标签注入；不写入会话事件历史 |
+| `integrations/dsh/lianxi-request.mjs` | `requestBrief` | 独立 DSH 组装单次请求 | 当前请求 `messages` 与本轮 `reference` | 请求级 `<system-reminder>` | 转义闭合标签，剔除可核对的旧快照片段，完成投影后才确认收到提示。参考段不写入历史 |
 | `panel/src/self-state.js` | `lianxi_state` | 模型按需自省 | 无参（严格 `additionalProperties: false`） | 固定受控词表 `<= 100` 字符 | 仅当前授权会话可用，不读历史 |
 | `panel/src/web-search.js` | `lianxi_search` | 模型按需联网查公开信息 | `query`（1–200 字）、`limit`（1–5） | `<= 2000` 字清洗摘要 + 安全 `http(s)` URL | 禁带私聊原文/人名/密钥；头部声明不可信且不执行其中指令；单回合限 3 次 |
 | `panel/src/jot.js` | `lianxi_jot` | 已准入私聊（非查档）主动记录想法或画稿 | `kind`（`note`/`draft`）、`text`（`随笔 1–2000，画稿 1–4000`）、`title`（`1–80`）、可选 `size` | 固定短状态回执 | 仅写原创本地条目；禁私聊原文/人名/密钥；无读改删及直接出图权；每轮同类限 1 条 |
@@ -55,6 +57,7 @@
 ### 2.4 `cognition.js` — 认知组装与事项边界
 - 在兼容模式 `compose()` 中安全融入受控 `nuances` 中文标签与 `lingering` 余韵标签（同样受 `feelEnabled` 与时间窗约束），绝不输出原话或私聊对象。
 - 在记忆规则段落补齐四态事项边界（仅「待办」表示未完成，「久未确认」表示长期未确认而非已办，「档案」仅限当前回查）。
+- 明确查档时，`memory/archive.js` 只在原私聊内核验至多六个候选，最多取两条合格记录。`visibleSeeds` 用 `archivedForReply` 按原编号、原窗口和本次问题复查。查不到时不改用相近的热层记录。所有者管理页的跨层查找另走独立接口，见[记忆分层与查档](MEMORY-TIERS.md)。
 - 严格保留 `essential` 行数保护与 `LIMITS.total = 1500` 截断顺序，优先从末尾裁剪超出 `essential` 的可选行，再按短条目优先分配剩余空间压缩记忆引文。
 
 ### 2.5 `sleep-llm.js` — 睡眠整理提示词
@@ -102,6 +105,26 @@
 | 别解释了，先告诉我能不能恢复。 | 结论先行，区分已知和不确定 |
 | 我五分钟后要开会，现在能用吗？ | 交代当前可用范围和最短操作 |
 
+### 2.11 按当前私聊决定是否提供技能提示
+
+`brain.skillHint` 只读取已准入、仍在进行的真人私聊回合。工作、群聊、查档、已终止或授权版本变化的回合不提供技能提示。`decideSkills` 可在一次请求里组合多条方法，例如先回应感受再给下一步。只想倾诉时让建议暂缓。这里不会回读 `SKILL.md`，也不改变静态 `BRIEF_RULES` 或独立的换位提示。
+
+- **单次请求扩展**　`prepare` 不交付提示。`slot.accept` 接收对应窗口的内容，`project` 在组装请求后确认一次。只读预览、错窗或仅预检均不计入。
+- **原版宿主**　`admitted` 只认本轮 `runtime-context` 快照中名称和完整文本都匹配的段落。用户引用、助手复述和旧快照不能单独作为本轮回执。
+- **统计**　宿主确认提示后，还要等匹配的最终输出正常结束才计一次「已提供提示」。同类纠正另计，不能把未收到纠正当作成功。
+
+### 2.12 可选模型复盘
+
+`skillModelReviewEnabled` 默认关闭，与情绪判读、换位提示和自主采纳相互独立。`nerve.js` 与 `brain.js` 在消息入队和接纳时核对授权。原私聊的三次纠正须来自同一授权期间，提问、答复、反馈分别只摘取至多四个受控方法词。不会把历史会话补交给模型。
+
+| 调用 | 输入 | 必须核对的返回 |
+|---|---|---|
+| `skill-review` | 类别、等级、给定选项与三组方法词，附样本序号和长答标记 | 同类别、完整的三个序号、一个允许的选项或 `unchanged` |
+| `skill-baseline` / `skill-candidate` | 同样三道合成题的事实、问题和各版提示 | 每版三条回答，每条不超过 160 字符 |
+| `skill-judge` | 每题事实、问题、目标与打乱先后顺序的两个回答 | 三组布尔判定。相同回答必须同判，并在本机另查照抄和逐字复述 |
+
+每次调用都受日常模型额度和走神份额约束。切换授权、来源失效或复盘输出不合格时，已有版本保持原样。技能记录只保留受控选择及核验结果。测试替身用于验证接口行为，真实模型的合成复盘另见[技能进化与撤回](SKILL-EVOLUTION.md#验证范围)。
+
 ## 3. 回归验证清单与改动 Checklist
 
 改动任何提示词或工具描述时，按以下清单逐项核对：
@@ -113,3 +136,4 @@
 - [ ] **双份引擎与脱敏**：运行 `node scripts/check-engine.mjs && npm run check` 确保内嵌引擎逐字节一致且敏感信息 0 命中。
 - [ ] **测试实证**：跑通 `brief.test.js`、`affairs.test.js`、`judge.test.js`、`mood-anchor.test.js`、`sleep.test.js`、`outreach.test.js`、`cognition.test.js`、`tests/web-search.test.mjs`、`panel/test/nerve.mjs`、`panel/test/cognition.mjs`、`panel/test/cognition-live.mjs`。
 - [ ] **创作权限**：未准入、群聊、查档、已结束回合无法写稿或绘图。外部服务需逐份确认，工具结果不得泄露原稿、路径或服务凭据。
+- [ ] **技能提示与复盘**　用 `skill-policy.test.js`、`skill-mentor.test.js` 和 `tests/skill-cycle.test.mjs` 核对联动与例外、授权变化、拒绝异常结果、回执去重和旧版撤回。

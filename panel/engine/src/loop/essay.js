@@ -125,6 +125,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
       return compose('essay:manual:'+hash(requestId),false,signal)
     },
     muse() { return compose('essay:auto:'+randomUUID(),true) },
+    get writing() { return pen!==null },
     interrupt() { pen?.abort() },
     close() { closed=true; pen?.abort() },
   }

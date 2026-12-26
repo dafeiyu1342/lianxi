@@ -397,6 +397,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let lastSelfReflectAt = 0 // 上次睡前自我反思的时刻：只拿这之后的新证据，不重复反思同一批
   let lastSelfMaterial = '' // 上次睡前反思用的自我材料：没有新变化时不重复写同一条
   let lastForeseeAt = 0     // 上次生成「预料自己」的时刻：节流，不是每拍都下判断
+  let queuedInputs = 0
   let generating = false
   let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
   // 兼容独立调用 noteReply(text) 早于第一次 receive 的单会话用法。重启后不推断旧回复归属。
@@ -750,7 +751,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
     const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
-    return serial.run(() => receiveHuman(input))
+    // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
+    const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
+      (!writer.writing || !experience.seen(eventKey(input.windowId,input.eventId)))
+    if (incoming) {
+      queuedInputs++
+      writer.interrupt()
+    }
+    return serial.run(() => {
+      if (incoming) queuedInputs--
+      return receiveHuman(input)
+    })
   }
 
   async function receiveHuman(input) {
@@ -760,7 +771,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const first = experience.seen(key)
     if (first) return { ok: true, source: 'human', routed: 'human', revision: first.revision, memoryId: first.memoryId, duplicate: true }
     experience.setProcessing(true)
-    writer.interrupt()
     bus.emit('experience:processing', { processing: true })
     try {
       const [assessment, semantic] = await Promise.all([
@@ -2001,7 +2011,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const {hour,asleep,tired}=clock.snapshot()
       return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
         ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating &&
-          !activeTurns.size && !experience.snapshot().processing}
+          !queuedInputs && !activeTurns.size && !experience.snapshot().processing}
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,

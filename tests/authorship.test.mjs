@@ -14,7 +14,7 @@ function scratch(t,patch={}) {
   const root=mkdtempSync(join(tmpdir(),'lianxi-authorship-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   writeFileSync(join(root,'config.json'),JSON.stringify({
-    modelEnabled:false,modelJudgeEnabled:false,embedMode:'off',localDrawingEnabled:false,
+    modelEnabled:false,modelJudgeEnabled:false,feelEnabled:false,embedMode:'off',localDrawingEnabled:false,
     timezone:'UTC',sleepEnabled:false,backupEnabled:false,speakEnabled:false,...patch,
   }))
   return root
@@ -145,7 +145,7 @@ test('消息还在判读时打断随笔，不能抢写或重发模型请求',asy
   now+=25*60000
   await brain.tickAll()
   assert.equal(calls,2)
-  const input=brain.receive({windowId:'private',eventId:'incoming',payload:'我想和你说句话。',judged:judge.promise,meaning:[]})
+  const input=brain.receive({windowId:'private',eventId:'incoming',payload:'我想和你说句话。',judged:judge.promise})
   try {
     await new Promise(resolve=>setImmediate(resolve))
     assert.ok(brain.experience.snapshot().processing)
@@ -160,4 +160,32 @@ test('消息还在判读时打断随笔，不能抢写或重发模型请求',asy
     judge.resolve(null)
     assert.ok((await input).ok)
   }
+})
+
+test('新输入入队即阻止落笔和再次调用，已处理的同编号重投不打断',async t=>{
+  const brain=createBrain({dataRoot:scratch(t)})
+  const page=Promise.withResolvers(),judge=Promise.withResolvers(),calls=[]
+  t.after(()=>{brain.studio.close();brain.store.close()})
+  brain.model.connected=()=>true
+  brain.llm.useProvider((_,opts)=>{calls.push(opts.signal);return page.promise})
+  const send=(eventId,judged)=>brain.receive({windowId:'private',eventId,payload:'在吗',judged})
+  const sent=send('first',judge.promise)
+  const noRoom=brain.writeEssay(randomUUID())
+  judge.resolve(null)
+  await sent
+  brain.endTurn('private')
+  if(calls.length)page.resolve('unexpected')
+  assert.equal((await noRoom).reason,'busy')
+  assert.equal(calls.length,0)
+  const writing=brain.writeEssay(randomUUID())
+  assert.equal(calls.length,1)
+  assert.ok((await send('first')).duplicate)
+  assert.equal(calls[0].aborted,false)
+  page.resolve(JSON.stringify({title:'花',text:'我想象一朵花，落在清亮的溪水里。'}))
+  const fresh=send('second',Promise.resolve(null))
+  assert.equal(calls[0].aborted,true)
+  assert.equal((await writing).reason,'cancelled')
+  assert.ok((await fresh).ok)
+  assert.equal(brain.notebook.count(),0)
+  assert.equal(brain.llm.usage().buckets.muse.used,1)
 })

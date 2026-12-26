@@ -969,7 +969,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': '表达倾向仅在当前对话中使用。',
       'status.experience.unknownTime': '暂无时间',
       'status.loop.nextWake': '下次醒来',
-      'status.memory.title': '记忆 & 治理',
+      'status.memory.title': '记忆与事项',
+      'status.memory.stats': '记录统计',
+      'status.memory.private': '只有面板所有者能查看记忆和事项的内容。',
       'status.memory.nodes': '记忆节点',
       'status.memory.review': '待裁决',
       'status.memory.audit': '审计记录',
@@ -981,14 +983,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tiers.knowledge': '长期知识',
       'status.tiers.recent': '近期经历',
       'status.tiers.archive': '沉淀档案',
-      'status.tiers.help': '这里只显示数量。第 5 层不参与日常联想，翻档需要支持单次注入的宿主。',
+      'status.tiers.help': '按关键词查找前四层。沉淀档案需单独打开。',
       'status.affairs.title': '近期事项',
       'status.affairs.open': '待办',
       'status.affairs.stale': '久未确认',
       'status.affairs.done': '已办',
       'status.affairs.cancelled': '已取消',
-      'status.affairs.help': '仅统计有明确依据的事项。工具成功只计这一步。久未确认的事项保留，不会自动结案或催办。',
-      'vault.title': '五层记忆与事项管理（所有者）',
+      'status.affairs.help': '久未确认的事项仍会保留。单步工作记录只说明这一步的结果。',
+      'vault.archiveHelp': '这里只查沉淀档案。档案不参与日常联想。',
+      'vault.title': '查找与管理',
       'turnMemory.summary': '本轮读取 {read} · 写入 {wrote} · 翻档 {archive}',
       'turnMemory.hint': '仅列出本轮最终参考与留存的记录，不含预取和中间步骤。',
       'turnMemory.read': '参考',
@@ -996,15 +999,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'turnMemory.archive': '翻档',
       'turnMemory.missing': '该记录已撤回或不可用。',
       'turnMemory.loading': '正在核对记录…',
-      'vault.mode.tiers': '五层浏览',
-      'vault.mode.affairs': '事项管理',
-      'vault.all': '全部',
-      'vault.searchPlaceholder': '按关键词筛选…',
+      'vault.mode.tiers': '查常用四层',
+      'vault.mode.affairs': '全部事项',
+      'vault.hot': '常用四层',
+      'vault.searchPlaceholder': '在{scope}中查找',
       'vault.search': '搜索',
+      'vault.reset': '清除搜索',
       'vault.refresh': '刷新',
       'vault.sweep': '整理到期档案',
       'vault.loading': '正在读取…',
       'vault.empty': '当前分类下没有记录。',
+      'vault.noMatch': '当前范围内没有匹配的记录。',
+      'vault.missing': '记录已更改或不可用，请刷新列表。',
+      'vault.changed': '记忆或事项已更新，请刷新查看。',
       'vault.expand': '展开全文',
       'vault.collapse': '收起',
       'vault.protect': '保护',
@@ -1012,7 +1019,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.protectedBadge': '已保护',
       'vault.anchorBadge': '锚点',
       'vault.withdraw': '撤回',
-      'vault.restore': '恢复到热层',
+      'vault.restore': '恢复到常用记忆',
       'vault.removeArchive': '彻底移除',
       'vault.markDone': '标为已办',
       'vault.markCancelled': '取消事项',
@@ -1020,7 +1027,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.workImmutable': '单步工作记录不可改状态',
       'vault.prev': '上一页',
       'vault.next': '下一页',
-      'vault.pageInfo': '共 {total} 条',
+      'vault.pageInfo': '第 {start}–{end} 条，共 {total} 条',
+      'vault.confirm.sweepTitle': '整理所有到期记录？',
+      'vault.confirm.sweepBody': '符合归档条件的记录会移到沉淀档案。操作范围包括搜索结果之外的记录。',
       'vault.confirm.withdrawTitle': '撤回这条记忆？',
       'vault.confirm.withdrawBody': '撤回后它将不再参与对话检索和联想（不影响历史消息与已有备份）。确认撤回？',
       'vault.confirm.removeArchiveTitle': '彻底移除这条归档？',
@@ -1029,15 +1038,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.confirm.cancel': '取消',
       'vault.done.protect': '已更新保护状态。',
       'vault.done.withdraw': '已撤回该记录。',
-      'vault.done.restore-archive': '已恢复到热层。',
+      'vault.done.restore-archive': '已恢复到常用记忆。',
       'vault.done.sweep-archive': '已整理 {n} 条到期档案。',
       'vault.done.affair-state': '已更新事项状态。',
       'vault.err.denied': '仅宿主所有者可访问五层记忆管理。',
       'vault.err.unavailable': '当前预览环境或旧引擎不支持五层记忆管理。',
       'vault.err.failed': '操作未完成，请刷新后重试。',
-      'vault.origin.user': '用户',
-      'vault.origin.self': '鲢汐',
+      'vault.origin.user': '用户原话',
+      'vault.origin.self': '鲢汐原话',
+      'vault.origin.work': '工作记录',
+      'vault.origin.derived': '派生记录',
       'vault.origin.unknown': '来源未知',
+      'vault.superseded': '旧值，已更正',
+      'vault.invalid': '已失效',
+      'vault.archivedAt': '归档于 {date}',
+      'vault.mentionedAt': '上次提到 {date}',
       'vault.reason.recent': '近期保留',
       'vault.reason.detailed': '详细保留 2 周期',
       'vault.reason.reused': '反复引用 3 周期',
@@ -1829,7 +1844,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.privateExpression': 'Expression tendency is used only in the current conversation.',
       'status.experience.unknownTime': 'No time available',
       'status.loop.nextWake': 'Next wake',
-      'status.memory.title': 'Memory & governance',
+      'status.memory.title': 'Memories & tasks',
+      'status.memory.stats': 'Record counts',
+      'status.memory.private': 'Only the panel owner can read memories and tasks.',
       'status.memory.nodes': 'Nodes',
       'status.memory.review': 'Pending review',
       'status.memory.audit': 'Audit records',
@@ -1841,14 +1858,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.tiers.knowledge': 'Knowledge',
       'status.tiers.recent': 'Recent events',
       'status.tiers.archive': 'Archive',
-      'status.tiers.help': 'Only counts appear here. Routine recall skips the archive. Retrieval requires a host with per-request context.',
+      'status.tiers.help': 'Enter a keyword to search the first four layers. Open the archive separately.',
       'status.affairs.title': 'Recent tasks',
       'status.affairs.open': 'Open',
       'status.affairs.stale': 'Unconfirmed',
       'status.affairs.done': 'Done',
       'status.affairs.cancelled': 'Cancelled',
-      'status.affairs.help': 'Counts reflect explicit evidence. Tool results cover individual steps. Inactive tasks stay open without prompting you.',
-      'vault.title': 'Memory & task manager (owner)',
+      'status.affairs.help': 'Unconfirmed tasks stay open. Work records cover individual steps.',
+      'vault.archiveHelp': 'This search only covers the archive. Routine recall skips archived memories.',
+      'vault.title': 'Find and manage',
       'turnMemory.summary': 'Read {read} · Saved {wrote} · Archived sources {archive}',
       'turnMemory.hint': 'Final references and saved entries only. Previews and intermediate steps are excluded.',
       'turnMemory.read': 'Read',
@@ -1856,15 +1874,19 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'turnMemory.archive': 'Archive',
       'turnMemory.missing': 'This record was withdrawn or is unavailable.',
       'turnMemory.loading': 'Checking record…',
-      'vault.mode.tiers': 'Layers',
-      'vault.mode.affairs': 'Tasks',
-      'vault.all': 'All',
-      'vault.searchPlaceholder': 'Filter by keyword…',
+      'vault.mode.tiers': 'Search active layers',
+      'vault.mode.affairs': 'All tasks',
+      'vault.hot': 'Active layers',
+      'vault.searchPlaceholder': 'Search in {scope}',
       'vault.search': 'Search',
+      'vault.reset': 'Clear search',
       'vault.refresh': 'Refresh',
       'vault.sweep': 'Archive due',
       'vault.loading': 'Loading…',
       'vault.empty': 'No entries in this view.',
+      'vault.noMatch': 'No matches in this view.',
+      'vault.missing': 'This record has changed or is unavailable. Refresh the list.',
+      'vault.changed': 'Memories or tasks changed. Refresh to see the latest entries.',
       'vault.expand': 'Expand',
       'vault.collapse': 'Collapse',
       'vault.protect': 'Protect',
@@ -1880,7 +1902,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.workImmutable': 'Single tool record is immutable',
       'vault.prev': 'Prev',
       'vault.next': 'Next',
-      'vault.pageInfo': '{total} total',
+      'vault.pageInfo': '{start}–{end} of {total}',
+      'vault.confirm.sweepTitle': 'Archive all due records?',
+      'vault.confirm.sweepBody': 'All eligible records will move to the archive, including records outside the search results.',
       'vault.confirm.withdrawTitle': 'Withdraw this memory?',
       'vault.confirm.withdrawBody': 'It will stop appearing in recall and associations. Existing chat history and backups are unchanged.',
       'vault.confirm.removeArchiveTitle': 'Remove this archived memory?',
@@ -1895,9 +1919,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.err.denied': 'Owner access required.',
       'vault.err.unavailable': 'Memory manager is unavailable in this preview or engine version.',
       'vault.err.failed': 'Request failed. Refresh and try again.',
-      'vault.origin.user': 'User',
-      'vault.origin.self': 'Lianxi',
+      'vault.origin.user': 'User’s words',
+      'vault.origin.self': 'Lianxi’s words',
+      'vault.origin.work': 'Work record',
+      'vault.origin.derived': 'Derived record',
       'vault.origin.unknown': 'Unknown',
+      'vault.superseded': 'Previous value, corrected',
+      'vault.invalid': 'No longer valid',
+      'vault.archivedAt': 'Archived {date}',
+      'vault.mentionedAt': 'Last mentioned {date}',
       'vault.reason.recent': 'Recent',
       'vault.reason.detailed': 'Detailed (2 periods)',
       'vault.reason.reused': 'Reused (3 periods)',
@@ -2911,37 +2941,39 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution-propose .lx-evolution-actions{flex-basis:100%}
 .lx-page .lx-evolution-propose :is(input,select){font-size:16px;width:100%;box-sizing:border-box;min-height:44px}
 .lx-page .lx-evolution-propose [aria-invalid=true]{border-color:var(--lx-danger)}
-.lx-vault-mgr{margin:16px 0 0;padding:12px;border-radius:14px;background:var(--lx-soft);display:grid;gap:10px}
-.lx-vault-mgr h4{margin:0;font-size:14px;font-weight:600}
-.lx-vault-tabs,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.lx-vault-toolbar input{flex:1 1 140px;min-width:0;min-height:44px;font-size:16px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
-.lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:12.5px}
+.lx-vault-mgr{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.lx-vault-mgr h4,.lx-memory-counts h4{margin:0;font-size:14px;font-weight:600}
+.lx-vault-head,.lx-vault-toolbar,.lx-vault-actions,.lx-vault-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lx-vault-head{justify-content:space-between}
+.lx-vault-toolbar input{flex:1 1 114px;min-width:0;min-height:44px;font-size:16px;padding:6px 10px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-surface);color:var(--lx-ink)}
+.lx-vault-mgr .lx-light-act,.lx-vault-mgr .lx-primary{padding:6px 10px;min-height:44px;border-radius:10px;font-size:13px;overflow-wrap:anywhere;white-space:normal}
 .lx-page .lx-vault-mgr button{min-width:44px}
-.lx-vault-mgr button[aria-pressed=true]{border-color:var(--lx-accent);color:var(--lx-ink);font-weight:600}
+.lx-vault-mgr button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--lx-accent);color:var(--lx-ink);font-weight:600;background:var(--lx-accent-soft)}
+.lx-vault-mgr .lx-sub{margin:0;line-height:1.55}
+.lx-vault-stats summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:13px;color:var(--lx-muted)}
+.lx-vault-results{display:grid;gap:8px}
+.lx-vault-results .lx-vault-head{scroll-margin-top:12px}
 @media(prefers-reduced-motion:no-preference){
-  .lx-vault-mgr .lx-light-act{transition:transform .14s ease,opacity .14s ease}
-  .lx-vault-mgr .lx-light-act:active{transform:scale(.97)}
-  .lx-vault-entry{animation:lxFadeIn .18s ease-out}
+  .lx-vault-mgr button,.lx-vault-stats summary{transition:transform .14s ease,opacity .14s ease}
+  .lx-vault-mgr button:active,.lx-vault-stats summary:active{transform:scale(.97)}
+  .lx-vault-entry,.lx-vault-stats[open]>.lx-cards,.lx-vault-mgr [role=status]{animation:lxFadeIn .18s ease-out}
 }
-.lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.lx-vault-entry{padding:10px;border-radius:12px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:6px}
-.lx-vault-content{margin:0;font-size:13px;line-height:1.55;color:var(--lx-ink);white-space:pre-wrap;word-break:break-word}
-.lx-vault-meta{font-size:11.5px;color:var(--lx-muted)}
-.lx-vault-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:var(--lx-soft);color:var(--lx-muted);font-size:11px}
+.lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.lx-vault-entry{padding:12px;border-radius:14px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:9px}
+.lx-vault-content{margin:0;font-size:14px;line-height:1.65;color:var(--lx-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.lx-vault-meta{font-size:12px;color:var(--lx-muted)}
+.lx-vault-meta time{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.lx-vault-pill{display:inline-flex;align-items:center;padding:3px 7px;border-radius:8px;background:var(--lx-soft);color:var(--lx-muted);font-size:12px}
+.lx-vault-pill[data-old]{color:var(--lx-danger);font-weight:600}
 .lx-relationship{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;padding:14px 0;border-radius:14px;background:var(--lx-soft)}
 .lx-relationship div{text-align:center;padding:0 6px;min-width:0}
 .lx-relationship div+div{border-inline-start:1px solid var(--lx-line)}
 .lx-relationship dt{font-size:12px;color:var(--lx-muted)}
 .lx-relationship dd{font:650 20px var(--lx-sans);font-variant-numeric:tabular-nums;margin:4px 0 0;color:var(--lx-ink)}
-.lx-memory-counts{margin:14px 0 0}
-.lx-memory-counts h4{font-size:14px;font-weight:600;margin:0 0 8px}
-.lx-memory-counts dl{padding:6px 12px;margin:0;background:var(--lx-soft);border-radius:14px}
-.lx-memory-counts dl>div{display:flex;align-items:baseline;gap:8px;padding:8px 0}
-.lx-memory-counts dl>div+div{border-block-start:1px solid var(--lx-line)}
-.lx-memory-counts dt{font-size:13px;overflow-wrap:anywhere}
-.lx-memory-counts dt span{display:inline-block;font-size:11px;font-variant-numeric:tabular-nums;color:var(--lx-muted);margin-right:10px}
-.lx-memory-counts dd{margin:0 0 0 auto;font:650 15px var(--lx-sans);font-variant-numeric:tabular-nums}
-.lx-memory-counts p{margin-top:7px}
+.lx-memory-counts{display:grid;gap:6px}
+.lx-memory-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));gap:6px}
+.lx-page .lx-memory-option{display:flex;gap:5px;align-items:center;justify-content:space-between;text-align:start;min-height:44px;padding:7px 10px;border:0;border-radius:11px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px;overflow-wrap:anywhere}
+.lx-memory-option b{font-size:15px;color:var(--lx-accent);font-variant-numeric:tabular-nums}
 
 /* 输入 */
 .lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
@@ -4715,21 +4747,32 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className:'lx-sub' }, t('status.relationship.note')))
     }
 
-    function MemoryCounts({ data, kind, t }) {
-      const layers = kind === 'tiers'
-      const keys = layers ? ['identity','rules','knowledge','recent','archive'] : ['open','stale','done','cancelled']
-      if (!data || !keys.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) return null
-      const tr = key => t('status.' + kind + '.' + key)
-      return h('div', { className:'lx-memory-counts', 'data-lianxi-counts':kind },
-        h('h4', null, tr('title')),
-        h('dl', null, keys.map((key,index) => h('div', { key },
-          h('dt', null, layers && h('span', null, '0' + (index + 1)), tr(key)),
-          h('dd', null, String(data[key]))))),
-        h('p', { className:'lx-sub' }, tr('help')))
-    }
-
     const VAULT_TIERS = ['identity', 'rules', 'knowledge', 'recent', 'archive']
-    const VAULT_AFFAIR_FILTERS = ['all', 'open', 'stale', 'done', 'cancelled']
+    const VAULT_STATES = ['open', 'stale', 'done', 'cancelled']
+    const VAULT_RECENT = { mode:'tiers', key:'recent', query:'', offset:0 }
+    const validCounts = (data, keys) => data && keys.every(k => Number.isSafeInteger(data[k]) && data[k] >= 0)
+
+    function MemoryCounts({ data, kind, t, selected, onSelect, busy }) {
+      const layers = kind === 'tiers'
+      const keys = layers ? VAULT_TIERS : VAULT_STATES
+      if (!validCounts(data,keys)) return null
+      const all = layers ? 'hot' : 'all'
+      const attr = layers ? 'data-lianxi-vault-tier' : 'data-lianxi-vault-state'
+      const tr = key => t('status.' + kind + '.' + key)
+      const action = key => onSelect && {
+        type:'button', disabled:busy, 'aria-pressed':selected === key, [attr]:key,
+        onClick:() => onSelect(kind,key),
+      }
+      return h('div', { className:'lx-memory-counts', 'data-lianxi-counts':kind },
+        h('div', { className:'lx-vault-head' },
+          h('h4', null, tr('title')),
+          onSelect && h('button', { ...action(all), className:'lx-light-act', 'data-lianxi-vault-mode':kind },
+            layers && h(Glyph,{name:'search',size:15}), t('vault.mode.' + kind))),
+        h('div', { className:'lx-memory-options', role:'group', 'aria-label':tr('title'),
+          [layers ? 'data-lianxi-vault-tiers' : 'data-lianxi-vault-states']:true },
+          keys.map(key => h(onSelect ? 'button' : 'span', { key, className:'lx-memory-option', ...action(key) },
+            h('span', null, tr(key)), h('b', null, String(data[key]))))))
+    }
 
     function TurnMemory({sessionId,turn,seq,t}) {
       if (window.__LIANXI_PREVIEW__ || typeof sessionId !== 'string' || !sessionId.trim() ||
@@ -4834,32 +4877,51 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     function MemoryVaultManager({ t, tiers, affairs, active }) {
-      const [mode, setMode] = useState('tiers')
-      const [tier, setTier] = useState('recent')
-      const [stateFilter, setStateFilter] = useState('all')
+      const [filter, setFilter] = useState(VAULT_RECENT)
+      const {mode, key, query, offset} = filter
       const [draftQ, setDraftQ] = useState('')
-      const [query, setQuery] = useState('')
-      const [offset, setOffset] = useState(0)
       const [items, setItems] = useState([])
       const [total, setTotal] = useState(0)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [expanded, setExpanded] = useState({})
+      const [detail, setDetail] = useState(null)
       const [confirm, setConfirm] = useState(null)
       const reqRef = useRef(null)
+      const detailReq = useRef(null)
+      const writeReq = useRef(null)
+      const results = useRef(null)
+      const input = useRef(null)
       const limit = 25
-      const visible = active && !!tiers && !!affairs
+      const layers = mode === 'tiers'
+      const hot = layers && key === 'hot'
+      const waiting = hot && !query
+      const scope = hot ? t('vault.hot') : !layers && key === 'all' ? t('vault.mode.affairs') : t('status.' + mode + '.' + key)
       const canFetch = typeof fetch === 'function' && window.__LIANXI_PREVIEW__ !== true
+      const visible = active && canFetch && validCounts(tiers,VAULT_TIERS) && validCounts(affairs,VAULT_STATES)
+      const tr = (name,args) => t('vault.' + name,args)
 
-      const load = useCallback(async (opts = {}) => {
-        if (!active || !tiers || !affairs) return
-        if (!canFetch) { setError('unavailable'); return }
-        const nextMode = opts.mode ?? mode
-        const nextTier = opts.tier ?? tier
-        const nextState = opts.state ?? stateFilter
-        const nextQ = opts.q ?? query
-        const nextOffset = opts.offset ?? offset
+      function closeDetail() {
+        detailReq.current?.abort()
+        detailReq.current = null
+        setDetail(null)
+      }
+      function discard() {
+        closeDetail()
+        setItems([])
+        setTotal(0)
+        setConfirm(null)
+        setNotice('')
+        setError('')
+      }
+      function denied() {
+        discard()
+        setDraftQ('')
+        setError('denied')
+      }
+
+      async function load() {
+        if (!visible || waiting) return
         const controller = new AbortController()
         reqRef.current?.abort()
         reqRef.current = controller
@@ -4867,50 +4929,133 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setError('')
         setItems([])
         setTotal(0)
-        setExpanded({})
+        closeDetail()
         try {
-          const qs = nextMode === 'tiers'
-            ? `?view=tiers&tier=${encodeURIComponent(nextTier)}&q=${encodeURIComponent(nextQ)}&limit=${limit}&offset=${nextOffset}`
-            : `?view=affairs&state=${encodeURIComponent(nextState)}&q=${encodeURIComponent(nextQ)}&limit=50`
-          const res = await fetch(API_BASE + '/memory-vault' + qs, {
+          const params = new URLSearchParams({ view:mode, q:query, limit, offset })
+          if (layers) {
+            params.set('tier',key)
+            params.set('preview','1')
+          } else params.set('state',key)
+          const res = await fetch(API_BASE + '/memory-vault?' + params, {
             method:'GET', signal:controller.signal, cache:'no-store', mode:'same-origin', redirect:'error',
           })
           const data = await res.json().catch(() => null)
           if (reqRef.current !== controller) return
-          if (res.ok !== false && data?.ok === true && Array.isArray(data.items)) {
-            setItems(data.items)
-            setTotal(Number(data.total) || data.items.length)
-          } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
-            setItems([]); setTotal(0); setError('denied')
-          } else if (res.status === 404 || res.status === 405 || res.status === 503 || data?.reason === 'unsupported') {
-            setItems([]); setTotal(0); setError('unavailable')
-          } else {
-            setError('failed')
+          if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') return denied()
+          if (res.status === 404 || res.status === 405 || res.status === 503 || data?.reason === 'unsupported') {
+            setError('unavailable')
+            return
           }
+          if (!res.ok || !data?.ok || data.view !== mode || (layers ? data.tier : data.state) !== key ||
+              !Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < data.items.length ||
+              !data.items.every(item => typeof item?.id === 'string' && item.id && (layers
+                ? (hot ? VAULT_TIERS.includes(item.tier) && item.tier !== 'archive' : item.tier === key)
+                  && typeof item.preview === 'string' && (typeof item.content === 'string' ||
+                    (Number.isSafeInteger(item.chars) && item.chars >= item.preview.length))
+                : typeof item.content === 'string' && VAULT_STATES.includes(item.state) && (key === 'all' || key === item.state)))) {
+            setError('failed')
+            return
+          }
+          if (offset && data.total <= offset) {
+            setFilter({...filter,offset:Math.max(0,Math.ceil(data.total / limit) - 1) * limit})
+            return
+          }
+          setItems(data.items)
+          setTotal(data.total)
         } catch {
           if (reqRef.current === controller) setError('failed')
         } finally {
           if (reqRef.current === controller) { reqRef.current = null; setBusy(false) }
         }
-      }, [active, tiers, affairs, canFetch, mode, tier, stateFilter, query, offset])
+      }
 
       useEffect(() => {
         if (!visible) {
-          setItems([])
-          setConfirm(null)
-          setNotice('')
+          discard()
+          setDraftQ('')
+          setFilter(VAULT_RECENT)
+          setBusy(false)
           return
         }
         load()
-        return () => { reqRef.current?.abort(); reqRef.current = null }
-      }, [visible, mode, tier, stateFilter, query, offset])
+        return () => {
+          reqRef.current?.abort()
+          reqRef.current = null
+          detailReq.current?.abort()
+          detailReq.current = null
+        }
+      }, [visible, filter])
 
-      if (!visible) return null
+      // 其它页面撤回时，先收起全文和旧摘要。只提示刷新，不自动重查。
+      useEffect(() => {
+        if (!visible || waiting) return
+        let previous
+        return statusHub.subscribe((status,reason) => {
+          const counts = status?.memoryTiers
+          const removed = counts && previous && VAULT_TIERS.some(k => counts[k] < previous[k])
+          previous = counts
+          if (!removed && reason !== 'memory') return
+          discard()
+          if (writeReq.current && writeReq.current === reqRef.current) return
+          reqRef.current?.abort()
+          reqRef.current = null
+          setBusy(false)
+          setNotice(tr('changed'))
+        },discard)
+      }, [visible,waiting])
+
+      function choose(nextMode,nextKey) {
+        discard()
+        if (nextKey !== 'hot') setDraftQ('')
+        setFilter({mode:nextMode,key:nextKey,query:'',offset:0})
+        if (nextKey === 'hot') input.current?.focus()
+      }
+      const groups = ['tiers','affairs'].map(kind => h(MemoryCounts, {
+        key:kind, t, kind, data:kind === 'tiers' ? tiers : affairs, selected:mode === kind ? key : null,
+        onSelect:visible ? choose : null, busy,
+      }))
+      if (!visible) return h('div', null, groups, active && !canFetch && h('p',{className:'lx-sub'},tr('err.unavailable')))
+
+      async function expand(item) {
+        const {id,tier} = item
+        closeDetail()
+        if (detail?.id === id || busy) return
+        // 兼容仍随列表返回全文的旧版接口。跨层结果只按记录的实际所属层读取。
+        if (typeof item.content === 'string') return setDetail({id,content:item.content})
+        const controller = new AbortController()
+        detailReq.current = controller
+        setDetail({id,pending:true})
+        try {
+          const params = new URLSearchParams({view:'detail',tier,id})
+          const res = await fetch(API_BASE + '/memory-vault?' + params, {
+            method:'GET', signal:controller.signal, cache:'no-store', mode:'same-origin', redirect:'error',
+          })
+          const data = await res.json().catch(() => null)
+          if (detailReq.current !== controller) return
+          if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') return denied()
+          if (!res.ok || !data?.ok || data.view !== 'detail' || data.item?.id !== id || data.item.tier !== tier || typeof data.item.content !== 'string') {
+            if (res.status === 404 || data?.reason === 'not-found' || data?.ok) {
+              setDetail(null)
+              setItems(rows => rows.filter(row => row.id !== id))
+              setTotal(n => n - 1)
+              setNotice(tr('missing'))
+            } else setDetail({id,error:true})
+            return
+          }
+          setDetail({id,content:data.item.content})
+        } catch {
+          if (detailReq.current === controller) setDetail({id,error:true})
+        } finally {
+          if (detailReq.current === controller) detailReq.current = null
+        }
+      }
 
       async function mutate(payload) {
-        if (!canFetch || busy || reqRef.current) return
+        if (!visible || busy || reqRef.current) return
+        closeDetail()
         const controller = new AbortController()
         reqRef.current = controller
+        writeReq.current = controller
         setBusy(true)
         setConfirm(null)
         setError('')
@@ -4924,90 +5069,87 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const data = await res.json().catch(() => null)
           if (reqRef.current !== controller) return
           if (res.ok !== false && data?.ok === true) {
-            if (payload.action === 'sweep-archive') setNotice(t('vault.done.sweep-archive', { n: data.result?.moved ?? 0 }))
-            else setNotice(t('vault.done.' + payload.action))
+            if (payload.action === 'sweep-archive') {
+              if (!Number.isSafeInteger(data.result?.moved)) throw Error('invalid archive count')
+              setNotice(tr('done.sweep-archive', { n:data.result.moved }))
+            } else setNotice(tr('done.' + payload.action))
             await load()
           } else if (res.status === 401 || res.status === 403 || data?.reason === 'forbidden') {
-            setItems([])
-            setTotal(0)
-            setError('denied')
+            denied()
+          } else if (res.status === 404 || data?.reason === 'not-found') {
+            discard()
+            setNotice(tr('missing'))
           } else {
             setError('failed')
           }
         } catch {
           if (reqRef.current === controller) setError('failed')
         } finally {
+          if (writeReq.current === controller) writeReq.current = null
           if (reqRef.current === controller) { reqRef.current = null; setBusy(false) }
         }
       }
 
-      const submitSearch = (event) => {
-        event?.preventDefault?.()
-        setOffset(0)
-        setQuery(draftQ.trim().slice(0, 100))
+      const submitSearch = event => {
+        event.preventDefault()
+        const q = draftQ.trim()
+        if (busy || (hot && !q)) return
+        discard()
+        setFilter({...filter,query:q,offset:0})
       }
-      const toggleExpand = (id) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }))
-      const fmtDate = (ts) => Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : ''
-
-      return h('div', { className: 'lx-vault-mgr', 'data-lianxi-vault-mgr': true },
-        h('div', { className: 'lx-evolution-title' },
-          h('h4', null, t('vault.title')),
-          h('div', { className: 'lx-vault-actions' },
-            (mode === 'tiers' && (tier === 'recent' || tier === 'archive')) && h('button', {
-              type: 'button', className: 'lx-light-act', disabled: busy,
-              'data-lianxi-vault-action': 'sweep-archive',
-              onClick: () => mutate({ action: 'sweep-archive' }),
-            }, t('vault.sweep')),
-            h('button', {
-              type: 'button', className: 'lx-light-act', disabled: busy,
-              'data-lianxi-vault-action': 'refresh',
-              onClick: () => load(),
-            }, t('vault.refresh')))),
-        h('div', { className: 'lx-vault-tabs' },
-          h('button', {
-            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'tiers',
-            'data-lianxi-vault-mode': 'tiers',
-            onClick: () => { setMode('tiers'); setOffset(0); setNotice('') },
-          }, t('vault.mode.tiers')),
-          h('button', {
-            type: 'button', className: 'lx-light-act', 'aria-pressed': mode === 'affairs',
-            'data-lianxi-vault-mode': 'affairs',
-            onClick: () => { setMode('affairs'); setOffset(0); setNotice('') },
-          }, t('vault.mode.affairs'))),
-        mode === 'tiers'
-          ? h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-tiers': true }, VAULT_TIERS.map((name, i) => h('button', {
-            key: name, type: 'button', className: 'lx-light-act', 'aria-pressed': tier === name,
-            'data-lianxi-vault-tier': name,
-            onClick: () => { setTier(name); setOffset(0); setNotice('') },
-          }, '0' + (i + 1) + ' ' + t('status.tiers.' + name) + ' (' + (tiers[name] ?? 0) + ')')))
-          : h('div', { className: 'lx-vault-tabs', 'data-lianxi-vault-states': true }, VAULT_AFFAIR_FILTERS.map((st) => h('button', {
-            key: st, type: 'button', className: 'lx-light-act', 'aria-pressed': stateFilter === st,
-            'data-lianxi-vault-state': st,
-            onClick: () => { setStateFilter(st); setOffset(0); setNotice('') },
-          }, st === 'all' ? t('vault.all') : t('status.affairs.' + st) + ' (' + (affairs[st] ?? 0) + ')'))),
-        h('form', { className: 'lx-vault-toolbar', onSubmit: submitSearch },
-          h('input', {
-            type: 'text', value: draftQ, maxLength: 100, autoComplete:'off', spellCheck:false,
-            placeholder: t('vault.searchPlaceholder'),
-            'aria-label': t('vault.searchPlaceholder'),
-            'data-lianxi-vault-search': true,
-            onChange: (e) => setDraftQ(e.target.value),
-          }),
-          h('button', { type: 'submit', className: 'lx-light-act', disabled: busy }, t('vault.search'))),
-        busy && h('p', { className: 'lx-sub', role: 'status' }, t('vault.loading')),
-        error && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-vault-error': error }, t('vault.err.' + error)),
-        notice && h('p', { className: 'lx-notice', role: 'status' }, notice),
-        !busy && !error && items.length === 0 && h('p', { className: 'lx-sub', 'data-lianxi-vault-empty': true }, t('vault.empty')),
+      const page = next => {
+        discard()
+        setFilter({...filter,offset:next})
+        results.current?.scrollIntoView?.({block:'start'})
+        results.current?.focus?.({preventScroll:true})
+      }
+      const date = (at,label) => {
+        if (!Number.isFinite(at)) return null
+        const time = new Date(at)
+        if (!Number.isFinite(time.getTime())) return null
+        const value = time.toLocaleDateString(t('status.experience.locale'))
+        return h('time', {dateTime:time.toISOString()}, label ? tr(label,{date:value}) : value)
+      }
+      const hint = hot ? t('status.tiers.help') : key === 'archive' ? tr('archiveHelp') : !layers ? t('status.affairs.help') : null
+      const searchText = tr('searchPlaceholder',{scope})
+      return h('div', { className:'lx-vault-mgr', 'data-lianxi-vault-mgr':true },
+        groups,
+        h('div', { className:'lx-vault-results', role:'region', 'aria-label':tr('title') },
+          h('div', { className:'lx-vault-head', ref:results, tabIndex:-1 },
+            h('h4', null, scope),
+            h('div', {className:'lx-vault-actions'},
+              layers && (key === 'recent' || key === 'archive') && h('button', {
+                type:'button', className:'lx-light-act', disabled:busy, 'data-lianxi-vault-action':'sweep-archive',
+                onClick:() => setConfirm({ title:tr('confirm.sweepTitle'), body:tr('confirm.sweepBody'), payload:{action:'sweep-archive'} }),
+              }, tr('sweep')),
+              !waiting && h('button', {
+                type:'button', className:'lx-light-act', disabled:busy, 'data-lianxi-vault-action':'refresh',
+                onClick:() => { setNotice(''); load() },
+              }, tr('refresh')))),
+          hint && h('p',{className:'lx-sub'},hint),
+          h('form', { className:'lx-vault-toolbar', onSubmit:submitSearch, role:'search' },
+            h('input', {
+              ref:input, type:'search', value:draftQ, maxLength:100, autoComplete:'off', spellCheck:false,
+              placeholder:searchText, 'aria-label':searchText, 'data-lianxi-vault-search':true,
+              onChange:e => setDraftQ(e.target.value),
+            }),
+            h('button', { type:'submit', className:'lx-primary', disabled:busy || (hot && !draftQ.trim()) }, tr('search')),
+            query && h('button',{ type:'button', className:'lx-light-act', disabled:busy,
+              'data-lianxi-vault-action':'clear', onClick:() => { setDraftQ(''); choose(mode,key) } },tr('reset'))),
+          busy && h('p',{className:'lx-sub',role:'status'},tr('loading')),
+          error && h('p',{className:'lx-notice',role:'alert','data-lianxi-vault-error':error},tr('err.'+error)),
+          notice && h('p',{className:'lx-notice',role:'status'},notice),
+          !busy && !waiting && !error && !notice && !items.length && h('p',{className:'lx-sub',role:'status','data-lianxi-vault-empty':true},
+            tr(query ? 'noMatch' : 'empty')),
+          items.length > 0 && h('p',{className:'lx-sub',role:'status'},
+            tr('pageInfo',{start:offset+1,end:offset+items.length,total}))),
         items.length > 0 && h('ul', { className: 'lx-vault-list', 'data-lianxi-vault-list': true }, items.map((item) => {
-          const text = String(item.content || '')
-          const long = text.length > 120
-          const isOpen = !!expanded[item.id]
           if (mode === 'affairs') {
             return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
-              h('p', { className: 'lx-vault-content' }, text),
+              h('p', { className: 'lx-vault-content', dir:'auto' }, item.content),
               h('div', { className: 'lx-vault-meta' },
                 h('span', { className: 'lx-vault-pill' }, t('status.affairs.' + item.state)),
-                fmtDate(item.lastMentionAt) && h('span', null, fmtDate(item.lastMentionAt)),
+                date(item.lastMentionAt,'mentionedAt'),
                 !item.mutable && h('span', null, t('vault.workImmutable'))),
               item.mutable && h('div', { className: 'lx-vault-actions' },
                 (item.state === 'open' || item.state === 'stale') && h('button', {
@@ -5026,21 +5168,32 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   onClick: () => mutate({ action: 'affair-state', id: item.id, state: 'open' }),
                 }, t('vault.reopen'))))
           }
-          const isArchive = tier === 'archive'
-          const originKey = item.origin === 'user' || item.origin === 'self' ? item.origin : 'unknown'
+          const isArchive = item.tier === 'archive'
+          const current = detail?.id === item.id ? detail : null
+          const long = (typeof item.content === 'string' ? item.content.length : item.chars) > item.preview.length
+          const source = item.recordType === 'work' ? 'work'
+            : item.derived === true || ['derived','retelling'].includes(item.recordType) ? 'derived'
+            : item.recordType === 'speech' && ['user','self'].includes(item.origin) ? item.origin : 'unknown'
+          const old = item.validity === 'superseded' || item.validity === 'invalid'
           const reason = item.archiveDecision?.reason
-          return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
-            h('p', { className: 'lx-vault-content' }, isOpen || !long ? text : (item.preview || text.slice(0, 120)) + '…'),
-            h('div', { className: 'lx-vault-meta' },
-              h('span', { className: 'lx-vault-pill' }, item.layer),
-              h('span', { className: 'lx-vault-pill' }, t('vault.origin.' + originKey)),
-              item.layer === 'anchor' && h('span', { className: 'lx-vault-pill' }, t('vault.anchorBadge')),
-              item.protected && h('span', { className: 'lx-vault-pill' }, t('vault.protectedBadge')),
-              reason && t('vault.reason.' + reason) !== 'vault.reason.' + reason && h('span', { className: 'lx-vault-pill' }, t('vault.reason.' + reason)),
-              fmtDate(isArchive ? item.archivedAt : item.createdAt) && h('span', null, fmtDate(isArchive ? item.archivedAt : item.createdAt))),
+          return h('li', { key:item.id, className:'lx-vault-entry', 'data-lianxi-vault-item':item.id },
+            h('div', {className:'lx-vault-meta'},
+              h('span',{className:'lx-vault-pill'},t('status.tiers.' + item.tier)),
+              h('span',{className:'lx-vault-pill'},tr('origin.' + source)),
+              old && h('strong',{className:'lx-vault-pill','data-old':item.validity},tr(item.validity)),
+              date(item.createdAt)),
+            h('p', {className:'lx-vault-content',dir:'auto'},
+              current?.content !== undefined ? current.content : item.preview + (long ? '…' : '')),
+            current?.pending && h('p',{className:'lx-sub',role:'status'},tr('loading')),
+            current?.error && h('p',{className:'lx-notice',role:'alert'},tr('err.failed')),
+            (item.layer === 'anchor' || item.protected || reason || isArchive) && h('div', {className:'lx-vault-meta'},
+              item.layer === 'anchor' && h('span',{className:'lx-vault-pill'},tr('anchorBadge')),
+              item.protected && h('span',{className:'lx-vault-pill'},tr('protectedBadge')),
+              reason && tr('reason.'+reason) !== 'vault.reason.' + reason && h('span',null,tr('reason.'+reason)),
+              isArchive && date(item.archivedAt,'archivedAt')),
             h('div', { className: 'lx-vault-actions' },
-              long && h('button', { type: 'button', className: 'lx-light-act', onClick: () => toggleExpand(item.id) },
-                isOpen ? t('vault.collapse') : t('vault.expand')),
+              long && h('button', { type:'button', className:'lx-light-act', disabled:busy, 'aria-expanded':!!current,
+                'data-lianxi-vault-action':'expand', onClick:() => expand(item) },tr(current ? 'collapse' : 'expand')),
               !isArchive && h('button', {
                 type: 'button', className: 'lx-light-act', disabled: busy,
                 'data-lianxi-vault-action': item.protected ? 'unprotect' : 'protect',
@@ -5055,7 +5208,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   payload: { action: 'withdraw', id: item.id },
                 }),
               }, t('vault.withdraw')),
-              isArchive && h('button', {
+              isArchive && !old && h('button', {
                 type: 'button', className: 'lx-light-act', disabled: busy,
                 'data-lianxi-vault-action': 'restore-archive',
                 onClick: () => mutate({ action: 'restore-archive', id: item.id }),
@@ -5070,12 +5223,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 }),
               }, t('vault.removeArchive'))))
         })),
-        mode === 'tiers' && total > limit && h('div', { className: 'lx-vault-actions' },
-          h('span', { className: 'lx-sub' }, t('vault.pageInfo', { total })),
-          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset === 0,
-            onClick: () => setOffset(Math.max(0, offset - limit)) }, t('vault.prev')),
-          h('button', { type: 'button', className: 'lx-light-act', disabled: busy || offset + limit >= total,
-            onClick: () => setOffset(offset + limit) }, t('vault.next'))),
+        total > limit && h('div', { className:'lx-vault-actions' },
+          h('button', { type:'button', className:'lx-light-act', disabled:busy || offset === 0,
+            'data-lianxi-vault-action':'prev', onClick:() => page(Math.max(0,offset - limit)) }, tr('prev')),
+          h('span', {className:'lx-sub'},tr('pageInfo',{start:offset+1,end:offset+items.length,total})),
+          h('button', { type:'button', className:'lx-light-act', disabled:busy || offset + limit >= total,
+            'data-lianxi-vault-action':'next', onClick:() => page(offset + limit) }, tr('next'))),
         confirm && h(ConfirmDialog, {
           title: confirm.title,
           body: confirm.body,
@@ -6144,23 +6297,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             // ─── 子界面 04：本子·治理（记忆&治理 + 本子 + 画册 + 日志清理） ───
             h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vault', hidden: subTab !== 'vault' },
               h(Studio, { t, snapshot, visible:subTab === 'vault', studioDirty }),
-              // 记忆 & 治理
               h('section', { className: 'lx-section', 'data-lianxi-memory': true },
-                h('h3', { className: 'lx-section-title' }, t('status.memory.title')),
-                h('div', { className: 'lx-cards' },
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'memory' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.memory || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.nodes'))),
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'review' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.reviewPending || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.review'))),
-                  h('div', { className: 'lx-card', 'data-lianxi-card': 'audit' },
-                    h('span', { className: 'lx-card-value' }, String(snapshot.auditCount || 0)),
-                    h('span', { className: 'lx-card-label' }, t('status.memory.audit'))),
-                ),
-                h(MemoryCounts, { data:snapshot.memoryTiers, kind:'tiers', t }),
-                h(MemoryCounts, { data:snapshot.affairs, kind:'affairs', t }),
-                snapshot.memoryTiers && h(MemoryVaultManager, { t, tiers:snapshot.memoryTiers, affairs:snapshot.affairs, active:subTab === 'vault' }),
+                h('h3', { className: 'lx-section-title' }, h(Glyph,{name:'book'}), t('status.memory.title')),
+                snapshot.memoryTiers
+                  ? h(MemoryVaultManager, { t, tiers:snapshot.memoryTiers, affairs:snapshot.affairs, active:subTab === 'vault' && !error })
+                  : h('p',{className:'lx-sub'},t('status.memory.private')),
+                h('details',{className:'lx-vault-stats'},
+                  h('summary',null,t('status.memory.stats')),
+                  h('div', { className: 'lx-cards' },
+                    [['memory',snapshot.memory,'nodes'], ['review',snapshot.reviewPending,'review'], ['audit',snapshot.auditCount,'audit']]
+                      .map(([key,value,label]) => Number.isSafeInteger(value) && h('div', { key,className:'lx-card', 'data-lianxi-card':key },
+                        h('span', { className:'lx-card-value' }, String(value)),
+                        h('span', { className:'lx-card-label' }, t('status.memory.' + label)))))),
               ),
 
               // 旧宿主、离线演示与非所有者只显示计数，忽略旧状态中附带的文本与外部链接。

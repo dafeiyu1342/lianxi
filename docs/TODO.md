@@ -1,7 +1,7 @@
 # Lianxi（鲢汐）待办清单
 
 > 本文档是仓库级路线图索引；每项待办对应 [ROADMAP-PROMPTS.md](design/ROADMAP-PROMPTS.md) 中的结构化执行提示词（Prompt Spec）。
-> 优先级：**P0**（收口阻塞 / 影响真实使用）→ **P1**（重要质量、运维与认知闭环）→ **P2**（引擎本体稳定后的长期演进，方向不变）。
+> 优先级：**P0**（收口阻塞 / 影响真实使用）→ **P1**（重要质量、运维与认知闭环）→ **P2**（引擎本体稳定后的长期演进）。
 > 状态说明：只标记已实证完成的事项；未跑真实通道或真实外部模型的项保持 `[ ]`。
 
 ## P0（收口阻塞）
@@ -26,14 +26,8 @@
 - [ ] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
   - 文档、版本和分支归属已核对。保留原分支与工作区，清理另需所有者逐项确认。
 
-## P2（长期演进，方向不变）
+## P2（长期演进）
 
-- [ ] **P2-9：Live2D 13 维情绪驱动立绘** — [设计提示词](design/ROADMAP-PROMPTS.md#9-p2-9live2d-13-维情绪驱动立绘)
-  - 方向：借鉴 MIT 许可的 `dsh-whale-girl-live2d` 状态驱动与 `dsh-live2d-avatar` 模型导入；**严禁搬运保留所有权利的素材**。现阶段已先落地十景本地静音循环短片。
-- [ ] **P2-10：TTS 情绪语音 + 后续 ASR 耳朵** — [设计提示词](design/ROADMAP-PROMPTS.md#10-p2-10tts-情绪语音--后续-asr-耳朵)
-  - 方向：由情绪决定语速、音高、停顿；后续再叠加 ASR 语音输入。
-- [ ] **P2-11：玩游戏（Minecraft `mineflayer` / Factorio `RCON`）** — [设计提示词](design/ROADMAP-PROMPTS.md#11-p2-11玩游戏minecraft--factorio)
-  - 方向：欲望驱动 + 独立执行通道 + 额度/权限硬闸（旧舞台与内置小助手已在 1.3 移除）。
 - [ ] **P2-12：LLM Provider 抽象层** — [设计提示词](design/ROADMAP-PROMPTS.md#12-p2-12llm-provider-抽象层)
   - 方向：借鉴 `xsai` 极简统一 chat 接口按配置分发，不搬整包（保留现有 `chatChannel: host` 与双通道嵌入能力）。
 - [ ] **P2-13：技能自进化** — [设计提示词](design/ROADMAP-PROMPTS.md#13-p2-13技能自进化)

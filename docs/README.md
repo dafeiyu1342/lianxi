@@ -7,7 +7,7 @@
 | [design/STUDIO.md](design/STUDIO.md) | 随笔本、画室、画册、本地画师 `artist/`、`art-ledger.js` 与验收边界 |
 | [TODO.md](TODO.md) | P0/P1/P2 待办清单与里程碑索引 |
 | [提示词架构与回归清单](design/PROMPT-ARCHITECTURE.md) | 运行时提示词/工具全景表、优化原则与回归清单 |
-| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 全部 14 项待办的 7 节施工蓝图与开工指令 |
+| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 11 项工作的设计、执行步骤与验收条件 |
 | [INSTALL.md](INSTALL.md) | 源码和插件包安装、私聊授权、旧库升级与回滚 |
 | [状态与五层记忆](design/MEMORY-TIERS.md) | 感受工具、记忆沉淀、事项状态、原窗查档 |
 | [真人验收清单](design/LIVE-ACCEPTANCE-CHECKLIST.md) | 网页与 QQ 授权实测步骤和空白记录表 |

@@ -147,4 +147,4 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 - **离线验收**：双引擎必须逐字节一致。运行根目录全量测试和两套隔离宿主回声测试，按实际输出区分通过、失败和可选模型跳过。
 - **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站与主动联系送达回执闭环、真实付费模型下的 `judge`/`sleep-llm`/`spontaneous` 质量与成本采样、跨天大记忆量 soak 与 `scars`/`detours` 常数校准、线上实例 `<dataRoot>` 的 1.3→1.4（格式 3→4→5→6）停机备份与升级切换。
-- **下一步优先级**：详见 [../TODO.md](../TODO.md)（P0 收口 3 项 → P1 质量运维 5 项 → P2 长期演进 6 项）及对应可直接派发的施工蓝图 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。
+- **下一步优先级**：详见 [../TODO.md](../TODO.md)（P0 收口 3 项 → P1 质量运维 5 项 → P2 长期演进 3 项）及对应可直接派发的施工蓝图 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。

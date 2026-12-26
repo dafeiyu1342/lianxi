@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {createBrain} from '../engine/src/core/brain.js'
 import {createSection} from '../panel/src/cognition.js'
+import {createNerve} from '../panel/src/nerve.js'
 
 const owner={principal:{kind:'owner'}}
 const a='window-private-a',b='window-bound-b'
@@ -347,12 +348,40 @@ test('过期父版不能在普通来信时继续扣额，0 次不能从旧导出
   assert.equal(g.act('activate',g.state().items[0]).reason,'limit')
 })
 
+test('本地学习不追认总开关打开前入队的私聊，缺少入队回执也不算',async t=>{
+  const f=fixture(t,{selfEvolutionEnabled:false})
+  const captured=[]
+  const nerve=createNerve({ctx:{},route:{routeIncoming:()=> 'receive'},brain:{
+    config:f.brain.config,skillInputPermit:f.brain.skillInputPermit,
+    receive(input){captured.push(input);return {ok:true}},
+  }})
+  const inbox=msg=>nerve.handleEvent(a,{type:'agent/inbox/spliced',data:{inserted:[msg]}})
+  const question=()=>({role:'user',id:randomUUID(),content:cases.listen[0]})
+  const queued=question()
+  await inbox(queued)
+  f.brain.config.selfEvolutionEnabled=true
+  f.brain.resetSkillReview()
+  const fresh=question()
+  await inbox(fresh)
+  for (const msg of [queued,question(),fresh]) {
+    await nerve.handleEvent(a,{type:'user/message',data:msg})
+    const input=captured.shift()
+    assert.equal(input.payload,cases.listen[0])
+    const {memoryId}=await f.brain.receive(input)
+    const id=randomUUID()
+    f.brain.noteReply(cases.listen[1],{windowId:a,eventId:id,excludeId:memoryId})
+    await f.brain.endTurn(a,{turnId:id,turn:1,seq:2})
+    await f.send(cases.listen[2]);f.brain.endTurn(a)
+    assert.deepEqual(f.state().progress.map(x=>x.count),msg===fresh?[1]:[])
+  }
+})
+
 test('消息先入队后授权：等待判读不能追认先前的对话，重新授权时也不能沿用旧批次',async t=>{
   for (const when of ['processing','reopened','inbox','feedback']) {
     const f=fixture(t,{skillModelReviewEnabled:when==='reopened'||when==='feedback'})
     const prompts=practice(f)
     const judge=Promise.withResolvers()
-    const permission=when==='inbox' ? {reviewAtEnqueue:null} : {}
+    const permission=when==='inbox' ? {skillAtEnqueue:null} : {}
     if (when==='inbox') {
       f.brain.config.skillModelReviewEnabled=true
       f.brain.resetSkillReview()
@@ -371,7 +400,7 @@ test('消息先入队后授权：等待判读不能追认先前的对话，重�
     const entry=await first,id=randomUUID()
     f.brain.noteReply(cases.listen[1],{windowId:a,eventId:id,excludeId:entry.memoryId})
     await f.brain.endTurn(a,{turnId:id,turn:1,seq:11})
-    await f.send(cases.listen[2],a,when==='feedback'?{reviewAtEnqueue:null}:{})
+    await f.send(cases.listen[2],a,when==='feedback'?{skillAtEnqueue:{...f.brain.skillInputPermit(),model:false}}:{})
     f.brain.endTurn(a)
     await f.train('listen',2)
     await new Promise(resolve=>setImmediate(resolve))

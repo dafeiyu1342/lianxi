@@ -17,14 +17,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   // 新宿主 append 时可能复制对象或补发 ID。以当前回合是否走过准入钩子选择唯一入口。
   const managed = new Set()
   const delivered = new Map()
-  // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不把旧件送去复盘。
+  // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不拿旧件学习或复盘。
   const reviewTickets=new Map()
   const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
   function recordTickets(session,inserted) {
     for (const msg of inserted) {
       const key=ticketKey(session,msg)
       if (!key || !inputFor(session,msg)) continue
-      const grant=brain.skillReviewPermit?.()
+      const grant=brain.skillInputPermit?.()
       reviewTickets.set(key,reviewTickets.has(key) || grant==null ? null : grant)
       if (reviewTickets.size>512) reviewTickets.delete(reviewTickets.keys().next().value)
     }
@@ -138,7 +138,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       workAtEnqueue:brain.experience?.queuedWork?.(windowId, msg.id),
-      reviewAtEnqueue:reviewTickets.get(ticketKey(windowId,msg)),
+      skillAtEnqueue:reviewTickets.get(ticketKey(windowId,msg)),
       turnSignal:turn.lifetime.signal })
     // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
     if (turn !== active.get(windowId) || result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return

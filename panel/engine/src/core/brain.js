@@ -749,9 +749,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return count
   }
 
-  function skillReviewPermit() {
-    return config.engineEnabled===true && config.selfEvolutionEnabled===true && config.skillModelReviewEnabled===true &&
-      config.reviewEnabled===true && config.auditEnabled===true && !config.workModeEnabled ? skills.epoch : null
+  function skillInputPermit() {
+    if (config.engineEnabled!==true || config.selfEvolutionEnabled!==true || config.reviewEnabled!==true ||
+        config.auditEnabled!==true || config.workModeEnabled) return null
+    return {epoch:skills.epoch,model:config.skillModelReviewEnabled===true}
   }
 
   function receive(opts = {}) {
@@ -767,10 +768,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
     // 先固定收件时的授权，排队、判读和回复期间重新打开开关也不能溯及这条消息。
-    const permit=skillReviewPermit()
-    const consent=permit!==null && (!Object.hasOwn(opts,'reviewAtEnqueue') || opts.reviewAtEnqueue===permit)
+    const permit=skillInputPermit()
+    const queued=Object.hasOwn(opts,'skillAtEnqueue') ? opts.skillAtEnqueue : permit
+    const skillEpoch=permit && queued?.epoch===permit.epoch ? permit.epoch : null
     const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
-      skillEpoch:skills.epoch, modelConsent:consent,
+      skillEpoch, modelConsent:skillEpoch!==null && permit.model && queued.model===true,
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
     const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
@@ -889,6 +891,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let memoryId = null
     let retained = null
     let declined = false
+    let skillEligible=false
     let withdrawnReminders
     let result, next, correction
     store.exec('SAVEPOINT receive_human')
@@ -961,9 +964,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       expressionStyle.receive(windowId, payload, at, next.head.revision)
-      const eligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
-      skills.receive(windowId, next.head.revision, payload, at,eligible,input.modelConsent)
-      if (eligible && config.skillAutoAdoptEnabled===true) afterCommit.push(()=>skills.advance(windowId))
+      skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
+      skills.receive(windowId, next.head.revision, payload, at,skillEligible,input.modelConsent)
+      if (skillEligible && config.skillAutoAdoptEnabled===true) afterCommit.push(()=>skills.advance(windowId))
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)
@@ -982,8 +985,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (memoryId) wrote.push(memoryId)
     if (retained) wrote.push(retained.id)
     activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
-      id:memoryId,skillRevision:key && !sameTurn ? next.head.revision : null,
-      skillQuestion:!work && !workLocal && !lookingBack && !sameTurn && config.selfEvolutionEnabled ? payload.slice(0,2001) : '',
+      id:memoryId,skillRevision:skillEligible ? next.head.revision : null,
+      skillQuestion:skillEligible ? payload.slice(0,2001) : '',
       skillEpoch:input.skillEpoch,modelConsent:input.modelConsent,skillReply:null,offered:[],
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
@@ -2059,7 +2062,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillReviewPermit, resetSkillReview:skills.reset,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,

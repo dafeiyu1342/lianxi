@@ -78,7 +78,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 旧候选、手动导出默认没有这份许可。它只绑定受控类别和本轮已签名的修订。
   const grantKey=row=>'skill:grant:'+row.id
   const permission=(row,kind)=>sign(['skill-grant-v1',kind,row.seal])
-  const granted=(row,kind)=>getMeta(store,grantKey(row))===permission(row,kind)
+  // 旧版可能给一次人工导出附带 active。只有引擎自主采纳的行才能沿用此许可。
+  const granted=(row,kind)=>(kind!=='active' || row.decided_by==='engine') && getMeta(store,grantKey(row))===permission(row,kind)
   function saveMeta(key,value) {
     setMeta(store,key,value)
     if (getMeta(store,key)!==value) throw Error('integrity')

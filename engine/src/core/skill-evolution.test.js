@@ -6,6 +6,8 @@ import {syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
+import {createHmac} from 'node:crypto'
+import {getOrCreateAuditSecret} from './credentials.js'
 import {createBrain} from './brain.js'
 import {openStore,setMeta,getMeta} from './store.js'
 import {migrate,SCHEMA_VERSION} from './version.js'
@@ -355,6 +357,29 @@ test('开关变化不会把导出确认变成启用。明确授权后才应用�
   assert.equal(approval.state.quota.used,8)
   assert.equal(f.act('approve',rated2,{confirmed:true}).reason,'stale')
   assert.equal(f.overview().quota.used,8)
+})
+
+test('旧版人工导出的自动许可不代替原窗确认，文件和额度不被改写',async t=>{
+  const f=fixture(t)
+  const candidate=await f.candidate()
+  const rated=f.act('evaluate',f.act('draft',candidate).state.items[0]).state.items[0]
+  const saved=f.act('approve',rated,{confirmed:true}).state.items[0]
+  const path=join(f.root,'skill-drafts',saved.slug,'SKILL.md')
+  const {seal}=f.b.store.prepare('SELECT seal FROM skill_proposals WHERE id=?').get(saved.id)
+  // preview.5 手动确认导出的同时，若另一窗口已开自主采纳，也会签发 active。
+  const old=createHmac('sha256',getOrCreateAuditSecret(f.b.store)).update(JSON.stringify(['skill-grant-v1','active',seal])).digest('hex')
+  setMeta(f.b.store,'skill:grant:'+saved.id,old)
+  f.restart()
+  f.b.config.skillAutoAdoptEnabled=true
+  assert.deepEqual(f.active(),[])
+  const exported=f.overview().items[0]
+  assert.equal(exported.active,false)
+  assert.equal(exported.canActivate,true)
+  assert.ok(f.act('activate',exported,{confirmed:true}).ok)
+  f.restart()
+  assert.deepEqual(f.active(),['concise-reply'])
+  assert.equal(f.overview().quota.used,4)
+  assert.equal(readFileSync(path,'utf8'),saved.markdown)
 })
 
 test('达到额度后保留进度，本地午夜只续原窗口，时区切换按同一组实际动作重算',async t=>{

@@ -607,6 +607,7 @@ globalThis.fetch = online
   Object.assign(row,{exported:true,slug:'fixture',canActivate:true})
   tree();await flush()
   await press(pick('skill-view','history'))
+  check('仅导出不能标为已采纳',html().includes('已导出') && html().includes('未启用') && !html().includes('已采纳'))
   check('已导出项目启用时不重复扣次数',!action('activate').props.disabled && html().includes('skill-drafts/fixture/SKILL.md'))
   await press(action('activate'))
   check('启用已导出项先说明保留导出文件',html().includes('已有的导出保持不变'))

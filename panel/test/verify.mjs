@@ -286,7 +286,7 @@ check('午夜、23:59 与相等边界可保存', sameHours.status===200 && sameH
 check('参数建议开关只收布尔值', (await post('config',{patch:{selfEvolutionEnabled:'true'}})).status===400)
 
 // 所有公开字段逐项检查。混合补丁中的一项不合法，整单都不能落盘。
-const switches = ['engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
+const switches = ['perspectiveHintEnabled','engineEnabled','museEnabled','speakEnabled','sleepEnabled','feelEnabled','stateInjectEnabled',
   'selfEvolutionEnabled','reviewEnabled','auditEnabled','encryptionEnabled','retentionEnabled',
   'imageEnabled','modelEnabled','chatAutoConnect','workModeEnabled','archiveEnabled','archiveRecallEnabled','selfSenseEnabled','creativeNotesEnabled','localDrawingEnabled']
 const invalidFields = {

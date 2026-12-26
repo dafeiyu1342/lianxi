@@ -12,8 +12,8 @@ export const RULES_NAME = 'lianxi:cognition-rules'
 export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
   if (enabled!==true) return ''
   return workMode
-    ? '先理清目标、约束和验收条件，优先解决阻碍进展的问题。有关键歧义再简短确认。'
-    : '先体会对方的处境，分清此刻需要直接答案还是倾听。回应明确说出的需要，不猜测动机，不说教。'
+    ? '先说能核实的结论。没验证可用性或进度就明说未知，给最短核对步骤。回退前确认对象和备份。'
+    : '只回应对方说出的处境。想倾诉时先听，未经请求不急着给建议。明确提问时直接回答，不替人揣测动机。'
 }
 
 /**
@@ -105,7 +105,8 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
     }) : null
     let hint
     try {
-      if (brief && hasSection && config?.perspectiveHintEnabled===true) {
+      // DSH 只发送非空段。读取实时配置，关闭时不输出文字，开关不必重建宿主。
+      if (brief && hasSection && typeof config?.perspectiveHintEnabled==='boolean') {
         hint=service.section({
           name:'lianxi:perspective', order:SECTION_ORDER - 2, interpolate:false,
           text:()=>renderPerspectiveHint({

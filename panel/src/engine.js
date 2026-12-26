@@ -28,7 +28,7 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
 const AUDIT_FIELDS = [
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
-  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'stateInjectEnabled',
+  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
@@ -44,7 +44,7 @@ const AUDIT_FIELDS = [
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled',
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled',
     'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
@@ -157,7 +157,7 @@ function statusConfig(config) {
   // strings, endpoints, private bindings, and future ad hoc config stay on /config.
   const safe = {}
   for (const key of [
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]

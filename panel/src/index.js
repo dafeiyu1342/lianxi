@@ -141,6 +141,7 @@ function llmLimitsError(value) {
 const OWNER_RULES = {
   ...MODEL_RULES,
   modelJudgeEnabled: booleanError,
+  perspectiveHintEnabled: booleanError,
   selfEvolutionEnabled: booleanError,
   reviewEnabled: booleanError,
   auditEnabled: booleanError,

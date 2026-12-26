@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   sleepEnabled: true,
   feelEnabled: true,
   liveMoodEnabled: true,
-  perspectiveHintEnabled: false, // 仅从本地配置显式启用固定的换位提示。
+  perspectiveHintEnabled: false, // 由所有者显式启用固定的换位提示。
   emotionExpression: 'vivid',    // restrained | natural | vivid
   emotionSensitivity: 1.35,      // 0.5 ~ 2.0：情绪敏感度倍率（非工作模式）
   modelJudgeEnabled: true,       // 启用已连接对话模型读取潜台词/反话/吃醋

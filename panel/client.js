@@ -1209,6 +1209,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': '持续进化',
       'settings.features.evolution.hint': '允许提出回复参数建议，并从重复纠正中整理技能候选。需人工审批，不自动安装。',
       'settings.emotion.title': '情绪与脾气表现',
+      'settings.emotion.perspective': '换位提示',
+      'settings.emotion.perspective.hint': '加一句简短指引，倾诉时先听，工作时先说明能核实的结论。不会增加模型请求。',
       'settings.emotion.liveMood': '实时心境注入',
       'settings.emotion.liveMood.hint': '每轮私聊在有情绪或困意时附带一段短心境指引（≤160字），工作模式与纯平稳状态不注入。',
       'settings.emotion.expression': '表达风格',
@@ -2028,6 +2030,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': 'Self evolution',
       'settings.features.evolution.hint': 'Allow reply settings suggestions and skill proposals from repeated corrections. Human approval is required. Code never changes automatically.',
       'settings.emotion.title': 'Emotion & temperament',
+      'settings.emotion.perspective': 'Perspective hint',
+      'settings.emotion.perspective.hint': 'Add a short cue to listen first or lead with verified facts at work. No extra model call.',
       'settings.emotion.liveMood': 'Live mood anchor',
       'settings.emotion.liveMood.hint': 'Adds a compact mood guide (<=160 chars) to private chat turns when emotions or sleepiness are active. Silent when calm or in work mode.',
       'settings.emotion.expression': 'Expression intensity',
@@ -7650,7 +7654,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       ].filter(item => owner || item.id === 'core')
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
-        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
+        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share 预算 上限 写入 闸门 意志力 睡眠 分桶 份额' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
@@ -7817,6 +7821,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               step: 0.05,
               disabled: pending,
               onCommit: (next) => apply({ emotionSensitivity: next }),
+            }),
+            owner && h(SwitchRow, {
+              label: t('settings.emotion.perspective'),
+              hint: t('settings.emotion.perspective.hint'),
+              checked: config.perspectiveHintEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('perspectiveHintEnabled', next),
             }),
             owner && h(SwitchRow, {
               label: t('settings.emotion.modelJudge'),

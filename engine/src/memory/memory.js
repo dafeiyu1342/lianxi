@@ -285,6 +285,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   const bump = () => { revision++ }
 
   const vault = {
+    archivedItem: cold.archivedItem,
     list({ tier = 'recent', q = '', limit = 25, offset = 0 } = {}) {
       if (!Object.hasOwn(TIER_MAP, tier)) return { ok: false, reason: 'invalid-tier' }
       const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25

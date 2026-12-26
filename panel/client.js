@@ -994,6 +994,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.affairs.cancelled': '已取消',
       'status.affairs.help': '仅统计有明确依据的事项。工具成功只计这一步。久未确认的事项保留，不会自动结案或催办。',
       'vault.title': '五层记忆与事项管理（所有者）',
+      'turnMemory.summary': '本轮读取 {read} · 写入 {wrote} · 翻档 {archive}',
+      'turnMemory.hint': '仅列出本轮最终参考与留存的记录，不含预取和中间步骤。',
+      'turnMemory.read': '参考',
+      'turnMemory.wrote': '写入',
+      'turnMemory.archive': '翻档',
+      'turnMemory.missing': '该记录已撤回或不可用。',
+      'turnMemory.loading': '正在核对记录…',
       'vault.mode.tiers': '五层浏览',
       'vault.mode.affairs': '事项管理',
       'vault.all': '全部',
@@ -1802,6 +1809,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.affairs.cancelled': 'Cancelled',
       'status.affairs.help': 'Counts reflect explicit evidence. Tool results cover individual steps. Inactive tasks stay open without prompting you.',
       'vault.title': 'Memory & task manager (owner)',
+      'turnMemory.summary': 'Read {read} · Saved {wrote} · Archived sources {archive}',
+      'turnMemory.hint': 'Final references and saved entries only. Previews and intermediate steps are excluded.',
+      'turnMemory.read': 'Read',
+      'turnMemory.wrote': 'Saved',
+      'turnMemory.archive': 'Archive',
+      'turnMemory.missing': 'This record was withdrawn or is unavailable.',
+      'turnMemory.loading': 'Checking record…',
       'vault.mode.tiers': 'Layers',
       'vault.mode.affairs': 'Tasks',
       'vault.all': 'All',
@@ -2736,6 +2750,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-notice[data-lianxi-audit-warning]{overflow-wrap:anywhere}
 @media(prefers-reduced-motion:no-preference){.lx-notice[data-lianxi-audit-warning]{animation:lxStatusReveal .16s ease}}
 .lx-notice-detail{margin:0;color:var(--lx-muted);font-size:10.5px;line-height:1.7;overflow-wrap:anywhere}
+.lx-turn-memory{max-width:100%;min-width:0;color:var(--dsw-alias-label-secondary,currentColor);font:inherit;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.lx-turn-memory button{display:flex;align-items:center;gap:7px;max-width:100%;min-height:32px;padding:4px 8px;border:0;background:transparent;border-radius:9px;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.lx-turn-memory button:is(:hover,[aria-expanded=true]){background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent))}
+.lx-turn-memory button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.lx-turn-memory button svg{flex:none}
+.lx-turn-list{display:grid;gap:4px;padding:8px 0}
+.lx-turn-list button{flex-wrap:wrap;width:100%;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+.lx-turn-list code{min-width:0;font-size:11px;overflow-wrap:anywhere}
+.lx-turn-list p{margin:4px 8px 10px;white-space:pre-wrap;max-height:16em;overflow:auto;color:var(--dsw-alias-label-primary,currentColor)}
+@media (pointer:coarse),(max-width:600px){.lx-turn-memory button{min-height:44px}}
+@media(prefers-reduced-motion:no-preference){
+  .lx-turn-memory,.lx-turn-list,.lx-turn-list p{animation:lxStatusReveal .16s ease}
+  .lx-turn-memory button{transition:transform .13s ease}
+  .lx-turn-memory button:active{transform:scale(.98)}
+}
 
 /* 开关 / 行 */
 .lx-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--lx-line)}
@@ -4419,7 +4448,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (frame !== null && typeof frame === 'object' && frame.type === 'status' && frame.status !== undefined) {
           // 推到了：把轮询兜底关掉，避免两条路同时刷。
           stopPolling()
-          onStatus(frame.status)
+          onStatus(frame.status,frame.reason)
         }
       })
 
@@ -4461,7 +4490,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (lastError !== null) onError(lastError)
           if (stop === null) {
             stop = subscribeStatus(
-              (status) => {
+              (status,reason) => {
                 // 在发出通知前作废旧确认。即使 React 合并了连续两帧，改回原值也不复用授权。
                 if (status?.configRevision !== last?.configRevision || status?.studio !== last?.studio ||
                     status?.config?.engineEnabled !== last?.config?.engineEnabled ||
@@ -4469,7 +4498,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                     status?.config?.imageProtocol !== last?.config?.imageProtocol) quoteEpoch++
                 last = status
                 lastError = null
-                for (const item of [...listeners]) item.onStatus(status)
+                for (const item of [...listeners]) item.onStatus(status,reason)
               },
               (message) => {
                 lastError = message
@@ -4584,6 +4613,109 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     const VAULT_TIERS = ['identity', 'rules', 'knowledge', 'recent', 'archive']
     const VAULT_AFFAIR_FILTERS = ['all', 'open', 'stale', 'done', 'cancelled']
+
+    function TurnMemory({sessionId,turn,seq,t}) {
+      if (window.__LIANXI_PREVIEW__ || typeof sessionId !== 'string' || !sessionId.trim() ||
+          /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(sessionId.trim()) || turn?.status !== 'closed' ||
+          !Number.isSafeInteger(turn.turn) ||
+          turn.end?.data?.reason?.kind !== 'completed' || turn.end.data.turn !== turn.turn) return null
+      // 只接受 DSH 结束节点的持久消息编号。流式片段和不支持该扩展点的旧宿主没有此编号。
+      const final = turn.data?.get?.('turn-tail')?.closing?.finalNode
+      if (typeof final?.messageId !== 'string' || !final.messageId.trim() ||
+          final.turn !== turn.turn || final.seq !== seq || !Number.isSafeInteger(seq)) return null
+      const query = new URLSearchParams({session:sessionId,turnId:final.messageId,turn:turn.turn,seq}).toString()
+      return h(TurnMemoryRow,{key:query,query,turnId:final.messageId,t})
+    }
+
+    function TurnMemoryRow({query,turnId,t}) {
+      const [receipt,setReceipt] = useState(null)
+      const [expanded,setExpanded] = useState(false)
+      const [detail,setDetail] = useState(null)
+      const request = useRef(null)
+      const granted = useRef(false)
+      function cancel() {
+        request.current?.abort()
+        request.current = null
+      }
+      function close() {
+        cancel()
+        setExpanded(false)
+        setDetail(null)
+      }
+      function hide() {
+        granted.current = false
+        close()
+        setReceipt(null)
+      }
+      async function load(id) {
+        if (!granted.current) return
+        cancel()
+        const controller = new AbortController()
+        request.current = controller
+        if (id) setDetail({id,pending:true})
+        try {
+          const view = id ? 'item&id='+encodeURIComponent(id) : 'turn'
+          const r = await fetch(API_BASE+'/memory-vault?view='+view+'&'+query,{
+            method:'GET',signal:controller.signal,cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',
+          })
+          const data = await r.json()
+          if (controller !== request.current) return
+          if (r.status===401 || r.status===403) return hide()
+          if (id) {
+            if (r.status===404) {
+              setReceipt(null)
+              setDetail({missing:true})
+              return
+            }
+            const item = r.ok && data?.ok === true && data.item?.id === id ? data.item : null
+            setDetail({id,item})
+          } else {
+            const row = data?.receipt
+            setReceipt(r.ok && data.ok && row?.turnId === turnId && Array.isArray(row.read) && Array.isArray(row.wrote) ? row : null)
+          }
+        } catch {
+          if (controller !== request.current) return
+          if (id) setDetail({id,error:true})
+          else setReceipt(null)
+        } finally {
+          if (controller === request.current) request.current = null
+        }
+      }
+      useEffect(() => {
+        let revision, tiers
+        const off = statusHub.subscribe((status,reason) => {
+          if (status?.studio !== true || status.config?.engineEnabled === false || status.config?.stateInjectEnabled === false) return hide()
+          const removed = tiers && VAULT_TIERS.some(k=>status.memoryTiers?.[k] < tiers[k])
+          tiers = status.memoryTiers
+          if (granted.current && !removed && reason !== 'memory' && revision === status.configRevision) return
+          revision = status.configRevision
+          granted.current = true
+          close()
+          setReceipt(null)
+          load()
+        },hide)
+        return () => { granted.current=false; cancel(); off() }
+      },[query])
+      if (!receipt) return detail?.missing ? h('p',{role:'status'},t('turnMemory.missing')) : null
+      const archive = receipt.read.filter(ref=>ref.archived).length
+      const label = t('turnMemory.summary',{read:receipt.read.length-archive,wrote:receipt.wrote.length,archive})
+      function entry(ref,kind) {
+        const open = detail?.id === ref.id
+        return h('div',{key:kind+ref.id},
+          h('button',{type:'button','aria-expanded':open,'data-lianxi-reference':kind,
+            onClick:()=>{if (open) { cancel(); setDetail(null) } else load(ref.id) }},
+          h('span',null,t('turnMemory.'+kind)+' · '+t('status.tiers.'+ref.layer)),h('code',null,ref.id)),
+          open && h('p',{role:'status',dir:'auto'},detail.pending ? t('turnMemory.loading') :
+            detail.error ? t('vault.err.failed') : detail.item ? detail.item.content : t('turnMemory.missing')))
+      }
+      return h('div',{className:'lx-turn-memory','data-lianxi-turn-memory':true},
+        h('button',{type:'button','aria-expanded':expanded,title:t('turnMemory.hint'),
+          onClick:()=>{ if (expanded) close(); else setExpanded(true) }},
+          h(Glyph,{name:'nodes',size:15}),label),
+        expanded && h('div',{className:'lx-turn-list'},
+          receipt.read.map(r=>entry(r,r.archived?'archive':'read')),receipt.wrote.map(r=>entry(r,'wrote'))))
+    }
+
     function MemoryVaultManager({ t, tiers, affairs, active }) {
       const [mode, setMode] = useState('tiers')
       const [tier, setTier] = useState('recent')
@@ -8079,6 +8211,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#settings', locale: NS },
           SettingsBody,
         )), 'lianxi-panel: 设置页正文')
+
+        ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register(
+          { name:'conversation.chat.turnTail', id:PACKAGE_ID+'#turn-memory', order:40, locale:NS }, TurnMemory,
+        )), 'lianxi-panel: 逐轮记忆')
 
         // ---- 左侧主导航（三行）+ 主区页面 ----
         // 左边那栏的契约（读 dsh-client-ui-sidebar / -layout 源码确认）：

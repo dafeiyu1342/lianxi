@@ -13,6 +13,27 @@ function validId(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 120
 }
 
+function readTurn(params, receipts, fail, send) {
+  const detail = params.get('view') === 'item'
+  const scoped = !detail || params.size > 2
+  const names = ['view', ...(detail ? ['id'] : []), ...(scoped ? ['session','turnId','turn','seq'] : [])]
+  if (params.size !== names.length || names.some(k => !params.has(k))) return fail(400,'invalid-query')
+  const id = params.get('id')
+  if (detail && !validId(id)) return fail(400,'invalid-query')
+  let scope
+  if (scoped) {
+    const session = params.get('session'), turnId = params.get('turnId')
+    if (![session,turnId].every(x=>x.trim() && x.length<=256) ||
+        !['turn','seq'].every(k => /^(0|[1-9]\d*)$/.test(params.get(k)) && Number.isSafeInteger(+params.get(k)))) {
+      return fail(400,'invalid-query')
+    }
+    scope = {session,turnId,turn:+params.get('turn'),seq:+params.get('seq')}
+  }
+  if (!detail) return send({ok:true,view:'turn',receipt:receipts?.lookup(scope) ?? null})
+  const item = receipts?.item(id,scope)
+  return item ? send({ok:true,view:'item',item}) : fail(404,'withdrawn-or-unavailable')
+}
+
 function parseIntParam(raw, fallback, min, max) {
   if (raw === null || raw === '') return { ok: true, value: fallback }
   if (!/^\d+$/.test(raw)) return { ok: false }
@@ -48,6 +69,11 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
         try { params = new URL(req.url || '/', 'http://localhost').searchParams }
         catch { return fail(400, 'invalid-query') }
         const view = params.get('view') ?? 'tiers'
+        if (view === 'turn' || view === 'item') {
+          try {
+            return readTurn(params,engine.brain.turnMemory,fail,body => sendJson(res,200,body))
+          } catch { return fail(500,'storage-error') }
+        }
         if (view !== 'tiers' && view !== 'affairs') return fail(400, 'invalid-query')
         const q = params.get('q') ?? ''
         if (q.length > 100) return fail(400, 'invalid-query')

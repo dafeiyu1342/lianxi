@@ -131,7 +131,10 @@ export function createSection({ cognition = null, logger = null, config } = {}) 
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try { slot.accept(sid, text) }
-            catch { logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入') }
+            catch {
+              cognition.forgetEvidence?.(sid)
+              logger?.warn?.('[lianxi-panel] 本次请求无法接收参考，跳过注入')
+            }
             return ''
           }
           return text

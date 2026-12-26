@@ -15,6 +15,7 @@ import { createExperience, visibleSessions, eventKey, sessionKey, groupSession }
 import { relationshipSignal } from './relationship.js'
 import { createExpressionStyle, containsExpressionCue } from './expression.js'
 import { currentFeeling } from './self-state.js'
+import { createTurnMemory } from './turn-memory.js'
 import { createOutreach, contactWindow, inSpeakWindow } from './outreach.js'
 import { SPEAK_TTL } from './contact-delivery.js'
 import { evaluateExperience } from '../emotion/experience.js'
@@ -122,6 +123,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     now, config, audit, holds:id => outreach.holds(id),
     retireContact: (session, proof) => outreach.retireClosed(session, proof) ? outreach.reconcile : null,
     onDetach(ids) {
+      turnMemory.forget(ids)
       tunnel.detachMemories(ids)
       embedSlots.local.embedder?.forget(ids)
       embedSlots.cloud.embedder?.forget(ids)
@@ -136,6 +138,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       }
     },
   })
+  const turnMemory = createTurnMemory({memory,config,now})
   // 悲让贴合更容易（隧道又短又宽就并成贴合，悲时阈值放宽）；emotion 在后面才建，调用时早已就绪
   const tunnel = createTunnel({ now, timezone: () => config.timezone, pull: () => emotion.snapshot().dims.悲 || 0 })   // 日界跟着配置的时区，不跟机器
   const artistKey=Symbol('lianxi-artist')
@@ -419,9 +422,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     turn.searches = used + 1
     return { ok: true }
   }
-  function endTurn(windowId) {
+  function endTurn(windowId, completed) {
+    const turn = activeTurns.get(windowId)
     activeTurns.delete(windowId)
     cognition.forgetEvidence(windowId)
+    if (completed && turn?.receipt) turnMemory.finish(windowId,completed,turn.receipt)
   }
   // 每次落笔前和写盘前都核对同一轮，切窗、撤销或查档不能借用旧轮的权限。
   async function drawOwn(windowId,plan,signal) {
@@ -921,9 +926,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     for (const apply of afterCommit) apply()
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
+    const wrote = sameTurn ? previous.wrote : []
+    if (memoryId) wrote.push(memoryId)
+    if (retained) wrote.push(retained.id)
     activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
       id:memoryId,skillRevision:key ? next.head.revision : null,
-      blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal})
+      blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
@@ -1711,6 +1719,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')
     const evidence = options.intermediate ? [] : cognition.takeReplyEvidence(windowId,options.excludeId)
+    // 暂存编号直到宿主确认本轮正常结束。中间步骤不消费证据，也不产生回执。
+    const receipt = turn && !options.intermediate && eventId && !groupSession(windowId)
+      ? {id:eventId,read:evidence,wrote:[...turn.wrote],touched:[]} : null
+    if (turn) turn.receipt = receipt
     // 后果学习：记下这一句是怎么做的（等对方下一句的反应来结算后果）
     consequence.act(text, sessionKey(windowId))
     const result = psyche.noteReply(text)
@@ -1723,6 +1735,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const originals = sources.map(id=>memory.getForReply(id,sessions))
         if (!originals.every(m => m && validSource(m,memory,sessions))) return result
         memory.touch(sources)
+        if (receipt) receipt.touched = sources
         // 临时授权另一私聊的原话不能由本窗助手重新保存，解绑后也没有副本可绕过授权。
         if (originals.some(m=>m.session!==windowId)) return result
         if (originals.some(localWork)) workLocal=true
@@ -1730,6 +1743,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (turn?.id && !workLocal && options.windowId===windowId) skills.reply(windowId,turn.skillRevision,eventId,text)
       const retained = !containsExpressionCue(text) && learn.retain(text,
         { origin:'self',windowId,at,workLocal,evidence:sources })
+      if (retained && receipt) receipt.wrote.push(retained.id)
       rememberTurn(windowId,'我',text,retained?.id,workLocal,sources)
       if (retained) {
         const node = tunnel.plant(retained.content, { id: retained.id, at: retained.createdAt, origin: 'self' })
@@ -1980,6 +1994,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     studio, jotIdea, drawOwn, ops, skillEvolution:skills.api,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
+    turnMemory:turnMemory.view,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。

@@ -162,12 +162,13 @@ check('几个入口平级（各自一个 guide 条目）',
   registeredTabs.every((t) => Array.isArray(t.guide) && t.guide.length === 1))
 check('几个入口用 extension 档',
   registeredTabs.every((t) => t.priority === 'extension'))
-// 右侧栏正文 2 个 + 左侧导航行 3 个 + 主区页面 3 个 = 8（工作/状态/设置）
+// 右侧栏正文、左侧导航行、主区页面与完成回合的记忆条。
 const rightSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.right.pane.tab')
 const navSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.panellist')
 const mainSlots = registeredSlots.filter((s) => s.options.name === 'main')
-check('注册了 8 个正文（右侧 2 + 左侧导航 3 + 主区 3）', registeredSlots.length === 8, `实际 ${registeredSlots.length}`)
-check('slot 名只有这三种（右侧 2 / 导航 3 / 主区 3）',
+check('八个原有入口和一个逐轮记忆条', registeredSlots.length === 9 &&
+  registeredSlots.filter(s=>s.options.name==='conversation.chat.turnTail').length===1)
+check('原有入口数量不变（右侧 2 / 导航 3 / 主区 3）',
   rightSlots.length === 2 && navSlots.length === 3 && mainSlots.length === 3, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
 check('右侧正文 key 各自对应 tab id',
   rightSlots.some((s) => s.options.key.endsWith('#status'))

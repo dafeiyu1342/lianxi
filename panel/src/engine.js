@@ -630,6 +630,7 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       this.configRevision++
       return publicConfig(live)
     } catch {

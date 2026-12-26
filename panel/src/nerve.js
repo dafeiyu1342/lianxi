@@ -64,12 +64,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
   }
 
-  function finishInput(windowId) {
-    active.get(windowId)?.lifetime.abort()
+  function finishInput(windowId, end) {
+    const turn = active.get(windowId)
+    const completed = end?.reason?.kind === 'completed' && end.turn === turn?.number ? turn?.final : undefined
+    turn?.lifetime.abort()
     active.delete(windowId)
     section?.said?.delete(windowId)
     try {
-      if (brain.endTurn) brain.endTurn(windowId)
+      if (brain.endTurn) brain.endTurn(windowId,completed)
       else brain.cognition?.forgetEvidence?.(windowId)
     }
     catch { log?.warn?.('[nerve] 清理本轮参考失败') }
@@ -203,8 +205,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         // 正常输出已经先交给 noteReply。中断、拒绝、错误和无输出的轮次也清空。
         if (reset) {
           managed.delete(windowId)
-          finishInput(windowId)
-          if (type==='turn/start' && enabled()) beginInput(windowId,true)
+          finishInput(windowId,type==='turn/end' && enabled() ? event.data : undefined)
+          if (type==='turn/start' && enabled()) beginInput(windowId,true).number = event.data?.turn
         }
       }
       if (reset) return
@@ -234,6 +236,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const turn = active.get(windowId)
       if (!turn?.received && !turn?.returnedSeen) return
       if (type === 'assistant/message') {
+        turn.final = null
         if (event.data?.interrupted) return
         const msg = event.data?.message
         const text = textOf(msg).trim()
@@ -241,6 +244,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
           if (turn.received) {
             brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
+            if (!intermediate && msg.source?.kind === 'model' && typeof msg.id === 'string' &&
+                turn.number === event.data.turn && Number.isSafeInteger(turn.number) && Number.isSafeInteger(event.seq)) {
+              turn.final = {turnId:msg.id,turn:turn.number,seq:event.seq}
+            }
           } else if (!intermediate && msg.source?.kind === 'model' && msg.id) {
             // 上一轮权限已撤销。只记模型回复编号，不写正文，也不把输出当成传输回执。
             brain.experience.acceptReply(windowId, msg.id)

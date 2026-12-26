@@ -107,7 +107,7 @@
 
 ## 九景互动
 
-用 Chrome 159、ReactDOM 18.3.1 和合成数据检查了桌面与模拟手机视口。九幅图的动作和触点见[场景对照](../../panel/docs/DETAIL.md#九个场景)。
+用 Chrome 159、ReactDOM 18.3.1 和合成数据检查了桌面与模拟手机视口。九幅图的动作和触点见[场景对照](https://github.com/dafeiyu1342/lianxi/blob/c2e5126e4c595a6ed6d939630ee5cdfd7b2bd78c/panel/docs/DETAIL.md#九个场景)。
 
 | 检查 | 结果 |
 |---|---|

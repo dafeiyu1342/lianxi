@@ -9,12 +9,20 @@ export const SECTION_ORDER = 950
 export const SECTION_NAME = 'lianxi:cognition'
 export const RULES_NAME = 'lianxi:cognition-rules'
 
+export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
+  if (enabled!==true) return ''
+  return workMode
+    ? '先理清目标、约束和验收条件，优先解决阻碍进展的问题。有关键歧义再简短确认。'
+    : '先体会对方的处境，分清此刻需要直接答案还是倾听。回应明确说出的需要，不猜测动机，不说教。'
+}
+
 /**
  * @param {object} options
  * @param {object|null} options.cognition - 引擎侧的 createCognition()；没有就整块不注册
  * @param {object} [options.logger]
+ * @param {object} [options.config]
  */
-export function createSection({ cognition = null, logger = null } = {}) {
+export function createSection({ cognition = null, logger = null, config } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
@@ -95,7 +103,17 @@ export function createSection({ cognition = null, logger = null } = {}) {
     const fixed = rules && hasSection ? service.section({
       name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: rules,
     }) : null
+    let hint
     try {
+      if (brief && hasSection && config?.perspectiveHintEnabled===true) {
+        hint=service.section({
+          name:'lianxi:perspective', order:SECTION_ORDER - 2, interpolate:false,
+          text:()=>renderPerspectiveHint({
+            enabled:config.engineEnabled===true && config.perspectiveHintEnabled,
+            workMode:config.workModeEnabled,
+          }),
+        })
+      }
       const dispose = service[method]({
         name: SECTION_NAME,
         order: SECTION_ORDER,
@@ -121,10 +139,12 @@ export function createSection({ cognition = null, logger = null } = {}) {
       })
       return async () => {
         said.clear()
-        try { await dispose?.() } finally { await fixed?.() }
+        try { await dispose?.() } finally {
+          try { await hint?.() } finally { await fixed?.() }
+        }
       }
     } catch (error) {
-      fixed?.()
+      try { hint?.() } finally { fixed?.() }
       throw error
     }
   }

@@ -17,6 +17,7 @@
 | `modelJudgeEnabled` | `true` | 复用已连接对话模型读取反话、阴阳怪气、吃醋与委屈等潜台词（每条私聊多 1 次轻量调用）；关闭则只走规则判读。 |
 | `stateInjectEnabled` | `true` | 沿用旧键名，在新版控制对话中的记忆引用。 |
 | `selfSenseEnabled` | `true` | 允许当前私聊的模型按需调用只读感受工具。旧配置已关闭状态注入时默认关闭。 |
+| `perspectiveHintEnabled` | `false` | 可选的简短换位提示。仅在本地配置显式开启，重启生效。独立于记忆引用和心境工具。 |
 | `creativeNotesEnabled` | `true` | 允许鲢汐在已准入的私聊里追加想法和画稿。不能读取、改写、删除或提交出图。 |
 | `localDrawingEnabled` | `true` | 允许鲢汐使用内置 18 种笔触离线绘制本地 PNG（`lianxi_draw` 与自主走神作画），与外部收费绘图及其逐幅确认相互独立。 |
 | `archiveEnabled` | `true` | 允许每小时或睡眠整理前自动归档已符合条件的记录。 |

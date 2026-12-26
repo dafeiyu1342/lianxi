@@ -22,7 +22,7 @@
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
   - 现状：时间演化已做离线模拟，但真实付费模型下的 `judge` / `sleep-llm` 质量与费用、跨天大记忆量 soak 稳定性以及 `tunnel.js` 中 `scars` / `detours` 阈值校准尚待实证。
 - [ ] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
-  - 现状：`engine/docs/gap-analysis.md` 记录了轻量 / 中量 / 重量三条候选路径；优先评估轻量认知引导（回答前先理解用户诉求与处境），避免侵入推理框架或增加额外 LLM 往返成本。
+  - 已实现默认关闭的独立短句，测试确认不改写记忆和心境段。八题用例见[换位提示](design/PROMPT-ARCHITECTURE.md#210-可选的换位提示)，真实回复质量待盲评。
 - [x] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
   - 已按整合版本对齐架构、工具、设置、安装与画册说明。保留原开发分支与提交历史。
 

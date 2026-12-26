@@ -20,6 +20,7 @@
 |---|---|---|
 | 情绪判读 | `engine/src/emotion/judge.js`、`engine/src/emotion/appraise.js` | `buildJudgePrompt` / `parseJudgeReply`（合法 JSON 示例 + 单行转义引文）与规则兜底、`NUANCES` 别名及 `expression` 倾向源头 |
 | 实时心境锚 | `engine/src/emotion/mood-anchor.js` | `composeMoodAnchor`：`<= 160` 字受控词表行为指引，全覆盖 13 维（含 `surprised`）与 7 类 `nuances`、5 类 `lingering`；绝不拼接原文/人名/`about`/会话 ID |
+| 可选换位提示 | `panel/src/cognition.js` | `renderPerspectiveHint` 默认关闭，独立固定系统段，最多 60 字，不写入记忆 |
 | 静态规则与短引文 | `engine/src/brief.js` | `BRIEF_RULES`（纯英文 58 词，`<= 64` 上限，无禁词）、`expressionHints`（受控表达倾向）、`composeBrief`（预算分级记忆引文） |
 | 认知组装 | `engine/src/cognition.js` | `createCognition`、`compose()`（`LIMITS.total = 1500`）、`renderBrief`、`renderMood`、`ANSWER_GROUNDING_RULES` |
 | 睡眠整理 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt`（复述变短变淡）、`buildReframePrompt`（第一人称重评）、`buildGeneralizePrompt`（稳定规律提炼），输入单行 JSON 转义 |

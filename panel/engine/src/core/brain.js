@@ -19,7 +19,7 @@ import { createOutreach, contactWindow, inSpeakWindow } from './outreach.js'
 import { SPEAK_TTL } from './contact-delivery.js'
 import { evaluateExperience } from '../emotion/experience.js'
 import { recordInteraction } from '../emotion/interaction.js'
-import { createMemory, memoryMetadata, workInstruction } from '../memory/memory.js'
+import { createMemory, memoryMetadata, workInstruction, localWork } from '../memory/memory.js'
 import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from '../memory/corrections.js'
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
@@ -433,14 +433,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function recentTurns(windowId) {
     const ids = windowId == null ? [null] : visibleSessions(config, windowId)
     const cutoff = now() - archiveDays(config.archiveAfterDays)*86400e3
-    return ids.flatMap((id) => turns.get(id) || []).filter(t=>t.at > cutoff).sort((a, b) => a.at - b.at)
+    return ids.flatMap(id=>(turns.get(id) || []).filter(t=>t.at>cutoff && (id===windowId || !t.workLocal)))
+      .sort((a, b) => a.at - b.at)
       .slice(-8).map(({ who, text }) => ({ who, text }))
   }
-  function rememberTurn(windowId, who, text, memoryId, sources) {
+  function rememberTurn(windowId, who, text, memoryId, workLocal, sources) {
     const s = String(text ?? '').trim()
     if (!s) return
     const ring = turns.get(windowId) || []
-    ring.push({ who, text: s.slice(0, 200), at: now(), memoryId, sources })
+    ring.push({ who, text: s.slice(0, 200), at: now(), memoryId, workLocal, sources })
     turns.delete(windowId)
     turns.set(windowId, ring.slice(-8))
     if (turns.size > 100) turns.delete(turns.keys().next().value)
@@ -517,7 +518,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return age >= 0 && age < LINGERING_MS ? { kind: row.kind, level: row.level } : null
   }
 
-  async function readFeeling(text, windowId, signal) {
+  async function readFeeling(text, windowId, signal, work) {
     if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
     const context = recentTurns(windowId)
     const closeness = experience.relationship(windowId).closeness
@@ -526,7 +527,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return bounded(async () => {
       if (!model.connected()) await model.ensureConnected()
       if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
-      const lingering = activeLingering(windowId)
+      const lingering = activeLingering(windowId, work || config.workModeEnabled)
       return judge(text, { context, closeness, lingering, scope: windowId,
         valid: () => {
           if (signal?.aborted || Date.now() >= expires || config.feelEnabled === false || config.modelJudgeEnabled === false) return false
@@ -701,7 +702,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return Promise.resolve({ ok: true, source: 'automation', routed: 'automation', ...(invalid ? { invalid: true } : {}) })
     }
     if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
-    const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''), receivedAt }
+    const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
+      receivedAt, work:config.workModeEnabled === true }
     return serial.run(() => receiveHuman(input))
   }
 
@@ -715,7 +717,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     bus.emit('experience:processing', { processing: true })
     try {
       const [assessment, semantic] = await Promise.all([
-        judged ?? readFeeling(payload, windowId, signal),
+        judged ?? readFeeling(payload, windowId, signal, input.work),
         meaning ?? semanticCues(payload),
       ])
       if (config.engineEnabled === false || signal?.aborted || store.isOpen === false) return { ok: true, disabled: true }
@@ -793,7 +795,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // SQLite 事务内不等待模型或 IO；原话、审计、回执和感受检查点共同提交。
   function commitHuman(input, key, judged, semantic) {
     const { windowId, payload, receivedAt: at, vetoFeel, userFeels, type = 'window:message' } = input
-    const work = config.workModeEnabled === true
+    // 关掉工作模式不能放宽已排队或判读中的输入，也不能放宽随后才到的回复。
+    const work = input.work || config.workModeEnabled === true
+    const workLocal = workInstruction(payload, work)
     const source = work ? 'work' : 'human'
     const before = coreState()
     const will = willpower.snapshot()
@@ -809,7 +813,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     try {
       if (verdict.allow && !lookingBack) {
         // 工具记录和工作指令仅供原会话使用。工作期间普通的生活交流仍遵守私聊绑定。
-        const workLocal = workInstruction(payload, work)
         if (!workLocal && !groupSession(windowId)) {
           correction = previousFact(memory, windowId, payload, at, { sessions:visibleSessions(config,windowId), work })
         }
@@ -884,9 +887,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     for (const apply of afterCommit) apply()
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
-    activeTurns.set(windowId,{id:memoryId,blocked:lookingBack,searches:0})
+    activeTurns.set(windowId,{id:memoryId,blocked:lookingBack,searches:0,localReply:work || workLocal})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
-    if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId)
+    if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
     const sessions = visibleSessions(config, windowId)
     for (let i = speakQueue.length - 1; i >= 0; i--) {
@@ -1650,6 +1653,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (turn?.blocked || options.intermediate || evidence.some(row=>row.archived)) return result
     try {
       const sources = evidence.map(row=>row.id)
+      let workLocal = turn?.localReply===true || config.workModeEnabled===true || workInstruction(text)
       if (sources.length) {
         const sessions = visibleSessions(config,windowId)
         const originals = sources.map(id=>memory.getForReply(id,sessions))
@@ -1657,10 +1661,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         memory.touch(sources)
         // 临时授权另一私聊的原话不能由本窗助手重新保存，解绑后也没有副本可绕过授权。
         if (originals.some(m=>m.session!==windowId)) return result
+        if (originals.some(localWork)) workLocal=true
       }
       const retained = !containsExpressionCue(text) && learn.retain(text,
-        { origin:'self',windowId,at,workLocal:config.workModeEnabled === true, evidence:sources })
-      rememberTurn(windowId,'我',text,retained?.id,sources)
+        { origin:'self',windowId,at,workLocal,evidence:sources })
+      rememberTurn(windowId,'我',text,retained?.id,workLocal,sources)
       if (retained) {
         const node = tunnel.plant(retained.content, { id: retained.id, at: retained.createdAt, origin: 'self' })
         const cues = cuesFor(retained.content)

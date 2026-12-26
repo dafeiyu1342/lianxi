@@ -4,10 +4,11 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.6<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.4.0-preview.7<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
+  <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -39,6 +40,20 @@
 「设置 → 日常节律」里可以分别切换「按需感知状态」「对话中引用记忆」「实时心境锚」和「潜台词判读」。关闭状态工具不会关掉记忆。工具定义有固定开销，主动调用的结果遵循宿主原有的工具历史规则。
 
 ## 1.4 整合预览
+
+### 用户、项目和她自己
+
+从 **此刻 → 记忆 → 档案册** 进入。你可以核对她记下的称呼和习惯，分项目查看目标与进度，也能看到她自己的反思和当前私聊真正启用的做法。
+
+<p align="center">
+  <img src="panel/docs/images/profile-user-390.png" width="30%" alt="用户档案中的称呼、习惯与待核对的更新">
+  <img src="panel/docs/images/profile-projects-390.png" width="30%" alt="两个画展的进度分别存放">
+  <img src="panel/docs/images/profile-self-390.png" width="30%" alt="鲢汐的自我反思和本窗生效的方法">
+</p>
+
+新建议先等你确认。你可以展开原件，点「管理」更正、置顶或归档。新旧有冲突时先暂停引用，确认替换后仍能找到旧版。整份档案留在本机。只有单条授权、原私聊明确查问、宿主支持单次参考时，才会提供最多两条。
+
+[档案册使用说明](docs/design/PROFILES.md) · [查看替换前的对照](panel/docs/images/profile-compare-390.png)
 
 ### 看看这一轮参考了什么
 
@@ -100,11 +115,11 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-evolution-review.zip)，或按说明克隆 `feat/lianxi-evolution-review`。
+1. 下载并解压[候选版源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-profiles.zip)，或按说明克隆 `feat/lianxi-profiles`。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 8，新增技能版本与使用记录。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版会将旧库升级至数据库格式 9，新增独立档案条目表。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -142,7 +157,8 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 
 | 项目 | 状态 |
 |---|---|
-| 引擎单元 / 集成测试 | 本地双跑通过，缺少可选 BGE 模型时会有条件跳过 |
+| 档案与授权 | 隔离 DSH、双窗口冲突、手机端管理、原私聊单次请求和撤权。模型请求仅用合成资料和本机模拟服务 |
+| 引擎单元 / 集成测试 | 仓库 CI 双跑，缺少可选 BGE 模型时会有条件跳过 |
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
@@ -168,7 +184,7 @@ node scripts/continuity-trace.mjs   # 回放更正、表达、校准、模拟回
 node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归档和按需查档
 ```
 
-装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 8。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
+装进 DSH 前请阅读[安装说明](docs/INSTALL.md)。已有数据先停机备份，首次启动会升级到数据库格式 9。回退时使用升级前的完整目录。同一数据目录只能由一个运行中的引擎持有。
 
 ## 使用边界
 

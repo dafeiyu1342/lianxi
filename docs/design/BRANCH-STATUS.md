@@ -1,6 +1,6 @@
 # 预览版分支核对
 
-当前分支 `feat/lianxi-evolution-review` 以 `0850d3b` 为基线，含已合入主线的 [P0](https://github.com/dafeiyu1342/lianxi/pull/4) 与 [preview.5](https://github.com/dafeiyu1342/lianxi/pull/5)。
+档案分支 `feat/lianxi-profiles` 从[技能版](https://github.com/dafeiyu1342/lianxi/pull/6)的 `e9cc23f` 分出，档案增量可独立审阅。技能版以 `0850d3b` 为基线，含已合入主线的 [P0](https://github.com/dafeiyu1342/lianxi/pull/4) 与 [preview.5](https://github.com/dafeiyu1342/lianxi/pull/5)。
 
 ## 先前的分支快照
 
@@ -25,4 +25,4 @@
 
 所有列出分支的本地与远端提交一致。原有 11 个功能分支和一个整合分支均可从主线追溯。没有删除分支、工作区或备份。若日后清理，须先重新检查工作区和远端状态，并由所有者逐项确认。
 
-当前候选的数据库格式为 8。白名单共 68 个字段，包含 13 个模型字段、40 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场索引继续指向已发布版本。
+当前候选的数据库格式为 9。白名单共 68 个字段，包含 13 个模型字段、40 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场索引继续指向已发布版本。

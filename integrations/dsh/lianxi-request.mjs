@@ -71,10 +71,12 @@ function insertionPoint(messages,signal,sessionId,turn,generation,text) {
   const last=positions.get(signal)
   // DSH 追加工具事件时只复制数组。核对原消息对象即可兼容合法的无编号输入，不持有其正文。
   const reuse=last && last.sessionId===sessionId && last.turn===turn && last.generation===generation &&
-    last.digest===digest && messages.length>=last.length && last.anchor.deref()===messages[last.length-1] &&
+    last.digest===digest && messages.length>=last.length && last.anchor.deref()===messages[last.offset-1] &&
+    last.end.deref()===messages[last.length-1] &&
     smallerToolStep(messages,last.length,budget)
   const offset=reuse ? last.offset : messages.length
-  positions.set(signal,{sessionId,turn,generation,digest,anchor:new WeakRef(end),offset,length:messages.length})
+  const tail=new WeakRef(end)
+  positions.set(signal,{sessionId,turn,generation,digest,anchor:reuse?last.anchor:tail,end:tail,offset,length:messages.length})
   return offset
 }
 

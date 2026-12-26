@@ -111,3 +111,13 @@ test('缺少本次授权、已中止或清空参考，绝不借用前次的正�
     if (!signal.aborted) assert.deepEqual(project(signal,second),[...second,first.at(-1)],mode)
   }
 })
+
+test('不能只靠最后一条对象相同来判断旧位置仍在调用组之前',()=>{
+  const {signal}=new AbortController()
+  const original=[question,{...question,id:'later'}]
+  const pair=group('a')
+  project(signal,original)
+  project(signal,[...original,...pair])
+  const swapped=[question,group('b','a')[0],reply('b'),pair[1]]
+  assert.deepEqual(project(signal,swapped).slice(0,-1),swapped)
+})

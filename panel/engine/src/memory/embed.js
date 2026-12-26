@@ -211,13 +211,15 @@ export function createEmbedder({
     return validCloudEndpoint(cloudEndpoint) && cloudModel.length > 0 && readKey() !== null
   }
 
+  function cloudReadyFor(apiKey) {
+    if (!validCloudEndpoint(cloudEndpoint)) { broken = new Error('未填写有效的云端嵌入 API 地址'); return null }
+    if (!cloudModel) { broken = new Error('未填写云端嵌入模型名'); return null }
+    if (!apiKey) { broken = new Error('未配置云端嵌入密钥'); return null }
+    return true
+  }
+
   async function ready() {
-    if (activeMode === 'cloud') {
-      if (!validCloudEndpoint(cloudEndpoint)) { broken = new Error('未填写有效的云端嵌入 API 地址'); return null }
-      if (!cloudModel) { broken = new Error('未填写云端嵌入模型名'); return null }
-      if (!readKey()) { broken = new Error('未配置云端嵌入密钥'); return null }
-      return true
-    }
+    if (activeMode === 'cloud') return cloudReadyFor(readKey())
     if (extractor) return extractor
     if (broken) return null
     if (!loading) {
@@ -247,13 +249,17 @@ export function createEmbedder({
     return out.tolist()
   }
 
-  async function embed(texts, { signal } = {}) {
+  function embed(texts, { signal } = {}) {
+    return encode(texts,signal,activeMode==='cloud'?readKey():null)
+  }
+
+  async function encode(texts,signal,apiKey) {
     if (signal?.aborted) return null
-    if (activeMode === 'cloud' && !(await ready())) return null
+    if (activeMode === 'cloud' && !cloudReadyFor(apiKey)) return null
     const result = await requestEmbeddings({
       input: texts, signal, timeoutMs,
       ...(activeMode === 'local' ? { provider:'local', encode:encodeLocal }
-        : { endpoint:cloudEndpoint, model:cloudModel, apiKey:readKey(), dimensions:validDim, fetchFn }),
+        : { endpoint:cloudEndpoint, model:cloudModel, apiKey, dimensions:validDim, fetchFn }),
     })
     if (!result.ok) {
       if (result.errorCode !== 'aborted') broken = new ProviderError(result)
@@ -317,8 +323,7 @@ export function createEmbedder({
     if (recentQuery) clearTimeout(recentQuery.timer)
     recentQuery=undefined
   }
-  function queryVector(input, signal) {
-    if (activeMode==='cloud') return embed([input], { signal })
+  function localQuery(input, signal) {
     // 收件联想和回复预取紧挨着查询同一句。只短暂复用本地计算，不缓存候选或可见性。
     const key=createHash('sha256').update(input).digest('hex')
     if (recentQuery?.key===key) return recentQuery.promise
@@ -330,15 +335,16 @@ export function createEmbedder({
     return promise
   }
   async function inputVector(input, signal, prepare, reuse) {
-    if (!prepare && !reuse) return queryVector(input,signal)
-    const key=createHash('sha256').update(JSON.stringify([input,activeMode==='cloud'?readKey():null])).digest('hex')
+    // 请求与指纹使用同一次读取。凭据轮换不能把上一次的向量归入另一份授权。
+    const apiKey=activeMode==='cloud'?readKey():null
+    const key=(prepare || reuse) && createHash('sha256').update(JSON.stringify([input,apiKey])).digest('hex')
     if (reuse) {
       const old=prepared.get(reuse)
       prepared.delete(reuse)
       if (old?.key===key) return old.vectors
     }
     const pending=prepared
-    const vectors=await queryVector(input,signal)
+    const vectors=activeMode==='cloud' ? await encode([input],signal,apiKey) : await localQuery(input,signal)
     if (prepare && vectors && !signal?.aborted) pending.set(prepare,{key,vectors})
     return vectors
   }

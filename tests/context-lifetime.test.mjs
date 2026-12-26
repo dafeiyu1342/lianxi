@@ -66,3 +66,23 @@ test('确有宿主回合的工具续步超过 30 秒仍按当时状态渲染，�
   assert.equal(sec.render('a',step.signal),'')
   assert.deepEqual(presented,['a','a'])
 })
+
+test('编码与复用采用本次实际发出的同一份凭据，切换后不串用',async()=>{
+  const requests=[]
+  let identity='first'
+  const embedder=createEmbedder({
+    mode:'cloud',model:'fixture',getApiKey:()=>identity,dimensions:64,endpoint:'https://embedding.invalid/v1',
+    fetchFn:async (_url,options)=>{
+      requests.push(new Headers(options.headers).get('authorization'))
+      return Response.json({data:[{embedding:Array(64).fill(.1)}]})
+    },
+  })
+  const ticket={}
+  const pending=embedder.near('same',{prepare:ticket})
+  identity='second'
+  await pending
+  identity='first'
+  await embedder.near('same',{reuse:ticket})
+  assert.equal(requests.at(-1),'Bearer first')
+  assert.equal(requests.length,requests[0]==='Bearer first'?1:2)
+})

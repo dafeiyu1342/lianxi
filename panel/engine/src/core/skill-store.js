@@ -54,7 +54,7 @@ export function draftFile(root,row,publish) {
       throw error
     }
   } else {
-    const original=stat(file)
+    const folder=stat(dir), original=stat(file)
     if (!original?.isFile() || original.nlink!==1 || original.size!==Buffer.byteLength(text) ||
         readdirSync(dir).length!==1) throw Error('changed')
     const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
@@ -62,7 +62,15 @@ export function draftFile(root,row,publish) {
       if (readFileSync(fd,'utf8')!==text || stat(file)?.ino!==original.ino) throw Error('changed')
     } finally { closeSync(fd) }
     unlinkSync(file)
-    rmdirSync(dir)
+    try { rmdirSync(dir) }
+    catch (error) {
+      // 目录中途多出文件时不碰新内容。在原私有目录独占恢复旧草案，随即回滚数据库。
+      privateDirectory(dir)
+      const current=stat(dir)
+      if (current.dev!==folder.dev || current.ino!==folder.ino) throw Error('changed')
+      writeFileSync(file,text,{flag:'wx',mode:0o600,flush:true})
+      throw error
+    }
   }
   return () => draftFile(root,row,!publish)
 }

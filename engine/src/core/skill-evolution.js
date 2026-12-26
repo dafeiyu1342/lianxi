@@ -76,6 +76,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now}) {
     const category=correctionCategory(text,prior.issues)
     if (!category) return
     const scope=sessionKey(windowId)
+    // 同一窗口的下一条输入才有资格纠正上一答复，即使中间消息由另一实例写入。
+    if (store.prepare('SELECT 1 FROM experiences WHERE session_hash=? AND revision>? AND revision<? LIMIT 1')
+      .get(scope,prior.revision,revision)) return
     if (store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state NOT IN ('rejected','rolled_back')")
       .get(scope,category)) return
     const result=store.prepare('INSERT OR IGNORE INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
@@ -124,6 +127,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now}) {
     const {id,revision,action}=body
     const before=get(id)
     if (!before || before.revision!==revision) return fail('stale')
+    const originalSeal=before.seal
     let undo
     store.exec('SAVEPOINT skill_review')
     try {
@@ -162,7 +166,11 @@ export function createSkillEvolution({store,config,audit,dataRoot,now}) {
       if (action==='approve'||action==='rollback') undo=draftFile(dataRoot,row,action==='approve')
       store.exec('RELEASE skill_review')
     } catch (error) {
-      store.exec('ROLLBACK TO skill_review; RELEASE skill_review')
+      try { store.exec('ROLLBACK TO skill_review; RELEASE skill_review') }
+      catch (rollbackError) {
+        // SQLite 可能已经回滚整个事务，连保存点也不存在。确认原记录仍在才能补偿文件。
+        if (get(id)?.seal!==originalSeal) throw rollbackError
+      }
       if (undo) undo()
       return fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft'].includes(error.message)
         ? error.message:'verification-failed')

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync,rmSync,symlinkSync,readdirSync} from 'node:fs'
+import fs from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
@@ -206,6 +208,68 @@ test('审批审计写入失败不导出，外部改动或新增文件不会在�
   assert.equal(undo().ok,false)
   assert.equal(readFileSync(file,'utf8'),saved.markdown)
   assert.equal(f.overview().items[0].state,'approved')
+})
+
+for (const action of ['approve','rollback']) test('数据库自动回滚后补偿草案文件，允许原修订重试：'+action,async t=>{
+  const f=fixture(t)
+  const draft=f.act('draft',await f.candidate()).state.items[0]
+  const rated=f.act('evaluate',draft).state.items[0]
+  const row=action==='approve'?rated:f.act('approve',rated,{confirmed:true}).state.items[0]
+  const file=join(f.root,'skill-drafts',row.slug,'SKILL.md')
+  const tail=f.b.audit.lastHash()
+  const db=f.b.store,exec=db.exec.bind(db)
+  const fail=t.mock.method(db,'exec',sql=>{
+    if(sql==='RELEASE skill_review') {
+      exec('ROLLBACK')
+      throw Error('simulated storage failure')
+    }
+    return exec(sql)
+  })
+  assert.equal(f.act(action,row,{confirmed:true}).ok,false)
+  assert.equal(f.overview().items[0].state,row.state)
+  assert.equal(f.b.audit.lastHash(),tail)
+  assert.equal(existsSync(file),action==='rollback')
+  fail.mock.restore()
+  assert.equal(f.act(action,row,{confirmed:true}).ok,true)
+  assert.equal(existsSync(file),action==='approve')
+})
+
+test('撤回期间目录新增文件，保留原草案和新文件，审批记录不前进',async t=>{
+  const f=fixture(t)
+  const draft=f.act('draft',await f.candidate()).state.items[0]
+  const rated=f.act('evaluate',draft).state.items[0]
+  const row=f.act('approve',rated,{confirmed:true}).state.items[0]
+  const dir=join(f.root,'skill-drafts',row.slug)
+  const extra=join(dir,'manual.txt')
+  const original=fs.rmdirSync
+  const tail=f.b.audit.lastHash()
+  const hook=t.mock.method(fs,'rmdirSync',(target,...args)=>{
+    if(target===dir) writeFileSync(extra,'手写补充')
+    return original(target,...args)
+  })
+  syncBuiltinESMExports()
+  try { assert.equal(f.act('rollback',row,{confirmed:true}).ok,false) }
+  finally { hook.mock.restore(); syncBuiltinESMExports() }
+  assert.equal(f.b.audit.lastHash(),tail)
+  assert.equal(f.overview().items[0].state,'approved')
+  assert.equal(readFileSync(extra,'utf8'),'手写补充')
+  assert.equal(readFileSync(join(dir,'SKILL.md'),'utf8'),row.markdown)
+  rmSync(extra)
+  assert.equal(f.act('rollback',row,{confirmed:true}).ok,true)
+})
+
+test('同窗中间出现另一条真人输入时不把纠正配给更早的回复',async t=>{
+  const f=fixture(t)
+  await f.sample()
+  await f.sample()
+  const pending=await f.say('第三次问题')
+  f.b.noteReply(reply,{windowId:privateWindow,eventId:'held',excludeId:pending.memoryId})
+  f.b.endTurn(privateWindow)
+  const other=createBrain({dataRoot:f.root})
+  try { await other.receive({windowId:privateWindow,payload:'单独的问题',eventId:'between'}) }
+  finally { other.studio.close(); other.store.close() }
+  await f.say(correction)
+  assert.deepEqual(f.overview().items,[])
 })
 
 test('6 到 7 迁移先留完整副本，重启不会再迁，不吞旧记录', t=>{

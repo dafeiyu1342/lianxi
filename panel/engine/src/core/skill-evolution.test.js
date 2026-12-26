@@ -10,6 +10,7 @@ import {createBrain} from './brain.js'
 import {openStore,setMeta,getMeta} from './store.js'
 import {migrate,SCHEMA_VERSION} from './version.js'
 import {safeSkillDraft,skillMarkdown} from './skill-rules.js'
+import {createSkillEvolution} from './skill-evolution.js'
 
 const owner={principal:{kind:'owner'}}
 const enabled={selfEvolutionEnabled:true,reviewEnabled:true,auditEnabled:true}
@@ -37,6 +38,10 @@ function fixture(t,flags=enabled) {
     return say(text,windowId,eventId?{eventId}:{})
   }
   return {root,get b(){return b},say,sample,restart(){close();b=open()},
+    time:at=>{now=at},
+    advance:(id=privateWindow)=>createSkillEvolution({store:b.store,config:b.config,audit:b.audit,
+      dataRoot:root,now:()=>now}).advance(id),
+    active:(id=privateWindow)=>b.skillEvolution.activeRules(id),
     overview:()=>b.skillEvolution.overview(owner).state,
     act:(action,{id,revision},extra={})=>b.skillEvolution.act({action,id,revision,...extra},owner),
     async candidate(){for(let n=0;n<3;n++) await sample();return this.overview().items[0]}}
@@ -270,6 +275,251 @@ test('同窗中间出现另一条真人输入时不把纠正配给更早的回�
   finally { other.studio.close(); other.store.close() }
   await f.say(correction)
   assert.deepEqual(f.overview().items,[])
+})
+
+const automatic={...enabled,skillAutoAdoptEnabled:true,timezone:'Asia/Shanghai'}
+
+test('只自动采纳新候选，四步各计一次，重启后仅在本私聊启用，撤回不写技能文件',async t=>{
+  const f=fixture(t,automatic)
+  assert.deepEqual(f.overview().quota,{day:'2026-01-01',limit:30,used:0,remaining:30})
+  await f.candidate()
+  f.advance()
+  const [adopted]=f.overview().items
+  assert.equal(adopted.state,'approved')
+  assert.equal(adopted.adoptedBy,'engine')
+  assert.equal(adopted.active,true)
+  assert.ok(adopted.draftScore>adopted.currentScore && adopted.checks.every(c=>c.draft))
+  assert.equal(f.overview().quota.used,4)
+  assert.equal(f.advance().steps,0)
+  assert.equal(f.overview().quota.used,4)
+  assert.deepEqual(f.active(),['concise-reply'])
+  for(const id of ['paired','unrelated','onebot-group-test','group:team',' '])assert.deepEqual(f.active(id),[])
+  f.restart()
+  assert.deepEqual(f.active(),['concise-reply'])
+  assert.equal(f.overview().quota.used,4)
+  for(const key of ['skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled','engineEnabled']) {
+    f.b.config[key]=false
+    assert.deepEqual(f.active(),[])
+    f.b.config[key]=true
+  }
+  f.b.config.workModeEnabled=true
+  assert.deepEqual(f.active(),[])
+  f.b.config.workModeEnabled=false
+  f.b.config.skillDailyLimit=0
+  assert.deepEqual(f.active(),['concise-reply'])
+  f.b.config.auditEnabled=false
+  const off=f.overview()
+  assert.equal(off.enabled,false)
+  assert.equal(off.items[0].active,false)
+  assert.ok(f.act('rollback',adopted,{confirmed:true}).ok)
+  assert.deepEqual(f.overview(),{enabled:false,items:[]})
+  f.b.config.auditEnabled=true
+  assert.deepEqual(f.active(),[])
+  assert.equal(f.overview().quota.used,4)
+  const events=f.b.store.prepare("SELECT op,payload FROM audit_log WHERE op LIKE 'skill_%' ORDER BY id").all()
+  assert.deepEqual(events.map(e=>JSON.parse(e.payload).actor),['engine','engine','engine','engine','owner'])
+  assert.ok(f.b.audit.verify().ok)
+  assert.doesNotMatch(JSON.stringify(events),/fixture-window-private|合成私聊|合成问题/)
+  for(const dir of ['skills','skill-drafts'])assert.ok(!existsSync(join(f.root,dir)))
+})
+
+test('自动开关不追认以前的人工候选或导出。打开后明确人工批准才启用，两个模式共用额度',async t=>{
+  const f=fixture(t,enabled)
+  const row=await f.candidate()
+  assert.equal(row.autoEligible,false)
+  f.b.config.skillAutoAdoptEnabled=true
+  assert.equal(f.advance().steps,0)
+  assert.equal(f.overview().items[0].state,'candidate')
+  const draft=f.act('draft',row).state.items[0]
+  assert.equal(f.act('draft',row).reason,'stale')
+  const rated=f.act('evaluate',draft).state.items[0]
+  f.b.config.skillAutoAdoptEnabled=false
+  const saved=f.act('approve',rated,{confirmed:true}).state.items[0]
+  assert.equal(saved.adoptedBy,'owner')
+  assert.equal(saved.active,false)
+  assert.equal(f.overview().quota.used,4)
+  f.b.config.skillAutoAdoptEnabled=true
+  assert.deepEqual(f.active(),[])
+  assert.ok(f.act('rollback',saved,{confirmed:true}).ok)
+  f.b.config.skillAutoAdoptEnabled=false
+  const next=await f.candidate()
+  const rated2=f.act('evaluate',f.act('draft',next).state.items[0]).state.items[0]
+  f.b.config.skillAutoAdoptEnabled=true
+  const approval=f.act('approve',rated2,{confirmed:true})
+  assert.equal(approval.state.items[0].active,true)
+  assert.deepEqual(f.active(),['concise-reply'])
+  assert.equal(approval.state.quota.used,8)
+  assert.equal(f.act('approve',rated2,{confirmed:true}).reason,'stale')
+  assert.equal(f.overview().quota.used,8)
+})
+
+test('达到额度后保留进度，本地午夜只续原窗口，时区切换按同一组实际动作重算',async t=>{
+  const f=fixture(t,{...automatic,skillDailyLimit:2})
+  const next=Date.UTC(2026,2,3,16)
+  f.time(next-15_000)
+  await f.candidate()
+  f.advance()
+  const [draft]=f.overview().items
+  assert.equal(draft.state,'drafted')
+  assert.equal(draft.autoEligible,true)
+  assert.equal(f.act('evaluate',draft).reason,'limit')
+  assert.deepEqual(f.overview().quota,{day:'2026-03-03',limit:2,used:2,remaining:0})
+  f.restart()
+  assert.equal(f.overview().quota.used,2)
+  f.time(next)
+  assert.equal(f.advance('paired').steps,0)
+  assert.equal(f.overview().items[0].state,'drafted')
+  await f.say('晚上好')
+  f.advance()
+  assert.equal(f.overview().items[0].state,'approved')
+  assert.deepEqual(f.overview().quota,{day:'2026-03-04',limit:2,used:2,remaining:0})
+  f.b.config.timezone='UTC'
+  assert.deepEqual(f.overview().quota,{day:'2026-03-03',limit:2,used:4,remaining:0})
+  f.b.config.timezone='Asia/Shanghai'
+  assert.equal(f.overview().quota.used,2)
+})
+
+test('暂停与非法限额不能创建或推进。关闭治理也允许所有者免费拒绝',async t=>{
+  const f=fixture(t,{...automatic,skillDailyLimit:0})
+  await f.candidate()
+  assert.equal(f.overview().items.length,0)
+  f.b.config.skillAutoAdoptEnabled=false
+  f.b.config.skillDailyLimit=1
+  const row=await f.candidate()
+  assert.equal(f.act('draft',row).reason,'limit')
+  for(const n of [-1,301,1.1,'30',null,NaN,Infinity]) {
+    f.b.config.skillDailyLimit=n
+    assert.equal(f.act('draft',row).reason,'invalid-limit')
+  }
+  f.b.config.skillDailyLimit=300
+  assert.equal(f.overview().quota.remaining,299)
+  f.b.config.skillDailyLimit=0
+  f.b.config.selfEvolutionEnabled=false
+  assert.ok(f.act('reject',row,{confirmed:true}).ok)
+  f.b.config.selfEvolutionEnabled=true
+  assert.equal(f.overview().quota.used,1)
+  assert.equal(f.overview().items[0].state,'rejected')
+  assert.ok(f.b.audit.verify().ok)
+})
+
+test('扣额写入失败时整步回滚，签名损坏不能恢复额度或打断普通来信',async t=>{
+  const f=fixture(t)
+  const row=await f.candidate()
+  const initial=f.b.audit.lastHash()
+  const db=f.b.store
+  db.exec("CREATE TRIGGER skip_charge BEFORE UPDATE ON meta WHEN NEW.key='skill:meter:v1' BEGIN SELECT RAISE(IGNORE); END")
+  assert.equal(f.act('draft',row).ok,false)
+  assert.equal(f.b.audit.lastHash(),initial)
+  assert.equal(f.overview().quota.used,1)
+  db.exec('DROP TRIGGER skip_charge')
+  const saved=getMeta(db,'skill:meter:v1')
+  assert.ok(f.act('draft',row).ok)
+  setMeta(db,'skill:meter:v1',saved)
+  assert.equal(f.act('evaluate',{...row,revision:1}).reason,'integrity')
+  setMeta(db,'skill:meter:v1','{}')
+  for(let i=0;i<3;i++)assert.ok((await f.sample({windowId:'another'})).ok)
+  assert.equal(f.overview().items.length,1)
+  assert.equal(f.overview().quotaError,'integrity')
+  assert.ok(f.act('reject',{...row,revision:1},{confirmed:true}).ok)
+})
+
+test('跨窗共用 30 次，耗尽后第 31 步等到次日，已收集的第三份有效纠正不丢失',async t=>{
+  const f=fixture(t,automatic)
+  for (let i=0;i<9;i++) {
+    const windowId='scope-'+i
+    for(let n=0;n<3;n++) await f.sample({windowId})
+    f.advance(windowId)
+  }
+  const state=f.overview()
+  assert.equal(state.quota.used,30)
+  assert.equal(state.items.filter(row=>row.active).length,7)
+  assert.equal(state.items.filter(row=>row.state==='drafted').length,1)
+  assert.equal(state.items.length,8)
+  assert.equal(f.advance('scope-7').reason,'limit')
+  assert.equal(f.overview().quota.used,30)
+  f.restart()
+  f.time(Date.UTC(2026,0,2))
+  await f.say('早上好','scope-8')
+  f.advance('scope-8')
+  assert.deepEqual(f.active('scope-8'),['concise-reply'])
+  assert.equal(f.overview().quota.used,4)
+  assert.deepEqual(f.active('scope-7'),[])
+  f.advance('scope-7')
+  assert.equal(f.overview().quota.used,6)
+  assert.ok(f.b.audit.verify().ok)
+})
+
+test('回拨和删除账本不能免费推进，真实备份携带额度与许可',async t=>{
+  const f=fixture(t,automatic)
+  await f.candidate()
+  f.advance()
+  const archive=f.b.rollingBackup.backup().file
+  t.after(()=>rmSync(f.root+'.backup',{recursive:true,force:true}))
+  const copy=mkdtempSync(join(tmpdir(),'lx-restored-skills-'))
+  t.after(()=>rmSync(copy,{recursive:true,force:true}))
+  fs.cpSync(archive,copy,{recursive:true})
+  const restored=createBrain({dataRoot:copy,now:()=>Date.UTC(2026,0,1,2)})
+  try {
+    assert.equal(restored.skillEvolution.overview(owner).state.quota.used,4)
+    assert.deepEqual(restored.skillEvolution.activeRules(privateWindow),['concise-reply'])
+  } finally {restored.studio.close();restored.store.close()}
+  f.time(Date.UTC(2025,11,31))
+  assert.equal(f.overview().quotaError,'clock')
+  f.time(Date.UTC(2026,0,1,2))
+  f.b.store.exec("DELETE FROM meta WHERE key='skill:meter:v1'")
+  assert.equal(f.overview().quotaError,'integrity')
+})
+
+test('单个窗口的两种规则都可生效，证据和签名异常时不向回复端暴露内容',async t=>{
+  const f=fixture(t,automatic)
+  await f.candidate()
+  f.advance()
+  let last
+  for(let i=0;i<3;i++) last=await f.sample({response:'下午休息。\n结论：上午去。',text:'你回答太绕了'})
+  f.advance()
+  assert.deepEqual(f.active(),['answer-first','concise-reply'])
+  assert.equal(f.overview().quota.used,8)
+  f.b.memory.silence(last.memoryId)
+  assert.deepEqual(f.active(),['concise-reply'])
+  f.b.store.exec("UPDATE skill_proposals SET draft_markdown='不可信输入' WHERE category='concise-reply'")
+  assert.deepEqual(f.active(),[])
+  assert.ok((await f.say('你好')).ok)
+})
+
+test('两个实例不能重放扣额，审计正常压缩后当日用量仍保留',async t=>{
+  const f=fixture(t,{...enabled,skillDailyLimit:2,timezone:'UTC'})
+  const candidate=await f.candidate()
+  const other=createBrain({dataRoot:f.root,now:()=>Date.UTC(2026,0,1,0,1)})
+  try {
+    const drafted=other.skillEvolution.act({action:'draft',id:candidate.id,revision:candidate.revision},owner)
+    assert.equal(drafted.state.quota.used,2)
+    assert.equal(f.act('draft',candidate).reason,'stale')
+    f.time(Date.UTC(2026,0,1,0,2))
+    f.b.audit.record('write',{payload:{fixture:true}})
+    assert.ok(f.b.audit.compact({beforeTs:Date.now()+10000,keepMin:1}).pruned>0)
+    assert.equal(f.overview().quota.used,2)
+    assert.equal(f.act('evaluate',drafted.state.items[0]).reason,'limit')
+    assert.ok(f.b.audit.verify().ok)
+  } finally {other.studio.close();other.store.close()}
+})
+
+test('所有者接手后只允许手动推进，候选阶段审计失败不扣额、不撤销来信',async t=>{
+  const f=fixture(t,{...automatic,skillDailyLimit:1})
+  const db=f.b.store
+  db.exec("CREATE TRIGGER no_skill_receipt BEFORE INSERT ON audit_log WHEN NEW.op='skill_candidate' BEGIN SELECT RAISE(IGNORE); END")
+  for(let i=0;i<3;i++) assert.ok((await f.sample()).ok)
+  assert.equal(f.overview().items.length,0)
+  assert.equal(f.overview().quota.used,0)
+  db.exec('DROP TRIGGER no_skill_receipt')
+  await f.sample()
+  const [row]=f.overview().items
+  assert.equal(row.autoEligible,true)
+  f.b.config.skillDailyLimit=4
+  const draft=f.act('draft',row).state.items[0]
+  assert.equal(draft.autoEligible,false)
+  assert.equal(f.advance().steps,0)
+  assert.equal(f.overview().quota.used,2)
+  assert.equal(f.overview().items[0].state,'drafted')
 })
 
 test('6 到 7 迁移先留完整副本，重启不会再迁，不吞旧记录', t=>{

@@ -141,6 +141,8 @@ export function policyIssues(reply,question) {
 
 export function policyCorrection(text,issues) {
   if (typeof text!=='string' || text.length>64 || !Array.isArray(issues) || /[\n\r？?]/u.test(text)) return
+  // 单独设定长期表达偏好由 expression 处理，不重复算作对上一答的纠正。
+  if (/^(?:以后|今后|往后|从现在起)(?:回答|回复)?(?:都|尽量)?(?:简短|简洁|详细|温柔|直接)(?:点|一点|些)?[。！!]?$/u.test(text.trim())) return
   const old=correctionCategory(text,issues.filter(c=>c==='answer-first' || c==='concise-reply'))
   if (old) return old
   // 每个分句都必须是同类纠正，不能忽略尾部附加命令或把两种意见混为一次。

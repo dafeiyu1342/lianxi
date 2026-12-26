@@ -234,6 +234,7 @@ Host 的日志里会有一条 `[lianxi-panel] 引擎未加载：<原因>`。
    │  同源 fetch（一次性）
    ▼
 /api/lianxi/status   GET    → 脱敏后的轻量内存状态
+/api/lianxi/ops      GET    → 仅同源所有者，检查审计链并列出备份初检摘要，不提供恢复操作
 /api/lianxi/studio   POST   → 仅所有者，同源 JSON，管理本子、画稿、画册及单次绘制任务
 /api/lianxi/painting GET    → 仅所有者，按画册编号预览或下载已验证的图片
 /api/lianxi/config   GET    → owner 设置 + 密钥状态     凭据只有掩码；配置授权分组不返回

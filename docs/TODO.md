@@ -11,20 +11,20 @@
 - [x] **P0-2：`feat/lianxi-notes-studio`（本子/画室/本地画师）收尾、内嵌同步与合入** — [设计提示词](design/ROADMAP-PROMPTS.md#2-p0-2featlianxi-notes-studio-收尾内嵌同步与合入)
   - `brain.drawOwn` 和内嵌画笔已接通，工作室测试通过原稿确认、重启、并发与旧资料隔离回归。真实服务商质量另验。
 - [ ] **P0-3：授权测试账号网页 / QQ 真实入站与主动联系送达回执闭环验收** — [设计提示词](design/ROADMAP-PROMPTS.md#3-p0-3授权测试账号网页--qq-真实入站与主动联系送达回执闭环验收)
-  - 现状：既有 OneBot 与 DSH 传输验证均为离线回放或合成注入；真实账号入站、断线重连、主动联系送达回执与措辞分寸尚待人工闭环验收。
+  - 原版与单次参考副本通过隔离回声验证。真实网页与 QQ 入站、重连、送达及措辞尚未实测，见[真人验收清单](design/LIVE-ACCEPTANCE-CHECKLIST.md)。
 
 ## P1（近期推进）
 
-- [ ] **P1-4：灾难恢复 `rollingBackup.restore()` 与 `audit.verify()` 生产运维入口与巡检告警** — [设计提示词](design/ROADMAP-PROMPTS.md#4-p1-4灾难恢复与审计校验生产运维入口与巡检告警)
-  - 现状：`engine/src/core/rolling-backup.js` 的 `restore()` 与 HMAC 哈希链 `audit.verify()` 已有实现与单测，但生产启动/运维链路尚无显式恢复入口与定期巡检告警（RPO=12h）。
-- [ ] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
-  - 现状注记：**`engine/src/core/outreach.js` 的 `reconcile()` 已为明确联系请求接通 `loop.setPromised(!!next(null, true))`**（含冷却/静默/拒绝/重启恢复约束），无需重复从零接通；本项聚焦明确区分「一般待办事项（`affairs`）」与「明确要求主动联系的承诺（`contact_requests`）」，评估是否需要低频温和的可选联动而不越界打扰。
+- [x] **P1-4：灾难恢复 停机恢复命令 与 `audit.verify()` 生产运维入口与巡检告警** — [设计提示词](design/ROADMAP-PROMPTS.md#4-p1-4灾难恢复与审计校验生产运维入口与巡检告警)
+  - 可查看同源所有者审计告警并停机预演恢复。旧版格式 3、4、5 的合成槽均已在两个 Node 版本完成恢复，详见[恢复说明](INSTALL.md#审计检查和停机恢复)。
+- [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
+  - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
   - 现状：时间演化已做离线模拟，但真实付费模型下的 `judge` / `sleep-llm` 质量与费用、跨天大记忆量 soak 稳定性以及 `tunnel.js` 中 `scars` / `detours` 阈值校准尚待实证。
 - [ ] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
   - 已实现默认关闭的独立短句，测试确认不改写记忆和心境段。八题用例见[换位提示](design/PROMPT-ARCHITECTURE.md#210-可选的换位提示)，真实回复质量待盲评。
-- [x] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
-  - 已按整合版本对齐架构、工具、设置、安装与画册说明。保留原开发分支与提交历史。
+- [ ] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
+  - 文档、版本和分支归属已核对。保留原分支与工作区，清理另需所有者逐项确认。
 
 ## P2（长期演进，方向不变）
 

@@ -10,7 +10,8 @@
 | [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 全部 14 项待办的 7 节施工蓝图与开工指令 |
 | [INSTALL.md](INSTALL.md) | 源码和插件包安装、私聊授权、旧库升级与回滚 |
 | [状态与五层记忆](design/MEMORY-TIERS.md) | 感受工具、记忆沉淀、事项状态、原窗查档 |
-| [预览验收记录](design/MEMORY-ACCEPTANCE.md) | 宿主状态工具、714 题离线检索、输入用量 |
+| [真人验收清单](design/LIVE-ACCEPTANCE-CHECKLIST.md) | 网页与 QQ 授权实测步骤和空白记录表 |
+| [早期预览验收记录](design/MEMORY-ACCEPTANCE.md) | 宿主状态工具、714 题离线检索、输入用量 |
 | [RELEASING.md](RELEASING.md) | 版本号规则、发布流程、敏感信息检查 |
 | [design/REFACTOR-v2.md](design/REFACTOR-v2.md) | 当前架构、派工及新旧调用对照 |
 | [design/EMOTION.md](design/EMOTION.md) | 十三维结算、混合感受、重复适应、时间演化和六组离线轨迹 |

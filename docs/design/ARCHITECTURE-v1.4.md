@@ -109,7 +109,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - `encryptionEnabled`（默认 `true`）：以 `<dataRoot>/.credentials.key` 或环境变量 `LIANXI_ENCRYPTION_KEY` 提供密钥，使用 AES-256-GCM 加密凭据库中的 4 把独立密钥（`main` / `image` / `search` / `embed`），兼容读取历史明文并在开关切换时同步。
   - 滚动全量备份（`backupEnabled` / `backupIntervalHours` 默认 12h / `backupSlots` 默认 3）：备份至 `<dataRoot>.backup/slot-{0,1,2}`（RPO = 12h）；注：`restore()` 与 `audit.verify()` 的生产运维入口与定期巡检告警仍在待办 P1-4。
 - **原子配置写入与热更新**：`saveConfig(patch)` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **63 个允许字段**（13 个模型连接字段 + 35 个 Owner 字段 + 15 个常规字段），任一非法整批拒绝；支持实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`backup*` 等。
-- **面板路由清单**：`GET /api/lianxi/status`、`POST /api/lianxi/studio`、`GET /api/lianxi/painting`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
+- **面板路由清单**：`GET /api/lianxi/ops`（同源所有者只读）、`GET /api/lianxi/status`、`POST /api/lianxi/studio`、`GET /api/lianxi/painting`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
 - **SQLite 表全景（`SCHEMA_VERSION = 6`）**：
   - 核心与事件：`meta`、`events`
   - 记忆与向量：`nodes`、`vectors`
@@ -121,6 +121,10 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - 本子与画室：`notebook_meta`、`notebook_entries`、`studio_requests`、`studio_imports`、`art_signing_key`、`art_drafts`、`art_intents`
 
 ---
+
+### 3.6 审计巡检与备份
+
+启动、每日维护与自动轮换之前调用 `audit.verify()`。常规刷新读取缓存摘要，异常编号仅显示给所有者。数据库用当前连接执行 `VACUUM INTO`，不复制持锁的文件。备份时间跨重启保留，优先空槽或无效槽再替换最旧的正常槽。恢复只允许在独立本地命令中显式确认，详见[停机操作](../INSTALL.md#审计检查和停机恢复)。
 
 ## 4. 创作与记忆隔离
 

@@ -110,4 +110,4 @@ node --test tests/self-state.test.mjs engine/test/archive.test.js engine/test/af
 
 引擎可用 `memory.archiveDecision(id)` 查看本地复核原因和下次可归档时间。该方法不返回正文或会话信息。五层记忆始于数据库格式 4，随笔与画作版使用格式 5。本子和画册独立于五层召回，升级和回退请看[安装说明](../INSTALL.md#6-升级备份回滚)。
 
-本版状态通道、离线检索和输入长度的实测数据见[预览验收记录](MEMORY-ACCEPTANCE.md)。
+早期 preview.1 的状态通道、离线检索和输入长度实测数据见[预览验收记录](MEMORY-ACCEPTANCE.md)。

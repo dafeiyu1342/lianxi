@@ -36,6 +36,17 @@ function check(name, condition, detail = '') {
 
 // ---------- 装好假浏览器 ----------
 let factory = null
+let SkillPanel
+let polls
+function schedule(fn, ms) {
+  if (!polls || ms !== 3000) return setTimeout(fn, ms)
+  const id=Symbol()
+  polls.set(id,fn)
+  return id
+}
+function cancel(id) {
+  if (!polls?.delete(id)) clearTimeout(id)
+}
 const doc = {
   head: { appendChild: () => {} },
   createElement: (tag) => ({ tag, dataset: {}, textContent: '' }),
@@ -44,12 +55,15 @@ const doc = {
   removeEventListener: () => {},
 }
 const w = { __ModuleLoader__: { load: (d) => { factory = d.factory } } }
-new Function('window', 'document', readFileSync(join(PANEL_ROOT, 'client.js'), 'utf8'))(w, doc)
+new Function('window','document','setTimeout','clearTimeout',readFileSync(join(PANEL_ROOT, 'client.js'), 'utf8'))(w,doc,schedule,cancel)
 
 const exports = factory((name) => {
   if (name !== 'react') throw new Error(`意外 require：${name}`)
   return {
-    createElement: MiniReact.createElement,
+    createElement(type, props, ...children) {
+      if (type?.name==='SkillPanel') SkillPanel=type
+      return MiniReact.createElement(type,props,...children)
+    },
     useState: MiniReact.useState,
     useEffect: MiniReact.useEffect,
     useCallback: MiniReact.useCallback,
@@ -390,10 +404,12 @@ let reviewState = {
 let evolutionError = null, reads = 0
 const proposals = []
 const skills=[]
+let skillReads=0
 const fixtureSkill={id:'fixture',state:'candidate',revision:0,category:'concise-reply',evidenceCount:3}
 globalThis.fetch = async (url, init = {}) => {
   if (String(url)==='/api/lianxi/skill-evolution') {
     if (init.method==='POST') skills.push(JSON.parse(init.body))
+    else skillReads++
     return {ok:true,json:async()=>({ok:true,state:{enabled:true,items:[structuredClone(fixtureSkill)]}})}
   }
   if (String(url) !== '/api/lianxi/evolution') return online(url, init)
@@ -430,6 +446,7 @@ const clickSkill=async action=>{
   if (btn) {btn.props.onClick();await flush()}
   return !!btn
 }
+check('兼容治理栏不自行读取草案',skillReads===0)
 check('治理页可主动查看技能候选',await clickSkill('refresh'))
 Object.assign(fixtureSkill,{revision:1,state:'drafted',markdown:'---\nname: example\n---\n合成草案'})
 check('从候选起草且按纯文本显示',await clickSkill('draft') && (await getHtml()).includes('合成草案'))
@@ -516,6 +533,123 @@ for (const reason of ['unsupported','forbidden','unexpected']) {
 }
 MiniReact.unmountAll()
 globalThis.fetch = online
+
+// 单独挂载刚才在右栏用过的真实技能组件。所有接口均由内存夹具接收。
+{
+  polls=new Map()
+  const calls=[], changes=[]
+  const props={t,active:true,standalone:true,pending:false,
+    config:{selfEvolutionEnabled:false,reviewEnabled:true,auditEnabled:true,skillAutoAdoptEnabled:false,
+      skillModelReviewEnabled:false,skillDailyLimit:30},
+    toggle:(key,value)=>changes.push([key,value]),apply:patch=>changes.push(patch)}
+  const tree=()=>MiniReact.renderToTree(SkillPanel,props)
+  const html=()=>MiniReact.renderToMarkup(SkillPanel,props)
+  const pick=(attr,value)=>findNode(tree(),n=>n.props?.['data-lianxi-'+attr]===value)
+  const action=key=>pick('skill-action',key)
+  const press=async node=>{if (!node || node.props.disabled) throw Error('技能按钮不可用');node.props.onClick();await flush();return tree()}
+  const refresh=()=>press(action('refresh'))
+  const state={enabled:false,items:[],progress:[]}
+  let delayed, fault
+  globalThis.fetch=async (url,init)=>{
+    if (url!=='/api/lianxi/skill-evolution' || init.mode!=='same-origin' || init.redirect!=='error') throw Error('技能页面只允许同源端点')
+    calls.push(init.method==='POST'?JSON.parse(init.body):init.method)
+    if (delayed) return delayed(init)
+    if (fault) return Response.json({ok:false,reason:fault,message:'PRIVATE'},{status:409})
+    return Response.json({ok:true,state})
+  }
+  tree()
+  check('独立页进入即读且有加载提示',calls.join()==='GET' && html().includes('正在更新'))
+  await flush()
+  check('未开启时有说明和六类纠正引导',html().includes('如何教鲢汐') && html().includes('先听我说完') && html().includes('先核实再告诉我'))
+  await press(pick('skill-enable','selfEvolutionEnabled'))
+  check('授权先交给设置页确认，不在技能接口代写',JSON.stringify(changes)==='[["selfEvolutionEnabled",true]]' && calls.length===1)
+  props.config.selfEvolutionEnabled=true
+  state.enabled=true
+  state.progress=[{scope:'窗 A7',category:'listen-first',count:2,required:3,lastAt:1700000000000}]
+  tree();await flush()
+  check('进度按原窗显示，刷新不会重复提交',html().includes('2 / 3') && html().includes('窗 A7') && calls.length===2)
+  await refresh()
+  check('用户主动刷新后有明确回执',calls.length===3 && html().includes('已刷新技能记录'))
+  await press(findSwitch(tree(),'允许模型复盘'))
+  check('模型权限与自主采纳分开，开启前明确费用',changes.at(-1)[0]==='skillModelReviewEnabled' && html().includes('可能收费'))
+  const row={id:'R',category:'one-step',revision:4,state:'evaluated',version:2,previousVersion:1,latest:true,level:2,
+    scope:'窗 B8',evidenceCount:3,evidence:[{at:1700000000000}],usage:{applied:4,corrected:2},
+    method:'每次一个动作',previousMethod:'分列步骤',links:[{category:'confirm-scope',decision:'keep',reason:'兼容'}],
+    canActivate:true,currentScore:1,draftScore:2,checks:[
+      {name:'保持顺序',input:'示例问题',before:'原始示例',after:'改后示例',current:false,draft:true},
+      {name:'普通闲聊',input:'晚上好',before:'',after:'',current:true,draft:true}]}
+  state.items=[row]
+  await refresh()
+  await press(pick('skill-view','pending'))
+  check('提供来源、版本、作用、关联及合成例句逐项对照',
+    ['窗 B8','第 2 版','第 1 版','每次一个动作','分列步骤','已应用 4 次','兼容','原始示例','改后示例','不加提示'].every(x=>html().includes(x)))
+  await press(action('activate'))
+  const approval=pick('confirm','accept')
+  check('未开启自动采纳也可明确启用，确认前未写',calls.every(v=>v==='GET') && html().includes('不导出文件'))
+  Object.assign(row,{state:'approved',active:true,adoptedBy:'owner',exported:false,revision:5,canActivate:false,canRollback:true})
+  await press(approval)
+  approval.props.onClick()
+  check('启用只发一次，已启用规则不冒充导出',
+    JSON.stringify(calls.at(-1))==='{"action":"activate","id":"R","revision":4,"confirmed":true}'
+    && calls.filter(v=>v.action==='activate').length===1 && html().includes('原私聊生效中') && !html().includes('skill-drafts/'))
+  await press(action('rollback'))
+  const stale=pick('confirm','accept')
+  props.config.selfEvolutionEnabled=false
+  state.enabled=false
+  row.active=false
+  tree();await flush()
+  stale.props.onClick()
+  await press(pick('skill-view','history'))
+  check('关闭后旧确认失效，仍能重新撤回',!calls.some(v=>v.action==='rollback') && !action('rollback').props.disabled)
+  props.config.selfEvolutionEnabled=true
+  state.enabled=true
+  state.quota={limit:30,used:30,remaining:0}
+  Object.assign(row,{exported:true,slug:'fixture',canActivate:true})
+  tree();await flush()
+  await press(pick('skill-view','history'))
+  check('已导出项目启用时不重复扣次数',!action('activate').props.disabled && html().includes('skill-drafts/fixture/SKILL.md'))
+  await press(action('activate'))
+  check('启用已导出项先说明保留导出文件',html().includes('已有的导出保持不变'))
+  await press(pick('confirm','cancel'))
+  Object.assign(row,{exported:false,canActivate:true,state:'evaluated'})
+  await refresh()
+  await press(pick('skill-view','pending'))
+  check('次数已用完，新的采纳和启用被禁用，拒绝仍可用',action('activate').props.disabled && action('approve').props.disabled && !action('reject').props.disabled)
+  state.quota={limit:30,used:3,remaining:27}
+  props.config.skillModelReviewEnabled=true
+  Object.assign(row,{modelReview:{status:'held',reason:'PRIVATE'},state:'evaluated',active:false,canRetry:true,blocker:'model'})
+  tree();await flush()
+  check('模型短码不直接输出，暂缓时不可导出',html().includes('结果需要核对') && !html().includes('PRIVATE') && action('approve').props.disabled)
+  await press(action('retry'))
+  check('再次请求复盘前提示费用且未发出',html().includes('可能产生费用') && !calls.some(v=>v.action==='retry'))
+  row.modelReview={status:'running'}
+  row.canRetry=false
+  await press(pick('confirm','accept'))
+  check('复盘仅提交一次已确认的动作',calls.at(-1).action==='retry' && calls.at(-1).confirmed===true)
+  const beforePoll=calls.length
+  for (let n=0;n<7 && polls.size;n++) {
+    const [id,run]=polls.entries().next().value
+    polls.delete(id)
+    run()
+    tree();await flush();tree()
+  }
+  check('自动复查最多五次，只有读取，无隐式重试',calls.length===beforePoll+5 && calls.slice(beforePoll).every(call=>call==='GET')
+    && polls.size===0 && html().includes('稍后可手动刷新'))
+  fault='forbidden'
+  await refresh()
+  check('失权后收回旧内容且不回显错误正文',html().includes('需要面板所有者权限') && !html().includes('窗 B8') && !html().includes('PRIVATE'))
+  let release,signal
+  delayed=init=>new Promise(resolve=>{release=resolve;signal=init.signal})
+  await refresh()
+  props.active=false
+  tree()
+  release(Response.json({ok:true,state}))
+  await flush()
+  check('离页取消读请求，不接受迟到内容',signal.aborted && !html().includes('窗 B8') && polls.size===0)
+  MiniReact.unmountAll()
+  polls=null
+  globalThis.fetch=online
+}
 
 // ---------- 收尾 ----------
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)

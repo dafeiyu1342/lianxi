@@ -3,6 +3,7 @@
 import { chmodSync, closeSync, constants, copyFileSync, cpSync, fsyncSync, lstatSync, mkdtempSync, openSync,
   readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
@@ -82,19 +83,28 @@ function withLocks(dir, action, createMissing = false, moved = null) {
       const file = join(dir,name)
       if (!stat(file)) {
         if (!createMissing) continue
-        writeFileSync(file,'',{flag:'wx',mode:0o600})
-        added.push([file,lstatSync(file)])
+        try {
+          writeFileSync(file,'',{flag:'wx',mode:0o600})
+          added.push([file,lstatSync(file)])
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error
+        }
       }
       requireSafe(regular(stat(file)), 'unsafe-lock')
-      const db = new DatabaseSync(file,{readOnly:true})
+      // 早期引擎曾复制活跃的锁库而丢失系统锁，不能把残留的运行日志当作停机证明。
+      requireSafe(!stat(file+'-journal')?.size && !stat(file+'-wal')?.size,'locked')
+      const db = new DatabaseSync(file,{readOnly:!createMissing})
       handles.push(db)
-      try { db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE') }
-      catch (error) {
+      try {
+        // 只读连接的 EXCLUSIVE 仍允许第二个只读探测通过。切换时真正独占两个锁库，
+        // 内存日志只用于这两个锁，避免改名时读写旧路径的旁文件。
+        db.exec('PRAGMA busy_timeout=0')
+        if (createMissing) db.exec('PRAGMA journal_mode=MEMORY')
+        db.exec('BEGIN EXCLUSIVE')
+      } catch (error) {
         if ([5,6].includes(error.errcode & 255)) throw new Refusal('locked')
         throw error
       }
-      // 早期引擎曾复制活跃的锁库而丢失系统锁，不能把残留的运行日志当作停机证明。
-      requireSafe(!stat(file+'-journal')?.size && !stat(file+'-wal')?.size,'locked')
     }
     return action()
   } finally {
@@ -109,16 +119,29 @@ function withLocks(dir, action, createMissing = false, moved = null) {
   }
 }
 
-function auditKey(db) {
-  const env = process.env.LIANXI_AUDIT_SECRET
-  const key = env?.length >= 32 ? env : getMeta(db,'audit_secret')
-  requireSafe(typeof key === 'string' && key.length >= 32, 'audit-key-missing')
-  return key
+// 环境密钥可能由多套引擎共用，仅用于审计验签，不能充当数据根标识。
+function origin(db, schema) {
+  const local = getMeta(db,'audit_secret')
+  if (local !== null) {
+    requireSafe(typeof local === 'string' && local.length >= 32,'audit-key-missing')
+    return {local}
+  }
+  const signer = schema >= 6 ? db.prepare('SELECT secret FROM art_signing_key WHERE singleton=1').get()?.secret : null
+  if (schema >= 6) requireSafe(signer instanceof Uint8Array && signer.length === 32,'incomplete-schema')
+  const first = db.prepare('SELECT id,record_hash FROM audit_log ORDER BY id LIMIT 1').get()
+  return {signer,first}
+}
+
+function sameOrigin(a,b) {
+  if (a.local || b.local) return a.local === b.local
+  if (a.signer && b.signer) return Buffer.from(a.signer).equals(b.signer)
+  // 仅用环境密钥的旧格式没有作品账本，至少需一条双方保留的同一签名记录。
+  return a.first && b.first && a.first.id === b.first.id && a.first.record_hash === b.first.record_hash
 }
 
 // 只在同盘副本里打开原库，避免 SQLite 在原目录生成 WAL 或共享内存文件。
 // 不要求原库整体完好，但须能识别其审计密钥，防止目录误配时恢复另一套数据。
-function currentKey(root) {
+function currentOrigin(root) {
   const temp = mkdtempSync(join(dirname(root),'.lianxi-check-'))
   const copy = join(temp,'state.db')
   try {
@@ -128,12 +151,12 @@ function currentKey(root) {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
       const version = Number(getMeta(db,'SCHEMA_VERSION'))
       requireSafe(Number.isInteger(version) && version >= 3 && version <= SCHEMA_VERSION,'not-data-root')
-      return auditKey(db)
+      return origin(db,version)
     } finally { db.close() }
   } finally { rmSync(temp,{recursive:true,force:true}) }
 }
 
-function verify(dir, key) {
+function verify(dir, expected) {
   checkJournals(dir)
   const db = new DatabaseSync(join(dir,'state.db'),{readOnly:true})
   try {
@@ -148,7 +171,11 @@ function verify(dir, key) {
     if (schema >= 6) tables.push('art_signing_key','art_drafts','art_intents')
     const present = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
     requireSafe(tables.every(t => present.get(t)), 'incomplete-schema')
-    requireSafe(auditKey(db) === key,'different-root')
+    const source = origin(db,schema)
+    requireSafe(sameOrigin(source,expected),'different-root')
+    const env = process.env.LIANXI_AUDIT_SECRET
+    const key = env?.length >= 32 ? env : source.local
+    requireSafe(key,'audit-key-missing')
     const audit = createAudit(db,key).verify()
     requireSafe(audit.ok, 'audit-failed')
     for (const name of SECRET_NAMES) {
@@ -175,7 +202,7 @@ function install(root, source, identity, suffix) {
     requireSafe(!stat(root), 'root-changed')
     renameSync(source,root)
     try {
-      const result = verify(root,identity.key)
+      const result = verify(root,identity.origin)
       syncParent(dirname(root))
       return result
     } catch (error) {
@@ -186,6 +213,34 @@ function install(root, source, identity, suffix) {
     if (!stat(root)) renameSync(broken,root)
     throw error
   }
+}
+
+// integrity_check 不覆盖业务列名。另起隔离进程试启动第二份副本，迁移、锁、快照均留在副本内。
+function checkStartup(copy, temp) {
+  const trial = join(temp,'trial')
+  cpSync(copy,trial,{recursive:true,force:false,errorOnExist:true,mode:constants.COPYFILE_FICLONE})
+  const config = join(trial,'config.json')
+  writeFileSync(config,JSON.stringify({...JSON.parse(readFileSync(config,'utf8')),
+    modelEnabled:false,chatAutoConnect:false,embedMode:'off',imageEnabled:false,localDrawingEnabled:false,
+    sleepEnabled:false,speakEnabled:false,museEnabled:false,backupEnabled:false}))
+  const env = { HOME:trial, TMPDIR:trial, HF_HUB_OFFLINE:'1', TRANSFORMERS_OFFLINE:'1' }
+  for (const name of ['LIANXI_AUDIT_SECRET','LIANXI_ENCRYPTION_KEY']) {
+    if (process.env[name]) env[name] = process.env[name]
+  }
+  const entry = new URL('../engine/src/index.js',import.meta.url).href
+  const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-',entry], {
+    cwd:trial, env, timeout:30000, stdio:['pipe','ignore','ignore'], input:`
+      const deny = () => { process.exitCode = 1; throw Error('offline') }
+      globalThis.fetch = deny
+      const {boot} = await import(process.argv[2])
+      const app = boot({dataRoot:process.cwd(),chatFetch:deny,paintFetch:deny,searchFetch:deny})
+      try {
+        app.brain.view({countsOnly:true})
+        if (!app.brain.audit.verify().ok || (!app.restored.ok && app.restored.reason !== 'no_snapshots')) process.exitCode=1
+      } finally { app.stop() }
+    `,
+  })
+  requireSafe(probe.status === 0,'incompatible-engine')
 }
 
 function staged(root, slot, identity, confirm) {
@@ -203,12 +258,13 @@ function staged(root, slot, identity, confirm) {
     chmodSync(copy,0o700)
     checkTree(copy,identity.dev)
     checkJournals(slot.dir)
-    const meta = inspectBackupSlot(copy,slot.dir+'.meta.json',slot.slot)
+    const meta = inspectBackupSlot(copy,join(root+'.backup','slot-'+slot.slot+'.meta.json'),slot.slot)
     requireSafe(meta.valid && meta.at === slot.at, 'slot-changed')
     unlinkSync(join(copy,'.backup-meta.json'))
     settings(copy)
-    const checked = verify(copy,identity.key)
+    const checked = verify(copy,identity.origin)
     checkJournals(copy)
+    checkStartup(copy,temp)
     if (!confirm) return checked
     const utc = new Date().toISOString().slice(0,19).replace(/[-:]/gu,'').replace('T','-')
     const brokenSuffix = '.broken.'+utc
@@ -224,11 +280,11 @@ function run() {
   const db = stat(join(root,'state.db'))
   requireSafe(dev === lstatSync(dirname(root)).dev && regular(db) && db.size >= 100, 'not-data-root')
   checkTree(root,dev)
-  const key = withLocks(root,()=>{
+  const source = withLocks(root,()=>{
     checkJournals(root)
-    return currentKey(root)
+    return currentOrigin(root)
   })
-  const identity = {dev,ino,db,key}
+  const identity = {dev,ino,db,origin:source}
   const {slots,rpoHours,enabled} = settings(root)
   const backup = createRollingBackup({dataRoot:root,slots})
   directory(backup.backupRoot())

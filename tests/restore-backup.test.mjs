@@ -25,10 +25,10 @@ function digest(dir) {
   return hash.digest('hex')
 }
 
-function run(home,args,preload) {
+function run(home,args,preload,env={}) {
   const hooks=preload ? ['--import','data:text/javascript,'+encodeURIComponent(preload)] : []
   const result=spawnSync(process.execPath,['--no-warnings',...hooks,cli,...args],{
-    env:{HOME:home,TMPDIR:home,LANG:'C.UTF-8'},encoding:'utf8',timeout:15000,
+    env:{HOME:home,TMPDIR:home,LANG:'C.UTF-8',...env},encoding:'utf8',timeout:30000,
   })
   assert.ifError(result.error)
   const output=result.stdout+result.stderr
@@ -117,6 +117,41 @@ test('引擎写锁和独立绘图锁任一在用均以 2 拒绝',async t=>{
   assert.equal(call('--slot','0','--dry-run').status,0)
 })
 
+test('确认阶段必须再次取得双锁，不能沿用复制前的停机判断',async t=>{
+  const {root,home,engine}=await fixture(t)
+  engine.stop()
+  new DatabaseSync(join(root,'.studio.sqlite')).close()
+  const before=digest(root)
+  for (const lock of ['.writer.sqlite','.studio.sqlite']) {
+    const hook=[
+      "import fs from 'node:fs'", "import {syncBuiltinESMExports} from 'node:module'",
+      "import {DatabaseSync} from 'node:sqlite'", 'const copy=fs.cpSync',
+      "fs.cpSync=(a,b,o)=>{copy(a,b,o);if(b.endsWith('verified')){",
+      "const db=new DatabaseSync(process.argv[3]+'/" + lock + "',{readOnly:true})",
+      "db.exec('BEGIN EXCLUSIVE'); process.on('exit',()=>db.close())}}",
+      'syncBuiltinESMExports()',
+    ].join('\n')
+    const result=run(home,['--data-root',root,'--slot','0','--confirm'],hook)
+    assert.deepEqual(result,{status:2,ok:false,reason:'locked'})
+    assert.equal(digest(root),before)
+  }
+})
+
+test('轮换中断只认与正式回执匹配的 previous，忽略未发布的 next',async t=>{
+  const {root,slot,call,engine}=await fixture(t)
+  engine.stop()
+  const scratch=join(root+'.backup','.writing-x12Yz3')
+  mkdirSync(scratch,{mode:0o700})
+  renameSync(slot,join(scratch,'next'))
+  assert.equal(call('--list').slots[0].valid,false)
+  renameSync(join(scratch,'next'),join(scratch,'previous'))
+  const before=digest(root+'.backup')
+  assert.equal(call('--list').slots[0].valid,true)
+  assert.equal(call('--slot','0','--dry-run').status,0)
+  assert.equal(call('--slot','0','--confirm').status,0)
+  assert.equal(digest(root+'.backup'),before)
+})
+
 test('仅明确选择数据根、模式、非重复合法槽位才受理。无备份时不创建目录',async t=>{
   const {home,root,engine,call}=await fixture(t)
   engine.stop()
@@ -162,6 +197,55 @@ test('元数据、配置、凭据、SQLite 或审计损坏即拒绝，校验不�
   try {db.exec("UPDATE audit_log SET payload='{}'")} finally {db.close()}
   refused('audit-failed')
   assert.equal(call('--list').slots[0].valid,false)
+})
+
+test('库文件完整但事件列被改名时，列表、预演和确认都应拒绝且不触碰原件',async t=>{
+  const {root,slot,engine,call}=await fixture(t)
+  engine.stop()
+  const db=new DatabaseSync(join(slot,'state.db'))
+  try {
+    db.exec('ALTER TABLE experiences RENAME COLUMN event_key TO unexpected_key')
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+  } finally {db.close()}
+  const rootBefore=digest(root), slotsBefore=digest(root+'.backup')
+  assert.equal(call('--list').slots[0].valid,false)
+  for (const mode of ['--dry-run','--confirm']) {
+    assert.deepEqual(call('--slot','0',mode),{status:1,ok:false,reason:'incompatible-engine'})
+  }
+  assert.equal(digest(root),rootBefore)
+  assert.equal(digest(root+'.backup'),slotsBefore)
+})
+
+test('环境密钥只用于核验审计，既不能覆盖本地来源也不能替两份独立的库证明同源',async t=>{
+  const a=await fixture(t)
+  a.engine.stop()
+  const name='LIANXI_AUDIT_SECRET', external='fixture-audit-only-'.repeat(3)
+  const prior=process.env[name]
+  let b,c
+  try {
+    process.env[name]=external
+    b=await fixture(t)
+    b.engine.stop()
+    c=await fixture(t)
+    c.engine.stop()
+  } finally {
+    if (prior===undefined) delete process.env[name]
+    else process.env[name]=prior
+  }
+  const attempt=(f,mode)=>run(f.home,['--data-root',f.root,'--slot','0',mode],undefined,{[name]:external})
+  assert.equal(attempt(b,'--dry-run').status,0)
+  for (const f of [a,c]) {
+    renameSync(f.root+'.backup',join(f.home,'private-backup'))
+    renameSync(b.root+'.backup',f.root+'.backup')
+    const before=digest(f.root), backup=digest(f.root+'.backup')
+    for (const mode of ['--dry-run','--confirm']) {
+      assert.deepEqual(attempt(f,mode),{status:1,ok:false,reason:'different-root'})
+    }
+    assert.equal(digest(f.root),before)
+    assert.equal(digest(f.root+'.backup'),backup)
+    renameSync(f.root+'.backup',b.root+'.backup')
+  }
+  assert.equal(attempt(b,'--confirm').status,0)
 })
 
 test('不能把另一个数据根的有效备份覆盖到此处，也不替换空壳数据库',async t=>{

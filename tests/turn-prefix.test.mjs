@@ -1,0 +1,113 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { requestBrief } from '../integrations/dsh/lianxi-request.mjs'
+
+const question={id:'u1',role:'user',source:{kind:'user'},content:[{type:'text',text:'合成输入'}]}
+const reply=id=>({role:'tool',id:'result-'+id,toolCallId:id,source:{kind:'tool',callId:id},content:[{type:'text',text:'done'}]})
+const group=(...ids)=>[
+  {role:'assistant',id:'step-'+ids[0],content:ids.map(id=>({type:'tool-call',id,name:'fixture',arguments:'{}'}))},
+  ...ids.map(reply),
+]
+const hint='Mood\n先听一听，回应感受。'+'本轮需要的固定说明。'.repeat(30)
+function project(signal,messages,{text=hint,turn=1,generation=0,session='a',onOffer}={}) {
+  const brief=requestBrief(session,{signal,turn})
+  brief.slot.accept(session,text,onOffer)
+  return brief.project(messages,generation)
+}
+
+test('同一轮连续工具和重试复用完整前缀，参考仍只在派生请求中出现一次',()=>{
+  const {signal}=new AbortController()
+  let sent=0
+  const opts={onOffer:()=>sent++}
+  const raw=Object.freeze([question])
+  const first=project(signal,raw,opts)
+  const secondRaw=Object.freeze([...raw,...group('t1','t2')])
+  const second=project(signal,secondRaw,opts)
+  const thirdRaw=Object.freeze([...secondRaw,...group('t3')])
+  const third=project(signal,thirdRaw,opts)
+  assert.deepEqual(second,[...first,...group('t1','t2')])
+  assert.deepEqual(third,[...second,...group('t3')])
+  assert.equal(third.filter(m=>!m.id).length,1)
+  assert.deepEqual(project(signal,thirdRaw,opts),third)
+  assert.equal(sent,4)
+  assert.equal(JSON.stringify(thirdRaw).includes('先听一听'),false)
+  assert.deepEqual(third.filter(m=>m.id),thirdRaw)
+})
+
+test('宿主未提供消息编号时，只认同一轮的同一条历史对象',()=>{
+  const {signal}=new AbortController()
+  const anchor=Object.freeze({role:'user',source:{kind:'user'},content:[{type:'text',text:'普通消息'}]})
+  const first=project(signal,[anchor])
+  const next=[anchor,...group('tool')]
+  assert.deepEqual(project(signal,next),[...first,...group('tool')])
+  const replacement=[{...anchor},...group('tool')]
+  assert.deepEqual(project(signal,replacement),[...replacement,first.at(-1)])
+})
+
+test('变动、插话、换窗、换轮、上下文重建与不完整工具组均按当前输入重新定位',()=>{
+  for (const mode of ['changed','extra','window','turn','signal','replace','bad-call','orphan','malformed','history','new-input']) {
+    const {signal}=new AbortController()
+    const {signal:other}=new AbortController()
+    const head=[question]
+    const first=project(signal,head)
+    let next=[...head,...group('t1')]
+    const opts={}
+    if (mode==='changed') opts.text='Mood\n已经被哄好了。'
+    if (mode==='extra') next.push({...question,id:'other'})
+    if (mode==='window') opts.session='b'
+    if (mode==='turn') opts.turn=2
+    if (mode==='replace') opts.generation=1
+    if (mode==='bad-call') next.pop()
+    if (mode==='orphan') next.splice(1,1)
+    if (mode==='malformed') next[2].toolCallId='other'
+    if (mode==='history') next[0]={...question,id:'new-branch'}
+    if (mode==='new-input') next.splice(1,0,{role:'developer',id:'note',content:[]})
+    const shown=project(mode==='signal'?other:signal,next,opts)
+    assert.deepEqual(shown.slice(0,-1),next,mode)
+    if(mode==='changed') {
+      assert.ok(!JSON.stringify(shown).includes('先听一听'))
+      assert.ok(JSON.stringify(shown).includes('已经被哄好了'))
+    } else assert.deepEqual(shown.at(-1),first.at(-1))
+  }
+})
+
+test('短参考或长结果放末尾。长短交替时，只在较短的工具对前保留原位置',()=>{
+  const {signal}=new AbortController()
+  const head=[question]
+  const short={text:'Mood\n先听对方说完。'}
+  const small=group('short')
+  const large=group('long')
+  large[1].content[0].text='长段返回值'.repeat(500)
+  const last=project(signal,head,short).at(-1)
+  assert.deepEqual(project(signal,[...head,...small],short),[...head,...small,last])
+  const active=project(signal,head)
+  const afterShort=[...head,...small]
+  assert.deepEqual(project(signal,afterShort),[...active,...small])
+  const afterLong=[...afterShort,...large]
+  const reset=project(signal,afterLong)
+  assert.deepEqual(reset,[...afterLong,active.at(-1)])
+  const more=group('next')
+  assert.deepEqual(project(signal,[...afterLong,...more]),[...reset,...more])
+  for (const kind of ['image','reasoning','unknown']) {
+    const tool=group('media')
+    tool[1].content=[{type:kind,data:'opaque'}]
+    const original=project(signal,head)
+    assert.deepEqual(project(signal,[...head,...tool]),[...head,...tool,original.at(-1)])
+  }
+})
+
+test('缺少本次授权、已中止或清空参考，绝不借用前次的正文或位置',()=>{
+  for (const mode of ['absent','empty','wrong-window','abort']) {
+    const control=new AbortController()
+    const {signal}=control
+    const messages=[question]
+    const first=project(signal,messages)
+    const second=[...messages,...group('call')]
+    const brief=requestBrief('a',{signal,turn:1})
+    if(mode==='wrong-window') brief.slot.accept('b',hint)
+    if(mode==='empty') brief.slot.accept('a','')
+    if(mode==='abort') {brief.slot.accept('a',hint);control.abort()}
+    assert.deepEqual(brief.project(second,0),second,mode)
+    if (!signal.aborted) assert.deepEqual(project(signal,second),[...second,first.at(-1)],mode)
+  }
+})

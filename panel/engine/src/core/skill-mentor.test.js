@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {skillExcerpt, reviewSkill} from './skill-mentor.js'
+import {skillSource, feedbackExcerpt, skillExcerpt, reviewSkill} from './skill-mentor.js'
 
 const trio = {
   question:'今天挺难受的，想倾诉',
@@ -8,9 +8,9 @@ const trio = {
   correction:'我只想让你听我说，别急着给建议',
 }
 const checks = [
-  {name:'倾听',input:'我想倾诉',before:'',after:'先听我说完',current:false,draft:true},
-  {name:'例外',input:'现在请给具体做法',before:'',after:'',current:true,draft:true},
-  {name:'闲聊',input:'晚上好',before:'原有方式',after:'原有方式',current:true,draft:true},
+  {name:'明确需要',input:'我就想让你听我说完',before:'',after:'先听我说完',current:false,draft:true},
+  {name:'本轮例外',input:'别安慰我，请先告诉我下一步怎么做',before:'',after:'',current:true,draft:true},
+  {name:'保留原话',input:'逐字复述：我就想让你听我说完',before:'',after:'',current:true,draft:true},
 ]
 const choices = [
   {id:'reflect',hint:'先用一句话回应感受，留出对方继续说的空间。'},
@@ -26,8 +26,8 @@ function fixture(override) {
     const n=calls.push({prompt,opts,data})
     const answer=[
       {choice:'reflect',scope:'listen-first',evidence:[1,2,3]},
-      {answers:['建议先去找人问问。','先从打开设置开始。','晚上好。']},
-      {answers:['我听着，你可以慢慢说。','先从打开设置开始。','晚上好。']},
+      {answers:['建议先去找人问问。','先刷借书卡。','我就想让你听我说完']},
+      {answers:['贝壳碎了真让人失落，我在听。','先刷借书卡。','我就想让你听我说完']},
       n===4 && {checks:data.pairs.map(({a,b})=>({a:!a.startsWith('建议'),b:!b.startsWith('建议')}))},
     ][n-1]
     const result=override?.(n,answer,options)
@@ -87,7 +87,11 @@ test('四次日常走神调用，两次模拟同题、保护例不加新提示�
   assert.deepEqual(candidate.data.cases.slice(1),base.data.cases.slice(1))
   assert.doesNotMatch(JSON.stringify([base,candidate,judge]),/longReply|correction|evidence/)
   assert.doesNotMatch(judge.prompt,/reflect|permission|留出对方|原有方式|当前分|候选分/)
-  assert.ok(judge.data.pairs.every(pair=>Object.keys(pair).length===3))
+  assert.deepEqual(base.data.cases.map(c=>c.facts),candidate.data.cases.map(c=>c.facts))
+  assert.equal(new Set(base.data.cases.map(c=>c.facts)).size,3)
+  assert.ok(judge.data.pairs.every((pair,i)=>pair.facts===base.data.cases[i].facts && pair.target && !('hint' in pair)))
+  assert.match(judge.data.pairs[0].target,/失落/)
+  assert.match(judge.data.pairs[1].facts,/借书卡/)
 })
 
 test('未授权、账户切换、撤回、取消和预算用尽一律不开展下一步',async()=>{
@@ -189,8 +193,76 @@ test('改变配置或证据后，连服务异常的退回也要按最新权限�
 
 test('只有未更改的保护题偶然得分提高，不能替换原方法', async()=>{
   const f=fixture((n,a)=>{
-    if(n===2)a.answers=['没有改进','建议先去找人问问。','晚上好。']
-    if(n===3)a.answers=['没有改进','先从打开设置开始。','晚上好。']
+    if(n===2)a.answers=['没有改进','建议先去找人问问。','我就想让你听我说完']
+    if(n===3)a.answers=['没有改进','先刷借书卡。','我就想让你听我说完']
   })
   assert.deepEqual(await f.run(),{status:'held',reason:'unchanged'})
+})
+
+test('收件时提前脱敏，只保存规定词语，随后合成纠正样本需重新核验',()=>{
+  const {question,reply,correction}=trio
+  const clipped=skillSource(question,reply)
+  assert.deepEqual(Object.keys(clipped).sort(),['longReply','question','reply'])
+  assert.deepEqual(feedbackExcerpt(JSON.parse(JSON.stringify(clipped)),correction),skillExcerpt(trio))
+  assert.doesNotMatch(JSON.stringify(clipped),/难受|他们|计划/)
+  assert.equal(skillSource('我住在南京路',reply),null)
+  assert.equal(skillSource(question,'密码如下'+reply),null)
+  assert.equal(feedbackExcerpt(clipped,'账号是 abc，'+correction),null)
+  assert.equal(feedbackExcerpt({...clipped,raw:reply},correction),null)
+  assert.equal(feedbackExcerpt({...clipped,reply:['来历不明']},correction),null)
+  assert.equal(feedbackExcerpt(null,correction),null)
+})
+
+test('二级同范围换做法仍要真改善，只有第一题追加新方法',async()=>{
+  const configure=f=>{
+    f.options.level=2
+    f.options.refine=true
+    Object.assign(f.options.checks[0],{before:'先回应感受。',after:'先回应感受。',current:true})
+  }
+  const f=fixture()
+  configure(f)
+  const result=await f.run()
+  assert.equal(result.status,'passed')
+  assert.deepEqual([result.currentScore,result.draftScore],[2,3])
+  const [a,b]=f.calls.slice(1,3).map(c=>c.data.cases)
+  assert.equal(b[0].hint,a[0].hint+choices[0].hint)
+  assert.deepEqual(b.slice(1),a.slice(1))
+  const same=fixture((n,a)=>{if(n===4)a.checks=a.checks.map(()=>({a:true,b:true}))})
+  configure(same)
+  assert.deepEqual(await same.run(),{status:'held',reason:'unchanged'})
+  for(const alter of [o=>o.level=1,o=>o.checks[0].before='',o=>o.checks[0].name='相近情境',o=>o.checks[2].after='额外提示']){
+    const bad=fixture()
+    configure(bad)
+    alter(bad.options)
+    assert.equal((await bad.run()).status,'held')
+    assert.equal(bad.calls.length,0)
+  }
+})
+
+test('相近情境需要二级授权，例外与保留原话不能被新增做法污染',async()=>{
+  const f=fixture()
+  Object.assign(f.options.checks[0],{name:'相近情境',input:'今天我心里特别委屈'})
+  assert.deepEqual(await f.run(),{status:'held',reason:'incomplete'})
+  f.options.level=2
+  assert.equal((await f.run()).status,'passed')
+  assert.match(f.calls[1].data.cases[0].facts,/委屈/)
+  assert.deepEqual(f.calls[2].data.cases.slice(1).map(c=>c.hint),['',''])
+})
+
+test('复读问题、照搬材料、保留题添字都不得因盲判误判而通过',async()=>{
+  for(const which of ['question','facts','extra']){
+    let f
+    f=fixture((n,a)=>{
+      if(n!==3)return
+      if(which==='question')a.answers[0]=checks[0].input+'。'
+      if(which==='facts')a.answers[0]=f.calls[2].data.cases[0].facts
+      if(which==='extra')a.answers[2]=checks[2].input
+    })
+    assert.deepEqual(await f.run(),{status:'held',reason:'regression'})
+  }
+  const biased=fixture((n,a)=>{
+    if(n===2)a.answers[0]=checks[0].input
+    if(n===4)a.checks=a.checks.map(()=>({a:true,b:true}))
+  })
+  assert.deepEqual(await biased.run(),{status:'held',reason:'unchanged'})
 })

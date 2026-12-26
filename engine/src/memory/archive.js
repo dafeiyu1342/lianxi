@@ -13,6 +13,7 @@ export const MEMORY_TIERS = Object.freeze([
 ])
 export const DEFAULT_ARCHIVE_DAYS = 30
 export const ARCHIVE_LIMIT = 2
+const CANDIDATE_LIMIT = 3 * ARCHIVE_LIMIT
 const DAY = 86400_000
 
 export function archiveDays(value) {
@@ -238,8 +239,50 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     return { moved:moved.size }
   }
 
-  // 只有明确查询才准备检索语句，先限定原窗口及主题，再取少量正文，不联接全量归档。
-  function find(windowId, message) {
+  // 原件只有近期层和知识层可以迁入。恢复、主人查阅和当轮取证核对同一份原件。
+  const archived = `SELECT n.*, a.archived_at, a.original_layer, a.payload
+    FROM memory_archive a JOIN nodes n ON n.id=a.id AND n.session IS a.session
+    WHERE a.withdrawn=0 AND n.layer='archive' AND n.silenced=1`
+  const archivedRows = db.prepare(archived + ' ORDER BY a.archived_at DESC, a.rowid DESC')
+  const archivedById = db.prepare(archived + ' AND a.id=?')
+  const archivedInSession = db.prepare(archived + ' AND a.id=? AND a.session=?')
+  const restoreNode = db.prepare(`UPDATE nodes SET layer=?, content=?, tags=?, silenced=0, updated_at=?, last_access=?,
+    verification_basis=?, condition_space=?, non_applicable_conditions=? WHERE id=? AND layer='archive' AND session IS ?`)
+  const removeArchive = db.prepare('DELETE FROM memory_archive WHERE id=? AND withdrawn=0')
+
+  function unpack(row) {
+    if (!row || !['contextual','knowledge'].includes(row.original_layer)) return null
+    const { payload, original_layer, archived_at, ...stub } = row
+    let source, tags, condition, exceptions
+    try {
+      source = JSON.parse(payload)
+      tags = JSON.parse(source.tags)
+      condition = JSON.parse(source.condition_space)
+      exceptions = JSON.parse(source.non_applicable_conditions)
+    } catch { return null }  // 坏档只隔离本条
+    if (!Number.isFinite(archived_at) || source.id !== stub.id || source.session !== stub.session ||
+        source.layer !== original_layer ||
+        source.created_at !== stub.created_at || source.sensitivity !== stub.sensitivity ||
+        source.verification_state !== stub.verification_state || source.protected !== stub.protected ||
+        typeof source.content !== 'string' || ![0,1].includes(source.silenced) ||
+        !Array.isArray(tags) || !tags.every(tag => typeof tag === 'string') ||
+        !condition || typeof condition !== 'object' || Array.isArray(condition) || !Array.isArray(exceptions) ||
+        (source.verification_basis !== null && typeof source.verification_basis !== 'string')) return null
+    // 只恢复归档时从节点剥离的字段，不能由载荷额外指定说话人、时间或其他元数据。
+    return hydrate({ ...stub, layer:original_layer, content:source.content, silenced:source.silenced,
+      tags:source.tags, verification_basis:source.verification_basis, condition_space:source.condition_space,
+      non_applicable_conditions:source.non_applicable_conditions })
+  }
+
+  // 仅供已验证的原窗回执及下方同一主题的候选项复核，不对外开放任意编号检索。
+  function archivedItem(id, session) {
+    if (typeof session !== 'string' || !session.trim() || groupSession(session)) return null
+    const m = unpack(archivedInSession.get(id, session))
+    return m && searchable(m) ? m : null
+  }
+
+  // 原会话明确查档才查索引。候选有界，仍按原规则取前两条合格项；坏档不能挤占名额。
+  function select(windowId, message, requestedId) {
     if (config.archiveRecallEnabled === false || config.engineEnabled === false || config.stateInjectEnabled === false) return []
     const request = archiveRequest(message, windowId)
     if (!request) return []
@@ -251,117 +294,92 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
       GROUP BY t.node_id HAVING count(*)>=? ORDER BY hits DESC,
         CASE WHEN f.state IN ('done','cancelled') THEN 2 WHEN f.item_id=f.evidence_id THEN 1
           WHEN f.state='mention' THEN -1 ELSE 0 END DESC,n.created_at DESC,n.rowid DESC LIMIT ?`)
-      .all(windowId,...terms,Math.max(Math.min(2,terms.length),Math.ceil(terms.length/2)),ARCHIVE_LIMIT)
-    if (!matches.length) return []
-    const read = db.prepare(`SELECT a.payload FROM memory_archive a JOIN nodes n ON n.id=a.id
-      WHERE a.id=? AND a.session=? AND a.withdrawn=0 AND n.layer='archive' AND n.session=a.session`)
-    const results = []
-    for (const { id,hits } of matches) {
-      const r = read.get(id,windowId)
-      if (!r) continue
-      const m = hydrate(JSON.parse(r.payload))
-      if (m.id !== id || m.session !== windowId || !searchable(m)) continue
-      results.push({ ...m, archived:true, archiveMatches:hits })
+      .all(windowId,...terms,Math.max(Math.min(2,terms.length),Math.ceil(terms.length/2)),CANDIDATE_LIMIT)
+    let first = 0
+    if (requestedId !== undefined) {
+      const index = matches.findIndex(row => row.id === requestedId)
+      if (index < 0) return []
+      // 前两名只需重读指定条。后备位必须先证明前面没有两条合格原件。
+      if (index < ARCHIVE_LIMIT) first = index
+      matches.length = index + 1
     }
-    return results.sort((a,b) => b.archiveMatches-a.archiveMatches || b.createdAt-a.createdAt).slice(0,ARCHIVE_LIMIT)
+    const results = []
+    for (let i=first; i<matches.length && results.length<ARCHIVE_LIMIT; i++) {
+      const { id, hits } = matches[i]
+      const m = archivedItem(id, windowId)
+      if (m) results.push({ ...m, archived:true, archiveMatches:hits })
+    }
+    return results.sort((a,b) => b.archiveMatches-a.archiveMatches || b.createdAt-a.createdAt)
+  }
+  function find(windowId, message) {
+    return select(windowId,message)
   }
   function archivedForReply(id,windowId,message) {
-    return find(windowId,message).find(m => m.id===id) ?? null
+    if (typeof id !== 'string' || !id) return null
+    return select(windowId,message,id).find(m => m.id===id) ?? null
   }
-  const HOT_LAYERS = new Set(['anchor', 'self', 'structural', 'knowledge', 'contextual'])
-  const archivedRows = db.prepare(`SELECT a.id, a.session, a.archived_at, a.original_layer, a.payload
-    FROM memory_archive a JOIN nodes n ON n.id = a.id
-    WHERE a.withdrawn = 0 AND n.layer = 'archive'
-    ORDER BY a.archived_at DESC, a.rowid DESC`)
-  const archivedById = db.prepare(`SELECT a.id, a.session, a.archived_at, a.original_layer, a.payload
-    FROM memory_archive a JOIN nodes n ON n.id = a.id
-    WHERE a.id = ? AND a.withdrawn = 0 AND n.layer = 'archive'`)
-  const restoreNode = db.prepare(`UPDATE nodes SET layer=?, content=?, tags=?, silenced=0, updated_at=?, last_access=?,
-    verification_basis=?, condition_space=?, non_applicable_conditions=? WHERE id=?`)
-  const removeArchive = db.prepare('DELETE FROM memory_archive WHERE id=?')
 
-  // 仅重读原会话已经获准引用的单条档案。撤回或恢复后不再提供旧副本。
-  function archivedItem(id, session) {
+  function archiveView(row, m, preview) {
+    const content = originalText(m)
+    return {
+      id: m.id, tier:'archive', layer:m.layer, createdAt:m.createdAt, archivedAt:row.archived_at,
+      protected:false, ...metadataOf(m), preview:content.slice(0,120), chars:content.length,
+      ...(preview ? {} : {content}),
+    }
+  }
+
+  function archiveDetail(id) {
     const row = archivedById.get(id)
-    if (!row || row.session !== session) return null
-    let source
-    try { source = JSON.parse(row.payload) } catch { return null }
-    if (!source || source.id !== id || source.session !== session) return null
-    const m = hydrate(source)
-    return searchable(m) ? m : null
+    const m = unpack(row)
+    return m && archiveView(row,m,false)
   }
 
-  function listArchived({ limit = 25, offset = 0, q = '' } = {}) {
+  function listArchived({ limit = 25, offset = 0, q = '', preview = false } = {}) {
     const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25
     const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
     const needle = String(q ?? '').trim().toLowerCase()
-    const matched = []
-    for (const r of archivedRows.iterate()) {
-      let orig
-      try { orig = JSON.parse(r.payload) } catch { continue }
-      if (!orig || orig.id !== r.id) continue
-      const m = hydrate(orig)
-      const content = originalText(m)
-      if (needle && !content.toLowerCase().includes(needle)) continue
-      const meta = metadataOf ? metadataOf(m) : { origin: null, recordType: 'unknown' }
-      matched.push({
-        id: r.id,
-        tier: 'archive',
-        layer: r.original_layer,
-        content,
-        preview: content.slice(0, 120),
-        createdAt: m.createdAt,
-        archivedAt: r.archived_at,
-        protected: false,
-        origin: meta.origin,
-        recordType: meta.recordType,
-      })
+    let total = 0
+    const items = []
+    for (const row of archivedRows.iterate()) {
+      const m = unpack(row)
+      if (!m || (needle && !originalText(m).toLowerCase().includes(needle))) continue
+      if (total++ < skip || items.length >= cap) continue
+      items.push(archiveView(row,m,preview))
     }
-    return { total: matched.length, items: matched.slice(skip, skip + cap) }
+    return { total, items }
   }
 
   function restore(id) {
-    if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
-    const a = archivedById.get(id)
-    if (!a) return { ok: false, reason: 'not-found' }
-    let orig
-    try { orig = JSON.parse(a.payload) } catch { return { ok: false, reason: 'not-found' } }
-    if (!orig || orig.id !== id || !HOT_LAYERS.has(orig.layer)) return { ok: false, reason: 'not-found' }
-    const at = now()
-    transaction(() => {
-      restoreNode.run(
-        orig.layer,
-        orig.content ?? '',
-        orig.tags ?? '[]',
-        at,
-        at,
-        orig.verification_basis ?? null,
-        orig.condition_space ?? '{}',
-        orig.non_applicable_conditions ?? '[]',
-        id
-      )
-      removeArchive.run(id)
+    if (typeof id !== 'string' || !id.trim()) return { ok:false, reason:'not-found' }
+    return transaction(() => {
+      const m = unpack(archivedById.get(id))
+      if (!m || metadataOf(m).validity !== 'current') return { ok:false, reason:'not-found' }
+      const at = now()
+      const restored = restoreNode.run(m.layer,m.content,JSON.stringify(m.tags),at,at,m.verificationBasis,
+        JSON.stringify(m.conditionSpace),JSON.stringify(m.nonApplicable),id,m.session)
+      if (restored.changes !== 1 || removeArchive.run(id).changes !== 1) throw new Error('归档恢复未完成')
       dropTerms.run(id)
       unlink.run(id)
-      track(id, hydrate(orig).tags)
-      audit?.record('archive_restore', { nodeId: id, payload: { layer: orig.layer, actor: 'owner' } })
+      track(id,m.tags)
+      audit?.record('archive_restore', { nodeId:id, payload:{ layer:m.layer, actor:'owner' } })
+      return { ok:true, id, layer:m.layer }
     })
-    return { ok: true, id, layer: orig.layer }
   }
 
   function withdrawArchived(id) {
     if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
-    if (!archivedById.get(id)) return { ok: false, reason: 'not-found' }
     const ids = transaction(() => {
+      if (!archivedById.get(id)) return null
       const affected = invalidate(id)
       audit?.record('archive_withdraw', { nodeId: id, payload: { actor: 'owner' } })
       return affected
     })
+    if (!ids) return { ok:false, reason:'not-found' }
     detach(ids)
     return { ok: true, id }
   }
 
-  return { track, invalidate, tiers, days, sweep, find, archivedForReply, archivedItem, decision, listArchived, restore, withdrawArchived }
+  return { track, invalidate, tiers, days, sweep, find, archivedForReply, archivedItem, archiveDetail, decision, listArchived, restore, withdrawArchived }
 }
 
 export function canIndexArchive(m, metadata) {

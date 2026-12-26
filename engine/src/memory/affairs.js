@@ -315,7 +315,8 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
     }
     return out.sort((a,b)=>b.lastMentionAt-a.lastMentionAt).slice(0,limit)
   }
-  function listAll({ limit = 50, states, q = '' } = {}) {
+  function listAll({ limit = 50, offset = 0, states, q = '' } = {}) {
+    const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
     const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(100, limit)) : 50
     if (states !== undefined && (!Array.isArray(states) || !states.length ||
         states.some(state => typeof state !== 'string' || !Object.hasOwn(AFFAIR_LABELS, state)))) {
@@ -341,7 +342,7 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
       })
     }
     matched.sort((a, b) => b.lastMentionAt - a.lastMentionAt)
-    return { total: matched.length, items: matched.slice(0, cap) }
+    return { total: matched.length, items: matched.slice(skip, skip + cap) }
   }
   function setState(id, nextState, { audit } = {}) {
     if (!['open', 'done', 'cancelled'].includes(nextState)) return { ok: false, reason: 'invalid-state' }

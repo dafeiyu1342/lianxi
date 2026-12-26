@@ -1546,7 +1546,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.hint': '每天最多一次；只清已消化 / 已沉寂的，知识层、自我层不碰；审计链是压缩不是删除；天数填 0 = 这一类永不清理',
       'settings.retention.days': '{kind}（天）',
 
-      'settings.image.title': '画图',
+      'settings.image.title': '本子与画图',
       'settings.image.enabled': '启用外部绘图服务',
       'settings.image.hint': '外部绘图服务需在「此刻 → 记忆 → 画室」按鲢汐的画稿逐张确认。',
       'settings.image.local': '允许鲢汐用本地画笔作画',
@@ -2384,7 +2384,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.hint': 'At most once a day; only digested / silenced records; knowledge and self layers are never touched; the audit chain is compacted, not deleted; 0 days = never clean that kind',
       'settings.retention.days': '{kind} (days)',
 
-      'settings.image.title': 'Drawing',
+      'settings.image.title': 'Journal and drawing',
       'settings.image.enabled': 'Enable an external image service',
       'settings.image.hint': 'Approve each service request for Lianxi’s drafts in Now → Memory → Studio.',
       'settings.image.local': 'Let Lianxi paint locally',
@@ -3128,16 +3128,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-preferences-result > span:nth-child(2) { flex: 1; min-width: 0; }
 .lx-preferences-result-path { color: var(--lx-muted); font-size: 11px; }
 .lx-preferences-no-results { margin: 0; padding: 13px 12px; color: var(--lx-muted); font-size: 13px; }
-/* 相册只在打开时装入其余原画。 */
+/* 相册仅在打开时加载其他场景的首帧。短屏为操作区留出空间。 */
 .lx-gallery{border:0;padding:0;width:min(552px,94vw);max-width:96vw;max-height:94dvh;background:var(--lx-card);color:var(--lx-ink);border-radius:25px;box-shadow:var(--lx-deep-shadow);overflow:auto;overscroll-behavior:contain}
-.lx-gallery::backdrop{background:var(--lx-scrim);backdrop-filter:blur(9px)}
-.lx-gallery-sheet{display:flex;flex-direction:column;gap:13px;padding:15px 19px 19px}
+.lx-gallery::backdrop{background:var(--lx-scrim)}
+.lx-gallery-sheet{--lx-film-height:min(55dvh,max(120px,94dvh - 322px));display:flex;flex-direction:column;gap:13px;padding:15px 19px 19px}
 .lx-gallery-head,.lx-gallery-head strong,.lx-gallery-choices{display:flex;align-items:center;gap:9px}
 .lx-gallery-head strong{font-size:16px;margin-inline-end:auto}.lx-gallery-head>span{color:var(--lx-muted);font-size:12px}
 .lx-gallery-picture{position:relative;display:flex;justify-content:center;align-items:center;background:linear-gradient(140deg,var(--lx-snow),var(--lx-mist));border-radius:16px;overflow:hidden}
-.lx-gallery .lx-scene-full{position:relative;display:block;flex:none;width:min(100%,36.67dvh);aspect-ratio:2/3;background:var(--lx-soft);padding:0;border:0;cursor:grab}
-.lx-gallery .lx-scene-full:not([data-scene="03"]):not([data-scene="10"]){aspect-ratio:9/16;max-width:30.94dvh}
-.lx-gallery .lx-scene-full[data-scene="10"]{width:min(100%,66dvh);aspect-ratio:6/5}
+.lx-gallery .lx-scene-full{position:relative;display:block;flex:none;width:min(100%,calc(var(--lx-film-height)*2/3));aspect-ratio:2/3;background:var(--lx-soft);padding:0;border:0;cursor:grab}
+.lx-gallery .lx-scene-full:not([data-scene="03"]):not([data-scene="10"]){aspect-ratio:9/16;max-width:calc(var(--lx-film-height)*9/16)}
+.lx-gallery .lx-scene-full[data-scene="10"]{width:min(100%,calc(var(--lx-film-height)*6/5));aspect-ratio:6/5}
 .lx-gallery .lx-scene-full .lx-portrait-img{max-height:none;max-width:none}
 .lx-scene-title{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:1px}
 .lx-scene-title strong{font:700 18px/1.5 var(--lx-serif);color:var(--lx-ink);letter-spacing:.05em}
@@ -3151,7 +3151,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-gallery .lx-motion{display:inline-flex;align-items:center;gap:4px}
 .lx-preview-row button:disabled,.lx-gallery .lx-motion:disabled{opacity:.66;cursor:default}
 .lx-gallery .lx-motion[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--lx-accent-hi)}
-@media(max-height:780px){.lx-gallery .lx-scene-full{width:min(100%,max(160px,calc(62dvh - 194px)))}.lx-gallery .lx-gallery-sheet{gap:10px}}
+@media(max-height:780px){.lx-gallery .lx-gallery-sheet{gap:10px}}
 @media(max-width:384px){
   .lx-gallery .lx-gallery-head{gap:6px}
   .lx-gallery .lx-gallery-head strong{font-size:14px;gap:5px}

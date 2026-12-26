@@ -178,6 +178,7 @@ test('npm 交付清单只含十张指定原画、已审核短片、动画与运�
     const ids = ['01', '02', '03', '05', '06', '07', '08', '09', '10', '11']
     const art = [...paths].filter(path => /^art\/[^/]+\.(?:jpe?g|png|webp)$/i.test(path)).sort()
     assert.deepEqual(art, ids.map(id => 'art/' + id + '.jpg'))
+    assert.deepEqual([...paths].filter(p => p.startsWith('art/posters/')).sort(), ids.map(id => 'art/posters/' + id + '.jpg'))
     assert.ok(![...paths].some(path => /^art\/(?:clips\/)?04\./i.test(path)), '已移除场景不得进入安装包')
     for (const name of ['actor', 'paint', 'raster', 'rig', 'scenery', 'clips']) assert.ok(paths.has('src/portrait/' + name + '.js'), name)
     assert.ok(paths.has('src/portrait-video.js'))
@@ -193,6 +194,7 @@ test('npm 交付清单只含十张指定原画、已审核短片、动画与运�
       assert.ok(clipName(id))
       assert.equal(hash('art/' + id + '.jpg'), entry.image, id + ' 原画发生变化，请重新核对人物')
       assert.equal(hash('art/clips/' + id + '.mp4'), entry.video, id + ' 视频与审核记录不一致')
+      assert.equal(hash('art/posters/' + id + '.jpg'), entry.poster, id + ' 首帧与审核记录不一致')
       const video = readFileSync(join(env.panelDir, 'art/clips', id + '.mp4'))
       assert.ok(video.length > 0 && video.length <= 8 * 1024 * 1024)
       const start = video.indexOf('moov'), end = video.indexOf('mdat')

@@ -1,0 +1,43 @@
+# QQ 主动联系的隔离验证
+
+普通 QQ 入站沿用 [dsh-onebot-qq](https://github.com/mario841859784/dsh-onebot)。原版 0.12.1 会在断线时缓存普通回复文本，重连时无法逐条核对鲢汐的主动联系编号。因此本版面板只向已绑定原会话且能核对回执的适配器移交 QQ 主动稿。没有接线或原窗离线时，稿件留在引擎内等待有效窗口，不改投其他窗口。网页主动联系独立处理。
+
+以下步骤只用于**离线试验**。使用 DSH 0.3.0-rc.4、OneBot 0.12.1 及安装时配套的依赖。两个准备脚本校验受测代码，并且只写新目录。原包、运行中的服务、账号和聊天记录都无需改动。不要把副本放回原安装或共享原数据目录。
+
+## 复验
+
+从仓库根目录运行。将 `DSH_DIR` 设为 DSH 包的绝对路径，将 `BOT_MODULES` 设为含 `dsh-onebot-qq` 及其依赖的 `node_modules` 目录。可用 `TMPDIR` 指定数据盘上的私有临时目录。下面只链接代码依赖，使用仓库这份面板作为唯一模块实例。
+
+```bash
+(
+  set -eu
+  umask 077
+  test -f "$DSH_DIR/package.json"
+  test -f "$BOT_MODULES/dsh-onebot-qq/package.json"
+  lab="$(mktemp -d)"
+  mkdir -p "$lab/home" "$lab/tmp" "$lab/node_modules/@local"
+  export HOME="$lab/home" TMPDIR="$lab/tmp" DSH_HOME="$lab/home/.dsh"
+  export DSH_AGENTS_HOME="$lab/home/.agents" LIANXI_DATA_ROOT="$lab/data"
+  export DSH_TELEMETRY_DISABLED=1 npm_config_offline=true
+  node integrations/dsh/prepare.mjs "$DSH_DIR" "$lab/dsh"
+  ln -s "$lab/dsh/node_modules/@deepseek-ai" "$lab/node_modules/@deepseek-ai"
+  ln -s "$PWD/panel" "$lab/node_modules/@local/lianxi-panel"
+  for pkg in @napi-rs fontkit ws schemastery silk-wasm; do
+    ln -s "$BOT_MODULES/$pkg" "$lab/node_modules/$pkg"
+  done
+  node integrations/onebot/prepare.mjs "$BOT_MODULES/dsh-onebot-qq" "$lab/onebot"
+  node scripts/verify-agent-loop.mjs --root "$lab/dsh" --request-only
+  node panel/test/nerve-dsh.mjs --root "$lab/dsh" --onebot "$lab/onebot"
+)
+```
+
+测试运行实际的 AgentLoop、工具注册表、ChatBridge 和 OneBotConnection。模型只回固定文本，WebSocket 在内存里模拟，未调用连接启动方法。检查 `external` 为 0、`oneBotReplay.pending` 为 0，以及新消息和旧件重放的区别。临时目录由运行者保留，退出不会启用副本。
+
+## 怎样判读
+
+- 模型只能为这次主动联系生成正文。该回合不执行工具，避免额外调用发送工具绕开原会话限制。普通真人回合继续使用原权限。
+- 同一会话的真人新消息优先。主动稿不插入这次回复，也不会进入普通回复的图片重试、超时补发或断线队列。开启入站合并时，带编号的消息按原顺序分别处理，保留各自的编号。
+- 只有原连接上匹配的 `echo`、成功状态、零返回码和有效消息编号共同出现，才记为 `sent`。这只能证明网关受理。该接口没有手机端送达凭据，不能产生 `delivered`。超时、断线、矛盾或缺失的回执均记为 `unknown`，不重试。
+- 同一条已提交的 QQ 消息不会再次生成回复。宿主在模型步骤开启前中断并明确退回队首的原件仍可继续。原版 DSH 在空首步后可能让新件停在队尾，实验副本会检查剩余队列。见 [DSH 副本说明](../dsh/README.md)。
+
+真实账号的收发、手机端送达、自然措辞和封闭测试群隔离仍须按[验收清单](../../docs/design/LIVE-ACCEPTANCE-CHECKLIST.md)逐项核对。不能把这组模拟回执作为上线依据。

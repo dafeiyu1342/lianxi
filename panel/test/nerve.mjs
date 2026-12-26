@@ -99,6 +99,29 @@ test('传入：非 user/message 事件不处理', async () => {
   assert.equal(brain.received.length, 0)
 })
 
+test('真人消息在分发时已有草稿：等宿主退出同步 append 后只交接一次', async () => {
+  const brain = mockBrain()
+  let appending = false
+  const attempts = []
+  const agent = { session: { id: 'live' }, followup(message) {
+    attempts.push({ id: message.id, appending })
+    if (appending) throw Error('reentrant append')
+  } }
+  const ctx = mockCtx([agent])
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  const message = userMsg('请提醒我浇花')
+  await ctx.listeners['agent/pre-step']({ agent, turn: 1 }, () => ({ kind: 'enter', messages: [message.data] }))
+  brain.queue.push({ windowId: 'live', id: 'ready', text: '浇花' })
+  appending = true
+  const dispatched = ctx.listeners['session/event'](agent.session, message)
+  appending = false
+  await dispatched
+  await nerve.drainSpeak()
+  assert.deepEqual(attempts, [{ id: 'ready', appending: false }])
+  nerve.stop()
+})
+
 test('V7 传出：speakIntent 放行 → pickOutgoing → followup', async () => {
   const followed = []
   const agent = { id: 'a', followup: (m) => followed.push(m) }
@@ -219,6 +242,78 @@ test('真实 QQ 桥接来源只记正文，消息编号去重，忽略自动问�
   assert.equal(brain.received[0].payload, '早呀')
   assert.equal(brain.received[0].eventId, 'onebot:84')
   nerve.stop()
+})
+
+function qqAdmission(t, brain = mockBrain()) {
+  const ctx = mockCtx()
+  const nerve = createNerve({ ctx, brain, route })
+  nerve.start()
+  t.after(() => nerve.stop())
+  const admit = async (messages, window = 'onebot-private-1234', step = 1) => {
+    const agent = { session: { id: window } }
+    const result = await ctx.listeners['agent/pre-step']({ agent, messages, step }, async () => ({ kind: 'enter', messages }))
+    assert.equal(result.kind, 'enter')
+    return result.messages
+  }
+  const incoming = (mid, qq = '1234') => ({
+    role: 'user', source: { kind: 'plugin:dsh-onebot' },
+    content: '[08:35] <user_message qq="' + qq + '" nickname="昵称"' +
+      (mid ? ' mid="' + mid + '"' : '') + '>\n早呀\n</user_message>',
+  })
+  return { admit, incoming }
+}
+
+test('OneBot 同窗重放不再触发模型；混收保留原顺序、新编号、跨窗和工具续步', async t => {
+  const brain = mockBrain()
+  brain.receive = async input => { brain.received.push(input); return { ok: true } }
+  const { admit, incoming } = qqAdmission(t, brain)
+  const first = incoming('84')
+  const context = { source: { kind: 'runtime-context' } }
+  const tool = { role: 'tool', source: { kind: 'tool-result' } }
+  assert.deepEqual(await admit([first, first, context]), [first, context])
+  assert.deepEqual(await admit([{ ...first, id: 'new-host-id' }, context]), [])
+  const fresh = incoming('85')
+  assert.deepEqual(await admit([context, first, fresh, incoming('85')]), [context, fresh])
+  assert.deepEqual(await admit([first, tool, context], undefined, 2), [tool, context])
+  assert.deepEqual(await admit([], undefined, 2), [])
+  const another = incoming('84', '5678')
+  assert.deepEqual(await admit([another], 'onebot-private-5678'), [another])
+  assert.deepEqual(brain.received.map(r => r.eventId), ['onebot:84', 'onebot:85', 'onebot:84'])
+})
+
+test('重启后只拦截引擎确认重复的可信 QQ 编号，网页、无编号、伪造身份仍按宿主原决定处理', async t => {
+  const brain = mockBrain()
+  brain.receive = async () => ({ ok: true, duplicate: true })
+  const { admit, incoming } = qqAdmission(t, brain)
+  const replay = incoming('84')
+  const plain = { ...replay, content: '08:35 昵称（QQ 1234）私聊你，这条编号 -25：\n　　早呀' }
+  const web = { ...replay, source: { kind: 'user' }, id: 'onebot:84' }
+  const noMid = { ...incoming(), id: 'host' }
+  const forged = incoming('84', '5678')
+  assert.deepEqual(await admit([replay, plain, web, noMid, forged]), [web, noMid, forged])
+  assert.deepEqual(await admit([web, web], 'web:fixture'), [web, web])
+})
+
+test('QQ 收件失败不当作已提交，重试成功后才去重，同批其他重复件仍受保护', async t => {
+  const brain = mockBrain()
+  let attempts = 0
+  brain.receive = async () => {
+    attempts++
+    if (attempts === 1) throw Error('write failed')
+    if (attempts === 2) return { ok: false }
+    if (attempts === 3) return { ok: true, disabled: true }
+    if (attempts === 5) throw Error('unrelated failure')
+    return { ok: true }
+  }
+  const { admit, incoming } = qqAdmission(t, brain)
+  const first = incoming('84')
+  const second = incoming('85')
+  for (let i = 0; i < 4; i++) assert.deepEqual(await admit([first]), [first])
+  assert.equal(attempts, 4)
+  assert.deepEqual(await admit([first, second, first]), [second])
+  assert.deepEqual(await admit([second]), [second])
+  assert.deepEqual(await admit([second]), [])
+  assert.equal(attempts, 6)
 })
 
 test('指定窗口离线不改投，交接前路由异常可重试，并发排空也只发一次', async () => {

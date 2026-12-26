@@ -1,8 +1,8 @@
 # 路线图方向设计提示词（11 项施工蓝图）
 
-> **使用前先核对[当前待办](../TODO.md)。** 以下保留各分支合并前的设计输入、文件差异与示例指令，供历史追踪。当前整合版为格式 6，P0-2 的断点已修复，P1-4 和 P1-5 已有实现，分支清理仍需确认。现行接口与操作流程以[总体设计](ARCHITECTURE-v1.4.md)和[安装说明](../INSTALL.md)为准。
+> **使用前先核对[当前待办](../TODO.md)。** 以下保留各分支合并前的设计输入、文件差异与示例指令，供历史追踪。当前整合版为格式 6，P0-1 的候选升级与回退已验证，P0-2 的断点已修复，P1-4 和 P1-5 已有实现，分支清理仍需确认。现行接口与操作流程以[总体设计](ARCHITECTURE-v1.4.md)和[安装说明](../INSTALL.md)为准。
 >
-> 本文档为 [docs/TODO.md](../TODO.md) 中11 项工作保留设计和验收条件。沿用原编号，已完成的项目无需重复派发。
+> 本文档为 [docs/TODO.md](../TODO.md) 中 11 项工作保留设计和验收条件。沿用原编号，已完成的项目无需重复派发。
 > 每项固定包含 7 节：**1. 不可变方向与产品定位 / 2. 现状实证与代码落点（含改动与新增文件清单） / 3. 架构设计与数据/接口契约（含表/配置/签名/错误码） / 4. 配套运行时提示词设计草案 / 5. 硬红线与反模式 / 6. 验收标准与止损条件（含可执行命令与测试矩阵） / 7. 可直接派发的编程 Agent 开工指令**。
 > 仓库级总体架构见 [ARCHITECTURE-v1.4.md](ARCHITECTURE-v1.4.md)，现行提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)。
 
@@ -11,21 +11,21 @@
 ## 1. P0-1：`feat/lianxi-1.4-improvements` 合入 `main` 与 1.3→1.4 升级收口
 
 ### 1. 不可变方向与产品定位
-- **做什么**：完成 `feat/lianxi-1.4-improvements` 相对 `main` 的代码评审、全量离线回归、数据库格式 3→4 隔离升级与回退演练，形成可安全合入 `main` 并交付线上切换的候选版本。
+- **做什么**：核验已合入主分支的 1.4 候选版，完成全量离线回归、数据库格式 3→4→5→6 隔离升级与旧版完整回退。
 - **绝不做什么**：不在未停机备份 `<dataRoot>` 前触碰生产数据；不夹带未收尾的 `feat/lianxi-notes-studio` 半成品；不跳过 `check-engine.mjs` 或敏感信息扫描。
 
 ### 2. 现状实证与代码落点
-- **分支现状**：版本 `1.4.0-preview.1`，数据库格式 `SCHEMA_VERSION = 4`（`engine/src/core/version.js`），面板 61 字段白名单。
+- **分支现状**：版本 `1.4.0-preview.3`，数据库格式 `SCHEMA_VERSION = 6`。生产切换独立确认。
 - **核心涉及文件（只读评审/演练，无须新增业务代码）**：
-  - `engine/src/core/version.js`（格式 3→4 迁移入口）
+  - `engine/src/core/version.js`（格式 3→4→5→6 迁移入口）
   - `engine/src/core/config.js`（默认配置与 `.config.pending` 崩溃恢复）
-  - `panel/engine/src/`（与 `engine/src/` 逐字节一致，共 168 文件）
+  - `panel/engine/src/`（与 `engine/src/` 逐字节一致）
   - `scripts/check-version.mjs`、`scripts/check-sensitive.mjs`、`scripts/check-engine.mjs`、`scripts/run-all-tests.mjs`
   - `docs/INSTALL.md`、`docs/RELEASING.md`、`docs/design/ARCHITECTURE-v1.4.md`
 
 ### 3. 架构设计与数据/接口契约
 - **升级状态机**：
-  `线上运行(格式 3)` → `停机并核实无持有 .writer.sqlite 进程` → `全量备份 <dataRoot> 至 <backupDir>` → `复制至隔离目录演练启动(3 -> 4)` → `校验表计数与 audit.verify()` → `演练回退(恢复旧代码 + 格式 3 备份)` → `宿主所有者确认切换`。
+  `线上运行(格式 3)` → `停机并核实无持有 .writer.sqlite 进程` → `全量备份 <dataRoot> 至 <backupDir>` → `复制至隔离目录演练启动(3 -> 4 -> 5 -> 6)` → `校验表计数与 audit.verify()` → `演练回退(恢复旧代码 + 格式 3 备份)` → `宿主所有者确认切换`。
 - **关键默认配置安全基线**：
   - `selfEvolutionEnabled: false`、`workModeEnabled: false`
   - `liveMoodEnabled: true`、`emotionExpression: 'vivid'`、`emotionSensitivity: 1.35`、`modelJudgeEnabled: true`
@@ -38,8 +38,8 @@
 - **运维确认单模板**：
   ```text
   [1.3 -> 1.4 升级确认]
-  当前格式: 3  目标格式: 4  版本: 1.4.0-preview.1
-  备份路径: <backupDir>（已核对 state.db + WAL + config.json + 快照 + .credentials.key）
+  当前格式 3  目标格式 6  版本 1.4.0-preview.3
+  备份路径: <backupDir>（已核对完整目录、同级备份、隐藏文件和原凭据环境）
   隔离演练: 迁移耗时 __ms | 节点数 __ -> __ | 事项数 __ | audit.verify() = ok/fail
   回退演练: 已用格式 3 备份启动旧版验证通过（是/否）
   不可逆边界: 升级期间新增对话不会自动写回旧备份；删除不追溯历史备份
@@ -60,16 +60,16 @@
   ```
 - **测试矩阵**：
   - 全量 15/15 套件通过（缺失本地 BGE 权重时的条件跳过须如实标注）；
-  - 隔离副本格式 3→4 迁移成功、重启幂等、计数不丢；
+  - 隔离副本格式 3→4→5→6 迁移成功、重启幂等、计数不丢；
   - 隔离副本回退格式 3 备份可正常启动旧版；
   - 补配 `SENSITIVE_DENYLIST`（若有私有名单）复扫 0 命中。
 - **止损**：迁移抛错、数据计数减少、出现跨会话泄漏或回退演练失败时立即中止合入，保留格式 3 备份，单开最小修复提交。
 
 ### 7. 可直接派发的编程 Agent 开工指令
 ```text
-你是 Lianxi 仓库的发布收口工程师。请仅在隔离临时目录与本地分支上完成 P0-1（feat/lianxi-1.4-improvements 合入 main 前验收与格式 3->4 升级演练）。
+你是 Lianxi 仓库的发布收口工程师。请仅在隔离临时目录与本地分支上完成 P0-1（已合并候选版复验与格式 3->4->5->6 升级演练）。
 必读：AGENTS.md、docs/design/ARCHITECTURE-v1.4.md、docs/INSTALL.md、docs/RELEASING.md。
-允许动作：运行检查脚本、在临时副本演练格式 3->4 迁移与回退、输出升级确认单与回归汇总报告。
+允许动作：运行检查脚本、在临时副本演练格式 3->4->5->6 迁移与回退、输出升级确认单与回归汇总报告。
 严禁动作：触碰真实 <dataRoot>、删除任何备份、未经我确认执行 git merge / git push / 修改线上 DSH 配置、写入私有路径或真实账号。
 验收：贴出 npm run check、node scripts/check-engine.mjs、npm test、npm run test:scripts 的真实退出码与关键计数，并逐项如实区分已离线验证项与待人工/真机验收项。
 ```
@@ -159,13 +159,14 @@
   - `panel/src/onebot.js`（OneBot 包装与会话校验）
   - `engine/src/core/outreach.js`（`reconcile`、`begin`、冷却/拒绝/预算）
   - `engine/src/core/contact-delivery.js`（`contact_delivery` 表状态机）
-- **预期新增文件**：可选脱敏验收记录 `docs/design/LIVE-ACCEPTANCE-CHECKLIST.md`（严禁含真实 QQ/昵称/原话/Token）。
+  - [OneBot 实验副本](../../integrations/onebot/README.md)（主动联系与一次性传输权限）
+- 验收结果分开填入[隔离复验与真人记录](LIVE-ACCEPTANCE-CHECKLIST.md)，不得写入账号、昵称、原话或凭据。
 
 ### 3. 架构设计与数据/接口契约
 - **三类独立证据边界**：
   1. 宿主 `inbox/spliced` → `queued` / `processing`（受理）；
   2. `assistant/message` → `output`（模型输出完成，**仍不等于 QQ 送达**）；
-  3. 可信传输插件显式调用 `transportReceipt(session, { id, state: 'sent' | 'delivered' | 'failed' })` → `sent` / `delivered` / `failed`。
+  3. 可信传输适配器校验原会话和原件，直接提交回执。OneBot 实验副本的成功响应只到 `sent`。只有独立的设备送达凭据才能记录 `delivered`。
 - **异常语义**：断线、超时、抛错或跨过移交边界后重启一律记 `unknown`，**禁止自动重发**。
 - **配置前提**：使用独立 `<testDataRoot>`，在离线 `config.json` 中显式配置授权测试私聊 `privateSessionGroups`，设置可控 `speakStart`/`speakEnd` 与短 `quiet*` 窗口仅用于测试。
 
@@ -191,7 +192,7 @@
 - 严禁把“用户回了一句收到了”或模型自称“发好了”当成传输层送达凭证。
 
 ### 6. 验收标准与止损条件
-- **前置离线回归**：`node --test panel/test/nerve.mjs panel/test/onebot.mjs engine/src/core/outreach.test.js`
+- **前置离线回归**：`node --test panel/test/nerve.mjs panel/test/onebot.mjs engine/src/core/outreach.test.js tests/onebot-contact.test.mjs`
 - **真机验收矩阵**：网页与 QQ 各至少完成 1 轮入站→回复→去重→群聊隔离→主动联系→拒绝撤回→断线恢复闭环；人工确认语气自然、零重复外发、零跨窗串话。
 - **止损**：只要出现 1 次重复发送、拒绝失效或跨窗串话，立即将 `speakEnabled` 置 `false` 阻断上线，回查 `nerve-delivery.js` 与 `outreach.js`。
 

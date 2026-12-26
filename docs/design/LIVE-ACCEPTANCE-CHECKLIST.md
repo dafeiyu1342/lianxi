@@ -2,14 +2,22 @@
 
 **真人验收尚未执行。** 离线回归使用合成输入，不能证明真实投递。下表只填实测结果。没有可信回执时，传输状态记为 `unknown`，保留未验项。
 
+## 已完成的隔离复验
+
+- **网页**使用原版 DSH 0.3.0-rc.4、Chrome 和固定的本地模型。两个未绑定窗口共 13 次输入与回复，逐条比对会话与消息编号。断线重连和处理中离开页面再打开均未重复显示或串窗。草稿早于宿主写完输入时，两次独立运行各只显示一次主动回复。移交前拒绝保持 `cancelled`。移交中中断，重启后保持 `unknown`，再等一个完整检查周期未补发。
+- **QQ**使用实际 AgentLoop、OneBot 0.12.1 独立副本和内存 WebSocket。匹配原请求且收到成功响应与有效编号才记为 `sent`。明确拒绝记为 `failed`。断线、超时、响应冲突、编号无效或无法关联均为 `unknown`。已验证新来信先行、旧件重放、拒绝、工具不能额外发信以及断线后不再补发。没有连接真实 QQ。
+- **仍须真人核验**的项目留在下表。网页可见、模型回复、网关受理和手机已收到必须分开记录。当前 QQ 副本不能产生手机端 `delivered` 证明。
+
 ## 先做离线预检
 
 在项目根目录运行以下命令，记录版本、退出码和通过数。
 
 ```bash
-node --test panel/test/nerve.mjs panel/test/onebot.mjs engine/src/core/outreach.test.js
+node --test panel/test/nerve.mjs panel/test/onebot.mjs engine/src/core/outreach.test.js tests/onebot-contact.test.mjs
 node --test engine/test/affairs.test.js engine/src/core/outreach.test.js
 ```
+
+完整的[宿主与 QQ 联测命令](../../integrations/onebot/README.md)还会核对入站队列是否清空、模拟网关实际写入的帧数以及拒绝后重连结果。
 
 ## 真人验收准备
 

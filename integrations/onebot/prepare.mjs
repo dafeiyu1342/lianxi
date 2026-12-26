@@ -1,0 +1,83 @@
+// 只生成独立副本。普通回复仍走 OneBot 原有通路，主动联系单独处理。
+import { createHash } from 'node:crypto'
+import { cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const [input, output] = process.argv.slice(2)
+if (process.argv.length !== 4 || !input || !output) {
+  throw Error('用法 node integrations/onebot/prepare.mjs <dsh-onebot-qq 包目录> <尚不存在的副本目录>')
+}
+const source = realpathSync(input)
+const dest = join(realpathSync(dirname(resolve(output))), basename(resolve(output)))
+const project = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
+for (const root of [source, project]) {
+  if (dest === root || dest.startsWith(root + sep)) throw Error('目标须在安装和仓库之外')
+}
+const hashes = {
+  'inbound-queue': '93994113e65cc4250a74211ccc85232aa78c92b0a41dc12bb93719a03c2f1e39',
+  inbound: '81dfcbf223773076803bdc57859ec959c30778800ce022a1c84c291b5a226bad',
+  bridge: '73e38170c975640bed471c13e14a990220f81ff45e25e67ad07168db1c170cb3',
+  connection: 'ee273f74f635524699cacd88c37f219a3684c62ca0cbb859497b4b8367bc1f6c',
+  outbound: '0d18ee46e4641e28f7e5005712e0186d7552c4dbfa6183efdd69999487bd57ed',
+  chat: '7ed5001c2e1798618705d674774f417e298a9e39d9a7c3fe58673c54bc213a61',
+  interim: 'e1f962a5729edcb894e34d52bdf04962e80569516520cee6ffb9f0e4ea321e2e',
+  deferred: 'a7dce317c2e044ee0db4a0221b370b4ab39ef46b138d555dc585f9feb9b7b777',
+  split: '455c77dbc2e996defa5ee718b9bfd17318f41515dfca1cf21338b65c678558c7',
+  inject: 'f03eba59a9e77dbdbc8f13463e3e8a2711f45d9fd10d55c898c6efabb7fdee48',
+}
+
+function verify(root) {
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  if (pkg.name !== 'dsh-onebot-qq' || pkg.version !== '0.12.1') throw Error('仅支持 dsh-onebot-qq 0.12.1')
+  for (const [name, digest] of Object.entries(hashes)) {
+    const file = join(root, 'lib', name + '.js')
+    if (realpathSync(file) !== file || createHash('sha256').update(readFileSync(file)).digest('hex') !== digest) {
+      throw Error('未通过版本校验 ' + name)
+    }
+  }
+}
+
+function edit(name, prefix, replacements) {
+  const file = join(dest, 'lib', name + '.js')
+  let code = readFileSync(file, 'utf8')
+  for (const [anchor, next] of replacements) {
+    if (code.split(anchor).length !== 2) throw Error('接线位置缺失或重复 ' + name)
+    code = code.replace(anchor, () => next)
+  }
+  writeFileSync(file, prefix + '\n' + code)
+}
+
+verify(source)
+mkdirSync(dest, { mode: 0o700 })
+for (const entry of ['package.json', 'LICENSE', 'lib', 'cordis.patch.yml']) {
+  cpSync(join(source, entry), join(dest, entry), { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
+}
+verify(dest)
+writeFileSync(join(dest, 'lib/lianxi-contact.mjs'), readFileSync(new URL('./contact.mjs', import.meta.url)), { flag: 'wx' })
+edit('bridge', "import { connect } from './lianxi-contact.mjs';", [
+  ['const { connection, ctx: sessionEvents } = this.deps;', 'const { connection, ctx: sessionEvents } = this.deps;\n        this.lianxi = connect(this);'],
+  ['connection.onStatus = (connected) => {', 'connection.onStatus = (connected) => {\n            if (!connected) this.lianxi.disconnected();'],
+  ['async stop() {', 'async stop() {\n        this.lianxi?.stop();'],
+  ['async handleInbound(event, opts = {}) {',
+   'async handleInbound(event, opts = {}) {\n        const finish = this.lianxi.incoming(event, opts);\n        if (finish === false) return;\n        try { return await this.routeInbound(event, opts); } finally { finish?.(); }\n    }\n    async routeInbound(event, opts) {'],
+  ['const autoSteerAllowed = ', 'if (this.lianxi.active(chat.agent.session)) return false;\n        const autoSteerAllowed = '],
+  ['this.deferred.onTurnStart(chatId, session.id);', 'if (!contact) this.deferred.onTurnStart(chatId, session.id);'],
+  ["if (event.type === 'user/message') {", "const contact = this.lianxi.observe(session, chat, event);\n        if (contact && event.type === 'assistant/message') return;\n        if (event.type === 'user/message') {"],
+  ['const deferredTracked = this.deferred.onTurnEnd(', 'const deferredTracked = contact || this.deferred.onTurnEnd('],
+])
+// 保留调度器的延迟、顺序与队列上限。合并带编号的原件会丢失除末条外的所有 mid。
+edit('inbound-queue', '', [
+  ['const merged = slot.events.length === 1 ? slot.events[0] : mergeInboundEvents(slot.events);',
+   "const batch = slot.events.length === 1 || slot.events.some(e => e.message_id != null) ? slot.events : [mergeInboundEvents(slot.events)];"],
+  ['const task = this.enqueue(key, () => this.deliver(merged));',
+   'const task = this.enqueue(key, async () => { for (const event of batch) await this.deliver(event); });'],
+])
+// Symbol 不随 JSON 发出，且不能由工具参数指定。只把本次 send_msg 的原始响应交给专用接线。
+edit('connection', "export const contactFrame = Symbol('lianxi');", [
+  ['this.pending.set(echo, { resolve, reject, timer });',
+   "this.pending.set(echo, { resolve, reject, timer, contact: action === 'send_msg' && params?.[contactFrame] === true });"],
+  ["if (frame.status === 'ok') {", "if (pending.contact) { pending.resolve(frame); return; }\n            if (frame.status === 'ok') {"],
+])
+verify(source)
+console.log('dsh-onebot-qq 0.12.1 独立副本已生成，未安装或连接')

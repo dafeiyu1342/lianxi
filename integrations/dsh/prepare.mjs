@@ -30,6 +30,9 @@ function patched(code) {
     if (code.split(anchor).length !== 2) throw Error('AgentLoop 锚点缺失或重复')
     code = code.replace(anchor, () => replacement)
   }
+  // 首步只取一条 next-turn。消费重放或过期主动稿后，沿用宿主正常的队尾检查。
+  const empty = 'if (phase.step === 0 && decision.messages.length === 0) {\n\t\t\t\t\tturnEnds = { kind: "completed" };'
+  edit(empty + '\n\t\t\t\t\treturn false;', empty + '\n\t\t\t\t\tbreak;')
   edit('const assembly = await this.loopCtx.systemPrompt.assemble({',
     'const assembly = await this.loopCtx.systemPrompt.assemble({\n\t\t\tlianxiRequest: preparing,')
   edit('const sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {',

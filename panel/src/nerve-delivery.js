@@ -3,14 +3,56 @@
 const own = message => message?.role === 'user' && message.source?.kind === 'companion-self'
 const context = message => ['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt'].includes(message?.source?.kind)
 
+// 只有独立适配器持有传输能力。原桥会在断线后补发无原件编号的文本，不能用于主动联系。
+const transports = new Set()
+const oneBot = id => /^onebot-/i.test(id)
+
+export function registerOneBotTransport(transport) {
+  transports.add(transport)
+  return () => transports.delete(transport)
+}
+
+function channel(session) {
+  const matches = [...transports].filter(t => t.ready(session))
+  return matches.length === 1 ? matches[0] : null
+}
+
+export function canHandoff(windowId, session) {
+  return !oneBot(windowId) || !!channel(session)
+}
+
 export function createDeliveryObserver({ brain, sessionId, log }) {
   // 只跟踪已经交给本进程宿主的主动回合，结束即移除。不保留任何正文。
   const turns = new Map()
+  let generation = 0
 
   function report(id, windowId, state) {
     if (!id || !windowId) return false
     try { return brain.reportSpeak?.(id, windowId, state) === true }
     catch { log?.warn?.('[nerve] 主动联系状态写入失败'); return false }
+  }
+
+  // 限定到一个已准入的原件。适配器既不能提交另一会话的编号，也不能宣称手机已送达。
+  function beginContact(transport, input, id, windowId) {
+    const revision = brain.experience.snapshot().revision
+    const { session } = input.agent
+    const lifetime = generation
+    let claimed = false, finished = false
+    transport.begin(session, {
+      id, turn: input.turn,
+      canSend() {
+        if (claimed || finished || lifetime !== generation || input.signal?.aborted) return false
+        if (channel(session) !== transport || !brain.canTransmitSpeak(id, windowId, revision)) return false
+        claimed = true
+        return true
+      },
+      report(state) {
+        if (finished || lifetime !== generation || !['sent', 'failed', 'unknown'].includes(state)) return false
+        if (state === 'sent' && !claimed) return false
+        finished = true
+        return report(id, windowId, state)
+      },
+    })
   }
 
   function admit(input, decision) {
@@ -28,7 +70,13 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
       if (!own(message)) return true
       if (!chosen && !mixed && !input.signal?.aborted && windowId) {
         try {
+          const transport = oneBot(windowId) ? channel(input.agent.session) : null
+          if (oneBot(windowId) && (!transport || !Number.isSafeInteger(input.turn) || !brain.canTransmitSpeak)) {
+            report(message.id, windowId, 'failed')
+            return false
+          }
           if (brain.admitSpeak?.(message.id, windowId)) {
+            if (transport) beginContact(transport, input, message.id, windowId)
             chosen = message
             return true
           }
@@ -82,7 +130,7 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
   function receipt(session, { id, state } = {}) {
     return ['sent', 'delivered', 'failed', 'unknown'].includes(state) && report(id, sessionId(session), state)
   }
-  return { admit, observe, discarded, receipt, clear: () => turns.clear() }
+  return { admit, observe, discarded, receipt, clear: () => { generation++; turns.clear() } }
 }
 
 // 跨过 followup 调用边界后，无响应或抛异常都不足以证明消息没有进入持久化队列。

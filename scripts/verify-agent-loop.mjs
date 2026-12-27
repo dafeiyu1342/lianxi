@@ -806,8 +806,10 @@ try {
   assert.ok(session.deriveMessages().some(m => m.source?.kind === 'compact-checkpoint'))
 
   // Retry once inside one step. The new snapshot must not replay the human input twice.
-  const onError = ctx.on('agent/request-error', ({ failure }, next) => {
-    if (failure.message !== 'synthetic retry') return next()
+  const finishHook = dshPackage.version === '0.4.0-rc.1'
+  const onError = ctx.on(finishHook ? 'agent/request-finish' : 'agent/request-error', (event, next) => {
+    const failure = finishHook ? event.reason.failure : event.failure
+    if (failure?.message !== 'synthetic retry') return next()
     contextVersion++
     return { kind:'retry' }
   })
@@ -824,6 +826,27 @@ try {
     assert.ok(textOf(snapshots(call).at(-1)).includes('OTHER_CONTEXT_' + (rounds + i)))
   }
   await onError()
+
+  // Since DSH 0.4, even a successful attempt can be superseded before the turn settles.
+  if (finishHook) {
+    const begin = calls.length
+    const initialContext = contextVersion
+    const resend = ctx.on('agent/request-finish', ({ reason }, next) => {
+      if (reason.kind !== 'stop' || calls.length !== begin + 1) return next()
+      return { kind:'retry', beforeResend: async () => { contextVersion++ } }
+    })
+    const prompt = '我的生日是哪天？RETRY_SUCCESS'
+    const result = await send(web, prompt)
+    await resend()
+    assert.equal(result.receiveDelta, 1)
+    assert.equal(calls.length - begin, 2)
+    for (const [i, call] of calls.slice(begin).entries()) {
+      assert.equal(call.messages.filter(m => textOf(m) === prompt).length, 1)
+      assert.equal(references(call).length, requestOnly ? 1 : 0)
+      assert.ok(textOf(snapshots(call).at(-1)).includes('OTHER_CONTEXT_' + (initialContext + i)))
+      checkFact(call)
+    }
+  }
 
   // The marker exists only in the cold store. Neither the human text nor EchoAdapter
   // repeats it, so any later occurrence would be replay of the private reference.

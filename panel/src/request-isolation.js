@@ -1,19 +1,25 @@
-// DSH 0.3.0-rc.4 在 llm/stream 前冻结请求。仅适配已验证的实例方法，
+// DSH 0.3.0-rc.4 和 0.4.0-rc.1 在 llm/stream 前冻结请求。仅适配已验证的实例方法，
 // 不改原型、磁盘、会话事件或适配器。独立副本的 buildRequest 不匹配，仍走它自己的 slot。
 import { createHash } from 'node:crypto'
 import { preparing, requestBrief, withoutPrevious } from './lianxi-request.mjs'
 
 const signatures = {
-  buildRequest: '7833829fbcb6fbcfef27c2d771e3adbdcdecf89a3ef7837f71185fad08128f42',
-  step: 'f3306a96bfe56b70eab5c6bb7523a8e60a4918ec60e55e97c6a080f209b65f96',
-  summarize: '3554bfe576defb0522e5674602c5c8539c79e97f8ebe67c25b0fc3e84e7b8d96',
+  buildRequest: ['7833829fbcb6fbcfef27c2d771e3adbdcdecf89a3ef7837f71185fad08128f42'],
+  step: [
+    'f3306a96bfe56b70eab5c6bb7523a8e60a4918ec60e55e97c6a080f209b65f96',
+    '563a439fc859b22c8a6a19fa9c7760d5aced9dd605283353ac0dcc6c74979a61',
+  ],
+  summarize: [
+    '3554bfe576defb0522e5674602c5c8539c79e97f8ebe67c25b0fc3e84e7b8d96',
+    'fddbef71e54ac626f5317a097ea95857c9726fa0a7998a24ca995c37b6f38449',
+  ],
 }
 
 function original(target, name) {
   if (!target || !Object.isExtensible(target) || Object.hasOwn(target, name)) return
   const fn = Object.getPrototypeOf(target)?.[name]
   if (typeof fn !== 'function') return
-  if (createHash('sha256').update(Function.prototype.toString.call(fn)).digest('hex') === signatures[name]) return fn
+  if (signatures[name].includes(createHash('sha256').update(Function.prototype.toString.call(fn)).digest('hex'))) return fn
 }
 
 function install(target, name, method) {

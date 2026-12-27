@@ -7,7 +7,7 @@ const CLOSE = '\n</system-reminder>'
 const escapeClose = text => text.replace(/<\/system-reminder\s*>/gi, tag => '<\\' + tag.slice(1))
 const body = sections => escapeClose(sections.map(section => section.text).join('\n\n'))
 
-// 仅识别 DSH 0.3.0-rc.4 自己拼装的、仍带来源信息的两种快照。
+// 仅识别 DSH 0.3.0-rc.4 和 0.4.0-rc.1 自己拼装的、仍带来源信息的两种快照。
 // 不按「鲢汐」字样猜测来源，不改引文、工具结果、摘要或形状不明的旧数据。
 const mixed = new WeakMap()
 function omitPrevious(message) {

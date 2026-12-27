@@ -96,6 +96,8 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   function forgetEvidence(windowId) {
     evidence.delete(windowId)
     cache.delete(windowId)
+    const clue=clues.get(windowId)
+    if (clue) delete clue.ticket
   }
 
   function forgetMemories(ids) {
@@ -119,10 +121,10 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return invalid
   }
 
-  function noteCandidates(windowId, memoryId, ids) {
+  function noteCandidates(windowId, memoryId, ids, ticket) {
     if (!windowId || !memoryId || !Array.isArray(ids)) return
     clues.delete(windowId)
-    clues.set(windowId, { memoryId, at: now(), ids: ids.slice(0, 8) })
+    clues.set(windowId, { memoryId, at: now(), ids: ids.slice(0, 8), ticket })
     if (clues.size > 100) clues.delete(clues.keys().next().value)
   }
   function parameters() {
@@ -150,15 +152,16 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return { q, sessions, key, excludeId }
   }
 
-  function current(request, windowId) {
+  function current(request, windowId, rendering = false) {
     const entry = cache.get(windowId)
     if (!request || !entry || request.key !== entry.key) return null
     const age = now() - entry.at
-    if (age < 0 || age >= LIMITS.ttlMs) return null
+    // 长工具回合只延续已完成的预取。慢结果仍受短时上限，每次使用都重新验权。
+    if (age < 0 || entry.turnSignal?.aborted || (age >= LIMITS.ttlMs && !(rendering && entry.turnSignal))) return null
     return entry
   }
 
-  async function prime(message, { windowId, excludeId } = {}) {
+  async function prime(message, { windowId, excludeId, turnSignal } = {}) {
     const request = query(message, windowId, excludeId)
     if (!request) return
     const hit = current(request, windowId)
@@ -166,12 +169,15 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     try { version = JSON.stringify(host.memory?.version?.()) } catch { return }
     if (hit && hit.version === version) return hit.pending
     const generation = invalidation
-    const entry = { key: request.key, version, excludeId, at: now(), seeds: [] }
+    const entry = { key: request.key, version, excludeId, at: now(), seeds: [], turnSignal }
     cache.delete(windowId)
     cache.set(windowId, entry)
     if (cache.size > 100) cache.delete(cache.keys().next().value)
     const clue = clues.get(windowId)
-    const hints = clue && clue.memoryId === excludeId && now() >= clue.at && now() - clue.at < LIMITS.ttlMs ? clue.ids : []
+    const fresh = clue && clue.memoryId === excludeId && now() >= clue.at && now() - clue.at < LIMITS.ttlMs
+    const hints = fresh ? clue.ids : []
+    const reuse = fresh ? clue.ticket : undefined
+    if (clue) delete clue.ticket
     function accept(seeds) {
       if (generation !== invalidation || current(request, windowId) !== entry) return
       const seen = new Set()
@@ -191,7 +197,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
         // 先交付已获准的字面候选，慢向量召回不能让宿主的 250ms 等待窗口空过。
         const result = host.learn.recall(request.q, {
           limit: LIMITS.memories * 2, sessions: request.sessions, workSession: windowId, excludeId,
-          reply: request.sessions ? { hints, timezone:host.config?.timezone,
+          reply: request.sessions ? { hints, reuse, timezone:host.config?.timezone,
             allowText: text => !containsExpressionCue(text), onLiteral: accept } : undefined,
         })
         let timer
@@ -210,7 +216,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   const canRead = () => host?.memory?.getForReply || host?.memory?.getForSessions || host?.memory?.get
   function visibleSeeds(message, windowId, excludeId, limits = parameters()) {
     const req = query(message, windowId, excludeId, limits)
-    const entry = current(req, windowId)
+    const entry = current(req, windowId, true)
     if (!entry) return []
     const visible = []
     let archives = 0

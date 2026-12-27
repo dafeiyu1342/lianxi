@@ -102,7 +102,7 @@ function historyPhrases(query, terms) {
 
 // 先限制来源，再计算词频和排序。跨窗口的词频、语气、兴奋度不能用来判断具体事实。
 export async function replyRecall({ memory, embedder, now }, q, {
-  sessions, workSession, excludeId, limit, hints = [], allowText, onLiteral, timezone,
+  sessions, workSession, excludeId, limit, hints = [], reuse, allowText, onLiteral, timezone,
 }) {
   const allowed = new Set(sessions)
   if (!allowed.size || !allowed.has(workSession) || !Number.isFinite(limit) || limit < 1) return []
@@ -270,7 +270,7 @@ export async function replyRecall({ memory, embedder, now }, q, {
   if (!embedder) return local
   try {
     const seen = new Set()
-    const semantic = await embedder.near(q, { eligible(id, fingerprint) {
+    const semantic = await embedder.near(q, { reuse, eligible(id, fingerprint) {
       const candidate = extra(id, fingerprint)
       if (!candidate || seen.has(candidate)) return false
       seen.add(candidate)

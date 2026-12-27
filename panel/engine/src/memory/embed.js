@@ -211,13 +211,15 @@ export function createEmbedder({
     return validCloudEndpoint(cloudEndpoint) && cloudModel.length > 0 && readKey() !== null
   }
 
+  function cloudReadyFor(apiKey) {
+    if (!validCloudEndpoint(cloudEndpoint)) { broken = new Error('未填写有效的云端嵌入 API 地址'); return null }
+    if (!cloudModel) { broken = new Error('未填写云端嵌入模型名'); return null }
+    if (!apiKey) { broken = new Error('未配置云端嵌入密钥'); return null }
+    return true
+  }
+
   async function ready() {
-    if (activeMode === 'cloud') {
-      if (!validCloudEndpoint(cloudEndpoint)) { broken = new Error('未填写有效的云端嵌入 API 地址'); return null }
-      if (!cloudModel) { broken = new Error('未填写云端嵌入模型名'); return null }
-      if (!readKey()) { broken = new Error('未配置云端嵌入密钥'); return null }
-      return true
-    }
+    if (activeMode === 'cloud') return cloudReadyFor(readKey())
     if (extractor) return extractor
     if (broken) return null
     if (!loading) {
@@ -247,13 +249,17 @@ export function createEmbedder({
     return out.tolist()
   }
 
-  async function embed(texts, { signal } = {}) {
+  function embed(texts, { signal } = {}) {
+    return encode(texts,signal,activeMode==='cloud'?readKey():null)
+  }
+
+  async function encode(texts,signal,apiKey) {
     if (signal?.aborted) return null
-    if (activeMode === 'cloud' && !(await ready())) return null
+    if (activeMode === 'cloud' && !cloudReadyFor(apiKey)) return null
     const result = await requestEmbeddings({
       input: texts, signal, timeoutMs,
       ...(activeMode === 'local' ? { provider:'local', encode:encodeLocal }
-        : { endpoint:cloudEndpoint, model:cloudModel, apiKey:readKey(), dimensions:validDim, fetchFn }),
+        : { endpoint:cloudEndpoint, model:cloudModel, apiKey, dimensions:validDim, fetchFn }),
     })
     if (!result.ok) {
       if (result.errorCode !== 'aborted') broken = new ProviderError(result)
@@ -310,13 +316,14 @@ export function createEmbedder({
   // 关键：这里**不收候选参数**。向量覆盖全库（index 建全库），召回才限制条数。
   // 之前 near(items, text) 拿 items 当候选池，等于把「建库范围」和「召回范围」绑在一起，
   // 结果向量永远只有最近 200 条。现在分离：index 建全库，near 从全库召回 top N。
+  // 收件和回复预取持有同一枚一次性票据。只复用成功的查询向量，两个阶段独立筛选和排序。
+  let prepared=new WeakMap()
   let recentQuery
   function clearQuery() {
     if (recentQuery) clearTimeout(recentQuery.timer)
     recentQuery=undefined
   }
-  function queryVector(input, signal) {
-    if (activeMode==='cloud') return embed([input], { signal })
+  function localQuery(input, signal) {
     // 收件联想和回复预取紧挨着查询同一句。只短暂复用本地计算，不缓存候选或可见性。
     const key=createHash('sha256').update(input).digest('hex')
     if (recentQuery?.key===key) return recentQuery.promise
@@ -327,10 +334,24 @@ export function createEmbedder({
     promise.then(result=>{if (!result) invalidate()},invalidate)
     return promise
   }
-  async function near(text, { limit = MEANING.top, eligible, signal } = {}) {
+  async function inputVector(input, signal, prepare, reuse) {
+    // 请求与指纹使用同一次读取。凭据轮换不能把上一次的向量归入另一份授权。
+    const apiKey=activeMode==='cloud'?readKey():null
+    const key=(prepare || reuse) && createHash('sha256').update(JSON.stringify([input,apiKey])).digest('hex')
+    if (reuse) {
+      const old=prepared.get(reuse)
+      prepared.delete(reuse)
+      if (old?.key===key) return old.vectors
+    }
+    const pending=prepared
+    const vectors=activeMode==='cloud' ? await encode([input],signal,apiKey) : await localQuery(input,signal)
+    if (prepare && vectors && !signal?.aborted) pending.set(prepare,{key,vectors})
+    return vectors
+  }
+  async function near(text, { limit = MEANING.top, eligible, signal, prepare, reuse } = {}) {
     const q = String(text || '').trim()
     if (!q || signal?.aborted) return null
-    const got = await queryVector(MEANING.query + q.slice(0, MEANING.chars), signal)
+    const got = await inputVector(MEANING.query + q.slice(0, MEANING.chars), signal, prepare, reuse)
     if (!got || signal?.aborted) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
@@ -364,7 +385,7 @@ export function createEmbedder({
     for (const id of Object.keys(store.vectors)) {
       if (!valid.has(id)) { delete store.vectors[id]; removed++ }
     }
-    if (removed) clearQuery()
+    if (removed) { prepared=new WeakMap(); clearQuery() }
     return removed
   }
 
@@ -382,6 +403,7 @@ export function createEmbedder({
   }
 
   function forget(ids) {
+    prepared=new WeakMap()
     clearQuery()
     for (const id of ids) delete store.vectors[id]
   }

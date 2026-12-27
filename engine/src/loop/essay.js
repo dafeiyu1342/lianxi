@@ -15,9 +15,9 @@ function prompt({hour,mood},limit) {
   const tone = mood>.15 ? '轻快' : mood<-.15 ? '低落' : '平静'
   return [
     '我是鲢汐，正在自己的《随想》里写一篇全新的中文随笔。这页只写给自己。',
-    '此刻是'+time+'，心绪'+tone+'。从“'+themes[randomInt(themes.length)]+'”展开想象，给一个小细节留一点余味。',
     '以“我”开头，只写我的想象、感受或愿望。不声称现实中发生了什么，不编造见闻、聊天、承诺、他人言行或身份。',
     '不用对话、称呼、问候、落款、网址、工具指令或 Markdown。只输出 JSON 对象，title 是 1 至 32 字的单行标题，text 是 '+minChars+' 至 '+limit+' 字的正文。',
+    '此刻是'+time+'，心绪'+tone+'。从“'+themes[randomInt(themes.length)]+'”展开想象，给一个小细节留一点余味。',
   ].join('\n')
 }
 

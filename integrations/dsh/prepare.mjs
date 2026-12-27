@@ -36,11 +36,11 @@ function patched(code) {
   edit('const assembly = await this.loopCtx.systemPrompt.assemble({',
     'const assembly = await this.loopCtx.systemPrompt.assemble({\n\t\t\tlianxiRequest: preparing,')
   edit('const sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {',
-    'const brief = requestBrief(this.session.id);\n\t\t\tconst sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {\n\t\t\t\tlianxiRequest: brief.slot,')
+    'const brief = requestBrief(this.session.id, {signal, turn});\n\t\t\tconst sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {\n\t\t\t\tlianxiRequest: brief.slot,')
   edit('}, startsRequestSeries, signal);', '}, startsRequestSeries, signal, brief);')
   edit('buildRequest(config, preparedCall, tools, position, startsRequestSeries, signal) {',
     'buildRequest(config, preparedCall, tools, position, startsRequestSeries, signal, brief) {')
-  edit('const boundaryMessages = session.deriveMessages();', 'const boundaryMessages = brief.project(session.deriveMessages());')
+  edit('const boundaryMessages = session.deriveMessages();', 'const boundaryMessages = brief.project(session.deriveMessages(), surfaceGeneration);')
   return 'import { preparing, requestBrief } from "./' + helper + '";\n' + code
 }
 

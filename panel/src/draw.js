@@ -4,21 +4,21 @@ export function registerDraw(ctx,brain) {
   const coord={type:'number'}
   return ctx.tools.register({
     name:'lianxi_draw', host:'independent',
-    description:'Compose and paint one original local PNG artwork as Lianxi using built-in brushes (no external API or upload). Place 1-36 layers back to front in a 0-100 canvas (effort budget <= 100). Never include private chat text, names, or secrets.',
+    description:'Paint one original local PNG as Lianxi (no external API or upload). Built-in brushes, 0-100 canvas, effort budget <= 100. Never include private chat text, names, or secrets.',
     parameters:{type:'object',additionalProperties:false,required:['title','description','palette','paper','layers'],properties:{
-      title:{type:'string',description:'Short single-line title (1-80 chars).'},
-      description:{type:'string',description:'Original scene description (1-320 chars), no private quotes or secrets.'},
+      title:{type:'string',description:'Single line, 1-80 chars.'},
+      description:{type:'string',description:'Original scene, 1-320 chars.'},
       palette:{type:'string',enum:['indigo','dawn','jade','peach','ink']},
       paper:{type:'string',enum:['square','portrait','landscape']},
-      background:{type:'string',enum:['wash','lake','plain'],description:'Optional background (default wash).'},
-      horizon:{type:'number',description:'Optional horizon line 25-85 (default 60).'},
-      layers:{type:'array',description:'1-36 brush layers drawn back to front.',items:{type:'object',additionalProperties:false,required:['brush'],properties:{
+      background:{type:'string',enum:['wash','lake','plain'],description:'Default wash.'},
+      horizon:{type:'number',description:'25-85, default 60.'},
+      layers:{type:'array',description:'1-36 layers, back to front.',items:{type:'object',additionalProperties:false,required:['brush'],properties:{
         brush:{type:'string',enum:['stroke','fill','dot','moon','stars','mist','ridge','island','pine','boat','birds','fireflies','lotus','blossom','petals','koi','lantern','reeds']},
-        x:coord,y:coord,size:{type:'number',description:'0.06-10 for stroke/fill; 0.1-130 (percent) for other brushes.'},
+        x:coord,y:coord,size:{type:'number',description:'Stroke/fill 0.06-10, others 0.1-130%.'},
         color:{type:'string',description:'#RRGGBB'},
-        opacity:{type:'number',description:'Optional 0.08-1 (default 1).'},
-        angle:{type:'number',description:'Optional -180 to 180 degrees (default 0).'},
-        points:{type:'array',items:coord,description:'0-100 coords [x,y,...] for stroke (4-128 even) or fill (6-128 even).'},
+        opacity:{type:'number',description:'0.08-1, default 1.'},
+        angle:{type:'number',description:'-180 to 180 degrees, default 0.'},
+        points:{type:'array',items:coord,description:'[x,y,...] 0-100. Stroke 4-128 even, fill 6-128 even.'},
       }}},
     }},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},

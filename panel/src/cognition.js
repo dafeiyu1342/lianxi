@@ -42,7 +42,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     return s
   }
 
-  async function prime(sessionId, text, excludeId, signal) {
+  async function prime(sessionId, text, excludeId, signal, lifetime) {
     const sid = idOf(sessionId)
     const s = note(sessionId, text, excludeId)
     if (!cognition || !s) return
@@ -57,16 +57,23 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         cognition.forgetEvidence?.(sid)
         return
       }
-      await cognition.prime(s, { windowId: sid, excludeId })
+      // 只有真实收件的普通回合可跟随工具续步。临时查档仍按原来的短时授权。
+      const input=said.get(sid)
+      if (excludeId && !input.archive && signal instanceof AbortSignal && lifetime instanceof AbortSignal) {
+        input.frame=signal
+        input.turnSignal=AbortSignal.any([signal,lifetime])
+      }
+      await cognition.prime(s, { windowId: sid, excludeId, ...(input.turnSignal?{turnSignal:input.turnSignal}:{}) })
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId, signal, onOffer) {
+  function render(sessionId, signal, onOffer, frame=signal) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
     const at = Date.now()
-    if (last && (last.at > at || at - last.at >= 30_000)) said.delete(windowId)
+    if (last && (last.at > at || last.turnSignal?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
+    if (last?.turnSignal && at-last.at>=30_000 && frame!==last.frame) return ''
     try {
       const { message = '', excludeId, archive, profile } = said.get(windowId) ?? {}
       if (archive && !canUseArchive(windowId, signal)) return ''
@@ -82,7 +89,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         if (mood) sections.push('Mood\n' + mood)
         if (!archive && config?.selfEvolutionEnabled===true && skillHint) {
           const hint=skillHint(windowId,onOffer)
-          if (hint) sections.push('Reply style (only while present in the latest context)\n' + hint)
+          if (hint) sections.push('Reply style (latest context only)\n' + hint)
         }
         return sections.join('\n\n')
       }
@@ -140,7 +147,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
           }
           const single = slot?.version === 1 && slot.phase === 'request'
           let delivered
-          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm})
+          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm},context?.signal)
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try {

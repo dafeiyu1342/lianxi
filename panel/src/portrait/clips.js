@@ -38,10 +38,10 @@ export const CLIPS = Object.freeze({
     video: 'b18ed5ff3df5b44a4254f2731a841daf4f99274ee236a7afe8b96aa162f0ac36',
   }),
   '08': Object.freeze({
-    poster: '4841778096779e05cb148f5b05577488165c4cd2808230ed53191b4509099444',
+    poster: '859a5667db089b9f7288e8c1ec435ec142f63eea278c11c8d226d0d3fc85febb',
     width: 720, height: 1280,
     image: '85bb26cfc7958cf55257708da7355e18d81723f1a26928fda4100ba60c9a2abb',
-    video: 'f07ad92be3889c7e000a58ddefc3b0259aecf845ba28d33a18b7510254c1ec68',
+    video: 'e7c60fcb3ef4bdb90b8995ea143ad008ba6519b37fa137abf1a8400af812d936',
   }),
   '09': Object.freeze({
     poster: 'b290d8b3572c136441e91bd12c519714e6f79591fa4ba06df20ef28651af5503',

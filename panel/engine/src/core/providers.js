@@ -120,6 +120,23 @@ export function echoedSecret(text, { apiKey, headers }) {
 }
 
 const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null
+
+// DSH 的 inputTokens、cacheReadTokens 和 cacheWriteTokens 互斥。未报告读取量不等于零命中。
+export function hostInputUsage(usage) {
+  if (!usage || typeof usage !== 'object' || !Object.hasOwn(usage,'cacheReadTokens')) return null
+  const {inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,totalTokens,reasoningTokens} = usage
+  if ([inputTokens,outputTokens,cacheReadTokens].some(n=>tokens(n)===null)) return null
+  if ([cacheWriteTokens,totalTokens,reasoningTokens].some(n=>n!==undefined && tokens(n)===null)) return null
+  if (reasoningTokens > outputTokens) return null
+  const known = inputTokens + cacheReadTokens
+  // 未给写入数时只认可精确总数减输出，不把缺失的写入桶填成 0。
+  if (cacheWriteTokens === undefined && totalTokens === undefined) return null
+  const input = cacheWriteTokens === undefined ? totalTokens - outputTokens : known + cacheWriteTokens
+  if (input <= 0 || input < known || !Number.isSafeInteger(input + outputTokens)) return null
+  if (totalTokens !== undefined && input + outputTokens !== totalTokens) return null
+  return {input,cached:cacheReadTokens}
+}
+
 const lengthEndings = new Set(['length','max_tokens','max-tokens','max_output_tokens'])
 const normalEndings = new Set(['stop','end_turn','stop_sequence'])
 const failedEnding = reason => typeof reason === 'string' &&
@@ -160,7 +177,7 @@ function answer(text, input, output, total, ...endings) {
   return { ok:true, text:text.trim(), usage, finishReason:info.finishReason }
 }
 
-async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, temperature }, signal) {
+async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, temperature, captureInputUsage }, signal) {
   if (!hostProvider || !hostLlm?.stream) return failed('network')
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
   const turns = messages.filter(m => m.role !== 'system').map(m => ({
@@ -208,7 +225,10 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
     input += cached
   }
   const text = Array.from(blocks.values(),block=>block.text).join('')
-  return answer(text, input, usage?.outputTokens, usage?.totalTokens, reason)
+  const sample = hostInputUsage(usage)
+  const result = answer(text, sample ? sample.input : input, usage?.outputTokens, usage?.totalTokens, reason)
+  if (result.ok) captureInputUsage?.(sample)
+  return result
 }
 
 export function generateText(options) {
@@ -253,7 +273,12 @@ export function generateText(options) {
     const text = choice?.message?.content ?? choice?.text ??
       (Array.isArray(content) ? content.find(b => b?.type === 'text' || b?.type == null)?.text : null)
     if (echoedSecret(text, options) || checkFinalHeaders?.(text)) return failed('bad_response')
-    return answer(text, input, output, usage?.total_tokens, choice?.finish_reason, finish_reason, stop_reason)
+    const result = answer(text, input, output, usage?.total_tokens, choice?.finish_reason, finish_reason, stop_reason)
+    // HTTP 总输入已含命中；没有明确 prompt_tokens 或命中数时不能以总数或未命中数反推。
+    if (result.ok && options.captureInputUsage && usage?.prompt_tokens > 0 && hit != null) {
+      options.captureInputUsage({input:usage.prompt_tokens,cached:hit})
+    }
+    return result
   })
 }
 

@@ -50,6 +50,7 @@ export function createLLM({
   store = null,          // meta 表所在（node:sqlite）；不给就退回内存（测试可用，但重启会清零）
   timezone = null,
   now = Date.now,
+  onInputUsage,          // 成功的后台调用只上报 {input,cached} 或 null，不改变预算与业务返回。
   bucketShares = DEFAULT_SHARES,   // 日常闸分桶比例（设置 bucketShares）
 } = {}) {
   let modelProvider = typeof provider === 'function' ? provider : null
@@ -190,9 +191,19 @@ export function createLLM({
         ? { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate, finishReason: null, truncated: false }
         : { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
     }
+    const observe = wantMeta && typeof onInputUsage === 'function'
+    let sample = null
+    // 每次调用单独收集。即使下层忽略取消并迟到返回，也不能直接触发外部计数。
+    function captureInputUsage(value) {
+      const input = value?.input, cached = value?.cached
+      if (Number.isSafeInteger(input) && input>0 && Number.isSafeInteger(cached) && cached>=0 && cached<=input) {
+        sample = {input,cached}
+      }
+    }
     const result = await runProvider({ signal, timeoutMs: timeoutMs ?? 600_000 }, async requestSignal => {
       const raw = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
         ...(wantMeta ? { includeMeta: true } : {}),
+        ...(observe ? { captureInputUsage } : {}),
         ...(responseFormat && {responseFormat}) })
       const object = raw && typeof raw === 'object'
       const invalid = { ok:false, errorCode:'bad_response' }
@@ -213,6 +224,9 @@ export function createLLM({
         ? result
         : { ok: result.ok, errorCode: result.errorCode, ...(result.status !== undefined ? { status: result.status } : {}) }
       return { ...clean, reason:providerReason(clean), gate, purpose }
+    }
+    if (observe && !signal?.aborted) {
+      try { Promise.resolve(onInputUsage(sample)).catch(()=>{}) } catch { /* 诊断失败不干扰正常回复 */ }
     }
     return { ...result, purpose, gate }
   }

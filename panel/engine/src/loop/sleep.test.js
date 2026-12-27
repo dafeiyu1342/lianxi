@@ -288,7 +288,7 @@ test('retell：同批等待期间单条撤回/变动时丢弃整批防交叉污�
   }
 })
 
-test('retell：批变动仅对真子集有界批跑 1 次不逐条循环；TRUNCATED 仅二分 1 层且单条毒丸 2 次后退避标本地', async (t) => {
+test('retell：批变动仅对真子集有界批跑 1 次不逐条循环；TRUNCATED 仅二分 1 层且单条持续截断保留待处理防饥饿', async (t) => {
   const { root, db, memory, audit } = fresh()
   t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }) })
   const rows = []
@@ -345,25 +345,75 @@ test('retell：批变动仅对真子集有界批跑 1 次不逐条循环；TRUNC
     rmSync(tSub.root, { recursive: true, force: true })
   }
 
-  // 单条毒丸退避：第 1 次 TRUNCATED 跳过不 markLocal，连续第 2 次 markLocal 并删计数
+  // 单条毒丸防丢失与防饥饿：持续截断永不 markLocal，且延后至队尾不饿死同会话正常条目与其他会话
   const pSub = fresh()
   try {
     const poison = pSub.memory.add({
       layer: 'contextual', session: 's-poison',
       content: '[s-poison] 这是一条每次都导致模型输出被截断的毒丸回忆记录。',
     })
-    const poisonLlm = async () => {
-      const err = new Error('retell output truncated')
-      err.code = 'TRUNCATED'
-      throw err
+    const healthy = pSub.memory.add({
+      layer: 'contextual', session: 's-poison',
+      content: '[s-poison] 这是一条同会话内排在毒丸后面的正常回忆记录。',
+    })
+    const otherSess = pSub.memory.add({
+      layer: 'contextual', session: 's-other',
+      content: '[s-other] 这是另一会话里等待模型复述的正常回忆记录。',
+    })
+    const poisonLlm = async (req) => {
+      if (req.items.some((x) => x.id === poison.id)) {
+        const err = new Error('retell output truncated')
+        err.code = 'TRUNCATED'
+        throw err
+      }
+      return { items: Object.fromEntries(req.items.map((x) => [x.id, '短版'])) }
     }
+    // 首轮仅让毒丸单独触发截断（先测纯毒丸连续 3 次均不 markLocal，单次 retell 仅尝试 1 次）
+    let poisonTries = 0
+    const pureP = fresh()
+    try {
+      const pOnly = pureP.memory.add({ layer: 'contextual', session: 's-only', content: '[s-only] 单条持续截断绝不可静默丢失的回忆记录。' })
+      const alwaysTrunc = async () => {
+        poisonTries++
+        const err = new Error('retell output truncated')
+        err.code = 'TRUNCATED'
+        throw err
+      }
+      for (let k = 0; k < 3; k++) {
+        const rk = await pureP.sleep.retell({ llm: alwaysTrunc })
+        assert.equal(rk.retold, 0)
+        assert.ok(!pureP.memory.get(pOnly.id).tags.includes('retold'), `第 ${k + 1} 次截断均不得 markLocal`)
+      }
+      assert.equal(poisonTries, 3, '每次 retell 单条最多尝试 1 次')
+    } finally {
+      pureP.db.close()
+      rmSync(pureP.root, { recursive: true, force: true })
+    }
+
+    // 同会话毒丸 + 正常 + 跨会话正常：第 1 轮二分隔离毒丸并延后，第 2 轮 maxCalls=1 先处理正常条目
     const r1 = await pSub.sleep.retell({ llm: poisonLlm })
-    assert.equal(r1.retold, 0)
-    assert.ok(!pSub.memory.get(poison.id).tags.includes('retold'), '第 1 次单条截断不得 markLocal')
-    const r2 = await pSub.sleep.retell({ llm: poisonLlm })
-    assert.equal(r2.retold, 1)
-    assert.equal(r2.byModel, 0)
-    assert.ok(pSub.memory.get(poison.id).tags.includes('retold'), '连续第 2 次仍截断应本地退避标记')
+    assert.ok(!pSub.memory.get(poison.id).tags.includes('retold'), '毒丸保留待处理')
+    assert.ok(pSub.memory.get(healthy.id).tags.includes('retold'), '同会话正常条目顺利复述')
+    assert.ok(pSub.memory.get(otherSess.id).tags.includes('retold'), '跨会话正常条目顺利复述')
+    assert.equal(r1.byModel, 2)
+
+    // 新增同会话与跨会话正常条目，maxCalls=1 必须优先服务未延后会话与未延后条目（poison 排最后）
+    const latePeer = pSub.memory.add({ layer: 'contextual', session: 's-poison', content: '[s-poison] 后来新增的同会话正常回忆内容，不应被毒丸饿死。' })
+    const lateOther = pSub.memory.add({ layer: 'contextual', session: 's-other2', content: '[s-other2] 后来新增的另一会话正常回忆内容，不应被毒丸饿死。' })
+    const seenOrder = []
+    for (let k = 0; k < 2; k++) {
+      await pSub.sleep.retell({ maxCalls: 1, llm: async (req) => {
+        seenOrder.push(req.items.map((x) => x.id))
+        return { items: Object.fromEntries(req.items.map((x) => [x.id, '短'])) }
+      } })
+    }
+    assert.deepEqual(seenOrder.map((ids) => ids.length), [1, 1], '两次 maxCalls=1 均应单条优先处理正常条目且不混入毒丸')
+    assert.deepEqual(seenOrder.flat().sort(), [latePeer.id, lateOther.id].sort(), '毒丸须延后至队尾，不得在 maxCalls=1 时饿死同会话或跨会话正常条目')
+    assert.ok(!pSub.memory.get(poison.id).tags.includes('retold'), '毒丸仍保留待处理状态')
+    // 毒丸恢复后仍能成功模型复述
+    const rec = await pSub.sleep.retell({ llm: async (req) => ({ items: Object.fromEntries(req.items.map((x) => [x.id, '恢复短版'])) }) })
+    assert.equal(rec.byModel, 1)
+    assert.ok(pSub.memory.get(poison.id).tags.includes('retold'))
   } finally {
     pSub.db.close()
     rmSync(pSub.root, { recursive: true, force: true })
@@ -494,7 +544,7 @@ test('Round 3：retell maxCalls/budget 停机、转义长度切批、防伪变�
     assert.equal(s2.memory.list({ layer: 'knowledge', filter: (k) => k.content === '原文 只有 八个 实字左右' }).length, 0)
   } finally { s2.db.close(); rmSync(s2.root, { recursive: true, force: true }) }
 
-  // 3. sleep-llm：cleanTag 清控制字符、短别名 m1/m2 回映射、parseIdMap 空 items 不遮蔽、动态 maxTokens、TRUNCATED 优先与错误码透传
+  // 3. sleep-llm：cleanTag 清控制字符、短别名 m1/m2 回映射、parseIdMap 空 items 不遮蔽、统一 includeMeta 且不传 maxTokens、4 处截断均抛 TRUNCATED
   assert.deepEqual(parseIdMap('{"items":{},"m1":"短句"}'), { m1: '短句' })
   assert.deepEqual(parseIdMap('{"items":{"m1":"内层"},"m2":"外层"}'), { m1: '内层' })
   const seenCalls = []
@@ -517,18 +567,22 @@ test('Round 3：retell maxCalls/budget 停机、转义长度切批、防伪变�
   assert.deepEqual(batchOut, { items: { [longIdA]: '短A', [longIdB]: '短B' } })
   assert.ok(!seenCalls[0].prompt.includes('\u0001'), 'cleanTag 须清除 \\x00-\\x1f')
   assert.ok(!seenCalls[0].prompt.includes(longIdA), '批量 retell 应使用短别名 m1/m2')
-  assert.ok(seenCalls[0].opts.maxTokens >= 384)
   await sleepLlm({ purpose: 'retell', content: '单条'.repeat(150) })
-  assert.equal(seenCalls[1].opts.maxTokens, Math.max(384, Math.ceil(300 * 2.1) + 48))
   await sleepLlm({ purpose: 'generalize', content: ['甲', '乙'] })
-  assert.equal(seenCalls[2].opts.maxTokens, 128)
   const reframeFn = createSleepReframe(mockLlm)
   assert.deepEqual(await reframeFn([{ id: longIdA, text: '难受', emotion: '悲', value: 0.5 }]), { [longIdA]: '想通了' })
-  assert.equal(seenCalls[3].opts.maxTokens, 512)
+  assert.equal(seenCalls.length, 4)
+  for (const c of seenCalls) {
+    assert.equal(c.opts.includeMeta, true, `${c.opts.purpose} 须传 includeMeta:true`)
+    assert.equal(c.opts.maxTokens, undefined, `${c.opts.purpose} 不得下调 maxTokens`)
+  }
 
-  // ok:false 且 truncated:true 须优先抛 TRUNCATED
+  // ok:false 且 truncated:true 或 ok:true 且 truncated:true 在 4 处均须优先抛 TRUNCATED
   const truncSleep = createSleepLlm({ call: async () => ({ ok: false, errorCode: 'bad_response', truncated: true, reason: '模型响应格式无效' }) })
   await assert.rejects(() => truncSleep({ purpose: 'retell', content: '测试内容' }), (err) => err.code === 'TRUNCATED')
+  await assert.rejects(() => truncSleep({ purpose: 'retell', items: [{ id: 'x', text: '测试' }] }), (err) => err.code === 'TRUNCATED')
+  await assert.rejects(() => truncSleep({ purpose: 'generalize', content: ['甲', '乙'] }), (err) => err.code === 'TRUNCATED')
+  await assert.rejects(() => createSleepReframe({ call: async () => ({ ok: true, text: '{"m1":"半句', truncated: true }) })([{ id: 'x', text: 'a', emotion: '悲', value: 0.5 }]), (err) => err.code === 'TRUNCATED')
   // 普通预算失败透传 err.code
   const budgetSleep = createSleepLlm({ call: async () => ({ ok: false, errorCode: 'budget', reason: 'budget_exceeded' }) })
   await assert.rejects(() => budgetSleep({ purpose: 'retell', content: '测试内容' }), (err) => err.code === 'budget')
@@ -546,8 +600,8 @@ test('Round 3：retell maxCalls/budget 停机、转义长度切批、防伪变�
   } finally { s3.db.close(); rmSync(s3.root, { recursive: true, force: true }) }
 })
 
-test('Round 5：两半同截断跨夜降级单条隔离并在 4 夜内全清，第 5 夜恢复满批；暂态错误停机不 markLocal', async () => {
-  // 1. 两半各 1 条截断毒丸：第 1 夜 [10,5,5] 降 cap=1，第 2-4 夜隔离清完 10/10，第 5 夜新一批恢复满批
+test('Round 5：两半同截断跨夜降级单条隔离（毒丸保留待处理、正常 8 条全清，恢复后复述并恢复满批）；暂态错误停机不 markLocal', async () => {
+  // 1. 两半各 1 条截断毒丸：第 1 夜 [10,5,5] 降 cap=1，第 2-3 夜复述完 8 条正常条目且 2 条毒丸保留待处理，恢复后全清并恢复满批
   const s = fresh()
   try {
     const rows = []
@@ -565,23 +619,22 @@ test('Round 5：两半同截断跨夜降级单条隔离并在 4 夜内全清，�
       }
       return { items: Object.fromEntries(req.items.map((x) => [x.id, '短版'])) }
     }
-    for (let n = 0; n < 4; n++) await s.sleep.retell({ llm })
-    const remain = rows.filter((r) => !s.memory.get(r.id).tags.includes('retold'))
-    assert.equal(remain.length, 0, `4 夜内应清空全部 10 条，剩余: ${remain.length}`)
+    for (let n = 0; n < 3; n++) await s.sleep.retell({ llm })
+    const remain = rows.filter((r) => !s.memory.get(r.id).tags.includes('retold')).map((r) => r.id).sort()
+    assert.deepEqual(remain, [...poisonIds].sort(), '2 条毒丸必须保留待处理状态，不得静默丢失')
     assert.equal(s.memory.list({ layer: 'knowledge', filter: (k) => k.content === '短版' }).length, 8)
     assert.deepEqual(callSizes.slice(0, 3), [10, 5, 5], '第 1 夜仍严格只二分 1 层')
 
-    // 第 5 夜无截断观察轮（仍按 cap=1 执行），结束后自动清除上限；第 6 夜恢复 batchLimit=10（2 条合并为 1 批）
-    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 第五夜观察轮验证第一条足够长内容。' })
-    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 第五夜观察轮验证第二条足够长内容。' })
+    // 毒丸恢复后，观察轮仍按 cap=1 执行并在全部成功后清除上限；下一夜恢复 batchLimit=10（2 条合并为 1 批）
+    const n4Sizes = []
+    await s.sleep.retell({ llm: async (req) => { n4Sizes.push(req.items.length); return { items: Object.fromEntries(req.items.map((x) => [x.id, '短'])) } } })
+    assert.deepEqual(n4Sizes, [1, 1], '恢复轮仍以 cap=1 处理剩余 2 条毒丸后清除上限')
+    assert.equal(rows.filter((r) => !s.memory.get(r.id).tags.includes('retold')).length, 0)
+    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 恢复满批验证第一条足够长内容。' })
+    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 恢复满批验证第二条足够长内容。' })
     const n5Sizes = []
     await s.sleep.retell({ llm: async (req) => { n5Sizes.push(req.items.length); return { items: Object.fromEntries(req.items.map((x) => [x.id, '短'])) } } })
-    assert.deepEqual(n5Sizes, [1, 1], '第 4 夜仍有毒丸截断，第 5 夜先以 cap=1 观察无截断后清除上限')
-    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 第六夜恢复满批验证第一条足够长内容。' })
-    s.memory.add({ layer: 'contextual', session: 's-dual', content: '[s-dual] 第六夜恢复满批验证第二条足够长内容。' })
-    const n6Sizes = []
-    await s.sleep.retell({ llm: async (req) => { n6Sizes.push(req.items.length); return { items: Object.fromEntries(req.items.map((x) => [x.id, '短'])) } } })
-    assert.deepEqual(n6Sizes, [2], '第 5 夜无截断清除上限后，第 6 夜同会话 2 条应合并为 1 批')
+    assert.deepEqual(n5Sizes, [2], '全部无截断完成后，同会话 2 条应恢复合并为 1 批')
   } finally { s.db.close(); rmSync(s.root, { recursive: true, force: true }) }
 
   // 2. 暂态错误（rate_limit/timeout/auth/network/aborted/AbortError/HTTP 429/503）停机且 0 条 markLocal
@@ -821,5 +874,79 @@ test('Round 14：HTTP 402（欠费/余额耗尽）立即停机且不永久打标
       const tagged = e.memory.list({ layer: 'contextual', limit: 50, filter: (m) => m.tags.includes('retold') })
       assert.equal(tagged.length, 0, `${label} 0 条记忆应被打标 retold`)
     } finally { e.db.close(); rmSync(e.root, { recursive: true, force: true }) }
+  }
+})
+
+test('截断与超长完整性保护：retellNodes 二分保留原句、generalize 与 reappraiseNodes 拒绝硬裁切与截断写入', async () => {
+  // 1. retellNodes 批截断二分 1 层；仍截断子批保留原 text 与 rewrite:true，不退回要旨覆盖
+  const s1 = fresh()
+  try {
+    const tunnel = createTunnel({ now: () => 1000 })
+    const sleep = createSleep({ memory: s1.memory, audit: s1.audit, tunnel, config: { writeGate: 'warn' }, now: () => 1000 })
+    const texts = [
+      '第一条足够长的待复述节点记忆，用来验证二分拆批。',
+      '第二条足够长的待复述节点记忆，用来验证正常左半。',
+      '第三条足够长的待复述节点记忆，用来验证截断右半保留原文。',
+    ]
+    const nodes = texts.map((t) => {
+      const m = s1.memory.add({ layer: 'contextual', session: 's1', content: t })
+      const n = tunnel.plant(t, { id: m.id, origin: 'user' })
+      n.rewrite = true
+      return n
+    })
+    const seen = []
+    const res = await sleep.retellNodes({ llm: async ({ items }) => {
+      seen.push(items.map((x) => x.id))
+      if (items.length === 3 || items.some((x) => x.id === nodes[2].id)) {
+        throw Object.assign(new Error('retell output truncated'), { code: 'TRUNCATED' })
+      }
+      return { items: Object.fromEntries(items.map((x) => [x.id, '短版节点'])) }
+    } })
+    assert.deepEqual(seen.map((g) => g.length), [3, 2, 1])
+    assert.equal(res.retold, 2)
+    assert.equal(res.byModel, 2)
+    assert.equal(nodes[0].text, '短版节点')
+    assert.equal(nodes[1].text, '短版节点')
+    assert.equal(nodes[2].text, texts[2], '持续截断节点必须保留完整原文')
+    assert.equal(nodes[2].rewrite, true, '持续截断节点必须保留 rewrite 等待下次睡眠')
+  } finally { s1.db.close(); rmSync(s1.root, { recursive: true, force: true }) }
+
+  // 2. generalize 遇截断或 >240 字跳过 publish，绝不硬裁切，保留源 jot 未标记
+  for (const [label, handler] of [
+    ['truncated_throw', async () => { throw Object.assign(new Error('generalize output truncated'), { code: 'TRUNCATED' }) }],
+    ['truncated_flag', async () => ({ text: '半截常识', truncated: true })],
+    ['over_240', async () => ({ text: '常'.repeat(241) })],
+  ]) {
+    const s2 = fresh()
+    try {
+      const j1 = s2.memory.add({ layer: 'contextual', session: 's1', content: '回家总是忘记关门', tags: ['jot', 'origin:user'] })
+      const j2 = s2.memory.add({ layer: 'contextual', session: 's1', content: '回家先洗手换鞋', tags: ['jot', 'origin:user'] })
+      const r = await s2.sleep.generalize({ llm: handler })
+      assert.equal(r.generalized, 0, `${label} 不得写入`)
+      assert.equal(s2.memory.list({ layer: 'knowledge' }).length, 0)
+      assert.ok(!s2.memory.get(j1.id).tags.includes('generalized'), `${label} 源 jot 1 须保留未标记`)
+      assert.ok(!s2.memory.get(j2.id).tags.includes('generalized'), `${label} 源 jot 2 须保留未标记`)
+    } finally { s2.db.close(); rmSync(s2.root, { recursive: true, force: true }) }
+  }
+
+  // 3. reappraiseNodes 遇截断或 >200 字拒绝硬裁切，保留节点 calmer:true 与原情绪
+  for (const [label, handler] of [
+    ['truncated_flag', async (items) => ({ [items[0].id]: '半句看法', truncated: true })],
+    ['truncated_throw', async () => { throw Object.assign(new Error('reframe output truncated'), { code: 'TRUNCATED' }) }],
+    ['over_200', async (items) => ({ [items[0].id]: '想'.repeat(201) })],
+  ]) {
+    const s3 = fresh()
+    try {
+      const tunnel = createTunnel({ now: () => 1000 })
+      const sleep = createSleep({ memory: s3.memory, audit: s3.audit, tunnel, config: { writeGate: 'warn' }, now: () => 1000 })
+      const m = s3.memory.add({ layer: 'contextual', session: 's1', content: '刚才被批评心里不太舒服，一直想这事。' })
+      const n = tunnel.plant(m.content, { id: m.id, origin: 'user', emotion: { name: '悲', value: 0.7 } })
+      n.calmer = true
+      const r = await sleep.reappraiseNodes({ nature: { 悲: { v: -1 } }, reframe: handler })
+      assert.deepEqual(r, { reframed: 0, waiting: 1 }, `${label} 必须保留等待状态`)
+      assert.equal(n.calmer, true)
+      assert.deepEqual(n.emotion, { name: '悲', value: 0.7 })
+      assert.equal(n.reframe, undefined)
+    } finally { s3.db.close(); rmSync(s3.root, { recursive: true, force: true }) }
   }
 })

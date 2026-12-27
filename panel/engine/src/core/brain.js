@@ -295,8 +295,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     now,
     ask: async (prompt, { signal, timeoutMs }) => {
       // 走日常闸：这是「读一句话」的正经用途，和对话、反思共用同一本账
-      const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily', signal, timeoutMs, maxTokens: 384 })
-      if (!r.ok) throw new Error(r.reason)
+      const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily', signal, timeoutMs, includeMeta: true })
+      if (!r.ok || r.truncated) throw new Error(r.truncated ? 'judge_truncated' : r.reason)
       return r.text
     },
   })
@@ -1522,13 +1522,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 异步生成：等待时有了新经历、用户拒绝或切换模式，旧话就不再发。
     void (async () => {
       try {
-        const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily', maxTokens: 256 })
+        const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily', includeMeta: true })
         if (store.isOpen === false) return
-        if (!r.ok || !String(r.text || '').trim()) {
+        const text = typeof r.text === 'string' ? r.text.trim() : ''
+        if (!r.ok || r.truncated || !text || text.length > 400) {
           outreach.delivery.move(id, targetWindow, 'failed')
           return
         }
-        const text = String(r.text).trim().slice(0, 400)
         if (experience.snapshot().revision !== revision || !canSpeak(targetWindow) ||
             (request && outreach.next(request.id)?.windowId !== targetWindow)) {
           outreach.delivery.move(id, targetWindow, 'cancelled')

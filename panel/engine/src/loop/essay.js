@@ -111,13 +111,31 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     const signal=outer ? AbortSignal.any([outer,current.signal]) : current.signal
     let stateAfter='failed'
     try {
-      const result=await llm.call(prompt(state,limit),{purpose:'muse',gate:'daily',timeoutMs,signal,maxTokens:600})
-      const elapsed=now()-at
-      if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || elapsed>=timeoutMs || elapsed<0) {
-        stateAfter='cancelled'
-        return fail('cancelled')
+      let result=null
+      for (let attempt=0; attempt<2; attempt++) {
+        const spent=now()-at
+        const remainingMs=timeoutMs-spent
+        if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || spent<0 || remainingMs<=0) {
+          stateAfter='cancelled'
+          return fail('cancelled')
+        }
+        if (attempt>0) {
+          const b=llm.usage().buckets.muse
+          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('bad_response')
+        }
+        result=await llm.call(prompt(state,limit),{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
+        const elapsed=now()-at
+        if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || elapsed>=timeoutMs || elapsed<0) {
+          stateAfter='cancelled'
+          return fail('cancelled')
+        }
+        if (result?.truncated===true) {
+          if (attempt===0) continue
+          return fail('bad_response')
+        }
+        break
       }
-      if (!result.ok) return fail(result.errorCode==='budget'?'budget':'failed')
+      if (!result?.ok) return fail(result?.errorCode==='budget'?'budget':'failed')
       const page=parsePage(result.text,limit)
       if (!page) return fail('bad_response')
       const outcome=commit(id,page)

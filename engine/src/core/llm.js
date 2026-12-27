@@ -186,7 +186,7 @@ export function createLLM({
    * @param {{ purpose?: string, gate?: 'daily'|'sleep' }} [options]
    */
   async function call(prompt, { purpose = 'chat', gate = bucketOf(purpose) === 'sleep' ? 'sleep' : 'daily',
-    signal, timeoutMs, system, responseFormat, maxTokens, includeMeta } = {}) {
+    signal, timeoutMs, system, responseFormat, includeMeta } = {}) {
     if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
     if (!checkBudget(gate)) {
       // fail-closed：不调 provider，也不消耗额度
@@ -199,16 +199,17 @@ export function createLLM({
     }
     spend(gate)
     spendBucket(bucket)
+    const wantMeta = includeMeta === true
     if (!modelProvider) {
       // 哑巴实现：不真调，返回占位（留接口）
-      return { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
+      return wantMeta
+        ? { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate, finishReason: null, truncated: false }
+        : { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
     }
-    const wantMeta = includeMeta === true
     const result = await runProvider({ signal, timeoutMs: timeoutMs ?? 600_000 }, async requestSignal => {
       const raw = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
         ...(wantMeta ? { includeMeta: true } : {}),
-        ...(responseFormat && {responseFormat}),
-        ...(Number.isFinite(maxTokens) ? { maxTokens } : {}) })
+        ...(responseFormat && {responseFormat}) })
       const text = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' ? raw.text : null)
       const finishReason = raw && typeof raw === 'object' && typeof raw.finishReason === 'string'
         ? raw.finishReason.trim().toLowerCase() : null

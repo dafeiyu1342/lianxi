@@ -116,9 +116,9 @@ function remapAliases(parsed, back) {
   return out
 }
 
-function assertNotTruncated(r) {
+function assertNotTruncated(r, purpose = 'sleep') {
   if (r?.truncated === true) {
-    const err = new Error('retell output truncated')
+    const err = new Error(`${purpose} output truncated`)
     err.code = 'TRUNCATED'
     throw err
   }
@@ -140,25 +140,23 @@ export function createSleepLlm(llm) {
     // 复述一批节点（retellNodes）：回 { id: 重讲 }，sleep.js 自己写回（只能变短）
     if (purpose === 'retell' && Array.isArray(items) && items.length > 0) {
       const { aliased, back } = makeAliases(items)
-      const totalChars = items.reduce((s, n) => s + cleanTag(n.text, 400).length, 0)
-      const maxTokens = Math.max(384, Math.ceil(totalChars * 1.4) + items.length * 32)
-      const r = await llm.call(buildRetellPrompt(aliased), { purpose: 'retell', gate: 'sleep', includeMeta: true, maxTokens })
-      assertNotTruncated(r)
+      const r = await llm.call(buildRetellPrompt(aliased), { purpose: 'retell', gate: 'sleep', includeMeta: true })
+      assertNotTruncated(r, 'retell')
       if (!r.ok) throwLlmError(r)
       return { items: remapAliases(parseIdMap(r.text), back) }
     }
     // 复述单条（retell 的 content 版，暂时只回文本，写回由 sleep.js 决定）
     if (purpose === 'retell' && typeof content === 'string' && content.trim()) {
-      const maxTokens = Math.max(384, Math.ceil(cleanTag(content, 400).length * 2.1) + 48)
-      const r = await llm.call(buildRetellPrompt([{ id: '_', text: content }]), { purpose: 'retell', gate: 'sleep', includeMeta: true, maxTokens })
-      assertNotTruncated(r)
+      const r = await llm.call(buildRetellPrompt([{ id: '_', text: content }]), { purpose: 'retell', gate: 'sleep', includeMeta: true })
+      assertNotTruncated(r, 'retell')
       if (!r.ok) throwLlmError(r)
       const map = parseIdMap(r.text)
       return { text: Object.hasOwn(map, '_') ? map._ : null }
     }
     // 泛化（generalize）：回一句话常识
     if (purpose === 'generalize' && Array.isArray(content) && content.length > 0) {
-      const r = await llm.call(buildGeneralizePrompt(content), { purpose: 'generalize', gate: 'sleep', maxTokens: 128 })
+      const r = await llm.call(buildGeneralizePrompt(content), { purpose: 'generalize', gate: 'sleep', includeMeta: true })
+      assertNotTruncated(r, 'generalize')
       if (!r.ok) throwLlmError(r)
       return { text: String(r.text ?? '').trim() }
     }
@@ -174,7 +172,8 @@ export function createSleepReframe(llm) {
   return async function reframe(items) {
     if (!Array.isArray(items) || items.length === 0) return {}
     const { aliased, back } = makeAliases(items)
-    const r = await llm.call(buildReframePrompt(aliased), { purpose: 'reframe', gate: 'sleep', maxTokens: 512 })
+    const r = await llm.call(buildReframePrompt(aliased), { purpose: 'reframe', gate: 'sleep', includeMeta: true })
+    assertNotTruncated(r, 'reframe')
     if (!r.ok) throwLlmError(r)
     return remapAliases(parseIdMap(r.text), back)
   }

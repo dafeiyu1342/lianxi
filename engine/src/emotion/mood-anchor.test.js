@@ -550,3 +550,50 @@ test('Round 5：isPureTechnicalInput 无 ReDoS 且拦截 20/20 ASCII 绕过，on
     assert.equal(prompts.length, c1 + 1, `windowId=${JSON.stringify(win)} 撤回后须清空 judge 缓存`)
   }
 })
+
+test('judge：不传 maxTokens、启用 includeMeta，非空与空文本截断不写缓存并回退规则版', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-judge-trunc-'))
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({
+    modelEnabled: true, chatModel: 'mock', chatApiEndpoint: 'https://mock.invalid/v1',
+    modelJudgeEnabled: true, modelMaxTokens: 1024, embedMode: 'off', backupEnabled: false, sleepEnabled: false, speakEnabled: false,
+  }))
+  const reqBodies = []
+  let mode = 'nonempty_trunc'
+  const brain = createBrain({
+    dataRoot: dir,
+    chatFetch: async (_u, init) => {
+      const body = JSON.parse(init.body)
+      const text = body.messages.map((m) => m.content).join('\n')
+      if (text.includes('在吗？回一个字')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ choices: [{ message: { content: '在' } }] }) }
+      }
+      reqBodies.push(body)
+      if (mode === 'nonempty_trunc') {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ choices: [{ message: { content: '{"feelings":{"怒":0.95},"about":"被截断"}' }, finish_reason: 'length' }] }) }
+      }
+      if (mode === 'empty_trunc') {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }) }
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ choices: [{ message: { content: '{"feelings":{"喜":0.6},"about":"完整回复"}' }, finish_reason: 'stop' }] }) }
+    },
+  })
+  t.after(() => { brain.store.close(); rmSync(dir, { recursive: true, force: true }) })
+  brain.saveSecret('main', 'sk-test-judge-trunc-123456')
+  assert.equal(await brain.model.connect(), true)
+
+  const beforeMood = brain.emotion.snapshot().dims['怒'] || 0
+  await brain.receive({ windowId: 'jt-1', eventId: 'e1', payload: '今天真是太棒了' })
+  assert.equal(reqBodies.length, 1)
+  assert.equal(reqBodies[0].max_tokens, 1024, 'judge 须使用用户配置的 modelMaxTokens')
+  assert.ok((brain.emotion.snapshot().dims['怒'] || 0) <= beforeMood + 0.01, '非空截断不得应用伪造高怒情绪')
+
+  // 同一句话紧接着重发：截断结果不得进入缓存，必须重新调用 judge
+  mode = 'empty_trunc'
+  await brain.receive({ windowId: 'jt-1', eventId: 'e2', payload: '今天真是太棒了' })
+  assert.equal(reqBodies.length, 2, '非空截断不得写缓存')
+
+  mode = 'ok'
+  await brain.receive({ windowId: 'jt-1', eventId: 'e3', payload: '今天真是太棒了' })
+  assert.equal(reqBodies.length, 3, '空文本截断不得写缓存')
+  assert.ok((brain.emotion.snapshot().dims['喜'] || 0) > 0, '完整回复正常生效')
+})

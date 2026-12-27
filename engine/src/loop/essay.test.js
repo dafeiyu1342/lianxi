@@ -34,7 +34,8 @@ test('essay：剥离单层合法 json 围栏并保留禁用词与结构校验', 
   nextReply = '```json\n{"title":"窗边微光","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}\n```'
   const okRes = await writer.write('manual_essay_req_000001')
   assert.equal(okRes.ok, true)
-  assert.equal(receivedOpts[0].maxTokens, 600)
+  assert.equal(receivedOpts[0].maxTokens, undefined)
+  assert.equal(receivedOpts[0].includeMeta, true)
   assert.equal(notebook.count(), 1)
 
   // 2. 围栏前后夹废话仍拒绝
@@ -94,4 +95,100 @@ test('essay：剥离单层合法 json 围栏并保留禁用词与结构校验', 
     assert.deepEqual(await writer.write('manual_essay_req_bad_0' + i), { ok: false, reason: 'bad_response' }, bad)
   }
   assert.equal(notebook.count(), 3)
+})
+
+test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试最多 1 次', async (t) => {
+  const mk = (overrides = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lianxi-essay-tr-'))
+    const store = openStore(dir)
+    const artistKey = Symbol('artist')
+    const notebook = createNotebook({ store, artistKey })
+    const config = { engineEnabled: true, creativeNotesEnabled: true, modelTimeoutMs: 10000, workModeEnabled: false, ...overrides.config }
+    let nowVal = 1_000_000
+    let used = 0
+    let limit = overrides.limit ?? 12
+    const calls = []
+    const writer = createEssayWriter({
+      store, notebook, artistKey, config,
+      now: () => nowVal,
+      model: { connected: () => true },
+      llm: {
+        usage: () => ({ buckets: { muse: { used, limit } } }),
+        checkBudget: () => overrides.checkBudget ? overrides.checkBudget(used) : used < limit,
+        call: async (_p, opts) => {
+          calls.push(opts)
+          used++
+          return overrides.handler(calls.length, opts, { advance: (ms) => { nowVal += ms }, setLimit: (n) => { limit = n } })
+        },
+      },
+      frame: () => ({ hour: 21, mood: 0.2, ready: true, idle: true }),
+      notify: () => {},
+    })
+    t.after(() => { writer.close(); store.close(); rmSync(dir, { recursive: true, force: true }) })
+    return { writer, notebook, calls }
+  }
+
+  // 1. 首次非空截断不落库，重试 1 次成功
+  const ok1 = mk({
+    handler: (n) => n === 1
+      ? { ok: true, truncated: true, finishReason: 'length', text: '{"title":"残缺","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }
+      : { ok: true, truncated: false, finishReason: 'stop', text: '{"title":"重来一次","text":"我听见雨滴慢慢停下来，檐角透出一线柔和微光。"}' },
+  })
+  assert.equal((await ok1.writer.write('essay_retry_nonempty_01')).ok, true)
+  assert.equal(ok1.calls.length, 2)
+  assert.equal(ok1.calls[0].includeMeta, true)
+  assert.equal(ok1.calls[0].maxTokens, undefined)
+  assert.equal(ok1.notebook.count(), 1)
+  assert.match(ok1.notebook.list()[0].title, /重来一次/)
+
+  // 2. 首次空文本截断重试 1 次成功
+  const ok2 = mk({
+    handler: (n) => n === 1
+      ? { ok: false, errorCode: 'bad_response', truncated: true, finishReason: 'length' }
+      : { ok: true, truncated: false, finishReason: 'stop', text: '{"title":"完整收尾","text":"我看见夜色里的云朵慢慢散开，露出一颗安静的星。"}' },
+  })
+  assert.equal((await ok2.writer.write('essay_retry_empty_0001')).ok, true)
+  assert.equal(ok2.calls.length, 2)
+  assert.equal(ok2.notebook.count(), 1)
+
+  // 3. 连续 2 次截断严格停在 2 次且绝不落库
+  const fail2 = mk({
+    handler: () => ({ ok: true, truncated: true, finishReason: 'length', text: '{"title":"仍残缺","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }),
+  })
+  assert.deepEqual(await fail2.writer.write('essay_retry_twice_0001'), { ok: false, reason: 'bad_response' })
+  assert.equal(fail2.calls.length, 2)
+  assert.equal(fail2.notebook.count(), 0)
+
+  // 4. 首次截断但预算已满时不重试且拒绝落库
+  const noBud = mk({
+    limit: 1,
+    handler: () => ({ ok: true, truncated: true, finishReason: 'length', text: '{"title":"满额","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }),
+  })
+  assert.deepEqual(await noBud.writer.write('essay_retry_budget_001'), { ok: false, reason: 'bad_response' })
+  assert.equal(noBud.calls.length, 1)
+  assert.equal(noBud.notebook.count(), 0)
+
+  // 5. 首次截断后已超时不重试并返回 cancelled
+  const timedOut = mk({
+    config: { modelTimeoutMs: 500 },
+    handler: (_n, _o, { advance }) => {
+      advance(600)
+      return { ok: true, truncated: true, finishReason: 'length', text: '{"title":"超时","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }
+    },
+  })
+  assert.deepEqual(await timedOut.writer.write('essay_retry_timeout_01'), { ok: false, reason: 'cancelled' })
+  assert.equal(timedOut.calls.length, 1)
+  assert.equal(timedOut.notebook.count(), 0)
+
+  // 6. 首次截断后收到外部 abort 信号不重试并返回 cancelled
+  const ac = new AbortController()
+  const aborted = mk({
+    handler: () => {
+      ac.abort()
+      return { ok: true, truncated: true, finishReason: 'length', text: '{"title":"中止","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }
+    },
+  })
+  assert.deepEqual(await aborted.writer.write('essay_retry_abort_0001', ac.signal), { ok: false, reason: 'cancelled' })
+  assert.equal(aborted.calls.length, 1)
+  assert.equal(aborted.notebook.count(), 0)
 })

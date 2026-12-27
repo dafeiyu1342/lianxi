@@ -186,13 +186,13 @@ export async function reviewSkill(args) {
     if (veto) return hold(veto)
     const prompt='[skill-'+name+']\n'+instructions+'\n'+JSON.stringify(data)
     calls++
-    const maxTokens=name==='review'||name==='judge' ? 192 : 900
     let response
     try { response=await llm.call(prompt,{gate:'daily',purpose:'muse',signal,timeoutMs:config.modelTimeoutMs,
-      maxTokens,responseFormat:reviewFormat(config,name,category,choices)}) }
+      includeMeta:true,responseFormat:reviewFormat(config,name,category,choices)}) }
     catch { return hold(blocked() || 'unavailable') }
     const stale=blocked()
     if (stale) return hold(stale)
+    if (response?.truncated===true) return malformed()
     if (response?.ok!==true) {
       const code=response?.errorCode
       return hold(code==='budget' || code==='timeout' ? code : code==='aborted' ? 'cancelled' : code==='bad_response' ? 'bad-response' : 'unavailable')

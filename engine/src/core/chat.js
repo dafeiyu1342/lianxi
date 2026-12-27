@@ -94,28 +94,8 @@ export function isModelReady({ config = {}, apiKey = null } = {}) {
   return typeof apiKey === 'string' && apiKey.length > 0
 }
 
-// 仅逐条显式登记原厂/权重侧已核实为纯非思考的不可变固定日期快照精确 ID（区分大小写、零笛卡尔积）；
-// 第三方托管如出现路由变更或截断，由 createChatProvider 单实例自愈回退至完整 modelMaxTokens。
-const NON_REASONING_SNAPSHOTS = new Set([
-  // Qwen 官方 2507 纯非思考固定快照（API 与 HuggingFace 精确 ID）
-  'qwen3-4b-instruct-2507',
-  'qwen3-30b-a3b-instruct-2507',
-  'qwen3-235b-a22b-instruct-2507',
-  'Qwen/Qwen3-4B-Instruct-2507',
-  'Qwen/Qwen3-30B-A3B-Instruct-2507',
-  'Qwen/Qwen3-235B-A22B-Instruct-2507',
-  // 智谱官方固定日期非思考快照
-  'glm-4-flash-250414',
-  'glm-4-air-250414',
-  // DeepSeek-V3-0324 官方 HF 与 OpenRouter 精确快照 ID
-  'deepseek-ai/DeepSeek-V3-0324',
-  'deepseek/deepseek-chat-v3-0324',
-])
-
-const isKnownNonReasoningModel = (m) => typeof m === 'string' && NON_REASONING_SNAPSHOTS.has(m)
-
 // 保持字符串调用接口。系统提示及用户文本由业务方提供，原样交给协议层。
-export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose, responseFormat, maxTokens } = {}) {
+export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose, responseFormat } = {}) {
   const c = normalizeModelConfig(cfg)
   if (c.chatChannel !== 'host' && !endpointOk(c.chatApiEndpoint)) {
     return { ok:false, errorCode:'bad_response', reason:'端点必须是合法的 http(s) 地址' }
@@ -124,14 +104,10 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
   const messages = []
   if (typeof cfg.system === 'string' && cfg.system.trim()) messages.push({role:'system', content:cfg.system})
   messages.push({role:'user', content:String(prompt)})
-  const rawModel = typeof cfg?.chatModel === 'string' ? cfg.chatModel.trim() : ''
-  const effectiveMaxTokens = (rawModel === c.chatModel && isKnownNonReasoningModel(rawModel) && Number.isFinite(maxTokens) && maxTokens > 0)
-    ? Math.min(c.modelMaxTokens, Math.max(16, Math.round(maxTokens)))
-    : c.modelMaxTokens
   const result = await generateText({
     provider: c.chatChannel === 'host' ? 'host' : 'openai-compatible', hostLlm, hostProvider: c.chatHostProvider,
     endpoint: c.chatApiEndpoint || DEFAULT_CHAT_ENDPOINT, apiKey: cfg.apiKey, model: c.chatModel, messages,
-    maxTokens: effectiveMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose, responseFormat,
+    maxTokens: c.modelMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose, responseFormat,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(c.modelTimeoutMs, timeoutMs) : c.modelTimeoutMs,
   })
   return result.ok
@@ -151,27 +127,10 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
 export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, hostLlm } = {}) {
   if (!isModelReady({ config, apiKey })) return null
   const cfg = normalizeModelConfig(config)
-  const rawModelUnchanged = typeof config?.chatModel === 'string' && config.chatModel.trim() === cfg.chatModel
   const base = { ...cfg, apiKey }
-  let capDisabled = false
-  let truncStreak = 0
   return async function provider(prompt, opts = {}) {
-    const { system, purpose, signal, timeoutMs, responseFormat, maxTokens, includeMeta } = opts
-    const canCap = rawModelUnchanged && !capDisabled
-    const effectiveOpt = canCap ? maxTokens : undefined
-    const wasCapped = canCap && isKnownNonReasoningModel(cfg.chatModel) && Number.isFinite(maxTokens) && maxTokens > 0 && Math.max(16, Math.round(maxTokens)) < cfg.modelMaxTokens
-    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs, responseFormat, maxTokens: effectiveOpt })
-    if (wasCapped) {
-      const fr = typeof r.finishReason === 'string' ? r.finishReason.trim().toLowerCase() : ''
-      const lenHit = r.truncated === true || fr === 'length' || fr === 'max_tokens' || fr === 'max-tokens' || fr === 'max_output_tokens'
-      if (!r.ok && r.truncated === true) {
-        capDisabled = true
-      } else if (r.ok && lenHit) {
-        if (++truncStreak >= 2) capDisabled = true
-      } else if (r.ok) {
-        truncStreak = 0
-      }
-    }
+    const { system, purpose, signal, timeoutMs, responseFormat, includeMeta } = opts
+    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs, responseFormat })
     if (!r.ok) throw new ProviderError(r)
     return includeMeta === true ? { text: r.text, finishReason: r.finishReason ?? null } : r.text
   }

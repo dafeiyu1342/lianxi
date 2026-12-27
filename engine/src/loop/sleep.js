@@ -46,14 +46,13 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   const quietEnd = config.quietEnd || '07:00'
   let sleptAt = 0   // 上次睡醒整理的时间（对应 psyche.sleptAt）
   let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
-  const RETELL_TRUNC_MAX = 256
-  const retellTruncated = new Map()
-  function noteRetellTruncated(id) {
-    const count = (retellTruncated.get(id) || 0) + 1
-    retellTruncated.delete(id)
-    retellTruncated.set(id, count)
-    if (retellTruncated.size > RETELL_TRUNC_MAX) retellTruncated.delete(retellTruncated.keys().next().value)
-    return count
+  const RETELL_DEFER_MAX = 256
+  const retellDeferred = new Map()
+  let retellDeferSeq = 0
+  function deferRetellItem(id) {
+    retellDeferred.delete(id)
+    retellDeferred.set(id, ++retellDeferSeq)
+    if (retellDeferred.size > RETELL_DEFER_MAX) retellDeferred.delete(retellDeferred.keys().next().value)
   }
   const RETELL_CAP_MAX = 128
   const retellBatchCap = new Map()
@@ -247,13 +246,24 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       if (group.length < 2 || !unchanged(group)) continue
       const key = textOf(group[0]).slice(0, 8)
       let text = `和「${key}」有关的这类事，经历过好几次`
+      let skip = false
       if (llm && group[0].session?.trim()) {
         try {
           const result = await llm({ purpose: 'generalize', content: group.map(textOf) })
-          const answer = typeof result === 'string' ? result : result?.text
-          if (typeof answer === 'string' && answer.trim()) text = answer.trim().slice(0, 240)
-        } catch { /* 模型不可用时保留本地印象 */ }
+          if (result?.truncated === true) {
+            skip = true
+          } else {
+            const answer = typeof result === 'string' ? result : result?.text
+            const trimmed = typeof answer === 'string' ? answer.trim() : ''
+            if (trimmed.length > 240) skip = true
+            else if (trimmed) text = trimmed
+          }
+        } catch (err) {
+          if (err?.code === 'TRUNCATED') skip = true
+          /* 模型不可用时保留本地印象 */
+        }
       }
+      if (skip) continue
       const content = '# 常识\n' + text
       const id = publish(group, 'generalization', 'self', content, 'generalized')
       if (!id) continue
@@ -306,7 +316,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const markLocal = (item) => {
         if (!unchanged([item])) return false
         mark(item, 'retold')
-        retellTruncated.delete(item.id)
+        retellDeferred.delete(item.id)
         retold++
         return true
       }
@@ -390,12 +400,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             }
             return ran
           }
-          // 单条毒丸退避：第 1 次跳过不 markLocal，连续第 2 次仍截断则本地标记并清计数。
-          const single = group[0]
-          if (noteRetellTruncated(single.item.id) >= 2) {
-            retellTruncated.delete(single.item.id)
-            markLocal(single.item)
-          }
+          // 单条仍截断：绝不 markLocal 丢弃数据，改为延后至队尾并保留待处理状态，防队首毒丸饥饿。
+          deferRetellItem(group[0].item.id)
           return ran
         }
         // 同批材料相互可见；等待期间任意一条变动，丢弃整批模型输出防交叉污染，
@@ -413,7 +419,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         }
         for (const { item, content } of group) {
           if (!unchanged([item])) continue
-          retellTruncated.delete(item.id)
+          retellDeferred.delete(item.id)
           const text = told.get(item.id) || ''
           if (text && hasSubstance(text) && normLen(text) < normLen(content)) {
             if (!publish([item], 'retelling', 'self', text, 'retold')) continue
@@ -426,13 +432,31 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         return ran
       }
 
-      for (const [session, entries] of bySession.entries()) {
+      const minDefer = (entries) => {
+        let hasFresh = false
+        let min = Infinity
+        for (const { item } of entries) {
+          const seq = retellDeferred.get(item.id)
+          if (seq === undefined) { hasFresh = true; break }
+          if (seq < min) min = seq
+        }
+        return hasFresh ? 0 : min
+      }
+      const orderedSessions = [...bySession.entries()].sort((a, b) => minDefer(a[1]) - minDefer(b[1]))
+      const deferredQueue = []
+      for (const [session, entries] of orderedSessions) {
         if (stopLoop || callsUsed >= callLimit) break
+        const freshEntries = entries.filter(({ item }) => !retellDeferred.has(item.id))
+        const deferredEntries = entries
+          .filter(({ item }) => retellDeferred.has(item.id))
+          .sort((a, b) => retellDeferred.get(a.item.id) - retellDeferred.get(b.item.id))
+        for (const entry of deferredEntries) deferredQueue.push({ session, entry })
+        if (!freshEntries.length) continue
         const batchLimit = Math.max(1, Math.min(RETELL_BATCH_MAX, retellBatchCap.get(session) || RETELL_BATCH_MAX))
         const batches = []
         let cur = []
         let curChars = 0
-        for (const entry of entries) {
+        for (const entry of freshEntries) {
           const escLen = jsonEscLen(entry.content)
           if (cur.length && (cur.length >= batchLimit || curChars + escLen > RETELL_BATCH_CHARS)) {
             batches.push(cur)
@@ -458,6 +482,36 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         }
         if (completedAll && ranCalls > 0 && !stopLoop && !truncatedSessions.has(session) && !changedSessions.has(session)) {
           retellBatchCap.delete(session)
+        }
+      }
+      // 已发生单条截断的延后条目绝不与正常条目或彼此混批：排在全部会话 fresh 批之后，按延后序号各自单条重试。
+      if (!stopLoop && callsUsed < callLimit && deferredQueue.length) {
+        deferredQueue.sort((a, b) => retellDeferred.get(a.entry.item.id) - retellDeferred.get(b.entry.item.id))
+        const freshSessions = new Set([...bySession.entries()]
+          .filter(([, entries]) => entries.some(({ item }) => !retellDeferred.has(item.id)))
+          .map(([session]) => session))
+        const defStats = new Map()
+        for (const { session, entry } of deferredQueue) {
+          if (stopLoop || callsUsed >= callLimit) {
+            if (!freshSessions.has(session)) {
+              const st = defStats.get(session) || { ran: 0, complete: true }
+              st.complete = false
+              defStats.set(session, st)
+            }
+            break
+          }
+          const ran = await runRetellBatch([entry])
+          if (!freshSessions.has(session)) {
+            const st = defStats.get(session) || { ran: 0, complete: true }
+            st.ran += ran
+            if (stopLoop) st.complete = false
+            defStats.set(session, st)
+          }
+        }
+        for (const [session, st] of defStats) {
+          if (st.complete && st.ran > 0 && !stopLoop && !truncatedSessions.has(session) && !changedSessions.has(session)) {
+            retellBatchCap.delete(session)
+          }
         }
       }
       return { retold, byModel }
@@ -614,26 +668,49 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     const batch = retellBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
       && !holds(node.memId || node.id)))
     const told = new Map()
+    const skipped = new Set()
     if (llm && batch.length) {
       // Keep the existing one-call sleep budget. Remaining sessions use the
       // local gist path below and can be considered in a later sleep window.
       const group = modelBatch(batch)
-      if (group.length) {
+      const runGroup = async (sub, allowSplit) => {
+        if (!sub.length || !batchCurrent(group)) return
+        let truncated = false
         try {
-          const r = await llm({ purpose: 'retell', items: group.map((n) => ({ id: n.id, text: n.text })) })
-          const map = r && typeof r === 'object' && !Array.isArray(r)
-            ? (Object.hasOwn(r, 'items') && r.items && typeof r.items === 'object' && !Array.isArray(r.items) ? r.items : r)
-            : {}
-          for (const node of group) {
-            if (Object.hasOwn(map, node.id) && typeof map[node.id] === 'string') told.set(node.id, map[node.id])
+          const r = await llm({ purpose: 'retell', items: sub.map((n) => ({ id: n.id, text: n.text })) })
+          if (r?.truncated === true) {
+            truncated = true
+          } else {
+            const map = r && typeof r === 'object' && !Array.isArray(r)
+              ? (Object.hasOwn(r, 'items') && r.items && typeof r.items === 'object' && !Array.isArray(r.items) ? r.items : r)
+              : {}
+            for (const node of sub) {
+              if (Object.hasOwn(map, node.id) && typeof map[node.id] === 'string') told.set(node.id, map[node.id])
+            }
           }
-        } catch { /* 模型不可用：退回要旨 */ }
+        } catch (err) {
+          if (err?.code === 'TRUNCATED') truncated = true
+          /* 模型不可用：退回要旨 */
+        }
+        if (truncated) {
+          if (allowSplit && sub.length > 1) {
+            const mid = Math.ceil(sub.length / 2)
+            await runGroup(sub.slice(0, mid), false)
+            if (!batchCurrent(group)) return
+            await runGroup(sub.slice(mid), false)
+          } else {
+            for (const node of sub) skipped.add(node.id)
+          }
+        }
+      }
+      if (group.length) {
+        await runGroup(group, true)
         if (!batchCurrent(group)) return { retold: 0, byModel: 0 }
       }
     }
     let retold = 0
     for (const n of batch) {
-      if (!isEligibleTunnelNode(n) || holds(n.memId || n.id)) continue
+      if (skipped.has(n.id) || !isEligibleTunnelNode(n) || holds(n.memId || n.id)) continue
       retellNode(n, told.get(n.id))
       retold++
     }
@@ -659,9 +736,12 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         const r = await reframe(group.map(({ id, text, node }) => ({
           id, text: String(text).slice(0, 160), emotion: node.emotion.name, value: node.emotion.value,
         })))
-        if (r && typeof r === 'object') {
+        if (r && typeof r === 'object' && r.truncated !== true) {
           for (const node of group) {
-            if (Object.hasOwn(r, node.id) && typeof r[node.id] === 'string') views.set(node.id, r[node.id])
+            if (Object.hasOwn(r, node.id) && typeof r[node.id] === 'string') {
+              const view = r[node.id].trim()
+              if (view && view.length <= 200) views.set(node.id, view)
+            }
           }
         }
       } catch { /* 该会话本地保持等待，不把其他会话带进同一请求 */ }

@@ -310,3 +310,31 @@ test('Round 15：simulate 返回控制符与不可见空白（含 JSON 转义 \\
   assert.deepEqual(await fSplit.run(), { status: 'held', reason: 'incomplete' }, '跨边界拼接攻击词须拦在 simulate 前')
   assert.equal(fSplit.calls.length, 1)
 })
+
+test('skill-mentor：全部阶段传 includeMeta 且不传 maxTokens；任一阶段截断立即拦回 bad-response 并中止后续调用', async () => {
+  const seenOpts = []
+  const ok = fixture()
+  // fixture 默认不转发 opts，这里直接包装 llm.call 验证传参
+  const baseLlm = ok.options.llm
+  ok.options.llm = { call: async (p, o) => { seenOpts.push(o); return baseLlm.call(p, o) } }
+  assert.equal((await ok.run()).status, 'passed')
+  assert.equal(seenOpts.length, 4)
+  for (const o of seenOpts) {
+    assert.equal(o.includeMeta, true)
+    assert.equal(o.maxTokens, undefined)
+  }
+
+  for (const stageIdx of [1, 2, 3, 4]) {
+    for (const truncResp of [
+      (a) => ({ ok: true, truncated: true, finishReason: 'length', text: JSON.stringify(a) }),
+      () => ({ ok: false, errorCode: 'bad_response', truncated: true, finishReason: 'length' }),
+    ]) {
+      const f = fixture((n, a) => {
+        if (n === stageIdx) return truncResp(a)
+      })
+      const res = await f.run()
+      assert.deepEqual(res, { status: 'held', reason: 'bad-response' }, `stage=${stageIdx} 截断须拒绝并返 bad-response`)
+      assert.equal(f.calls.length, stageIdx, `stage=${stageIdx} 截断后不得继续调用后续阶段`)
+    }
+  }
+})

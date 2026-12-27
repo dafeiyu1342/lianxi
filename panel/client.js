@@ -1341,6 +1341,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.timezone': '时区（IANA，留空跟随系统）',
       'settings.windows.timezonePlaceholder': '例如 Asia/Shanghai',
       'settings.budget.title': '预算',
+      'settings.budget.cache.title': '输入缓存命中率',
+      'settings.budget.cache.scope': '自本次引擎启动以来，仅统计已报告的输入。',
+      'settings.budget.cache.dialogue': '私聊步骤（含工具调用）',
+      'settings.budget.cache.background': '后台模型调用',
+      'settings.budget.cache.tokens': '命中 {cached} / 已统计输入 {input} token',
+      'settings.budget.cache.coverage': '已报告 {reported} · 未报告 {unreported}',
+      'settings.budget.cache.empty': '已报告输入为 0 token',
+      'settings.budget.cache.unknown': '未知',
       'settings.budget.dailyLimit': '每日调用上限',
       'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
       'settings.budget.sleepLimit': '睡眠独立预算（0 = 不限）',
@@ -2407,6 +2415,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.windows.timezone': 'Timezone (IANA, blank = system)',
       'settings.windows.timezonePlaceholder': 'e.g. Asia/Shanghai',
       'settings.budget.title': 'Budget',
+      'settings.budget.cache.title': 'Input cache hit rate',
+      'settings.budget.cache.scope': 'Only reported inputs since the engine started.',
+      'settings.budget.cache.dialogue': 'Private chat steps (including tool calls)',
+      'settings.budget.cache.background': 'Background model calls',
+      'settings.budget.cache.tokens': '{cached} cached / {input} reported input tokens',
+      'settings.budget.cache.coverage': '{reported} reported · {unreported} unreported',
+      'settings.budget.cache.empty': '0 reported input tokens',
+      'settings.budget.cache.unknown': 'Unknown',
       'settings.budget.dailyLimit': 'Daily call limit',
       'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
       'settings.budget.sleepLimit': 'Sleep separate quota (0 = unlimited)',
@@ -3270,6 +3286,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-row:last-child{border-bottom:0}
 .lx-row-label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--lx-ink);min-width:0}
 .lx-row-hint{color:var(--lx-muted);font-size:10.5px;line-height:1.55}
+.lx-cache-usage{padding:12px 14px 6px;border-radius:12px;background:var(--lx-bg);font-variant-numeric:tabular-nums}
+.lx-cache-usage h4{margin:0 0 2px;font-weight:600}
+.lx-cache-usage [data-lianxi-cache-rate]{flex:none;color:var(--lx-accent);font-size:16px}
+@media (prefers-reduced-motion:no-preference){.lx-cache-usage{animation:lxFadeIn .18s ease-out}}
 .lx-row-note{margin:2px 0 0;font-size:10.5px;color:var(--lx-mood-color);font-family:ui-monospace,Consolas,monospace}
 .lx-switch{position:relative;flex:0 0 auto;width:44px;height:44px;appearance:none;border:0;background:none;padding:0;cursor:pointer;transition:transform .15s}
 .lx-switch::before{content:"";position:absolute;inset:10px 1px;border-radius:16px;background:var(--lx-soft);border:1px solid var(--lx-line)}
@@ -3834,6 +3854,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 @container lx (max-width:365px){.lx-shell-nav-item .lx-glyph{display:none}}
 @container lx (max-width:720px){
   .lx-shell-top{grid-template-columns:1fr auto;gap:16px;padding:18px var(--lx-gutter)}
+  .lx-page [data-lianxi-group=budget] :is(.lx-input,.lx-select){min-height:44px;font-size:16px}
   .lx-shell-nav{grid-row:2;grid-column:1/-1;width:100%;border-radius:20px;padding:4px}
   .lx-shell .lx-shell-nav-item{flex:1;min-height:44px;gap:4px;padding:8px 2px;border-radius:15px;text-wrap:nowrap}
   .lx-shell .lx-shell-extra .lx-icon-button{width:44px;height:44px}
@@ -5246,7 +5267,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     function TurnMemory({sessionId,turn,seq,t}) {
       if (window.__LIANXI_PREVIEW__ || typeof sessionId !== 'string' || !sessionId.trim() ||
-          /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(sessionId.trim()) || turn?.status !== 'closed' ||
+          (!/^onebot-private-\d+(?:-[A-Za-z0-9][A-Za-z0-9-]{0,63})?$/u.test(sessionId) &&
+            /^(?:[a-z0-9_]+[-:])*group(?:[-:]|$)/i.test(sessionId.trim())) || turn?.status !== 'closed' ||
           !Number.isSafeInteger(turn.turn) ||
           turn.end?.data?.reason?.kind !== 'completed' || turn.end.data.turn !== turn.turn) return null
       // 只接受 DSH 结束节点的持久消息编号。流式片段和不支持该扩展点的旧宿主没有此编号。
@@ -8774,6 +8796,41 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
+    // 仅挂在所有者预算区，沿用状态流。刷新计数不会重建编辑中的预算行。
+    function CacheUsage({ t }) {
+      const [usage, setUsage] = useState(null)
+      useEffect(() => statusHub.subscribe(
+        status => setUsage(status?.cacheUsage), () => setUsage(null),
+      ), [])
+      const sources = ['dialogue', 'background']
+      if (!sources.every(key => {
+        const row = usage?.[key]
+        return row && [row.reported, row.unreported, row.input, row.cached].every(n => Number.isSafeInteger(n) && n >= 0)
+          && row.cached <= row.input
+      })) return null
+
+      const tr = (key, args) => t('settings.budget.cache.' + key, args)
+      const count = n => n.toLocaleString(t('status.experience.locale'))
+      return h('div', { className: 'lx-cache-usage', 'data-lianxi-cache-usage': true },
+        h('h4', null, tr('title')),
+        h('p', { className: 'lx-sub' }, tr('scope')),
+        sources.map(key => {
+          const { reported, unreported, input, cached } = usage[key]
+          let rate = tr('unknown')
+          if (reported && input) {
+            const tenths = Math.round(cached / input * 1000)
+            rate = cached > 0 && tenths === 0 ? '<0.1%' : cached < input && tenths === 1000 ? '>99.9%' : tenths / 10 + '%'
+          }
+          return h('div', { key, className: 'lx-item', 'data-lianxi-cache-source': key },
+            h('div', { className: 'lx-item-head' }, tr(key),
+              h('strong', { 'data-lianxi-cache-rate': true }, rate)),
+            reported > 0 && h('span', { className: 'lx-row-hint' },
+              input ? tr('tokens', { cached: count(cached), input: count(input) }) : tr('empty')),
+            h('span', { className: 'lx-row-hint' },
+              tr('coverage', { reported: count(reported), unreported: count(unreported) })))
+        }))
+    }
+
     function SettingsBody({ t, skillsOnly=false, onSkills }) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
@@ -8967,7 +9024,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
-        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share 预算 上限 写入 闸门 意志力 睡眠 分桶 份额' },
+        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share cache hit tokens 预算 上限 写入 闸门 意志力 睡眠 分桶 份额 缓存 命中率' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
         { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
@@ -9216,6 +9273,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 },
               }),
             })),
+            h(CacheUsage, { t }),
           ),
         ),
 

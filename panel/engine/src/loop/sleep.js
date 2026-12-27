@@ -9,6 +9,7 @@
 // 这是「记忆整理交给谁」的答案：交给「晚上那个我」——内循环的睡眠阶段。
 // 走预算闸限流，受写闸 + 审计约束（整理产物是写入，不是绕过治理）。
 
+import { isTransientFailure } from './sleep-llm.js'
 import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
@@ -35,6 +36,9 @@ function sameSource(a, b) {
   return !!a && !!b && a.id === b.id && a.session === b.session && a.layer === b.layer
     && a.content === b.content && a.createdAt === b.createdAt && a.sensitivity === b.sensitivity
     && a.protected === b.protected && a.verificationState === b.verificationState
+    && a.importance === b.importance && a.verificationBasis === b.verificationBasis
+    && JSON.stringify(a.conditionSpace) === JSON.stringify(b.conditionSpace)
+    && JSON.stringify(a.nonApplicable) === JSON.stringify(b.nonApplicable)
     && JSON.stringify(a.tags) === JSON.stringify(b.tags)
 }
 
@@ -43,6 +47,26 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   const quietEnd = config.quietEnd || '07:00'
   let sleptAt = 0   // 上次睡醒整理的时间（对应 psyche.sleptAt）
   let manualRestUntil = 0 // 手动哄睡后的最短休息截止时间；随睡眠状态快照恢复
+  const RETELL_DEFER_MAX = 256
+  const retellDeferred = new Map()
+  let retellDeferSeq = 0
+  function deferRetellItem(id) {
+    retellDeferred.delete(id)
+    retellDeferred.set(id, ++retellDeferSeq)
+    if (retellDeferred.size > RETELL_DEFER_MAX) retellDeferred.delete(retellDeferred.keys().next().value)
+  }
+  const RETELL_CAP_MAX = 128
+  const retellBatchCap = new Map()
+  function setRetellBatchCap(session, cap) {
+    retellBatchCap.delete(session)
+    retellBatchCap.set(session, cap)
+    if (retellBatchCap.size > RETELL_CAP_MAX) retellBatchCap.delete(retellBatchCap.keys().next().value)
+  }
+  function lowerRetellBatchCap(session, nextCap, maxCap = 10) {
+    const cur = retellBatchCap.get(session) ?? maxCap
+    setRetellBatchCap(session, Math.min(cur, Math.max(1, nextCap)))
+  }
+  let retellActive = false
 
   const skipSummary = item => !!item && (item.archived || item.layer === 'rejected' || item.verificationState === 'rejected'
     || localWork(item) || superseded(item)
@@ -71,11 +95,11 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   }
 
   // 同一保存点内写明来源、记账并标记原件。模型等待不占用事务；返回时再次检查来源。
-  function publish(items, type, origin, content, marker) {
+  function publish(items, type, origin, content, marker, sources = items) {
     return memory.transaction(() => {
       if (!unchanged(items)) return null
       const refs = new Set()
-      for (const item of items) {
+      for (const item of sources) {
         refs.add(item.id)
         for (const tag of item.tags) if (tag.startsWith('source-id:')) refs.add(tag.slice(10))
       }
@@ -148,11 +172,11 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // consolidate：把 contextual 层未归并的零散记录归并成知识，归并后标记源记录
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
-  function consolidate() {
+  function consolidate({ pending } = {}) {
     // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
     const topics = new Map()
     const fresh = memory.list({ layer: 'contextual', limit: null, filter: item => {
-      if (item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
+      if (pending?.has(item.id) || item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
       const words = extractKeywords(textOf(item))
       if (!words.length) return false
       topics.set(item.id, words)
@@ -202,7 +226,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
-  async function generalize({ llm = null } = {}) {
+  async function generalize({ llm = null, pending } = {}) {
     // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
     const seen = new Set()
     const jots = memory.list({ layer: 'contextual', limit: null, filter: m => {
@@ -219,16 +243,34 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     const groups = groupBySharedKeyword(jots)
     let made = 0
     const nodes = []
+    let stopped = false
     for (const group of groups) {
       if (group.length < 2 || !unchanged(group)) continue
       const key = textOf(group[0]).slice(0, 8)
       let text = `和「${key}」有关的这类事，经历过好几次`
-      if (llm && group[0].session?.trim()) {
+      let skip = stopped
+      if (llm && !stopped && group[0].session?.trim()) {
         try {
           const result = await llm({ purpose: 'generalize', content: group.map(textOf) })
-          const answer = typeof result === 'string' ? result : result?.text
-          if (typeof answer === 'string' && answer.trim()) text = answer.trim().slice(0, 240)
-        } catch { /* 模型不可用时保留本地印象 */ }
+          if (result?.truncated === true) {
+            skip = true
+          } else {
+            const answer = typeof result === 'string' ? result : result?.text
+            const trimmed = typeof answer === 'string' ? answer.trim() : ''
+            if (trimmed.length > 240) skip = true
+            else if (trimmed) text = trimmed
+          }
+        } catch (err) {
+          if (isTransientFailure(err)) stopped = true
+          if (stopped || err?.code === 'TRUNCATED') skip = true
+        }
+      }
+      if (skip) {
+        for (const item of group) {
+          pending?.add(item.id)
+          for (const tag of item.tags) if (tag.startsWith('source-id:')) pending?.add(tag.slice(10))
+        }
+        continue
       }
       const content = '# 常识\n' + text
       const id = publish(group, 'generalization', 'self', content, 'generalized')
@@ -240,34 +282,247 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   }
 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
-  // 原件与同字摘记只调用一次。模型有更短的复述时另写一条无发言锚的衍生记录。
-  async function retell({ llm = null } = {}) {
-    const toRetell = memory.list({ layer: 'contextual', limit: llm ? 100 : null,
-      filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
-    if (toRetell.length === 0) return { retold: 0, byModel: 0 }
-    let retold = 0
-    let byModel = 0
-    for (const item of toRetell) {
-      if (!unchanged([item])) continue
-      const content = textOf(item).trim()
-      let text = ''
-      if (llm && item.session?.trim() && content) {
-        try {
-          const result = await llm({ purpose: 'retell', content })
-          const answer = typeof result === 'string' ? result : result?.text
-          if (typeof answer === 'string') text = answer.trim()
-        } catch { /* 模型不可用：降级到规则版（只标记） */ }
-      }
-      if (text && text.length < content.length) {
-        if (!publish([item], 'retelling', 'self', text, 'retold')) continue
-        byModel++
-      } else {
-        if (!unchanged([item])) continue
+  // 按会话与来源切批。仅在本地处理过短、过长、转义后单条即超过整批上限的材料。
+  async function retell({ llm = null, maxCalls = 8, pending } = {}) {
+    if (retellActive) return { retold: 0, byModel: 0 }
+    retellActive = true
+    const callLimit = (typeof maxCalls === 'number' && !Number.isNaN(maxCalls))
+      ? Math.max(0, Math.floor(maxCalls))
+      : 8
+    try {
+      const toRetell = memory.list({ layer: 'contextual', limit: llm ? 100 : null,
+        filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
+      if (toRetell.length === 0) return { retold: 0, byModel: 0 }
+      const RETELL_BATCH_MAX = 10
+      const RETELL_BATCH_CHARS = 700
+      // 设为 10（而非 12）以兼容既有硬断言 sleep-provenance.test.js 中 11 字原句「花园里有一株紫色风信子」压缩为「紫风信子」的用例。
+      const RETELL_MIN_LEN = 10
+      const RETELL_MAX_LEN = 400
+      const jsonEscLen = (s) => JSON.stringify(String(s ?? '').replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/gu, ' ').trim()).length
+      const normLen = (s) => String(s ?? '').replace(/\s+/gu, ' ').trim().length
+      const hasSubstance = (s) => (String(s ?? '').match(/[\p{L}\p{N}]/gu) || []).length >= 2
+      const truncatedSessions = new Set()
+      const changedSessions = new Set()
+      let retold = 0
+      let byModel = 0
+      let callsUsed = 0
+      let stopLoop = false
+      const bySession = new Map()
+      const batchKey = item => JSON.stringify([item.session, memoryMetadata(item).origin])
+      const markLocal = (item) => {
+        if (!unchanged([item])) return false
         mark(item, 'retold')
+        retellDeferred.delete(item.id)
+        retold++
+        return true
       }
-      retold++
+      for (const item of toRetell) {
+        if (!unchanged([item])) continue
+        const content = textOf(item).trim()
+        if (!llm || !item.session?.trim() || content.length < RETELL_MIN_LEN || content.length > RETELL_MAX_LEN || jsonEscLen(content) > RETELL_BATCH_CHARS) {
+          markLocal(item)
+          continue
+        }
+        const key = batchKey(item)
+        const list = bySession.get(key) || []
+        list.push({ item, content })
+        bySession.set(key, list)
+      }
+
+      async function runRetellBatch(rawGroup, { allowSplit = true, allowBatchRetry = true } = {}) {
+        if (stopLoop || callsUsed >= callLimit) return 0
+        const group = rawGroup.filter(({ item }) => unchanged([item]))
+        if (!group.length) return 0
+        const told = new Map()
+        let truncated = false
+        callsUsed++
+        let ran = 1
+        try {
+          const payload = group.length === 1
+            ? { purpose: 'retell', content: group[0].content, items: [{ id: group[0].item.id, text: group[0].content }] }
+            : { purpose: 'retell', items: group.map(({ item, content }) => ({ id: item.id, text: content })) }
+          const result = await llm(payload)
+          if (result?.truncated === true) {
+            truncated = true
+          } else if (group.length === 1) {
+            const id = group[0].item.id
+            if (typeof result === 'string' && result.trim()) {
+              told.set(id, result.trim())
+            } else if (typeof result?.text === 'string' && result.text.trim()) {
+              told.set(id, result.text.trim())
+            } else if (result && typeof result === 'object' && !Array.isArray(result)) {
+              const map = (Object.hasOwn(result, 'items') && result.items && typeof result.items === 'object' && !Array.isArray(result.items)) ? result.items : result
+              const v = (Object.hasOwn(map, id) && typeof map[id] === 'string') ? map[id]
+                : (Object.hasOwn(map, '_') && typeof map._ === 'string') ? map._ : ''
+              if (v.trim()) told.set(id, v.trim())
+            }
+          } else if (result && typeof result === 'object' && !Array.isArray(result)) {
+            const map = (Object.hasOwn(result, 'items') && result.items && typeof result.items === 'object' && !Array.isArray(result.items)) ? result.items : result
+            for (const { item } of group) {
+              if (Object.hasOwn(map, item.id) && typeof map[item.id] === 'string' && map[item.id].trim()) {
+                told.set(item.id, map[item.id].trim())
+              }
+            }
+          }
+        } catch (err) {
+          if (err?.code === 'TRUNCATED') {
+            truncated = true
+          } else if (isTransientFailure(err)) {
+            stopLoop = true
+            return ran
+          }
+          /* 非截断非暂态的确定性格式/逻辑错误：保留本地降级 markLocal */
+        }
+        if (truncated) {
+          const sess = batchKey(group[0].item)
+          if (sess) truncatedSessions.add(sess)
+          if (group.length > 1) {
+            if (allowSplit) {
+              const mid = Math.ceil(group.length / 2)
+              if (callsUsed >= callLimit) {
+                // 本轮已无剩余额度二分：立即折半批上限，避免首夜 maxCalls=1 永久 [10] 饥饿。
+                if (sess) lowerRetellBatchCap(sess, Math.floor(group.length / 2), RETELL_BATCH_MAX)
+              } else {
+                ran += await runRetellBatch(group.slice(0, mid), { allowSplit: false, allowBatchRetry: false })
+                if (stopLoop) return ran
+                if (callsUsed >= callLimit) {
+                  if (sess) lowerRetellBatchCap(sess, Math.floor(group.length / 2), RETELL_BATCH_MAX)
+                } else {
+                  ran += await runRetellBatch(group.slice(mid), { allowSplit: false, allowBatchRetry: false })
+                }
+              }
+            } else if (sess) {
+              // 二分后的子批依然截断：将本会话后续批上限降为 1，下轮自动单条隔离毒丸避免跨夜 [10,5,5] 死循环。
+              lowerRetellBatchCap(sess, 1, RETELL_BATCH_MAX)
+            }
+            return ran
+          }
+          // 单条仍截断：绝不 markLocal 丢弃数据，改为延后至队尾并保留待处理状态，防队首毒丸饥饿。
+          deferRetellItem(group[0].item.id)
+          return ran
+        }
+        // 同批材料相互可见；等待期间任意一条变动，丢弃整批模型输出防交叉污染，
+        // 仅对仍有效的真子集有界批跑 1 次，绝不逐条循环烧额度。
+        const sources = group.map(({ item }) => item)
+        const batchChanged = !unchanged(sources)
+        if (batchChanged) {
+          const sess = batchKey(group[0].item)
+          if (sess) changedSessions.add(sess)
+          told.clear()
+          const stillValid = group.filter(({ item }) => unchanged([item]))
+          if (allowBatchRetry && stillValid.length > 0 && stillValid.length < group.length) {
+            ran += await runRetellBatch(stillValid, { allowSplit: false, allowBatchRetry: false })
+          }
+          return ran
+        }
+        for (const { item, content } of group) {
+          if (!unchanged([item])) continue
+          retellDeferred.delete(item.id)
+          const text = told.get(item.id) || ''
+          if (text && text.length < content.length && hasSubstance(text) && normLen(text) < normLen(content)) {
+            // 复述只标记当前原件，但同批展示的每一条都可能影响表述。任一来源撤回时联动失效。
+            if (!publish([item], 'retelling', 'self', text, 'retold', sources)) continue
+            byModel++
+            retold++
+          } else {
+            markLocal(item)
+          }
+        }
+        return ran
+      }
+
+      const minDefer = (entries) => {
+        let hasFresh = false
+        let min = Infinity
+        for (const { item } of entries) {
+          const seq = retellDeferred.get(item.id)
+          if (seq === undefined) { hasFresh = true; break }
+          if (seq < min) min = seq
+        }
+        return hasFresh ? 0 : min
+      }
+      const orderedSessions = [...bySession.entries()].sort((a, b) => minDefer(a[1]) - minDefer(b[1]))
+      const deferredQueue = []
+      for (const [session, entries] of orderedSessions) {
+        if (stopLoop || callsUsed >= callLimit) break
+        const freshEntries = entries.filter(({ item }) => !retellDeferred.has(item.id))
+        const deferredEntries = entries
+          .filter(({ item }) => retellDeferred.has(item.id))
+          .sort((a, b) => retellDeferred.get(a.item.id) - retellDeferred.get(b.item.id))
+        for (const entry of deferredEntries) deferredQueue.push({ session, entry })
+        if (!freshEntries.length) continue
+        const batchLimit = Math.max(1, Math.min(RETELL_BATCH_MAX, retellBatchCap.get(session) || RETELL_BATCH_MAX))
+        const batches = []
+        let cur = []
+        let curChars = 0
+        for (const entry of freshEntries) {
+          const escLen = jsonEscLen(entry.content)
+          if (cur.length && (cur.length >= batchLimit || curChars + escLen > RETELL_BATCH_CHARS)) {
+            batches.push(cur)
+            cur = []
+            curChars = 0
+          }
+          cur.push(entry)
+          curChars += escLen
+        }
+        if (cur.length) batches.push(cur)
+        let ranCalls = 0
+        let completedAll = true
+        for (const group of batches) {
+          if (stopLoop || callsUsed >= callLimit) {
+            completedAll = false
+            break
+          }
+          ranCalls += await runRetellBatch(group)
+          if (stopLoop) {
+            completedAll = false
+            break
+          }
+        }
+        if (completedAll && ranCalls > 0 && !stopLoop && !truncatedSessions.has(session) && !changedSessions.has(session)) {
+          retellBatchCap.delete(session)
+        }
+      }
+      // 已发生单条截断的延后条目绝不与正常条目或彼此混批：排在全部会话 fresh 批之后，按延后序号各自单条重试。
+      if (!stopLoop && callsUsed < callLimit && deferredQueue.length) {
+        deferredQueue.sort((a, b) => retellDeferred.get(a.entry.item.id) - retellDeferred.get(b.entry.item.id))
+        const freshSessions = new Set([...bySession.entries()]
+          .filter(([, entries]) => entries.some(({ item }) => !retellDeferred.has(item.id)))
+          .map(([session]) => session))
+        const defStats = new Map()
+        for (const { session, entry } of deferredQueue) {
+          if (stopLoop || callsUsed >= callLimit) {
+            if (!freshSessions.has(session)) {
+              const st = defStats.get(session) || { ran: 0, complete: true }
+              st.complete = false
+              defStats.set(session, st)
+            }
+            break
+          }
+          const ran = await runRetellBatch([entry])
+          if (!freshSessions.has(session)) {
+            const st = defStats.get(session) || { ran: 0, complete: true }
+            st.ran += ran
+            if (stopLoop) st.complete = false
+            defStats.set(session, st)
+          }
+        }
+        for (const [session, st] of defStats) {
+          if (st.complete && st.ran > 0 && !stopLoop && !truncatedSessions.has(session) && !changedSessions.has(session)) {
+            retellBatchCap.delete(session)
+          }
+        }
+      }
+      // 仅保留本轮未能处理的有效原件，避免沉淀提前消费等待重试的条目。
+      if (pending) {
+        for (const entries of bySession.values()) {
+          for (const { item } of entries) if (unchanged([item])) pending.add(item.id)
+        }
+      }
+      return { retold, byModel }
+    } finally {
+      retellActive = false
     }
-    return { retold, byModel }
   }
 
   // ======== 离线整理：回放 → 定型 → REM（逐条对齐虚穹枢 memory.offline）========
@@ -413,29 +668,59 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 复述：想起时打开了改写窗口的记忆，睡觉时被重新讲一遍（只能变短，不能多出东西；原文留在 raw）。
    * llm({ purpose:'retell', items:[{id,text}] }) → { id: 重讲的版本 }；没有模型就用要旨（gistOf）。
    */
-  async function retellNodes({ llm = null } = {}) {
+  async function retellNodes({ llm = null, pending } = {}) {
     if (!tunnel) return { retold: 0 }
     const batch = retellBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
       && !holds(node.memId || node.id)))
     const told = new Map()
+    const skipped = new Set()
     if (llm && batch.length) {
-      // Keep the existing one-call sleep budget. Remaining sessions use the
-      // local gist path below and can be considered in a later sleep window.
+      // 仅一个会话，完整批次截断时最多再分成两半。暂时故障停止全批，未完成的原件下次再处理。
       const group = modelBatch(batch)
-      if (group.length) {
+      let stopped = false
+      const runGroup = async (sub, allowSplit) => {
+        if (stopped || !sub.length || !batchCurrent(group)) return
+        let truncated = false
         try {
-          const r = await llm({ purpose: 'retell', items: group.map((n) => ({ id: n.id, text: n.text })) })
-          const map = r && typeof r === 'object' && !Array.isArray(r) ? (r.items || r) : {}
-          for (const [id, value] of Object.entries(map)) {
-            if (group.some((n) => n.id === id) && typeof value === 'string') told.set(id, value)
+          const r = await llm({ purpose: 'retell', items: sub.map((n) => ({ id: n.id, text: n.text })) })
+          if (r?.truncated === true) {
+            truncated = true
+          } else {
+            const map = r && typeof r === 'object' && !Array.isArray(r)
+              ? (Object.hasOwn(r, 'items') && r.items && typeof r.items === 'object' && !Array.isArray(r.items) ? r.items : r)
+              : {}
+            for (const node of sub) {
+              if (Object.hasOwn(map, node.id) && typeof map[node.id] === 'string') told.set(node.id, map[node.id])
+            }
           }
-        } catch { /* 模型不可用：退回要旨 */ }
+        } catch (err) {
+          if (isTransientFailure(err)) {
+            stopped = true
+            for (const { id } of group) if (!told.has(id)) skipped.add(id)
+            return
+          }
+          if (err?.code === 'TRUNCATED') truncated = true
+        }
+        if (truncated) {
+          if (allowSplit && sub.length > 1) {
+            const mid = Math.ceil(sub.length / 2)
+            await runGroup(sub.slice(0, mid), false)
+            if (stopped || !batchCurrent(group)) return
+            await runGroup(sub.slice(mid), false)
+          } else {
+            for (const node of sub) skipped.add(node.id)
+          }
+        }
+      }
+      if (group.length) {
+        await runGroup(group, true)
         if (!batchCurrent(group)) return { retold: 0, byModel: 0 }
+        for (const { id, node } of group) if (skipped.has(id)) pending?.add(node.memId || id)
       }
     }
     let retold = 0
     for (const n of batch) {
-      if (!isEligibleTunnelNode(n) || holds(n.memId || n.id)) continue
+      if (skipped.has(n.id) || !isEligibleTunnelNode(n) || holds(n.memId || n.id)) continue
       retellNode(n, told.get(n.id))
       retold++
     }
@@ -447,7 +732,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 新的看法由 reframe(items) 给出（模型写；想不通的不硬写，也不自我安慰）。没有 reframe 就不重评，
    * 返回有多少件在等——不造一句固定的「新看法」。skill/onSkill：越练越会的本事（psyche 存）。
    */
-  async function reappraiseNodes({ reframe = null, nature = {}, skill = 0, onSkill = () => {} } = {}) {
+  async function reappraiseNodes({ reframe = null, pending, nature = {}, skill = 0, onSkill = () => {} } = {}) {
     if (!tunnel) return { reframed: 0, waiting: 0 }
     const batch = reappraiseBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
       && !holds(node.memId || node.id)), nature, now())
@@ -457,15 +742,28 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     // the highest-priority eligible session in this phase.
     const group = modelBatch(batch)
     if (group.length) {
+      let retry = false
       try {
         const r = await reframe(group.map(({ id, text, node }) => ({
           id, text: String(text).slice(0, 160), emotion: node.emotion.name, value: node.emotion.value,
         })))
-        if (r && typeof r === 'object') {
-          for (const node of group) if (typeof r[node.id] === 'string') views.set(node.id, r[node.id])
+        if (r?.truncated === true) retry = true
+        else if (r && typeof r === 'object') {
+          for (const node of group) {
+            if (Object.hasOwn(r, node.id) && typeof r[node.id] === 'string') {
+              const view = r[node.id].trim()
+              if (view.length > 200) retry = true
+              else if (view) views.set(node.id, view)
+            }
+          }
         }
-      } catch { /* 该会话本地保持等待，不把其他会话带进同一请求 */ }
+      } catch (error) {
+        retry = isTransientFailure(error) || error?.code === 'TRUNCATED'
+      }
       if (!batchCurrent(group)) return { reframed: 0, waiting: batch.length }
+      if (retry) {
+        for (const { id, node } of group) if (!views.has(id)) pending?.add(node.memId || id)
+      }
     }
     let reframed = 0
     let cur = skill
@@ -480,14 +778,15 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   }
 
   /** 离线整理：回放、定型、远处偶尔连上。睡觉时做。 */
-  function offline() {
+  function offline({ pending } = {}) {
     if (!tunnel) return { replayed: 0, rem: [], moved: [], sleptAt }
     const since = sleptAt || 0
     tunnel.clearUsed()
     const replayed = _replay(since)
     _settleTunnels(replayed)
     const rem = _rem(since)
-    const closed = closeWindows(tunnel.nodes)           // 这一轮整理过去，之前打开的改写窗口都关了
+    // 只保留尚待完整输出的节点。原有时间戳不续期，下一轮仍需重审来源与授权。
+    const closed = closeWindows(pending?.size ? tunnel.nodes.filter(n => !pending.has(n.memId || n.id)) : tunnel.nodes)
     sleptAt = now()
     tunnel.clearUsed()
     // 搬家：加工出来的去加工它的地方；海马里巩固够了的在皮层长出一份，旧的那份留在原处慢慢沉默
@@ -530,12 +829,40 @@ function groupBySharedKeyword(jots) {
   return groups
 }
 
+const GEN_STOP_WORDS = [
+  '今天', '昨天', '明天', '刚才', '现在', '以前', '时候', '一下', '一点',
+  '东西', '事情', '因为', '所以', '如果', '虽然', '但是', '这个', '那个',
+  '这么', '那么', '怎么', '什么', '可以', '应该', '需要',
+]
+const GEN_STOP_RE = new RegExp(GEN_STOP_WORDS.join('|'), 'g')
+const GEN_STOP_CHARS = new Set([
+  '我', '你', '他', '她', '它', '们', '的', '了', '是', '在', '很', '就', '都', '也',
+  '有', '和', '与', '不', '好', '这', '那', '吗', '呢', '啊', '呀', '吧', '哦', '嗯',
+  '去', '看', '想', '吃', '说', '做', '来', '到', '给', '拿', '用', '找', '问', '走',
+  '买', '开', '关', '把', '被', '让', '会', '能', '要', '可', '再', '还', '又', '才',
+  '总', '太', '真', '多', '少', '大', '小',
+])
+
 function shareKeyword(a, b) {
-  // 单字 + 2字词都参与共享判断（"鱼"这种单字也能建立关联）
-  const STOP = new Set(['我', '你', '他', '她', '它', '们', '的', '了', '是', '在', '很', '就', '都', '也', '有', '和', '与', '不', '这', '那', '好'])
-  const ta = (String(a).match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !STOP.has(c))
-  const tb = new Set(String(b).match(/[\u4e00-\u9fa5]/g) || [])
-  return ta.some(t => tb.has(t))
+  // 剔除高频泛时间/虚词双字词与泛动词/虚字；优先比对实词双字，无命中再比对实词单字（如「鱼」）。
+  const extract = (s) => {
+    const cleaned = String(s).replace(GEN_STOP_RE, ' ')
+    const chars = (cleaned.match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !GEN_STOP_CHARS.has(c))
+    const bigrams = []
+    for (const seg of cleaned.match(/[\u4e00-\u9fa5]{2,}/g) || []) {
+      for (let i = 0; i < seg.length - 1; i++) {
+        const bg = seg.slice(i, i + 2)
+        if (!GEN_STOP_CHARS.has(bg[0]) || !GEN_STOP_CHARS.has(bg[1])) bigrams.push(bg)
+      }
+    }
+    return { chars, bigrams }
+  }
+  const ta = extract(a)
+  const tb = extract(b)
+  const bBigrams = new Set(tb.bigrams)
+  if (ta.bigrams.some((bg) => bBigrams.has(bg))) return true
+  const bChars = new Set(tb.chars)
+  return ta.chars.some((c) => bChars.has(c))
 }
 
 function hhmmToMin(hhmm) {

@@ -319,7 +319,7 @@ const asText=node=>typeof node==='string'?node:node?.children.map(asText).join('
 
 test('真实回合扩展点只接受可核对的私聊；普通成员、跨窗口和群聊不发起摘要读取',async t=>{
   const ui=browser(t)
-  for(const bad of [{sessionId:'onebot-group-example'},{seq:13},{turn:{...ui.props.turn,status:'open'}},
+  for(const bad of [{sessionId:'onebot-group-example'},{sessionId:'dsh-onebot-group-123'},{seq:13},{turn:{...ui.props.turn,status:'open'}},
     {turn:{...ui.props.turn,data:{get:()=>({closing:null})}}}]){
     assert.equal(ui.render(bad),null)
     assert.equal(ui.hasStream(),false)

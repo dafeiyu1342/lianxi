@@ -18,6 +18,7 @@
 //   · about：提取主题，并转成她的视角（你↔我互换），聚合在乎时「同一件事换个说法」才对得上
 
 import { EMOTIONS, NATURE } from './emotion.js'
+import { policyIssues } from '../core/skill-policy.js'
 
 const KNOWN = new Set(EMOTIONS)
 
@@ -58,9 +59,21 @@ const SOOTHING_IDS = new Set(['comfort', 'apology', 'affection', 'praise', 'than
 const CAP = 0.4
 
 // 只排除明确属于他人或被引用的内容，转折后用户自己的感受仍参与判断。
-const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他|她|他们|她们|朋友|同事|同学|老板|用户|对方)/gu
+const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他|她|他们|她们|别人|有人|朋友|同事|同学|老板|用户|对方)/gu
 const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经)*(?:告诉我|提到|表示|说过|说|觉得)/u
 const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
+
+// 仅认可引号外、末句明确声明的转述。仍需调用方确认是否夹有个人感受或纠正。
+export function isQuotedReport(text) {
+  const note = /[，,。！？!?；;\n]\s*我(?:只是|仅(?:仅)?是?|不过是)(?:在|[把将][^，,。！？!?；;\n]{1,12})?(?:引用|转述|复述)[^，,。！？!?；;\n但却我]{0,16}[。.]?\s*$/u.exec(text)
+  if (!note) return false
+  const before = text.slice(0, note.index)
+  if (personalStance(outsideQuotes(before))) return false
+  return QUOTES.some(([open, close]) => {
+    const from = before.indexOf(open)
+    return from >= 0 && before.lastIndexOf(close) > from + open.length
+  })
+}
 
 function reportedRanges(text) {
   const ranges = []
@@ -76,7 +89,8 @@ function reportedRanges(text) {
     const start = reporter.index + reporter[0].length
     const tail = text.slice(start, Math.min(text.length, start + 12))
     const verb = REPORT_VERB.exec(tail)
-    if (verb) addUntilClauseEnd(start + verb.index + verb[0].length)
+    if (/^(?:刚才|之前)?(?:夸|称赞|表扬)/u.test(tail)) addUntilClauseEnd(start)
+    else if (verb) addUntilClauseEnd(start + verb.index + verb[0].length)
   }
 
   // 他人归属或明确说明为引用的引文不作为用户本人的情绪。
@@ -104,10 +118,13 @@ function isNegated(text, start) {
   return /(?:不|没|没有|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于|说|讲|表达|表示|承认|觉得|认为|算|算是|要|会|想)*$|(?<![特分告离区辞])别(?:太|再|那么)?$/u.test(before)
 }
 
-function isNegatedApology(text, start) {
+function isNegatedApology(text, start, end) {
   const before = text.slice(Math.max(0, start - 24), start)
     .split(/[，。！？!?；;\n]/u).at(-1)
     .replace(/[\s“”‘’「」『』"':：]/gu, '')
+  if (/(?:不是|没有|没)(?:在|想|要)?(?:向你|跟你|给你)?$/u.test(before)) return true
+  const after = text.slice(end,end+14)
+  if (/^[，,、\s]*(?:行了吧|还不行吗|满意了吧|总行了吧)/u.test(after)) return true
   return /(?:没(?:有)?|不(?:想|用)?|并不|未)[^，。！？!?；;\n]{0,12}(?:说|讲|表达|承认|道歉)$/u.test(before)
 }
 
@@ -137,7 +154,7 @@ const RULES = [
     re: /对不起|抱歉|不好意思|向你道歉|道个歉|我错了|(?:刚才|刚刚)?我?(?:说话|话)(?:太)?重了|是我不对|怪我/g,
     her: { 感激: 0.1, 喜: 0.08 }, user: { 内疚: 0.4 } },
   { id: 'wrong', corrected: true, label: '被指出弄错',
-    re: /你(?:弄错|搞错|说错|记错|想错|理解错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
+    re: /你(?:把(?<target>[^，。！？!?\n]{1,12}))?(?:弄错|搞错|说错|记错|写错|听错|想错|理解错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
     her: { 羞愧: 0.15 }, user: {} },
   { id: 'reproach', label: '被说不在乎', nuances: ['sulking'],
     re: /(?:是不是|你)(?:真的)?不(?:爱|喜欢|在乎|关心|想理|理)我/g,
@@ -243,7 +260,7 @@ const DEMONSTRATIVE = /^(?:这样|那样|这个|那个|这|那|什么|怎么|这
  *   2. 去掉后没剩多少（「我今天被老板骂了，好难过」的事在前一句）就看前一小句、再看后一小句
  *   3. 都没有「事」：规则有 label 就用 label（被夸 / 被骂 / 被喜欢……）；否则用带触发词的整小句
  * @param {string} text
- * @param {Array<{index:number,text:string,subject?:boolean,label?:string}>} hits 命中的触发，按出现顺序
+ * @param {Array<{index:number,text:string,target?:string,subject?:boolean,label?:string}>} hits 命中的触发，按出现顺序
  */
 export function aboutOf(text, hits = []) {
   const raw = String(text ?? '')
@@ -255,6 +272,8 @@ export function aboutOf(text, hits = []) {
   }
   if (!clauses.length) return ''
   const hit = hits[0] || null
+  // “你把我的要求记错了”中的对象仍是主题，不能从邻句捡起他人的评价。
+  if (hit?.target) return toHerView(cleanClause(hit.target)).slice(0, ABOUT_MAX)
   let idx = 0
   if (hit) {
     const i = clauses.findIndex((c) => hit.index >= c.from && hit.index < c.to)
@@ -273,12 +292,130 @@ export function aboutOf(text, hits = []) {
   }
   for (const i of [idx, idx - 1, idx + 1]) {
     if (i < 0 || i >= clauses.length) continue
+    if (i !== idx && hit?.id === 'wrong' && outsideQuotes(clauses[i].text) !== clauses[i].text) continue
     const t = topicOf(clauses[i])
     if (t) return toHerView(t).slice(0, ABOUT_MAX)
   }
   if (hit && hit.label) return hit.label
   const whole = cleanClause(clauses[idx].text)
   return toHerView(whole || cleanClause(raw)).slice(0, ABOUT_MAX)
+}
+
+// 转述不等于本人表态。判定前先分开转述者、引文和引号外的个人意见。
+const QUOTED = /“[^”]{1,400}”|「[^」]{1,400}」|『[^』]{1,400}』|‘[^’]{1,400}’|"[^"]{1,400}"/gu
+const outsideQuotes = text => text.replace(QUOTED, '')
+const personalStance = text => /我(?:很|也|却|自己|真|好|太|十分|并不|不|没|想|觉得|认为|挺|倒|才|其实|的(?:看法|要求|问题)|同意|反对|喜欢|由衷)|不同意|不是我的|并不是|没有在|真心|对不起|抱歉|谢谢|失望|难过|伤心|生气|其实|但是|不过我|感谢|感激|辛苦|多亏|没关系|别自责|别难过|承认|认错|补救|道歉|愿意再试|(?:说|记|听|搞|弄|写)错了/u.test(text)
+const PRAISE = /(?:靠谱|可靠|靠得住|放心|贴心|用心|细心|省心|省事|准时|周到|周全|机灵|高效|效率|仔细|专业|利落|严谨|合适|尊重|守信|保密|帮手|能干|能耐|本事|了不起|厉害|给力|漂亮|听话|体贴|巴适|犀利|得劲|叻|巴闭|好样的|不愧是)|(?:真|太|很|好|挺|蛮|怪|忒|够|咁|几|幾)(?:有|会|懂|能|好|行|棒|牛|强|快|准|稳|可以|不错)|(?:做|干|办|处理)得.{0,4}(?:好|棒|漂亮|妙)/u
+const EVALUATION = /(?:真|确实|挺|好|蛮|太|怪|够|幾|得很|名不虚传|不愧|了不起)/u
+const NEGATIVE = /[?？]|如果|假如|要是|别人|他说|她说|不是反话|真诚|发自内心|不(?!错|赖|愧)|没有|糟|笨|差劲|垃圾|讨厌|烦|生气|失望|无语|作品|照片|画的|写的/u
+function directPraise(text, judged) {
+  if (/幸好|还好|好在|感谢|口误|我(?:自己|刚才|之前|前面)?(?:说|记|讲|弄|搞)(?:反|错)|我没说清/u.test(text)) return false
+  if (text.length > 38 || personalStance(text) || NEGATIVE.test(text)) return false
+  const self = /[你您]|鲢汐/u.test(text)
+  const start = text.replace(/^[哎哟呀啊哈呵嗯哦唔嚯，,。！!…\s]*/u, '')
+  if (!self && !/^(?:这(?:也|事|次|下|回|活|操作|效率|安排|效果)|(?:干|办|整|弄|搞|做|处理|安排)得|真|还真|可真|挺|蛮|怪|太|好|很|非常|果然|不愧|厉害|漂亮)/u.test(start)) return false
+  const positive = judged?.feelings
+  const warm = positive && Math.max(positive.喜 || 0,positive.感激 || 0,positive.自豪 || 0) >= .2
+  return PRAISE.test(text) || (EVALUATION.test(text) && (warm || /(?:你|您|得|办事|这次).{0,8}(?:可真|还真|真系|是真|挺有|真有|真够)/u.test(text)))
+}
+
+// 顺序很重要。“没做成，后来补好了”和“本来做对了，后来改错了”不能按同一个词下结论。
+const MISSTEP = /迟到|晚了|超时|耽误|错过|来不及|弄丢|忘了|忘记|漏[了掉发看记]|搞砸|出错|失误|失约|失败|误删|丢失|作废|损坏|泄露|泄密|[弄搞记写发算寄填改听认看传订说选放报排抄点调摆拿][错反乱]|[打弄摔拆][坏碎]|(?:没(?:有)?|未)(?:能|按|做到|注意|看到|赶上|来得及|保存|成功|遵守|守住|开始|完成)/u
+const DAMAGE = /(?:看|读|听|用|打|分|进|约)不(?:到|清|了|开|去)|(?:根本|再也|都)(?:不能|没法|无法|.{1,4}不了)|(?:害|让).{0,8}(?:等|重来|重做|没机会|赶不上|被拦)|只能.{0,6}重来/u
+const NOT_HAPPENED = /(?:险些|差点|差一点|好在没|幸亏没|避免了|防止了)|(?:没有|并未|从未|没|未曾|避免|防止)(?:再|出现|不小心)?(?:出错|犯错|弄错|搞错|忘|漏|迟到|改|动|发|告诉|删|错过|泄露|耽误)/u
+const RESTORED = /(?:改回|换回|找回|还原|挽回|补齐|补上|修复|修好|恢复|修正|纠正|改正|撤回|改好|解决|补发)(?:来|了|完|好|并|成功|正常|到|正确|$)/u
+const SHARED = /公布|公开|宣布|群发|转发|透露|泄露|说出|通知|发(?:到|给|出)|告诉(?:了)?(?:大家|所有|全|别人)|剧透/u
+
+function violated(request, part) {
+  if (!request || /改主意|现在可以|取消限制|不用保密/u.test(request)) return false
+  const privateOnly = /私发|私下|单独|只(?:是)?(?:发)?给你|仅你可见|未公开|告诉了?你一个人/u.test(part)
+  if (!privateOnly && /(?:保密|保守秘密|保留惊喜)/u.test(request) && SHARED.test(part)) return true
+  // 否定约束优先比较相同的动作，再看表述不同、后果相同的公开与覆盖操作。
+  for (const m of request.matchAll(/(?:别|不要|请勿|不许|不能|禁止|不准|先不|不可以|不用再)([^，。！？；;\n]{1,40})/gu)) {
+    const ban = m[1].replace(/^(?:提前|主动|随便|直接|擅自|再|去|给我|帮我)+/u,'')
+      .replace(/[了啊哦呀啦]+$/u,'').replace(/[我你]的/gu,'')
+    const actual = part.replace(/[了过]/gu,'').replace(/[我你]的/gu,'')
+    if (ban.length >= 2 && actual.includes(ban)) return true
+    // 时间、地点、选项等常带“定在、写的是、改成”等不同补语，不能只比较动词。
+    const target = /^(定|设|约|选|订|买|安排|写|填|改|换|放|用|坐)(?:成|为|在|到)?(.{2,12})$/u.exec(ban)
+    if (target && (actual.includes(target[1]) || (/^[定设]$/u.test(target[1]) && /[定设]/u.test(actual)))) {
+      const value = target[2].replace(/的$/u,'')
+      const at = actual.indexOf(value)
+      const numeral = /[零一二两三四五六七八九十百0-9]/u
+      if (at !== -1 && !(at > 0 && numeral.test(value[0]) && numeral.test(actual[at-1]))) return true
+    }
+    const secret = /^(?:透露|剧透|告诉我|说|揭晓)(.{1,12})(?:是谁|是什么|叫什么)$/u.exec(ban)
+    if (secret && actual.includes(secret[1]) && /(?:是|叫)(?!谁|什么)/u.test(actual) && !/不说|不告诉/u.test(actual)) return true
+    // “不要覆盖底稿”和“把底稿覆盖了”有同一动作和对象，不能只按字序判断。
+    const operation = /^(删除|删掉|删|改动|修改|改|覆盖|清空|替换|重写|打开|关闭|拆开|拆封|发布|公开)(.+)$/u.exec(ban)
+    if (operation && part.includes(operation[2]+operation[1])) return true
+    const destination = /(?:交给|放到|送给|交到|传给|发给)(.{1,12})$/u.exec(ban)
+    if (destination && part.replace(/了/gu,'').includes(destination[0])) return true
+    if (/告诉.{0,6}人/u.test(ban) && /告诉/u.test(part)) return true
+    if (!privateOnly && SHARED.test(ban) && SHARED.test(part)) return true
+    if (/^(?:删|删除|清空|改|改动|修改|动|覆盖|替换|重写)$/u.test(ban) && part.includes(ban)) return true
+  }
+  return false
+}
+
+function replyOutcome(request, reply) {
+  if (/[?？]|假如|如果|要是|万一|举例|比如/u.test(reply)) return null
+  // 沿用技能回测的倾听规则，只有明确拒绝建议时才用它判断回应是否偏离。
+  if (/(?:只想|只要|只需).{0,10}听|(?:别|不要|不用|不想).{0,8}(?:教我|建议|分析|讲道理)/u.test(request)
+      && policyIssues(reply,request).includes('listen-first')) return 'irony'
+  let outcome = null
+  for (const part of outsideQuotes(reply).split(/[，,。！!；;\n]|但是|但|后来|结果|然而|不过|却/u)) {
+    if (!part || /(?:将会|打算|准备|我会|我想|我可以|要不要|你(?:曾|刚才)?[说让])/u.test(part)) continue
+    if (/(?:他|她|对方|同事|朋友|客户|别人|旁边的人|他们)(?:已经|刚刚?|不小心|又|把|弄|[搞记发传改]错|忘|漏|说)/u.test(part)) continue
+    if (NOT_HAPPENED.test(part) || /(?:原件|原文|原文件).{0,5}(?:还在|没动|保留)/u.test(part)) {
+      outcome = 'praise'
+      continue
+    }
+    const fixed = RESTORED.exec(part)
+    if (fixed && !/没|未|不能|无法|还要|再去/u.test(part.slice(0,fixed.index))
+        && !MISSTEP.test(part.slice(fixed.index))) {
+      outcome = 'praise'
+      continue
+    }
+    if (MISSTEP.test(part) || DAMAGE.test(part) || /(?:擅自|未经.{0,6}(?:同意|许可|允许)|没等.{0,12}就|没有征得.{0,6}同意)/u.test(part)
+        || /(?:免费|不收.{0,3}费).{0,8}(?:成|为)了?(?:收费|付费)|(?:不公开|私密).{0,8}(?:改|设)成了?公开/u.test(part)) {
+      outcome = 'irony'
+      continue
+    }
+    if (!outcome && /按约定|按要求|照你说的/u.test(part)) outcome = 'praise'
+    if (/没|未|别|不要|不会|不再|不必/u.test(part)) continue
+    const done = /已|了|完毕|完成|成功|刚刚?|按时|如约|的是|就是|(?:我|已经)把.{1,15}交给/u.test(part)
+    if (done && violated(request, part)) outcome = 'irony'
+    else if (!outcome && (/(?:整理|统一|排|做|办|改|写|送|备|放|收)好|吻合|顺利|恰好|正好|一致|对齐|找到了|一目了然|准确无误|有效|保管着|能直接|按约定/u.test(part) ||
+        (done && /成功|搞定|完成|按时|准时|如约|按你|保留|送到|提醒|写明|妥当|确认|交给|留空|换成|复核|上车/u.test(part)))) outcome = 'praise'
+  }
+  return outcome
+}
+
+export function contextualPraise(text, context, judged) {
+  if (typeof text !== 'string' || text.length>96 || judged?.corrected) return null
+  const outside = outsideQuotes(text)
+  if (outside !== text) {
+    if (personalStance(outside) || PRAISE.test(outside) || !PRAISE.test(text)
+        || !/(?:对.{1,8})?(?:说|讲|夸|评|称赞|喊|写|赞)|台词|引文|原话|转述|引用/u.test(outside)) return null
+    const plain = appraiseText(outside)
+    if (plain.corrected || plain.nuances.length || Object.keys(plain.feelings).length || Object.keys(plain.userFeels).length) return null
+    return { ...plain, feedback:'reported' }
+  }
+  if (!directPraise(text, judged)) return null
+  const last = context?.at(-1)
+  const prior = context?.at(-2)
+  const request = prior?.who === '对方' ? prior.text : ''
+  const outcome = last?.who === '我' && typeof last.text === 'string' ? replyOutcome(request, last.text.slice(0,200)) : null
+  if (outcome === 'irony') {
+    // 只承认自己可能没有做好，不替对方判定愤怒，也不把反话登记成事实纠正。
+    const reaction = normalizeJudged({feelings:{内疚:.22,忧:.1}, about:'我可能没有做到', cues:judged?.cues})
+    return { ...reaction, source:'rules', feedback:'irony', soothing:false }
+  }
+  if (!judged && outcome === 'praise') {
+    return { ...appraiseText(text), feedback:'praise', feelings:{自豪:.2,喜:.15}, about:'我帮上忙了' }
+  }
+  return null
 }
 
 // ---------- 规则版判断 ----------
@@ -308,7 +445,8 @@ export function appraiseText(text) {
       const to = from + m[0].length
       if (overlaps(from, to)) continue
       if (isReportedHit(reported, from, to)) continue
-      if (rule.id === 'apology' && isNegatedApology(raw, from)) continue
+      if (rule.id === 'apology' && isNegatedApology(raw, from, to)) continue
+      if (rule.id === 'wrong' && m[0]==='搞错了' && /我(?:自己|刚才|之前)?$/u.test(raw.slice(0,from))) continue
       // 条件句里的表扬尚未发生，不把“如果你做得好”当作已经被夸。
       if (rule.id === 'praise' && /(?:如果|假如|要是|只要|除非)[^，。！？!?；;\n]{0,10}$/u.test(raw.slice(Math.max(0, from - 12), from))) continue
       if (rule.subject && isQuestionAboutYou(raw, from, to)) continue
@@ -322,7 +460,7 @@ export function appraiseText(text) {
       else if (rule.id === 'goodnews' && (/考上|录取|升职|加薪|中奖|太棒了/u.test(m[0]) || /[!！]{2,}/.test(raw))) {
         rawNuances.push('excited')
       }
-      hits.push({ id: rule.id, index: from, text: m[0], subject: !!rule.subject, label: rule.label })
+      hits.push({ id: rule.id, index: from, text: m[0], target: m.groups?.target, subject: !!rule.subject, label: rule.label })
       if (whys.length < 3) whys.push(m[0])
     }
   }

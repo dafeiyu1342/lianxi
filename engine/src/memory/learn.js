@@ -286,9 +286,9 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
   // ---- reflect：碎片 → 心智模型（过治理闸） ----
   // 规则版：从多条 jot 碎片里找「反复出现的对象 + 稳定的述谓」，
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
-  function reflect() {
+  function reflect({ pending } = {}) {
     const jots = memory.list({ layer: 'contextual', limit: null,
-      filter: (m) => !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
+      filter: (m) => !pending?.has(m.id) && !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
         && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
     if (jots.length < 2) return { reflected: 0 }
 

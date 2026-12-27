@@ -12,7 +12,10 @@ const LINGERING_TTL_MS = 4 * 3600e3
 const LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
 const NEGATIVE_LINGERING = new Set(['angry', 'hurt', 'jealous', 'sulking'])
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
-export const groupSession = id => typeof id === 'string' && /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(id.trim())
+// OneBot 的私聊后缀可包含 group 单词，先核对完整信封格式，再判断多段群前缀。
+export const groupSession = id => typeof id === 'string'
+  && !/^onebot-private-\d+(?:-[A-Za-z0-9][A-Za-z0-9-]{0,63})?$/u.test(id)
+  && /^(?:[a-z0-9_]+[-:])*group(?:[-:]|$)/i.test(id.trim())
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
 export function sessionKey(windowId) {

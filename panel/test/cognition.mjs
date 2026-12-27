@@ -278,3 +278,143 @@ test('兼容宿主不预取冷档，扩展的查档能力只限原会话与同�
   assert.deepEqual(rendered.slice(1),[['甲',''],['甲','']])
   await dispose()
 })
+
+test('Round 7：section 返回非函数对象时，卸载与回滚均不抛 TypeError', async () => {
+  const nonFn = { dispose() {} }
+  const sec = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+  const dispose = sec.register({
+    systemPrompt: {
+      section: () => nonFn,
+      context: () => () => {},
+      refreshContext() {},
+    },
+  })
+  await dispose()
+
+  const secFail = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+  assert.throws(() => secFail.register({
+    systemPrompt: {
+      section: () => nonFn,
+      context() { throw Error('boom') },
+      refreshContext() {},
+    },
+  }), /boom/)
+
+  // Round 8：同步回滚期间 hint()/fixed() 返回异步 rejected Promise 不触发 unhandledRejection
+  let unhandled = null
+  const onRej = (e) => { unhandled = e }
+  process.once('unhandledRejection', onRej)
+  try {
+    const secRej = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+    assert.throws(() => secRej.register({
+      systemPrompt: {
+        section: ({ name }) => async () => { throw Error(name + '_async_rollback') },
+        context() { throw Error('main_boom') },
+        refreshContext() {},
+      },
+    }), /main_boom/)
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(unhandled, null, '回滚期异步 rejection 必须被吸收，不得触发 unhandledRejection')
+  } finally {
+    process.off('unhandledRejection', onRej)
+  }
+
+  // Round 14：双重 register（无 section 旧宿主 + 有 section 新宿主）互不污染 staticMoodRules
+  const calls = []
+  const secDual = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => { calls.push(opts.includeTail); return opts.includeTail === false ? 'HEAD' : 'HEAD TAIL' },
+    },
+  })
+  let oldTextFn = null
+  let newTextFn = null
+  const dOld = secDual.register({
+    systemPrompt: {
+      context(spec) { oldTextFn = spec.text; return () => {} },
+      refreshContext() {},
+    },
+  })
+  const dNew = secDual.register({
+    systemPrompt: {
+      section: () => () => {},
+      context(spec) { newTextFn = spec.text; return () => {} },
+      refreshContext() {},
+    },
+  })
+  secDual.note('win-dual', 'hi')
+  assert.match(oldTextFn({ session: { id: 'win-dual' } }), /HEAD TAIL/, '旧宿主必须保持完整心境尾句')
+  assert.equal(calls.at(-1), undefined)
+  assert.match(newTextFn({ session: { id: 'win-dual' } }), /Mood\nHEAD$/, '新宿主使用精简心境')
+  assert.equal(calls.at(-1), false)
+  await dNew()
+  secDual.note('win-dual', 'hi2')
+  assert.match(newTextFn({ session: { id: 'win-dual' } }), /HEAD TAIL/, '卸载新宿主后其回调恢复完整心境')
+  assert.match(secDual.render('win-dual'), /HEAD TAIL/, '卸载新宿主后直接 render 恢复完整心境')
+  await dOld()
+
+  // Round 15：反序（先新后旧）与双新宿主叠加（新 A + 新 B），卸载后者不误清 activeStaticMood
+  const secRev = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let revNewFn = null
+  let revOldFn = null
+  const dRevNew = secRev.register({ systemPrompt: { section: () => () => {}, context(spec) { revNewFn = spec.text; return () => {} }, refreshContext() {} } })
+  const dRevOld = secRev.register({ systemPrompt: { context(spec) { revOldFn = spec.text; return () => {} }, refreshContext() {} } })
+  secRev.note('win-rev', 'hi')
+  assert.match(revNewFn({ session: { id: 'win-rev' } }), /Mood\nHEAD$/)
+  assert.match(revOldFn({ session: { id: 'win-rev' } }), /HEAD TAIL/)
+  await dRevOld()
+  secRev.note('win-rev', 'hi2')
+  assert.match(secRev.render('win-rev'), /Mood\nHEAD$/, '卸载旧宿主后无参 render 仍须保持精简版')
+  await dRevNew()
+  secRev.note('win-rev', 'hi3')
+  assert.match(secRev.render('win-rev'), /HEAD TAIL/, '全部新宿主卸载后无参 render 恢复完整版')
+
+  const secTwo = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let newAFn = null
+  const dA = secTwo.register({ systemPrompt: { section: () => () => {}, context(spec) { newAFn = spec.text; return () => {} }, refreshContext() {} } })
+  const dB = secTwo.register({ systemPrompt: { section: () => () => {}, context() { return () => {} }, refreshContext() {} } })
+  await dB()
+  secTwo.note('win-two', 'hi')
+  assert.match(newAFn({ session: { id: 'win-two' } }), /Mood\nHEAD$/, '卸载新 B 后新 A 回调保持精简版')
+  assert.match(secTwo.render('win-two'), /Mood\nHEAD$/, '卸载新 B 后无参 render 仍须保持精简版')
+  await dA()
+  secTwo.note('win-two', 'hi2')
+  assert.match(secTwo.render('win-two'), /HEAD TAIL/, '新 A/B 均卸载后无参 render 恢复完整版')
+
+  // 共享对象卸载任意注册时清空旧轮；仍在的注册仅为新输入提供原有规则。
+  const secKeep = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let keepAFn = null
+  const dKeepA = secKeep.register({ systemPrompt: { section: () => () => {}, context(spec) { keepAFn = spec.text; return () => {} }, refreshContext() {} } })
+  secKeep.note('win-keep', 'hi')
+  const dKeepB = secKeep.register({ systemPrompt: { context() { return () => {} }, refreshContext() {} } })
+  await dKeepB()
+  assert.equal(keepAFn({ session: { id: 'win-keep' } }), '')
+  assert.equal(secKeep.said.size, 0)
+  secKeep.note('win-keep', 'fresh')
+  assert.match(keepAFn({ session: { id: 'win-keep' } }), /Mood\nHEAD$/, '仍在的 A 可以处理新输入')
+  await dKeepA()
+  assert.equal(secKeep.said.size, 0)
+})

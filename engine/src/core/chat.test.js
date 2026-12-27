@@ -192,3 +192,117 @@ test('模型：真实调用失败时 llm.call 回 ok:false（闸照记，不重�
   assert.match(r.reason, /500/)
   assert.equal(llm.usage().gates.daily.used, 1, '失败也算一次调用（额度按「试了」算，防止死循环白刷）')
 })
+
+test('模型：取消主动下调 max_tokens 与白名单/自愈；全模型保留 modelMaxTokens；includeMeta 透传 finishReason 与 truncated', async () => {
+  const { createModel } = await import('./model.js')
+  const f = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'c2', object: 'chat.completion', created: 1, model: 'deepseek-r1',
+    choices: [{ index: 0, message: { role: 'assistant', content: '{"a":1' }, finish_reason: 'length' }],
+  })]])
+  const r = await chatComplete({ ...CFG, chatModel: 'deepseek-r1', modelMaxTokens: 1200, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 64 })
+  assert.equal(r.ok, true)
+  assert.equal(r.finishReason, 'length')
+  assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 1200, 'chatComplete 应始终使用 modelMaxTokens')
+
+  const provider = createChatProvider({ config: { ...CFG, chatModel: 'deepseek-r1', modelMaxTokens: 1200 }, apiKey: KEY, fetchFn: f })
+  assert.equal(typeof (await provider('x', { maxTokens: 64 })), 'string')
+  assert.deepEqual(await provider('x', { includeMeta: true, maxTokens: 64 }), { text: '{"a":1', finishReason: 'length' })
+  assert.equal(JSON.parse(f.calls[1].init.body).max_tokens, 1200, 'createChatProvider 应始终使用 modelMaxTokens')
+  assert.equal(JSON.parse(f.calls[2].init.body).max_tokens, 1200)
+
+  const llm = createLLM({ limits: { daily: 0, sleep: 0 } })
+  llm.useProvider(provider)
+  const lr = await llm.call('x', { maxTokens: 64, includeMeta: true })
+  assert.equal(lr.ok, true)
+  assert.equal(lr.finishReason, 'length')
+  assert.equal(lr.truncated, true)
+  assert.equal(JSON.parse(f.calls[3].init.body).max_tokens, 1200, 'llm.call 不得向下透传 maxTokens')
+
+  const lrNoMeta = await llm.call('x')
+  assert.equal(lrNoMeta.ok, true)
+  assert.equal(lrNoMeta.finishReason, undefined)
+  assert.equal(lrNoMeta.truncated, undefined)
+
+  // 原先曾被白名单下调的快照、推理模型、滚动别名、未知新模型均完全尊重用户 modelMaxTokens
+  for (const modelName of [
+    'qwen3-4b-instruct-2507', 'qwen3-30b-a3b-instruct-2507', 'qwen3-235b-a22b-instruct-2507',
+    'Qwen/Qwen3-4B-Instruct-2507', 'glm-4-flash-250414', 'glm-4-air-250414',
+    'deepseek-ai/DeepSeek-V3-0324', 'deepseek/deepseek-chat-v3-0324',
+    'Qwen3-4B-Q4_K_M', 'gpt-5', 'claude-opus-4-6', 'unknown-future-model-2027',
+  ]) {
+    const fDirect = router([[/\/chat\/completions$/, () => chatResp('好')]])
+    await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: fDirect, maxTokens: 64 })
+    assert.equal(JSON.parse(fDirect.calls[0].init.body).max_tokens, 1500, `chatComplete(${modelName}) 必须发送 modelMaxTokens`)
+
+    const fProv = router([[/\/chat\/completions$/, () => chatResp('好')]])
+    const prov = createChatProvider({ config: { ...CFG, chatModel: modelName, modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fProv })
+    await prov('x', { maxTokens: 64 })
+    assert.equal(JSON.parse(fProv.calls[0].init.body).max_tokens, 1500, `createChatProvider(${modelName}) 必须发送 modelMaxTokens`)
+  }
+
+  // model.connect 探针使用用户配置 modelMaxTokens
+  const probeBodies = []
+  const llmProbe = createLLM({ limits: { daily: 0, sleep: 0 } })
+  const m = createModel({
+    getConfig: () => ({ modelEnabled: true, chatModel: 'qwen3-4b-instruct-2507', chatApiEndpoint: 'https://api.example.com/v1', modelMaxTokens: 1024 }),
+    getApiKey: () => KEY,
+    llm: llmProbe,
+    fetchFn: async (_u, init) => { probeBodies.push(JSON.parse(init.body)); return chatResp('在') },
+  })
+  assert.equal(await m.connect(), true)
+  assert.equal(probeBodies[0].max_tokens, 1024)
+
+  // 哑巴实现带 includeMeta 时返回 finishReason:null 与 truncated:false
+  const dummyLlm = createLLM({ limits: { daily: 0, sleep: 0 } })
+  const dMeta = await dummyLlm.call('x', { includeMeta: true })
+  assert.equal(dMeta.finishReason, null)
+  assert.equal(dMeta.truncated, false)
+  const dPlain = await dummyLlm.call('x')
+  assert.equal(dPlain.finishReason, undefined)
+  assert.equal(dPlain.truncated, undefined)
+
+  // 空文本 + LENGTH / max_output_tokens 经 llm.call(includeMeta:true) 返回 truncated:true
+  for (const fr of ['LENGTH', 'max_output_tokens']) {
+    const fEmpty = router([[/\/chat\/completions$/, () => chatJson({
+      id: 'c3', object: 'chat.completion', created: 1, model: 'Qwen3-4B-Q4_K_M',
+      choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: fr }],
+    })]])
+    const llmE = createLLM({ limits: { daily: 0, sleep: 0 } })
+    llmE.useProvider(createChatProvider({ config: { ...CFG, chatModel: 'Qwen3-4B-Q4_K_M', modelMaxTokens: 800 }, apiKey: KEY, fetchFn: fEmpty }))
+    const res = await llmE.call('x', { includeMeta: true })
+    assert.equal(res.ok, false)
+    assert.equal(res.errorCode, 'bad_response')
+    assert.equal(res.truncated, true, `finish_reason=${fr} 应标 truncated`)
+    assert.equal(res.finishReason, fr.toLowerCase())
+
+    const resNoMeta = await llmE.call('x')
+    assert.equal(resNoMeta.ok, false)
+    assert.equal(resNoMeta.truncated, undefined)
+  }
+
+  // 账单矛盾的空文本 length 不误标 truncated
+  const fBadTotal = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h3', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 99 },
+  })]])
+  const llmBt = createLLM({ limits: { daily: 0, sleep: 0 } })
+  llmBt.useProvider(createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fBadTotal }))
+  const rbt = await llmBt.call('x', { includeMeta: true })
+  assert.equal(rbt.ok, false)
+  assert.equal(rbt.errorCode, 'bad_response')
+  assert.equal(rbt.truncated, undefined, '账单矛盾响应不得误标 truncated')
+
+  // choice.finish_reason 空串不得遮蔽顶层 stop_reason:max_tokens
+  const fStopReason = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h4', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    stop_reason: 'max_tokens',
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: '' }],
+  })]])
+  const llmSr = createLLM({ limits: { daily: 0, sleep: 0 } })
+  llmSr.useProvider(createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fStopReason }))
+  const rsr = await llmSr.call('x', { includeMeta: true })
+  assert.equal(rsr.ok, false)
+  assert.equal(rsr.truncated, true, '空 finish_reason 不得遮蔽顶层 stop_reason')
+  assert.equal(rsr.finishReason, 'max_tokens')
+})

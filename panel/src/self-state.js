@@ -3,7 +3,7 @@ export function registerSelfState(ctx,brain) {
   if (!ctx?.tools?.register || typeof brain?.senseState !== 'function') return null
   return ctx.tools.register({
     name:'lianxi_state', host:'independent',
-    description:'Read your current feelings and energy only when asked. Ignore old readings.',
+    description:'Read current feelings/energy only when asked. Ignore old readings.',
     parameters:{type:'object',properties:{},additionalProperties:false},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     isConcurrencySafe:()=>true,

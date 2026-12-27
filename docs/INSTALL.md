@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.4.0-preview.8<!--/v-->
+版本 <!--v-->1.4.0-preview.9<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 请从[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
+> 请从[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)获取本版。前一版保存在[固定标签 v1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/tree/v1.4.0-preview.8)。可先查看[兼容性和十轮复核结果](design/PREVIEW9-REVIEW.md)。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
@@ -60,14 +60,18 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ### 选择缓存行为
 
-`preview.8` 沿用 `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪判读固定前缀和一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。仅升级面板无法更新旧副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
+`preview.9` 沿用 `preview.8` / `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪锚点与判读固定前置、群聊按会话工具过滤、睡眠按会话批量复述与一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。本版在模型请求组装前再次核对窗口、授权和内容。此项需要新版面板与新版副本同时启用。请从未修改的 DSH 0.3.0-rc.4 创建新目录，保留旧副本以便回退。仅升级面板无法更新已有副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
+
+### 安装后查看缓存
+
+打开“设置 → 日常节律 → 预算”。只有宿主所有者能看到输入缓存统计。普通版 DSH 也可以使用计数功能。引擎重启后统计重新开始，原有每日调用额度独立保留。旧安装已显示 preview.9 却缺少这一项时，请核对下载的提交与安装包校验值。
 
 ### 用独立 Web 配置试装
 
 **需要单次记忆参考和按主题翻档时**，从预览包或源码根目录运行下面的命令。脚本只操作新建目录，支持已核对的 DSH 0.3.0-rc.4 安装。复制的宿主和插件共需约 1 GB 空间。可预先将 `TMPDIR` 指向数据盘上的可写目录。示例使用 Linux、Bash、Node.js 和 pnpm。
 
 ```bash
-bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.8.tgz
+bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.9.tgz
 ```
 
 将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录，默认工作区位于该目录的 `work/deepseek-harness/default-workspace`。脚本不会复制现有账户、聊天、模型配置或密钥。
@@ -82,7 +86,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.8.tgz
 (
   set -eu
   umask 077
-  package="$PWD/local-lianxi-panel-1.4.0-preview.8.tgz"
+  package="$PWD/local-lianxi-panel-1.4.0-preview.9.tgz"
   test -f "$package"
   trial=$(mktemp -d)
   mkdir -p "$trial/home" "$trial/work" "$trial/data"
@@ -210,7 +214,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.8.tgz
 1. 停止宿主和自动重启，确认没有进程占用写锁。分别保存原版程序、**完整数据目录**和同级的 `<dataRoot>.backup`（若有）。保留数据库及其日志、配置、快照、画作和隐藏文件（包括已有的 `.credentials.key`）。若使用 `LIANXI_ENCRYPTION_KEY` 或 `LIANXI_AUDIT_SECRET`，请单独保管原值，恢复时使用原凭据环境。
 2. 优先在目录副本上试升级。首次打开 v1 至 v8 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 9。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案。v8 增加技能版本及使用记录，保留旧审批和额度。v9 建立空的档案表，保留原来的五层记忆，不在升级时读取聊天正文建档。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
-4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。旧版不能直接打开新版数据库，单独替换数据库也无法恢复同期的凭据和快照。
+4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。preview.8 和 preview.9 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
 
 新版本会在同目录创建私有临时文件、硬链接和恢复标记，请使用支持这些操作和原子重命名的本地文件系统。配置保存中断后，启动时先核对文件与审计结果。未提交的修改恢复原值，已提交的保留新值。若出现 `config-recovery-failed`，保留 `.config.pending`、`.config-*.tmp`、正式配置和数据库，先核对外部改动与配套备份。不要强删标记或用默认配置覆盖现场。
 

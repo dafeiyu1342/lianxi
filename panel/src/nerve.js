@@ -6,7 +6,7 @@
 //
 // 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
-import { oneBotInput } from './onebot.js'
+import { groupSessionFallback, oneBotInput } from './onebot.js'
 import { randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff } from './nerve-delivery.js'
 
@@ -160,7 +160,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     turn.received = true
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
-    if (!(route.groupSession?.(windowId) ?? /^onebot-group-/i.test(windowId)) && route.detectBedtime?.(text)) {
+    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
     }
     if (section) {
@@ -256,6 +256,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         turn.final = null
         if (event.data?.interrupted) return
         const msg = event.data?.message
+        // 含纯工具步。只取本轮模型结算事件，忽略重放、流片段与未完成的尝试。
+        if (turn.received && msg?.source?.kind === 'model' && Number.isSafeInteger(turn.number) &&
+            turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq >= 0 &&
+            (turn.usageSeq === undefined || event.seq > turn.usageSeq)) {
+          turn.usageSeq = event.seq
+          brain.noteDialogueUsage?.(windowId, event.data.usage)
+        }
         const text = textOf(msg).trim()
         if (text && (!msg?.source || msg.source.kind === 'model')) {
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
@@ -285,8 +292,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     return [
       '（这是你自己的时间，不是对方发来的话。）',
       reason === 'promised'
-        ? '对方曾请你联系。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明，也不要声称已经设置或执行定时任务。'
-        : '你想跟对方说点什么，就说了。请以第一人称自然发给对方，别当对方来信回复，别复述这段说明。',
+        ? '对方曾请你联系，第一人称自然发，别当对方来信回复，别复述这段说明，不要声称已经设置或执行定时任务。'
+        : '你想跟对方说点什么，第一人称自然发，别当对方来信回复，别复述这段说明。',
       text,
     ].join('\n')
   }

@@ -306,3 +306,158 @@ test('cognition.compose：nuances/lingering 过滤、四态事项边界与极端
   assert.match(tHuge, /正在工作/)
   assert.match(tHuge, /细分感受：火大/)
 })
+
+test('慢向量晚于 renderBrief 到达时不得静默覆写已渲染 entry.seeds，下轮照常更新', async () => {
+  const now = Date.UTC(2026, 6, 1, 12, 0, 0)
+  let resolveSlow
+  let callNum = 0
+  const memRows = new Map([
+    ['m1', { id: 'm1', session: 'w1', layer: 'contextual', content: '[w1] 字面命中鱼汤', tags: ['origin:user', 'record:speech'], createdAt: now, sensitivity: 'internal' }],
+    ['m2', { id: 'm2', session: 'w1', layer: 'contextual', content: '[w1] 迟到向量命中海鲜', tags: ['origin:user', 'record:speech'], createdAt: now, sensitivity: 'internal' }],
+  ])
+  const cog = createCognition({
+    now: () => now,
+    brain: {
+      config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' },
+      promptState: () => ({ config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' }, emotion: { dims: {} }, clock: {} }),
+      memory: {
+        version: () => 1,
+        getForReply: (id) => memRows.get(id) ?? null,
+      },
+      learn: {
+        recall: (_q, opts) => {
+          callNum++
+          opts?.reply?.onLiteral?.([{ id: 'm1', content: '字面命中鱼汤', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 }])
+          if (callNum === 1) {
+            return new Promise((resolve) => { resolveSlow = resolve })
+          }
+          return Promise.resolve([
+            { id: 'm1', content: '字面命中鱼汤', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 },
+            { id: 'm2', content: '迟到向量命中海鲜', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 },
+          ])
+        },
+      },
+    },
+  })
+  const ac = new AbortController()
+  const priming = cog.prime('想吃鱼汤吗？', { windowId: 'w1', excludeId: 'u1', turnSignal: ac.signal })
+  await priming // 200ms race 超时结束，只拿到字面结果
+  const first = cog.renderBrief({ windowId: 'w1', message: '想吃鱼汤吗？', excludeId: 'u1' })
+  assert.match(first, /字面命中鱼汤/)
+  assert.doesNotMatch(first, /迟到向量命中海鲜/)
+  resolveSlow([{ id: 'm2', content: '迟到向量命中海鲜', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 }])
+  await new Promise((r) => setImmediate(r))
+  const second = cog.renderBrief({ windowId: 'w1', message: '想吃鱼汤吗？', excludeId: 'u1' })
+  assert.equal(second, first, '已渲染后迟到的慢向量不得覆写本轮结果')
+  // 下轮新消息照常走全量向量
+  await cog.prime('那海鲜呢？', { windowId: 'w1', excludeId: 'u2', turnSignal: ac.signal })
+  const nextTurn = cog.renderBrief({ windowId: 'w1', message: '那海鲜呢？', excludeId: 'u2' })
+  assert.match(nextTurn, /迟到向量命中海鲜/)
+})
+
+test('renderBrief 输出为空串时不锁死 entry.rendered，后续到达的字面结果仍可写入', async () => {
+  const now = Date.UTC(2026, 6, 1, 12, 0, 0)
+  let onLit
+  let resolveRecall
+  const row = { id: 'm1', session: 'w1', layer: 'contextual', content: '[w1] 延迟到达的鱼汤记忆', tags: ['origin:user', 'record:speech'], createdAt: now, sensitivity: 'internal' }
+  const cog = createCognition({
+    now: () => now,
+    brain: {
+      config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' },
+      promptState: () => ({ config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' }, emotion: { dims: {} }, clock: {} }),
+      memory: { version: () => 1, getForReply: (id) => (id === 'm1' ? row : null) },
+      learn: {
+        recall: (_q, opts) => {
+          onLit = opts?.reply?.onLiteral
+          return new Promise((r) => { resolveRecall = r })
+        },
+      },
+    },
+  })
+  const p = cog.prime('鱼汤是什么？', { windowId: 'w1', excludeId: 'u1' })
+  assert.equal(cog.renderBrief({ windowId: 'w1', message: '鱼汤是什么？', excludeId: 'u1' }), '')
+  onLit([{ id: 'm1', content: '延迟到达的鱼汤记忆', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 }])
+  resolveRecall([{ id: 'm1', content: '延迟到达的鱼汤记忆', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 }])
+  await p
+  assert.match(cog.renderBrief({ windowId: 'w1', message: '鱼汤是什么？', excludeId: 'u1' }), /延迟到达的鱼汤记忆/)
+})
+
+test('moodKey 纳入绑定、休眠阈值、余韵与 TTL，但不随连续 dims/sleepiness 漂移', () => {
+  let now = Date.UTC(2026, 6, 1, 12, 0, 0)
+  let asleep = false
+  let sleepiness = 0.2
+  let ling = { kind: 'jealous', level: 0.8, at: now, soothed: false }
+  const cfg = { engineEnabled: true, liveMoodEnabled: true, feelEnabled: true, workModeEnabled: false, emotionExpression: 'vivid', privateSessionGroups: [['a', 'b']] }
+  const cog = createCognition({
+    now: () => now,
+    brain: {
+      config: cfg,
+      promptState: () => ({ config: cfg, emotion: { dims: { 怒: 0.5 }, mood: -0.2 }, clock: { asleep, sleepiness } }),
+      experience: { view: () => ({ revision: 1, at: now, nuances: ['jealous'], lingering: ling }) },
+      clock: { snapshot: () => ({ asleep, sleepiness }) },
+    },
+  })
+  const base = cog.moodKey('a')
+  sleepiness = 0.6
+  assert.equal(cog.moodKey('a'), base)
+  sleepiness = 0.86
+  const sleepyKey = cog.moodKey('a')
+  assert.notEqual(sleepyKey, base)
+  asleep = true
+  assert.notEqual(cog.moodKey('a'), sleepyKey)
+  asleep = false
+  sleepiness = 0.2
+  cfg.privateSessionGroups = []
+  const unbound = cog.moodKey('a')
+  assert.notEqual(unbound, base)
+  ling = null
+  assert.notEqual(cog.moodKey('a'), unbound)
+  ling = { kind: 'jealous', level: 0.8, at: now, soothed: false }
+  cfg.privateSessionGroups = [['a', 'b']]
+  assert.equal(cog.moodKey('a'), base)
+  now += 5 * 3600_000
+  assert.notEqual(cog.moodKey('a'), base)
+
+  // 半残 expView（有 at 但缺 nuances/lingering）须按字段合并回退到 stateOf
+  const cogPartial = createCognition({
+    now: () => now - 5 * 3600_000,
+    brain: {
+      config: cfg,
+      promptState: () => ({
+        config: cfg,
+        emotion: { dims: {}, mood: 0 },
+        clock: { asleep: false, sleepiness: 0.2 },
+        experience: { at: now - 5 * 3600_000, nuances: ['jealous'], lingering: { kind: 'jealous', level: 0.8, at: now - 5 * 3600_000, soothed: false } },
+      }),
+      experience: { view: () => ({ revision: 1, at: now - 5 * 3600_000 }) },
+      clock: { snapshot: () => ({ asleep: false, sleepiness: 0.2 }) },
+    },
+  })
+  const partialKey = JSON.parse(cogPartial.moodKey('a'))
+  assert.deepEqual(partialKey[2], ['jealous'])
+  assert.deepEqual(partialKey[3], ['jealous', false])
+})
+
+test('renderBrief 有 turnSignal 或已 settled 且首步空串时锁死 entry.rendered，慢向量不得在续步突现记忆', async () => {
+  const now = Date.UTC(2026, 6, 1, 12, 0, 0)
+  let resolveRecall
+  const row = { id: 'm1', session: 'w1', layer: 'contextual', content: '[w1] 迟到的鱼汤记忆', tags: ['origin:user', 'record:speech'], createdAt: now, sensitivity: 'internal' }
+  const cog = createCognition({
+    now: () => now,
+    brain: {
+      config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' },
+      promptState: () => ({ config: { engineEnabled: true, stateInjectEnabled: true, timezone: 'Asia/Shanghai' }, emotion: { dims: {} }, clock: {} }),
+      memory: { version: () => 1, getForReply: (id) => (id === 'm1' ? row : null) },
+      learn: {
+        recall: () => new Promise((r) => { resolveRecall = r }),
+      },
+    },
+  })
+  const ac = new AbortController()
+  const p = cog.prime('鱼汤是什么？', { windowId: 'w1', excludeId: 'u1', turnSignal: ac.signal })
+  assert.equal(cog.renderBrief({ windowId: 'w1', message: '鱼汤是什么？', excludeId: 'u1' }), '')
+  resolveRecall([{ id: 'm1', content: '迟到的鱼汤记忆', origin: 'user', recordType: 'speech', at: now, recordAt: now, score: 2 }])
+  await p
+  assert.equal(cog.renderBrief({ windowId: 'w1', message: '鱼汤是什么？', excludeId: 'u1' }), '')
+  assert.deepEqual(cog.takeReplyEvidence('w1', 'u1'), [])
+})

@@ -27,6 +27,7 @@ import { readFile } from 'node:fs/promises'
 import { EngineHost } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
+import { groupSessionFallback } from './onebot.js'
 import { createSection, SECTION_NAME } from './cognition.js'
 import { createWorkNote } from './work-note.js'
 import { registerSelfState } from './self-state.js'
@@ -415,6 +416,7 @@ function statusForPeer(status, peer) {
   delete out.studio
   delete out.skillRevision
   delete out.opsHealth
+  delete out.cacheUsage
   if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
@@ -499,6 +501,52 @@ export async function apply(ctx, config) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
+
+  // 群聊只展示搜索工具。限制属于具体 agent 实例，面板卸载时该实例可能仍在运行。
+  if (engine.brain !== null && typeof ctx.on === 'function') {
+    try {
+      const isGroup = (id) => engine.nerveRoute?.groupSession?.(id) ?? groupSessionFallback(id)
+      const sessionIdOf = (agent) => (typeof agent?.session?.id === 'string' && agent.session.id.trim())
+        ? agent.session.id : (typeof agent?.id === 'string' ? agent.id : '')
+      const restrictions = new Map()
+      let stopped = false
+      const restrictGroupAgent = (agent) => {
+        if (stopped || restrictions.has(agent)) return
+        const id = sessionIdOf(agent)
+        if (!id || !isGroup(id) || typeof agent?.ctx?.tools?.restrict !== 'function') return
+        try {
+          const release = agent.ctx.tools.restrict({ deny: ['lianxi_state', 'lianxi_jot', 'lianxi_draw'] })
+          restrictions.set(agent, release)
+        } catch {
+          ctx.logger?.warn?.('[lianxi-panel] 群聊工具过滤失败，由引擎层继续拦截')
+        }
+      }
+      const releaseGroupAgent = async (agent) => {
+        const release = restrictions.get(agent)
+        restrictions.delete(agent)
+        if (typeof release !== 'function') return
+        try { await release() }
+        catch { ctx.logger?.warn?.('[lianxi-panel] 群聊工具限制释放失败') }
+      }
+      const offCreated = ctx.on('agent/created', ev => restrictGroupAgent(ev?.agent))
+      let offDisposed
+      ctx.effect(() => async () => {
+        stopped = true
+        await Promise.all([...restrictions.keys()].map(releaseGroupAgent))
+        try { if (typeof offCreated === 'function') await offCreated() }
+        finally { if (typeof offDisposed === 'function') await offDisposed() }
+      }, 'lianxi-panel: 群聊工具过滤')
+      try { offDisposed = ctx.on('agent/disposed', ev => releaseGroupAgent(ev?.agent)) }
+      catch { ctx.logger?.warn?.('[lianxi-panel] 宿主不支持 agent/disposed，改为卸载时释放群聊限制') }
+      try {
+        for (const agent of ctx.agents?.list?.() ?? []) restrictGroupAgent(agent)
+      } catch {
+        ctx.logger?.warn?.('[lianxi-panel] 群聊工具过滤失败，由引擎层继续拦截')
+      }
+    } catch {
+      ctx.logger?.warn?.('[lianxi-panel] 宿主不支持 agent/created，跳过群聊工具过滤')
+    }
+  }
 
   // 动态上下文由神经接线在获准进入本轮后刷新。仅注册一个消息入口，避免重复预取和写入。
   let section = null

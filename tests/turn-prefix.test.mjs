@@ -121,3 +121,36 @@ test('不能只靠最后一条对象相同来判断旧位置仍在调用组之�
   const swapped=[question,group('b','a')[0],reply('b'),pair[1]]
   assert.deepEqual(project(signal,swapped).slice(0,-1),swapped)
 })
+
+test('临发撤权或检查异常时剔除当前与旧参考，不回执、不复用位置',()=>{
+  const previous={role:'user',source:{kind:'runtime-context',form:'snapshot',sections:[
+    {name:'lianxi:cognition',text:'OLD'},{name:'other',text:'KEEP'},
+  ]},content:[{type:'text',text:'<system-reminder>\nThe following information describes your current session:\n\nOLD\n\nKEEP\n</system-reminder>'}]}
+  for (const action of ['revoke','abort','throw','changed-signal']) {
+    const ctrl=new AbortController()
+    const {signal}=ctrl
+    const first=project(signal,[question])
+    const req=requestBrief('a',{signal,turn:1})
+    let delivered=0, valid=true
+    req.slot.accept('a',hint,()=>delivered++,()=>{
+      if (action==='throw') throw Error('fixture')
+      if (action==='changed-signal') ctrl.abort()
+      return valid
+    })
+    if (action==='revoke') valid=false
+    if (action==='abort') ctrl.abort()
+    const messages=[previous,question]
+    const next=req.project(messages,0)
+    assert.equal(next.length,2,action)
+    assert.doesNotMatch(JSON.stringify(next),/OLD|先听一听/)
+    assert.match(JSON.stringify(next),/KEEP/)
+    assert.match(JSON.stringify(messages),/OLD/)
+    valid=true
+    assert.deepEqual(req.project(messages,0),next)
+    assert.equal(delivered,0)
+    if (!signal.aborted) {
+      const second=[question,...group('new')]
+      assert.deepEqual(project(signal,second),[...second,first.at(-1)])
+    }
+  }
+})

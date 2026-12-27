@@ -188,3 +188,50 @@ test('传输中取消只记一次，云向量在本次截止时间后不覆盖�
   assert.equal(await cloud.index([{id:'a',content:'样本'}],{signal:controller.signal}),0)
   assert.equal(attempts,2)
 })
+
+test('Round 3：空内容且 length/max_output_tokens 截断保留 truncated 与归一化 finishReason，ProviderError 透传不污染普通错误', async () => {
+  const { ProviderError, runProvider } = await import('./providers.js')
+  for (const rawReason of ['LENGTH', 'max_tokens', 'max-tokens', 'MAX_OUTPUT_TOKENS']) {
+    const r = await generateText({ ...input, fetchFn: async () => response({ choices: [{ message: { content: '   ' }, finish_reason: rawReason }] }) })
+    assert.equal(r.ok, false)
+    assert.equal(r.errorCode, 'bad_response')
+    assert.equal(r.truncated, true, rawReason)
+    assert.equal(r.finishReason, rawReason.toLowerCase())
+  }
+  const okUpper = await generateText({ ...input, fetchFn: async () => response({ choices: [{ message: { content: '截断前' }, finish_reason: 'LENGTH' }] }) })
+  assert.equal(okUpper.ok, true)
+  assert.equal(okUpper.finishReason, 'length')
+  assert.equal('truncated' in okUpper, false, '成功返回结构保持与基线一致')
+
+  const nullEmpty = await generateText({ ...input, fetchFn: async () => response({ choices: [{ message: { content: null }, finish_reason: 'max_output_tokens' }] }) })
+  assert.equal(nullEmpty.truncated, true)
+
+  const pe = new ProviderError({ errorCode: 'bad_response', finishReason: 'length', truncated: true })
+  assert.equal(pe.finishReason, 'length')
+  assert.equal(pe.truncated, true)
+  const propagated = await runProvider({ timeoutMs: 1000 }, async () => { throw pe })
+  assert.deepEqual(propagated, { ok: false, errorCode: 'bad_response', truncated: true, finishReason: 'length' })
+
+  const normalErr = await runProvider({ timeoutMs: 1000 }, async () => { throw new ProviderError({ errorCode: 'network', status: 500 }) })
+  assert.deepEqual(normalErr, { ok: false, errorCode: 'network', status: 500 })
+})
+
+test('Round 16：choice.finish_reason 空串不遮蔽顶层 stop_reason；空文本 length 截断同样校验 usage.total_tokens', async () => {
+  for (const emptyFr of ['', '   ']) {
+    const r = await generateText({ ...input, fetchFn: async () => response({
+      stop_reason: 'max_tokens',
+      choices: [{ message: { content: '' }, finish_reason: emptyFr }],
+    }) })
+    assert.equal(r.ok, false)
+    assert.equal(r.errorCode, 'bad_response')
+    assert.equal(r.truncated, true, `finish_reason=${JSON.stringify(emptyFr)} 不得遮蔽 stop_reason`)
+    assert.equal(r.finishReason, 'max_tokens')
+  }
+  const badTotal = await generateText({ ...input, fetchFn: async () => response({
+    choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 99 },
+  }) })
+  assert.equal(badTotal.ok, false)
+  assert.equal(badTotal.errorCode, 'bad_response')
+  assert.equal(badTotal.truncated, undefined, '账单矛盾的空文本 length 响应不得标 truncated')
+})

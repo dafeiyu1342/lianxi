@@ -263,6 +263,17 @@ function publicStatus(status) {
       out[key] = Object.fromEntries(fields.map(k => [k,data[k]]))
     }
   }
+  const usage = status.cacheUsage
+  const fields = ['reported', 'unreported', 'input', 'cached']
+  const scopes = ['dialogue', 'background']
+  if (usage && scopes.every(name => {
+    const row = usage[name]
+    return row && fields.every(k => Number.isSafeInteger(row[k]) && row[k] >= 0) &&
+      row.cached <= row.input && Number.isSafeInteger(row.reported + row.unreported) && (row.reported > 0 || row.input === 0)
+  })) {
+    out.cacheUsage = Object.fromEntries(scopes.map(name =>
+      [name, Object.fromEntries(fields.map(k => [k, usage[name][k]]))]))
+  }
   const summary = status.relationshipSummary
   if (summary && typeof summary === 'object' && !Array.isArray(summary)) {
     const { chatDays, visits, turns } = summary

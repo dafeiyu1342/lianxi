@@ -156,3 +156,63 @@ test('usage 保留旧字段（面板在用），同时给两闸明细和最紧�
   assert.equal(u.tightest, 10, '最紧的是睡眠（还剩 10）')
   assert.equal(u.persisted, false, '没给 store：内存版')
 })
+
+test('账本缺行是当天未使用，读失败或损坏不能恢复成零', async () => {
+  await withStore(async store => {
+    let calls = 0
+    const opts = { store, dailyLimit: 1, provider: async () => { calls++; return '好' } }
+    const a = createLLM(opts)
+    assert.equal(a.hydrate().used, 0)
+    assert.ok((await a.call('甲')).ok)
+    store.exec('ALTER TABLE meta RENAME TO meta_offline')
+    const b = createLLM(opts)
+    assert.equal(b.hydrate().used, null)
+    assert.equal(b.checkBudget(), false)
+    assert.equal((await b.call('乙')).reason, 'budget_unavailable')
+    store.exec('ALTER TABLE meta_offline RENAME TO meta')
+    assert.equal((await b.call('丙')).reason, 'budget_exceeded')
+    store.exec("UPDATE meta SET value='broken' WHERE key LIKE 'llm:daily:%'")
+    assert.equal(b.hydrate().remaining, null)
+    assert.equal((await b.call('丁')).reason, 'budget_unavailable')
+    assert.equal(calls, 1)
+    assert.equal(store.prepare("SELECT value FROM meta WHERE key LIKE 'llm:daily:%'").get().value, 'broken')
+  })
+})
+
+test('分桶写入失败会一并撤销日额度，不向模型派发，恢复后只记一次', async () => {
+  await withStore(async store => {
+    let calls = 0
+    const llm = createLLM({ store, dailyLimit: 1, provider: async () => { calls++; return '好' } })
+    store.exec("CREATE TRIGGER fail_bucket BEFORE INSERT ON meta WHEN new.key LIKE 'llm:bucket:%' BEGIN SELECT RAISE(ABORT,'busy'); END")
+    assert.equal((await llm.call('甲',{ purpose:'muse' })).reason,'budget_unavailable')
+    assert.equal(calls,0)
+    assert.equal(llm.usage().used,0)
+    assert.equal(store.prepare("SELECT count(*) n FROM meta WHERE key LIKE 'llm:%'").get().n,0)
+    store.exec('DROP TRIGGER fail_bucket')
+    assert.ok((await llm.call('乙',{ purpose:'muse' })).ok)
+    assert.equal(calls,1)
+    assert.equal(llm.usage().used,1)
+    assert.equal(llm.usage().buckets.muse.used,1)
+  })
+})
+
+test('同一个账本两个实例只能用掉一次剩余额度，分桶亦如此', async () => {
+  for (const dailyLimit of [1, 3]) {
+    await withStore(async (store, dir) => {
+      const other = openStore(dir)
+      let calls = 0
+      const opts = { dailyLimit, provider: async () => { calls++; return '好' } }
+      try {
+        const a = createLLM({ ...opts,store }), b = createLLM({ ...opts, store:other })
+        a.hydrate()
+        b.hydrate()
+        const results = await Promise.all([a.call('甲',{purpose:'muse'}), b.call('乙',{purpose:'muse'})])
+        assert.equal(calls,1)
+        assert.ok(results[0].ok)
+        assert.equal(results[1].reason,dailyLimit===1 ? 'budget_exceeded' : 'bucket_exceeded')
+        assert.equal(b.usage().buckets.muse.used,1)
+        assert.equal(b.usage().used,1)
+      } finally { other.close() }
+    })
+  }
+})

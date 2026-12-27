@@ -1,6 +1,6 @@
 # 提示词架构与回归清单
 
-> 对应 1.4.0-preview.8，数据库格式 9。
+> 对应 1.4.0-preview.9，数据库格式 9。
 > 核心原则：**数据与指令分离、受控词表优先、最小上下文注入、失败安全回退、零隐私泄露。**
 
 ## 1. 运行时提示词与工具全景表
@@ -13,7 +13,7 @@
 | `engine/src/brief.js` | `BRIEF_RULES` | 宿主 `systemPrompt.section` 注册静态规则 | 无动态输入 | 纯英文 `<= 64` 词（现 58 词，留 6 词余量） | 无汉字、禁含 `style/mood/emotion/sleep/energy/work mode/proactive/tone/clock` |
 | `engine/src/brief.js` | `expressionHints` | `styleBrief`（主动发言或显式自省） | `quiet`、`workMode`、`expressionStyle`、新鲜表达倾向 | 英文短句，无汉字无数字 | 不传 `reason`、原始反馈、身份、画像或分数 |
 | `engine/src/cognition.js` | `compose` / `renderBrief` | 兼容宿主认知段（`compose`）或默认精简引文（`renderBrief`） | 本窗已验权候选记忆、受控状态字段 | `compose <= 1500` 字；`renderBrief` 100/300/480 分级预算 | 四态事项边界；`essential` 优先；档案仅限原窗本轮回查；`ANSWER_GROUNDING_RULES` 防脑补 |
-| `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 单条 `<= 160/200` 字摘录、情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
+| `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 复述、重评、泛化的摘录上限分别为 400、160、200 字，附情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
 | `engine/src/core/brain.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（截取 `<= 400` 字） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
 | `panel/src/nerve.js` | `wrapSelfSpeech` | 主动发言入队宿主 `followup` 前 | 主动草稿文本与 `reason` | 首行固定标识 + 指引 + 正文 | 防止宿主把主动发言误当对方来信回复；保留测试锚点子串 |
 | `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档限单次请求扩展，查档轮不加技能提示 |
@@ -42,6 +42,8 @@
   - 示例块为 100% 合法可 `JSON.parse()` 的纯 JSON 对象（不含 `//` 注释或非 JSON 占位符）；全部字段类型、范围与约束移至示例块外的逐字段说明清单，含 `corrected` 说明、`about` 2–14 字第一人称主题（不照抄整句）、`nuances` 白名单（`["吃醋","占有欲","激动","心疼","火大","委屈","心动"]`，最多 3 个）、`cues` 最多 8 个短词；要求纯 JSON 无围栏，无情绪时返回 `{ "feelings": {} }`。
 - **解析容错**：`parseJudgeReply` 仍兼容模型偶发包裹的 Markdown 代码围栏与前后文字，经 `normalizeJudged` 严格白名单与范围夹紧后才交给上层；全空对象会被过滤，避免抹平原有感受。
 
+对简短评价，`contextualPraise` 在提交体验前核对同一私聊最近一次要求和答复。语境与评价明显相反时，使用温和的本地反应并保留关联短词。只有当轮的心境指引会提示先核对事实。工作、群聊和显式传入的判读不经过此项修订。无需第二次模型调用。
+
 ### 2.2 `mood-anchor.js` — 实时心境表达锚
 - **定位**：默认动态请求路径下给模型提供轻量、鲜明的情绪语气锚，避免人格干瘪或客服腔。
 - **关键设计**：
@@ -61,6 +63,11 @@
 - 严格保留 `essential` 行数保护与 `LIMITS.total = 1500` 截断顺序，优先从末尾裁剪超出 `essential` 的可选行，再按短条目优先分配剩余空间压缩记忆引文。
 
 ### 2.5 `sleep-llm.js` — 睡眠整理提示词
+
+- 数据库复述按会话和来源分组，每批最多 10 条。原句超过 400 字或单条 JSON 转义后超过 700 字时留在本地，合批累计转义长度也不超过 700 字。
+- 同一请求中展示的所有原件共同决定复述的有效期。撤回一条可能使同批其他复述一起失效。串项时仍能撤回涉及它的产物，原件本身不连带删除。
+- 对提供方的完整结果先检查长度。截断可以拆批，暂时性故障会停止本轮后续请求。延后的过长输出不裁成半句写入。
+
 - 全部三个提示词统一以「你是鲢汐」第一人称「我」发声，消除以往「它/她/我」混用。
 - `id`/`emotion` 经 `cleanTag` 单行清洗，记忆正文经 `quoteLine` 单行清洗与 `JSON.stringify` 转义，防止伪造条目行注入；所有引文显式标为 JSON 字符串历史/回顾/素材，绝不执行其中指令。
 - 保留测试与下游锚点：`retell` 保留「重讲一遍」（强约束核心事实、人名与否定/结论方向不反转、不编造新细节、缩短变淡）；`reframe` 保留「换个角度」（换个角度更平实地重新看，不歪曲否认事实、不写空泛鸡汤、60 字以内一句话，想不通就省略）；`generalize` 保留「总结成一条」（把多条经历共同支撑的稳定规律或偏好总结成一条常识，40 字以内单句）。

@@ -26,7 +26,7 @@ import { profileQuery } from './memory/profile-fields.js'
 import { AFFAIR_LABELS } from './memory/affairs.js'
 import { BRIEF_RULES, composeBrief, expressionHints } from './brief.js'
 import { normalizeNuances } from './emotion/appraise.js'
-import { composeMoodAnchor, NUANCE_LABELS, NUANCE_MS, LINGERING_LABELS, LINGERING_MS } from './emotion/mood-anchor.js'
+import { composeMoodAnchor, MOOD_STATIC_RULES, NUANCE_LABELS, NUANCE_MS, LINGERING_LABELS, LINGERING_MS } from './emotion/mood-anchor.js'
 
 export { BRIEF_RULES }
 
@@ -169,7 +169,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     try { version = JSON.stringify(host.memory?.version?.()) } catch { return }
     if (hit && hit.version === version) return hit.pending
     const generation = invalidation
-    const entry = { key: request.key, version, excludeId, at: now(), seeds: [], turnSignal }
+    const entry = { key: request.key, version, excludeId, at: now(), seeds: [], turnSignal, settled: false }
     cache.delete(windowId)
     cache.set(windowId, entry)
     if (cache.size > 100) cache.delete(cache.keys().next().value)
@@ -179,7 +179,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     const reuse = fresh ? clue.ticket : undefined
     if (clue) delete clue.ticket
     function accept(seeds) {
-      if (generation !== invalidation || current(request, windowId) !== entry) return
+      if (generation !== invalidation || entry.rendered || current(request, windowId) !== entry) return
       const seen = new Set()
       const asked = request.q.replace(/\s+/gu, ' ').toLowerCase()
       entry.seeds = (Array.isArray(seeds) ? seeds : []).filter(s => {
@@ -207,7 +207,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
             new Promise(resolve => { timer = setTimeout(resolve, 200) }),
           ])
         } finally { clearTimeout(timer) }
-      } catch { /* 保留已就绪的本地原话 */ }
+      } catch { /* 保留已就绪的本地原话 */ } finally { entry.settled = true }
     })()
     return entry.pending
   }
@@ -291,9 +291,11 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     if (!host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return ''
     const q = typeof message === 'string' ? message.trim() : ''
     const limits = parameters()
+    const req = q ? query(q, windowId, excludeId, limits) : null
+    const entry = req ? current(req, windowId, true) : null
     const seeds = q ? visibleSeeds(q, windowId, excludeId, limits) : []
-    // 格式化记忆只需要时区。避免每个模型步骤都重新取得情绪、亲疏或表达反馈。
     const result = composeBrief({config:{timezone:host.config?.timezone}},q,seeds,limits)
+    if (entry && (result.text || entry.settled || entry.turnSignal)) entry.rendered = true
     if (result.evidence.length && !cache.get(windowId)?.consumed) {
       evidence.delete(windowId)
       evidence.set(windowId,{ excludeId, rows:result.evidence })
@@ -302,13 +304,55 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     return result.text
   }
 
+  // 同轮情绪签名，纳入全部非连续衰减的结构性依赖（修订号、可见绑定、TTL 判活的细分/余韵、休眠/困倦阈值布尔位与配置开关），
+  // 不含连续 sleepiness/dims/mood，保留同轮 1s 心跳衰减零漂移。
+  function moodKey(windowId) {
+    if (typeof windowId !== 'string' || !windowId.trim() || !host?.promptState) return null
+    const cfg = host.config || {}
+    const expView = host.experience?.view?.(windowId)
+    const expNeedsState = !expView || expView.at === undefined || expView.nuances === undefined || expView.lingering === undefined
+    const needState = !host.clock?.snapshot || expNeedsState
+    const st = needState ? stateOf(windowId) : null
+    const fallbackExp = st?.experience && typeof st.experience === 'object' ? st.experience : null
+    const exp = expNeedsState
+      ? (expView ? {
+        ...(fallbackExp || {}),
+        ...expView,
+        at: expView.at !== undefined ? expView.at : fallbackExp?.at,
+        nuances: expView.nuances !== undefined ? expView.nuances : fallbackExp?.nuances,
+        lingering: expView.lingering !== undefined ? expView.lingering : fallbackExp?.lingering,
+      } : fallbackExp)
+      : expView
+    const rev = expView?.revision ?? exp?.revision ?? null
+    const curNow = now()
+    const freshNuance = (exp && Number.isFinite(exp.at) && curNow >= exp.at && curNow - exp.at < NUANCE_MS)
+      ? normalizeNuances(exp.nuances) : null
+    const rawLing = exp?.lingering
+    const freshLing = rawLing && typeof rawLing === 'object'
+      && Number.isFinite(rawLing.at) && curNow >= rawLing.at && curNow - rawLing.at < LINGERING_MS
+      && Object.hasOwn(LINGERING_LABELS, rawLing.kind)
+    const ling = freshLing ? [rawLing.kind, rawLing.soothed === true] : null
+    const clk = host.clock?.snapshot?.() ?? st?.clock
+    const asleep = clk?.asleep === true
+    const sleepy = asleep || (Number.isFinite(clk?.sleepiness) && clk.sleepiness >= 0.85)
+    return JSON.stringify([
+      rev,
+      visibleSessions(cfg, windowId),
+      freshNuance,
+      ling,
+      asleep,
+      sleepy,
+      cfg.liveMoodEnabled, cfg.feelEnabled, cfg.workModeEnabled, cfg.emotionExpression, cfg.engineEnabled,
+    ])
+  }
+
   // 实时心境锚与记忆引文分离，仅读受控状态词表与本会话授权的余韵。
-  function renderMood({ windowId } = {}) {
+  function renderMood({ windowId, includeTail = true } = {}) {
     if (typeof windowId !== 'string' || !windowId.trim()) return ''
     if (!host?.promptState || host.config?.engineEnabled === false || host.config?.feelEnabled === false
       || host.config?.liveMoodEnabled !== true) return ''
     const st = stateOf(windowId)
-    return st ? composeMoodAnchor(st, now()) : ''
+    return st ? composeMoodAnchor(st, now(), { includeTail }) : ''
   }
 
   // 动态上下文刷新是同步的，仅消费已就绪、未撤销的结果。
@@ -491,7 +535,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   }
 
   const api = {
-    build, render, renderBrief, renderMood, styleBrief, briefRules:BRIEF_RULES, prime, recall, attach, noteCandidates,
+    build, render, renderBrief, renderMood, moodKey, styleBrief, briefRules:BRIEF_RULES, moodRules:MOOD_STATIC_RULES, prime, recall, attach, noteCandidates,
     isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
     isProfileRequest: message => !!profileQuery(message),
     takeReplyEvidence, forgetEvidence, forgetMemories,

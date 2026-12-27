@@ -370,3 +370,23 @@ test('旧库只继承可核实的每日联系计数，海量旧来往不推测�
   b.config.privateSessionGroups = []
   assert.deepEqual(b.experience.relationship(A), first)
 })
+
+test('OneBot 私聊后缀含 group 仍可修复关系并保留来访间隔，多段群聊不记信任', async t => {
+  const { open, advance } = fixture(t)
+  const b = open()
+  const suffix = 'onebot-private-123-group-test'
+  const group = 'dsh-onebot-group-123'
+  const send = async payload => {
+    for (const windowId of [B, suffix, group]) await b.receive({ windowId, payload })
+  }
+  await send('你好')
+  advance(HOUR)
+  await send('你就是个废物！')
+  advance(HOUR)
+  await send('对不起')
+  const row = id => b.store.prepare('SELECT visits,visit_gaps,conflict_at,repair_at FROM relationship_days WHERE session_hash=?').get(sessionKey(id))
+  assert.deepEqual(row(B), row(suffix))
+  assert.deepEqual(JSON.parse(row(suffix).visit_gaps), [HOUR, HOUR])
+  assert.equal(row(suffix).repair_at - row(suffix).conflict_at, HOUR)
+  assert.deepEqual({ ...row(group) }, { visits:3, visit_gaps:'[]', conflict_at:null, repair_at:null })
+})

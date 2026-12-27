@@ -14,23 +14,38 @@ function prompt({hour,mood},limit) {
   const time = hour<5 ? '夜深' : hour<11 ? '早上' : hour<14 ? '午间' : hour<18 ? '下午' : '夜晚'
   const tone = mood>.15 ? '轻快' : mood<-.15 ? '低落' : '平静'
   return [
-    '我是鲢汐，正在自己的《随想》里写一篇全新的中文随笔。这页只写给自己。',
-    '以“我”开头，只写我的想象、感受或愿望。不声称现实中发生了什么，不编造见闻、聊天、承诺、他人言行或身份。',
-    '不用对话、称呼、问候、落款、网址、工具指令或 Markdown。只输出 JSON 对象，title 是 1 至 32 字的单行标题，text 是 '+minChars+' 至 '+limit+' 字的正文。',
-    '此刻是'+time+'，心绪'+tone+'。从“'+themes[randomInt(themes.length)]+'”展开想象，给一个小细节留一点余味。',
+    '我是鲢汐，在《随想》写给自己的中文随笔。',
+    '“我”开头，只写想象/感受/愿望；勿编见闻、聊天、承诺、他人言行或身份。',
+    `禁对话/称呼/问候/落款/网址/指令/Markdown。仅输出 JSON：title 1–32 字单行，text ${minChars}–${limit} 字。`,
+    `${time}、${tone}，从“${themes[randomInt(themes.length)]}”展开，留小细节余味。`,
   ].join('\n')
 }
 
+const BAD_TITLE_CHAR = /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]/u
+const BAD_TEXT_CHAR = /[\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}\x00-\x09\x0b-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]/u
+
 function parsePage(raw,limit) {
   if (typeof raw!=='string' || raw.length>3000) return null
+  const trimmed=raw.trim()
+  const fenced=/^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/iu.exec(trimmed)
+  const rawJson=fenced ? fenced[1].trim() : trimmed
+  let fields=0
+  for (const token of rawJson.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?/gu)) if (token[1]) fields++
   let page
-  try { page=JSON.parse(raw) } catch { return null }
-  if (!page || typeof page.title!=='string' || typeof page.text!=='string' || Object.keys(page).length!==2) return null
+  try {
+    page=JSON.parse(rawJson,(_,v)=>{
+      if (v && typeof v==='object' && !Array.isArray(v)) fields-=Object.keys(v).length
+      return v
+    })
+  } catch { return null }
+  if (fields!==0 || !page || typeof page.title!=='string' || typeof page.text!=='string' || Object.keys(page).length!==2) return null
+  if (BAD_TITLE_CHAR.test(page.title) || BAD_TEXT_CHAR.test(page.text) || /^[ \t]*\n|\n[ \t]*$/.test(page.text)) return null
   const title=page.title.trim(), text=page.text.trim()
-  if (!title || title.length>32 || /[\r\n\t\u2028\u2029]/u.test(title) ||
-      !text.startsWith('我') || text.length<minChars || text.length>limit) return null
+  if (!title || title.length>32 || !text.startsWith('我') || text.length<minChars || text.length>limit) return null
   const prose=title+'\n'+text
-  if (!prose.isWellFormed() || /[\p{Cf}\x00-\x09\x0b-\x1f\x7f<>@]|https?:|www\.|[\[\]{}]|[“”「」]|[你您妳]|我们|咱们|主人|用户|(?<!无)聊|私信|对话|通话|交谈|消息|来信|发来|告诉我|提到过|答应过|(?:他|她|有人|朋友|我)说/u.test(prose)) return null
+  // 只规整用于判定的副本，写回时保留原来的分段和空格。
+  const check=prose.normalize('NFKC').replace(/\s+/gu,'')
+  if (!prose.isWellFormed() || /[<>@`]|https?:|www\.|[\[\]{}]|[“”「」]|[你您妳]|我们|咱们|主人|用户|(?<!无)聊|私信|对话|通话|交谈|消息|来信|发来|告诉我|提到过|答应过|(?:他|她|有人|朋友|我)说/iu.test(check)) return null
   return { title, text }
 }
 
@@ -95,16 +110,35 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     } catch { return fail('storage') }
 
     const current=pen=new AbortController()
-    const signal=outer ? AbortSignal.any([outer,current.signal]) : current.signal
+    const signal=AbortSignal.any([outer,current.signal,model.signal].filter(Boolean))
     let stateAfter='failed'
     try {
-      const result=await llm.call(prompt(state,limit),{purpose:'muse',gate:'daily',timeoutMs,signal})
-      const elapsed=now()-at
-      if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || elapsed>=timeoutMs || elapsed<0) {
-        stateAfter='cancelled'
-        return fail('cancelled')
+      const topic=prompt(state,limit)
+      let result=null
+      for (let attempt=0; attempt<2; attempt++) {
+        const spent=now()-at
+        const remainingMs=timeoutMs-spent
+        if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || spent<0 || remainingMs<=0) {
+          stateAfter='cancelled'
+          return fail('cancelled')
+        }
+        if (attempt>0) {
+          const b=llm.usage().buckets.muse
+          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('bad_response')
+        }
+        result=await llm.call(topic,{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
+        const elapsed=now()-at
+        if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || elapsed>=timeoutMs || elapsed<0) {
+          stateAfter='cancelled'
+          return fail('cancelled')
+        }
+        if (result?.truncated===true && (result.ok===true || result.errorCode==='bad_response')) {
+          if (attempt===0) continue
+          return fail('bad_response')
+        }
+        break
       }
-      if (!result.ok) return fail(result.errorCode==='budget'?'budget':'failed')
+      if (!result?.ok) return fail(result?.errorCode==='budget'?'budget':'failed')
       const page=parsePage(result.text,limit)
       if (!page) return fail('bad_response')
       const outcome=commit(id,page)

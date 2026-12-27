@@ -2,6 +2,12 @@ const SESSION = /^onebot-(private|group)-(\d+)(?:-[A-Za-z0-9][A-Za-z0-9-]{0,63})
 const PLAIN_HEADER = /^(\d{2}:\d{2}) ([^（\n]{1,40})（QQ (\d{1,20})(?:，(?:成员|管理员)(?:，只回答问题)?)?）(私聊你|在群里说|在群里@了你)(?:，这条编号 (-?\d{1,20}))?：$/
 const TAG_OPEN = /^<user_message qq="(\d{1,20})" nickname="([^"\r\n]{0,100})"(?: mid="([A-Za-z0-9._:-]{1,80})")?>\n/
 
+// 旧引擎没有群聊判定时沿用宿主信封的私聊格式。后缀可含 group。
+export function groupSessionFallback(id) {
+  if (typeof id !== 'string' || SESSION.exec(id)?.[1] === 'private') return false
+  return /^(?:[a-z0-9_]+[-:])*group(?:[-:]|$)/i.test(id.trim())
+}
+
 function parseTag(text, kind, target) {
   let rest = text
   if (kind === 'private') {

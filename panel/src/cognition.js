@@ -12,8 +12,8 @@ export const RULES_NAME = 'lianxi:cognition-rules'
 export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
   if (enabled!==true) return ''
   return workMode
-    ? '先说结论。没验证是否能用、完成或恢复时，第一句必须是“还不能确认”，再给一步核实办法。回退先核对备份。'
-    : '只回应对方说出的处境。想倾诉时先听，未经请求不急着给建议。明确提问时直接回答，不替人揣测动机。'
+    ? '先给结论；没验证可用、完成或恢复时，首句须说“还不能确认”并给核实一步；回退先查备份。'
+    : '只回应所说处境；倾诉先听勿擅给建议；明确提问直接答，不揣测动机。'
 }
 
 /**
@@ -26,6 +26,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
 export function createSection({ cognition = null, logger = null, config, skillHint, profileHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
+  const activeRegistrations = []
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
   const transientTurns = new WeakMap()
   const canUseArchive = (sid, signal) => !!signal && !signal.aborted && transientTurns.get(signal) === sid
@@ -53,12 +54,14 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         cognition.forgetEvidence?.(sid)
         return
       }
-      if (said.get(sid)?.profile) {
+      const input=said.get(sid)
+      // 临时参考仍有 30 秒时限，不能像普通工具续步一样延长。
+      if (input.archive && lifetime instanceof AbortSignal) input.lifetime=lifetime
+      if (input.profile) {
         cognition.forgetEvidence?.(sid)
         return
       }
       // 只有真实收件的普通回合可跟随工具续步。临时查档仍按原来的短时授权。
-      const input=said.get(sid)
       if (excludeId && !input.archive && signal instanceof AbortSignal && lifetime instanceof AbortSignal) {
         input.frame=signal
         input.turnSignal=AbortSignal.any([signal,lifetime])
@@ -67,21 +70,33 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId, signal, onOffer, frame=signal) {
+  function render(sessionId, signal, onOffer, frame=signal, useStaticMood) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
     const at = Date.now()
-    if (last && (last.at > at || last.turnSignal?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
+    if (last && (last.at > at || last.turnSignal?.aborted || last.lifetime?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
     if (last?.turnSignal && at-last.at>=30_000 && frame!==last.frame) return ''
     try {
-      const { message = '', excludeId, archive, profile } = said.get(windowId) ?? {}
+      const currentEntry = said.get(windowId)
+      const { message = '', excludeId, archive, profile } = currentEntry ?? {}
       if (archive && !canUseArchive(windowId, signal)) return ''
       if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
         const memoryText = cognition.renderBrief({ windowId, message, excludeId })
-        const moodText = typeof cognition.renderMood === 'function' ? cognition.renderMood({ windowId }) : ''
+        const sig = typeof cognition.moodKey === 'function' ? cognition.moodKey(windowId) : null
+        const staticTail = useStaticMood === undefined ? Boolean(activeRegistrations.at(-1)?.staticMood) : !!useStaticMood
+        const freezeMood = !!(sig && currentEntry?.turnSignal && !currentEntry.turnSignal.aborted && frame && frame === currentEntry.frame)
+        let moodText
+        if (freezeMood && currentEntry.moodCache && currentEntry.moodCache.frame === frame && currentEntry.moodCache.sig === sig && currentEntry.moodCache.staticTail === staticTail) {
+          moodText = currentEntry.moodCache.text
+        } else {
+          moodText = typeof cognition.renderMood === 'function'
+            ? cognition.renderMood({ windowId, ...(staticTail ? { includeTail: false } : {}) })
+            : ''
+          if (freezeMood) currentEntry.moodCache = { frame, sig, staticTail, text: moodText }
+        }
         const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
         const mood = typeof moodText === 'string' ? moodText.trim() : ''
         const sections=[]
@@ -117,10 +132,21 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       return null
     }
     const rules = brief && typeof cognition.briefRules === 'string' ? cognition.briefRules.trim() : ''
+    const moodRules = brief && typeof cognition.moodRules === 'string' ? cognition.moodRules.trim() : ''
+    const fixedText = rules && moodRules ? rules + '\n' + moodRules : rules
     const hasSection = typeof service.section === 'function'
-    const fixed = rules && hasSection ? service.section({
-      name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: rules,
+    const registeredFixed = !!(fixedText && hasSection)
+    const fixed = registeredFixed ? service.section({
+      name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: fixedText,
     }) : null
+    let myStaticMood = typeof fixed === 'function' && !!(moodRules && rules)
+    const regEntry = { staticMood: myStaticMood }
+    activeRegistrations.push(regEntry)
+    const dropReg = () => {
+      myStaticMood = false
+      const idx = activeRegistrations.indexOf(regEntry)
+      if (idx !== -1) activeRegistrations.splice(idx, 1)
+    }
     let hint
     try {
       // DSH 只发送非空段。读取实时配置，关闭时不输出文字，开关不必重建宿主。
@@ -146,12 +172,25 @@ export function createSection({ cognition = null, logger = null, config, skillHi
             return ''
           }
           const single = slot?.version === 1 && slot.phase === 'request'
+          const entry = single && said.get(sid)
+          const frame = context?.signal
           let delivered
-          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm},context?.signal)
+          const value = render(sid, single ? frame : undefined, confirm=>{delivered=confirm},frame, myStaticMood)
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try {
-              if (delivered) slot.accept(sid,text,delivered)
+              if (text && slot.revalidate === true) {
+                // 其他贡献者或同批追加事件可以在刷新后结束本轮。只准发出同一份仍有效的参考。
+                const current = () => entry && said.get(sid) === entry && activeRegistrations.includes(regEntry)
+                  && !frame?.aborted && !entry.turnSignal?.aborted && !entry.lifetime?.aborted
+                  && (!entry.frame || entry.frame === frame) && config?.engineEnabled !== false
+                slot.accept(sid, text, delivered, signal => {
+                  if ((signal && frame && signal !== frame) || !current()) return false
+                  if (render(sid, frame, () => {}, frame, myStaticMood) === value && current()) return true
+                  if (said.get(sid) === entry) cognition.forgetEvidence?.(sid)
+                  return false
+                })
+              } else if (delivered) slot.accept(sid,text,delivered)
               else slot.accept(sid,text)
             } catch {
               cognition.forgetEvidence?.(sid)
@@ -165,13 +204,24 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         },
       })
       return async () => {
+        if (!activeRegistrations.includes(regEntry)) return
+        dropReg()
         said.clear()
-        try { await dispose?.() } finally {
-          try { await hint?.() } finally { await fixed?.() }
+        try { if (typeof dispose === 'function') await dispose() } finally {
+          try { if (typeof hint === 'function') await hint() } finally {
+            if (typeof fixed === 'function') await fixed()
+          }
         }
       }
     } catch (error) {
-      try { hint?.() } finally { fixed?.() }
+      dropReg()
+      try {
+        if (typeof hint === 'function') Promise.resolve(hint()).catch(() => {})
+      } catch {} finally {
+        try {
+          if (typeof fixed === 'function') Promise.resolve(fixed()).catch(() => {})
+        } catch {}
+      }
       throw error
     }
   }

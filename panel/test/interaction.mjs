@@ -425,12 +425,15 @@ const chooseDecision = async decision => {
   findNode(await reviewCard(),n=>n.props?.['data-lianxi-confirm']===decision).props.onClick()
   await flush()
 }
-const openReview = async () => {
-  const tab = findNode(await getTree(),n=>n.props?.['data-lianxi-subtab']==='gov')
-  tab.props.onClick()
+const openSetting = async id => {
+  const link = findNode(await getTree(), n=>n.props?.['data-lianxi-setting-link']===id)
+  link.props.onClick()
   await getTree()
   await flush()
+  const editor = findNode(await getTree(), n=>n.props?.['data-lianxi-editor']===id)
+  check('当前设置详情为 '+id,!!editor)
 }
+const openReview = () => openSetting('evolution')
 const proposeForm = async () => findNode(await reviewCard(), n=>n.type==='form')
 const typeNumber = async value => findNode(await proposeForm(),n=>n.type==='input').props.onChange({target:{value}})
 const propose = async () => { (await proposeForm()).props.onSubmit({preventDefault(){}}); await flush() }
@@ -438,6 +441,8 @@ const exactPost = expected => JSON.stringify(proposals.at(-1)) === JSON.stringif
 currentConfig = { ...currentConfig, reviewEnabled:true, auditEnabled:true, selfEvolutionEnabled:true }
 await getTree()
 check('未进入治理页不请求审批数据', reads===0)
+await openSetting('governance')
+check('只改权限开关不读取审批或技能草案',reads===0 && skillReads===0)
 await openReview()
 check('进入治理页仅拉取一次独立审批数据', reads===1 && (await getHtml()).includes('当前最多引用 5 条记忆'))
 const skillCard=async()=>findNode(await getTree(),n=>n.props?.['data-lianxi-group']==='skill-evolution')
@@ -446,6 +451,7 @@ const clickSkill=async action=>{
   if (btn) {btn.props.onClick();await flush()}
   return !!btn
 }
+await openSetting('skill-evolution')
 check('兼容治理栏不自行读取草案',skillReads===0)
 check('治理页可主动查看技能候选',await clickSkill('refresh'))
 Object.assign(fixtureSkill,{revision:1,state:'drafted',markdown:'---\nname: example\n---\n合成草案'})
@@ -463,6 +469,8 @@ check('采纳仅传动作、标识、修订号和确认',skills.at(-1)?.confirme
 check('仅导出草案且显示可撤回入口', (await getHtml()).includes('skill-drafts/fixture/SKILL.md') && await clickSkill('rollback'))
 const cancelSkill=findNode(await skillCard(),n=>n.props?.['data-lianxi-confirm']==='cancel')
 if (cancelSkill) {cancelSkill.props.onClick();await flush()}
+await openReview()
+check('从旧设置内的技能页返回时重新核实审批状态',reads===2)
 for (const bad of ['', '0', '6', '3.5', '5']) {
   await typeNumber(bad)
   await propose()

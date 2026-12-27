@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Lianxi panel",
-    "description": "Lianxi is a companion for DeepSeek Harness. Her mood follows conversation and rest. The 1.4 preview adds ten video scenes, original journal entries and optional reply rules you can withdraw. Each external drawing requires owner approval.",
+    "description": "Lianxi is a companion for DeepSeek Harness. Her mood follows conversation and rest. The 1.5 preview puts the chat model and budget first in Settings, alongside ten video scenes, original journal entries and optional reply rules you can withdraw. Each external drawing requires owner approval.",
     "detail": "docs/DETAIL.md"
   }
 }

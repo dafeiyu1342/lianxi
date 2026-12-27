@@ -924,9 +924,34 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.focus': '专注工作中',
       'work.normal': '日常相处',
       'work.failed': '未能切换工作模式，请稍后再试。',
+      'prefs.model': '对话模型',
+      'prefs.budget': '调用预算',
+      'prefs.back': '全部设置',
+      'prefs.usage': '今日已用 {used} / {limit} 次',
+      'prefs.limit': '每日上限 {limit} 次',
+      'prefs.unlimited': '每日不限次数',
+      'prefs.unknown': '未配置',
+      'prefs.offline': '未接通',
+      'prefs.online': '已接通',
+      'prefs.off': '已停用',
+      'prefs.quick': '常用',
+      'prefs.ai': '工具与服务',
+      'prefs.gov': '记忆与维护',
+      'prefs.features': '功能开关',
+      'prefs.emotion': '情绪与表达',
+      'prefs.windows': '作息时段',
+      'prefs.embed': '语义嵌入',
+      'prefs.image': '本子与画图',
+      'prefs.search': '联网搜索',
+      'prefs.evolution': '回复参数审批',
+      'prefs.skill-evolution': '技能进化',
+      'prefs.governance': '权限与审计',
+      'prefs.archive': '记忆沉淀',
+      'prefs.backup': '自动备份',
+      'prefs.retention': '日志清理',
+      'prefs.shares': '每日额度分配',
       'overview.settingsTitle': '设置与偏好',
-      'overview.settingsDescription': '调整相处节奏，管理模型、工具和记忆。',
-      'overview.search': '搜索设置，例如安静时段或记忆清理',
+      'overview.search': '搜索设置',
       'overview.clear': '清除搜索',
       'overview.none': '没有匹配的设置。',
       'overview.shortcuts': '设置分组',
@@ -1352,8 +1377,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.dailyLimit': '每日调用上限',
       'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
       'settings.budget.sleepLimit': '睡眠独立预算（0 = 不限）',
-      'settings.budget.bucketShares': '分桶份额',
-      'settings.budget.bucketSharesHint': '四个分桶各自占日常额度的比例（0~1），合计不能超过 1。',
+      'settings.budget.bucketSharesHint': '每项填 0 到 1，四项合计不超过 1。',
       'settings.budget.bucket.muse': '内循环（muse）',
       'settings.budget.bucket.speak': '主动说话（speak）',
       'settings.budget.bucket.sleep': '睡眠（sleep）',
@@ -1544,7 +1568,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.unsupported': '当前版本暂不支持技能进化。',
       'settings.skills.activateKept': '用于原私聊，不另存文件。本机已有的导出保持不变。',
       'settings.skills.retryDisabled': '重新复盘需要单独授权并连接对话模型。',
-      'settings.governance.title': '治理',
+      'settings.governance.title': '权限与审计',
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
       'settings.governance.encryption': '加密',
@@ -1799,7 +1823,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.embed.cloudModelPlaceholder': '例如 text-embedding-3-large / bge-m3',
       'settings.embed.cloudDimensions': '输出维度（可选，64~4096，留空自动）',
       'settings.embed.key': '云端嵌入密钥',
-      'settings.embed.testCall': '⚡ 测试云端嵌入',
+      'settings.embed.testCall': '测试云端嵌入',
       'settings.embed.testingCall': '测试中…',
       'settings.embed.testOk': '测试通过（{ms}ms · {dim} 维）',
       'settings.embed.testFail': '测试失败：请检查端点、模型名与密钥',
@@ -1813,53 +1837,59 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.search.provider': '服务',
       'settings.search.endpoint': 'API 地址（留空用默认）',
       'settings.search.key': '搜索密钥',
-      'settings.model.title': '模型（读情绪的脑子）',
-      'settings.model.enabled': '接上模型',
-      'settings.model.hint': '接上后，反话、试探、言外之意由模型读；支持自定义渠道、自定义请求地址与自定义请求头，可获取模型并测试调用后再保存连接。',
+      'settings.model.title': '对话模型',
+      'settings.model.enabled': '启用模型',
+      'settings.model.hint': '只向可信地址发送密钥和请求头。测试和连接可能收费。',
+      'settings.model.hostHint': '宿主渠道使用自己的凭据。测试和连接可能收费。',
       'settings.model.endpoint': '自定义请求地址（API 地址）',
       'settings.model.endpointPlaceholder': 'https://…/v1（留空用默认）',
       'settings.model.name': '模型名',
-      'settings.model.namePlaceholder': '例如 claude-sonnet-5.5',
-      'settings.model.pick': '从已配置的模型里选…',
+      'settings.model.namePlaceholder': '可手动输入模型 ID',
+      'settings.model.pick': '选择模型',
       'settings.model.current': '当前：{model}',
-      'settings.model.none': '（拉不到模型列表，可以手动填下面）',
+      'settings.model.none': '暂无列表，可手动输入',
       'settings.model.timeout': '超时（毫秒）',
-      'settings.model.maxTokens': '单次最大输出（字）',
+      'settings.model.maxTokens': '单次输出上限（token）',
       'settings.model.temperature': '温度（0~2）',
-      'settings.model.conn.online': '已接通 · 正在使用模型',
-      'settings.model.conn.offline': '未接通 · 当前走规则版',
+      'settings.model.conn.online': '已接通',
+      'settings.model.conn.offline': '未接通 · 使用规则',
+      'settings.model.lastError': '上次连接失败 · {reason}',
       'settings.model.channel': '接口渠道',
       'settings.model.channel.custom': '自定义 API 渠道',
       'settings.model.channel.hostPrefix': '宿主渠道 · ',
       'settings.model.channel.savedPrefix': '自定义 · ',
       'settings.model.channel.name': '渠道名称',
       'settings.model.channel.namePlaceholder': '例如 OpenCode Go 2号 / 自建网关',
-      'settings.model.channel.add': '+ 存为新渠道',
-      'settings.model.channel.remove': '删除该渠道',
-      'settings.model.apiKey': 'API 密钥（主密钥）',
+      'settings.model.channel.add': '存为新渠道',
+      'settings.model.channel.remove': '删除此渠道',
+      'settings.model.apiKey': '主密钥',
       'settings.model.apiKeyPlaceholder': '粘贴新密钥（留空则沿用已保存密钥）',
-      'settings.model.headers': '自定义请求头 (Headers)',
-      'settings.model.headers.add': '+ 添加请求头',
+      'settings.model.headers': '自定义请求头',
+      'settings.model.advanced': '高级参数',
+      'settings.model.headerCount': '请求头 {n}',
+      'settings.model.hostHeaderCount': '请求头 {n} · 宿主忽略',
+      'settings.model.headers.add': '添加请求头',
+      'settings.model.headers.remove': '删除第 {n} 个请求头',
       'settings.model.headers.batch': '批量粘贴',
       'settings.model.headers.batchApply': '解析填入',
       'settings.model.headers.batchHint': '每行一条 Header: Value，或直接粘贴 JSON 对象',
       'settings.model.headers.keyPlaceholder': 'Header 名 (如 X-Custom-Auth)',
       'settings.model.headers.valPlaceholder': 'Header 值',
       'settings.model.headers.empty': '未配置额外请求头（默认发送 Content-Type 与 Authorization）',
-      'settings.model.fetchModels': '↻ 获取模型列表',
+      'settings.model.fetchModels': '获取列表',
       'settings.model.fetchingModels': '获取中…',
       'settings.model.fetchedCount': '已获取 {n} 个模型',
-      'settings.model.group.fetched': '── 当前接口获取的模型 ──',
-      'settings.model.group.host': '── 宿主当前已有的模型 ──',
-      'settings.model.testCall': '⚡ 测试调用',
+      'settings.model.group.fetched': '当前接口',
+      'settings.model.group.host': '宿主模型',
+      'settings.model.testCall': '测试调用',
       'settings.model.testingCall': '测试中…',
       'settings.model.testOk': '测试通过 ({ms}ms) · 回复：「{reply}」',
       'settings.model.testFail': '测试调用失败：{reason}',
-      'settings.model.saveConnect': '✓ 测试并保存连接',
-      'settings.model.saveConnectReady': '✓ 保存并立即连接',
+      'settings.model.saveConnect': '保存并连接',
+      'settings.model.saveConnectReady': '保存并启用',
       'settings.model.connecting': '正在连接…',
-      'settings.model.connectedOk': '模型已真实接通并保存（耗时 {ms}ms）！',
-      'settings.model.connectFail': '配置已保存，但接通失败：{reason}',
+      'settings.model.connectedOk': '模型已真实接通并保存（{ms} ms）',
+      'settings.model.connectFail': '连接失败 · {reason}',
       'settings.field.save': '保存',
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
@@ -1982,9 +2012,34 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.focus': 'Focusing',
       'work.normal': 'Everyday rhythm',
       'work.failed': 'Could not change work mode. Please try again.',
+      'prefs.model': 'Chat model',
+      'prefs.budget': 'Budget',
+      'prefs.back': 'All settings',
+      'prefs.usage': 'Used {used} / {limit} today',
+      'prefs.limit': '{limit} calls per day',
+      'prefs.unlimited': 'Unlimited daily calls',
+      'prefs.unknown': 'Not configured',
+      'prefs.offline': 'Not connected',
+      'prefs.online': 'Connected',
+      'prefs.off': 'Disabled',
+      'prefs.quick': 'Quick access',
+      'prefs.ai': 'Tools & services',
+      'prefs.gov': 'Data & access',
+      'prefs.features': 'Feature switches',
+      'prefs.emotion': 'Emotion & expression',
+      'prefs.windows': 'Daily schedule',
+      'prefs.embed': 'Embeddings',
+      'prefs.image': 'Journal & art',
+      'prefs.search': 'Web search',
+      'prefs.evolution': 'Reply approvals',
+      'prefs.skill-evolution': 'Skill evolution',
+      'prefs.governance': 'Permissions & audit',
+      'prefs.archive': 'Memory archive',
+      'prefs.backup': 'Backups',
+      'prefs.retention': 'Log cleanup',
+      'prefs.shares': 'Daily allocation',
       'overview.settingsTitle': 'Preferences',
-      'overview.settingsDescription': 'Choose a daily rhythm and manage models, tools and memory.',
-      'overview.search': 'Search settings, e.g. quiet hours or cleanup',
+      'overview.search': 'Search settings',
       'overview.clear': 'Clear search',
       'overview.none': 'No matching settings.',
       'overview.shortcuts': 'Setting groups',
@@ -2426,8 +2481,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.dailyLimit': 'Daily call limit',
       'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
       'settings.budget.sleepLimit': 'Sleep separate quota (0 = unlimited)',
-      'settings.budget.bucketShares': 'Bucket shares',
-      'settings.budget.bucketSharesHint': 'Each bucket takes a share of the daily quota (0–1); total cannot exceed 1.',
+      'settings.budget.bucketSharesHint': 'Use 0–1 per share. The total cannot exceed 1.',
       'settings.budget.bucket.muse': 'Inner loop (muse)',
       'settings.budget.bucket.speak': 'Proactive speak (speak)',
       'settings.budget.bucket.sleep': 'Sleep (sleep)',
@@ -2618,7 +2672,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.unsupported': 'Skill evolution is unavailable in this version.',
       'settings.skills.activateKept': 'Use this in the original private chat. Keep the existing export unchanged.',
       'settings.skills.retryDisabled': 'Retry requires review permission and a connected chat model.',
-      'settings.governance.title': 'Governance',
+      'settings.governance.title': 'Permissions & audit',
       'settings.governance.review': 'Review & ruling',
       'settings.governance.audit': 'Audit chain',
       'settings.governance.encryption': 'Encryption',
@@ -2857,7 +2911,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.embed.cloudModelPlaceholder': 'e.g. text-embedding-3-large / bge-m3',
       'settings.embed.cloudDimensions': 'Output dimensions (optional, 64–4096, blank = auto)',
       'settings.embed.key': 'Cloud embedding key',
-      'settings.embed.testCall': '⚡ Test cloud embedding',
+      'settings.embed.testCall': 'Test cloud embedding',
       'settings.embed.testingCall': 'Testing…',
       'settings.embed.testOk': 'Test passed ({ms}ms · {dim}-dim)',
       'settings.embed.testFail': 'Test failed: check endpoint, model name and key',
@@ -2871,53 +2925,59 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.search.provider': 'Service',
       'settings.search.endpoint': 'API endpoint (blank = default)',
       'settings.search.key': 'Search key',
-      'settings.model.title': 'Model (the mind that reads feelings)',
-      'settings.model.enabled': 'Connect the model',
-      'settings.model.hint': 'When connected, sarcasm, probing and subtext are read by the model; supports custom channels, custom request URLs and headers, model discovery, and test calls before saving.',
+      'settings.model.title': 'Chat model',
+      'settings.model.enabled': 'Enable model',
+      'settings.model.hint': 'Use a trusted URL for keys and headers. Tests and connections may incur charges.',
+      'settings.model.hostHint': 'The host uses its own credentials. Tests and connections may incur charges.',
       'settings.model.endpoint': 'Custom request URL (API endpoint)',
       'settings.model.endpointPlaceholder': 'https://…/v1 (blank = default)',
       'settings.model.name': 'Model name',
-      'settings.model.namePlaceholder': 'e.g. claude-sonnet-5.5',
-      'settings.model.pick': 'Pick from configured models…',
+      'settings.model.namePlaceholder': 'Enter a model ID',
+      'settings.model.pick': 'Choose model',
       'settings.model.current': 'Current: {model}',
-      'settings.model.none': '(no model list; fill in below manually)',
+      'settings.model.none': 'No models listed. Enter an ID below.',
       'settings.model.timeout': 'Timeout (ms)',
-      'settings.model.maxTokens': 'Max output per call (tokens)',
+      'settings.model.maxTokens': 'Output limit (tokens)',
       'settings.model.temperature': 'Temperature (0–2)',
-      'settings.model.conn.online': 'Connected · Model active',
-      'settings.model.conn.offline': 'Disconnected · Rules only',
+      'settings.model.conn.online': 'Connected',
+      'settings.model.conn.offline': 'Offline · Rules only',
+      'settings.model.lastError': 'Last connection error · {reason}',
       'settings.model.channel': 'API channel',
       'settings.model.channel.custom': 'Custom API channel',
       'settings.model.channel.hostPrefix': 'Host · ',
       'settings.model.channel.savedPrefix': 'Custom · ',
       'settings.model.channel.name': 'Channel name',
       'settings.model.channel.namePlaceholder': 'e.g. OpenCode Go #2 / Custom Gateway',
-      'settings.model.channel.add': '+ Save as channel',
+      'settings.model.channel.add': 'Save as new',
       'settings.model.channel.remove': 'Delete channel',
-      'settings.model.apiKey': 'API key (main key)',
+      'settings.model.apiKey': 'Main API key',
       'settings.model.apiKeyPlaceholder': 'Paste new key (leave blank to keep saved key)',
       'settings.model.headers': 'Custom headers',
-      'settings.model.headers.add': '+ Add header',
+      'settings.model.advanced': 'Advanced',
+      'settings.model.headerCount': 'Custom headers · {n}',
+      'settings.model.hostHeaderCount': 'Headers · {n} ignored by host',
+      'settings.model.headers.add': 'Add header',
+      'settings.model.headers.remove': 'Remove header {n}',
       'settings.model.headers.batch': 'Batch paste',
       'settings.model.headers.batchApply': 'Parse & apply',
       'settings.model.headers.batchHint': 'One Header: Value per line, or paste a JSON object',
       'settings.model.headers.keyPlaceholder': 'Header name (e.g. X-Custom-Auth)',
       'settings.model.headers.valPlaceholder': 'Header value',
       'settings.model.headers.empty': 'No extra headers (sends Content-Type and Authorization by default)',
-      'settings.model.fetchModels': '↻ Fetch models',
+      'settings.model.fetchModels': 'Fetch models',
       'settings.model.fetchingModels': 'Fetching…',
       'settings.model.fetchedCount': 'Fetched {n} models',
-      'settings.model.group.fetched': '── Fetched from current endpoint ──',
-      'settings.model.group.host': '── Existing host models ──',
-      'settings.model.testCall': '⚡ Test call',
+      'settings.model.group.fetched': 'From this API',
+      'settings.model.group.host': 'Host models',
+      'settings.model.testCall': 'Test',
       'settings.model.testingCall': 'Testing…',
       'settings.model.testOk': 'Test passed ({ms}ms) · Reply: "{reply}"',
       'settings.model.testFail': 'Test call failed: {reason}',
-      'settings.model.saveConnect': '✓ Test & Save Connection',
-      'settings.model.saveConnectReady': '✓ Save & Connect Now',
+      'settings.model.saveConnect': 'Save & connect',
+      'settings.model.saveConnectReady': 'Save & enable',
       'settings.model.connecting': 'Connecting…',
-      'settings.model.connectedOk': 'Model connected and saved ({ms}ms)!',
-      'settings.model.connectFail': 'Saved, but connection failed: {reason}',
+      'settings.model.connectedOk': 'Connected and saved ({ms} ms)',
+      'settings.model.connectFail': 'Connection failed · {reason}',
       'settings.field.save': 'Save',
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
@@ -2988,7 +3048,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
   --lx-photo-ink:#fffaff;--lx-photo-underlay:#272038;--lx-fog:#29213ace;--lx-scrim:#0b0818b0;
 }
 .lx-shell *,.lx-page *{box-sizing:border-box;min-width:0}
-.lx-main{height:100%;overflow:auto;overscroll-behavior:contain}
+.lx-main,.lx-rail{height:100%;overflow:auto;overscroll-behavior:contain}
+.lx-rail{width:100%;min-height:0;max-height:100%}
 .lx-shell,.lx-page{container-name:lx;container-type:inline-size;min-height:100%}
 .lx-shell,.lx-page:not(.lx-shell .lx-page){
   background:radial-gradient(ellipse at 0 0,var(--lx-snow),transparent 52%),radial-gradient(ellipse at 95% 10%,var(--lx-mist),transparent 47%),var(--lx-bg);
@@ -3632,27 +3693,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-dialog-body{margin:0;color:var(--lx-muted);font-size:12px;line-height:1.75}
 .lx-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 
-.lx-preferences-intro {
-  display: flex; align-items: center; gap: 13px; margin: 12px 0 15px; padding: 16px;
-  border: 1px solid var(--lx-line); border-radius: 18px;
-  background: linear-gradient(135deg, var(--lx-card), var(--lx-bg));
-  box-shadow: 0 8px 24px var(--lx-line);
-}
-.lx-preferences-intro-mark {
-  width: 40px; height: 40px; flex: 0 0 auto; display: grid; place-items: center;
-  color: var(--lx-accent); border-radius: 14px; background: var(--lx-soft);
-}
-.lx-preferences-intro-copy { min-width: 0; }
-.lx-preferences-kicker { display: block; color: var(--lx-muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
-.lx-preferences-heading { margin: 2px 0 3px; color: var(--lx-ink); font-size: 19px; line-height: 1.25; font-weight: 680; }
-.lx-preferences-caption { margin: 0; color: var(--lx-muted); font-size: 12px; line-height: 1.55; }
-.lx-preferences-icon { display: block; flex: 0 0 auto; }
-.lx-preferences-search-wrap { position: relative; z-index: 3; margin: 0 0 13px; }
+.lx-preferences-intro{display:flex;align-items:center;gap:12px;position:relative;z-index:4}
+.lx-preferences-intro-mark{flex:none;display:grid;place-items:center}
+.lx-preferences-heading{color:var(--lx-ink)}
+.lx-preferences-icon{display:block;flex:none}
+.lx-preferences-search-wrap{position:relative;flex:1;margin-inline-start:auto;max-width:440px}
 .lx-preferences-search {
   display: flex; align-items: center; gap: 10px; min-height: 43px; padding: 0 12px;
   border: 1px solid var(--lx-line); border-radius: 13px;
   background: var(--lx-card); color: var(--lx-muted);
-  transition: border-color .16s ease, box-shadow .16s ease;
 }
 .lx-preferences-search:focus-within { border-color: var(--lx-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lx-accent) 14%, transparent); }
 .lx-preferences-search input { width: 100%; min-width: 0; padding: 10px 0; border: 0; outline: 0; background: transparent; color: var(--lx-ink); font: inherit; font-size: 13px; }
@@ -3801,11 +3850,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-page .lx-button:not(:disabled):hover,.lx-page .lx-btn:not(:disabled):hover{filter:brightness(.98)}
 .lx-page .lx-dialog{max-height:85dvh;overflow:auto}
 .lx-page .lx-fold-body{overflow-wrap:anywhere}
-.lx-page .lx-preferences-intro{margin:0;border-radius:var(--lx-radius);background:linear-gradient(106deg,var(--lx-surface),var(--lx-snow));padding:var(--lx-padding);position:relative;overflow:hidden}
 .lx-page .lx-preferences-intro-mark{position:relative;padding:0;border-radius:50%;width:58px;height:58px;border:2px solid var(--lx-card);background:var(--lx-soft);overflow:hidden;box-shadow:var(--lx-shadow)}
 .lx-page .lx-preferences-intro-mark img{height:100%;width:100%;object-fit:cover}
 .lx-page .lx-preferences-heading{margin:2px 0;font-size:23px;letter-spacing:.045em}
-.lx-page .lx-preferences-caption{margin:0;line-height:1.7}
 .lx-page .lx-preferences-search{border-radius:16px}
 .lx-page .lx-preferences-result{font-size:14px;cursor:pointer}
 .lx-page .lx-preferences-results{z-index:11;max-height:min(46dvh,398px);overflow:auto}
@@ -3826,11 +3873,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
   .lx-work .lx-rings .lx-ring-dial{width:68px}
   .lx-work-note{padding-block:13px}
   .lx-work-control .lx-row{padding:4px 6px}
-  .lx-preferences .lx-deck-pane[data-lianxi-pane=core]:not([hidden]),.lx-preferences .lx-deck-pane[data-lianxi-pane=gov]:not([hidden]){display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);align-items:start}
-  .lx-preferences [data-lianxi-group=features]{grid-row:span 2}
-  .lx-preferences [data-lianxi-group=retention]{grid-column:2;grid-row:1/span 2}
-  .lx-preferences .lx-deck-pane[data-lianxi-pane=ai]:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
-  .lx-preferences [data-lianxi-group=model]{grid-column:1/-1}
+
 }
 @container lx (min-width:1010px){
   .lx-dashboard .lx-deck-pane[data-lianxi-pane=vitals]:not([hidden]){display:grid;grid-template-columns:1fr 1fr;align-items:start}
@@ -3906,6 +3949,154 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
   .lx-section,.lx-experience-summary{padding:13px}
   .lx-page .lx-meter{grid-template-columns:50px minmax(18px,1fr) 36px}
   .lx-deck-label{overflow-wrap:anywhere}
+}
+/* 设置目录和详情共用表单，侧栏宽度决定排布。 */
+.lx-shell[data-lianxi-view=settings] .lx-signature small{font-size:12px;letter-spacing:.17em;margin-top:2px}
+.lx-shell[data-lianxi-view=settings] .lx-signature h1{font-size:21px;line-height:1.28;letter-spacing:.12em}
+.lx-shell[data-lianxi-view=settings] .lx-shell-extra .lx-icon-button{width:44px;height:44px}
+.lx-shell[data-lianxi-view=settings] .lx-conn,.lx-page.lx-preferences .lx-sub{font-size:13px}
+.lx-preferences .lx-row-label{font-size:14px}
+.lx-page .lx-preferences-heading{font-size:21px}
+.lx-preferences .lx-pref-value,.lx-preferences .lx-pref-category-title{color:color-mix(in srgb,var(--lx-muted),var(--lx-ink) 19%)}
+.lx-preferences .lx-preferences-search{min-height:46px;border-radius:15px}
+.lx-preferences .lx-preferences-search input{font-size:16px;min-height:44px;padding:8px 0;outline:none}
+.lx-preferences-search input::-webkit-search-cancel-button{display:none}
+.lx-preferences .lx-preferences-clear{width:44px;height:44px;margin-inline-end:-11px;background:transparent;font-size:20px}
+.lx-preferences .lx-preferences-result{min-height:44px;text-align:start;overflow-wrap:anywhere}
+.lx-preferences .lx-preferences-intro-mark{width:46px;height:46px;border-radius:15px}
+.lx-pref-layout{display:grid;align-items:start;gap:clamp(16px,2cqi,26px)}
+.lx-pref-menu,.lx-pref-editor{min-width:0;overflow-wrap:anywhere}
+.lx-pref-editor:focus{outline:none}
+.lx-pref-editor [hidden],.lx-pref-links[hidden]{display:none!important}
+.lx-pref-editor>.lx-notice{margin:0 0 12px}
+.lx-pref-detail-bar{display:none}
+.lx-pref-quick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:6px}
+.lx-page .lx-pref-tile,.lx-page .lx-pref-link,.lx-page .lx-pref-category-title,.lx-pref-detail-bar button{
+  appearance:none;border:0;background:transparent;color:var(--lx-ink);text-align:start;
+  display:flex;align-items:center;gap:11px;padding:0;width:100%;min-height:44px
+}
+.lx-page .lx-pref-tile{
+  --pref-accent:var(--lx-accent);--pref-wash:var(--lx-accent-soft);
+  display:grid;grid-template-columns:1fr auto;gap:8px 4px;padding:14px 15px;
+  background:linear-gradient(145deg,var(--lx-surface) 20%,color-mix(in srgb,var(--pref-wash) 70%,var(--lx-surface)));
+  border:1px solid color-mix(in srgb,var(--pref-accent) 15%,var(--lx-surface));border-radius:19px;box-shadow:var(--lx-shadow)
+}
+.lx-page .lx-pref-tile[data-lianxi-setting-link=budget]{--pref-accent:var(--lx-blue);--pref-wash:var(--lx-sky)}
+.lx-pref-symbol{flex:none;display:grid;place-items:center;line-height:1;width:30px;height:30px;border-radius:10px;color:var(--lx-accent);background:var(--lx-soft)}
+.lx-pref-tile .lx-pref-symbol{grid-area:1/1;width:35px;height:35px;border-radius:12px;color:var(--pref-accent);background:var(--pref-wash)}
+.lx-pref-tile>.lx-glyph{grid-area:1/2;color:var(--pref-accent)}
+.lx-pref-tile .lx-pref-name{grid-area:2/1/3/-1;font-size:16px;font-weight:650;line-height:1.35}
+.lx-pref-value{grid-column:1/-1;display:block;line-height:1.5;color:var(--lx-muted);font-size:13px;margin-top:-4px}
+.lx-pref-model{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lx-pref-model[data-connected=true]:before{content:"";display:inline-block;vertical-align:2px;background:var(--lx-mint);border-radius:50%;width:7px;height:7px;margin-inline-end:6px}
+.lx-page .lx-pref-category-title{justify-content:space-between;color:var(--lx-muted);font-size:13px;font-weight:600;letter-spacing:.02em;padding:0 6px}
+.lx-pref-category-title[aria-expanded=false]>.lx-glyph{transform:rotate(-90deg)}
+.lx-pref-links{background:var(--lx-surface);border:1px solid var(--lx-line);border-radius:18px;padding:3px 8px;box-shadow:var(--lx-shadow)}
+.lx-page .lx-pref-link{position:relative;border-radius:12px;padding:9px 6px;min-height:54px;font-size:15px;font-weight:500}
+.lx-pref-link+.lx-pref-link:before{content:"";position:absolute;inset:0 8px auto 47px;border-top:1px solid var(--lx-line)}
+.lx-pref-link>.lx-glyph{margin-inline-start:auto;color:var(--lx-muted);opacity:.75}
+.lx-pref-link[data-lianxi-setting-link=emotion] .lx-pref-symbol{background:var(--lx-pink);color:var(--lx-rose)}
+.lx-pref-link:is([data-lianxi-setting-link=windows],[data-lianxi-setting-link=embed],[data-lianxi-setting-link=backup]) .lx-pref-symbol{background:var(--lx-sky);color:var(--lx-blue)}
+.lx-pref-link:is([data-lianxi-setting-link=search],[data-lianxi-setting-link=governance]) .lx-pref-symbol{background:var(--lx-green);color:var(--lx-mint)}
+.lx-pref-link:is([data-lianxi-setting-link=image],[data-lianxi-setting-link=archive]) .lx-pref-symbol{background:var(--lx-cream);color:var(--lx-sun)}
+@media (hover:hover){
+  .lx-page .lx-pref-link:hover,.lx-pref-detail-bar button:hover{background:var(--lx-soft);color:var(--lx-accent)}
+  .lx-page .lx-pref-tile:hover{border-color:var(--pref-accent)}
+}
+@container lx (min-width:760px){
+  .lx-pref-layout{grid-template-columns:clamp(252px,29cqi,322px) minmax(0,1fr)}
+  .lx-pref-menu{position:sticky;top:12px;max-height:calc(100dvh - 42px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:3px 6px 12px 3px;margin:-3px -6px 0 -3px}
+  .lx-pref-quick{gap:8px;grid-template-columns:1fr}
+  .lx-page .lx-pref-tile{grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:12px 14px;border-radius:16px}
+  .lx-pref-tile .lx-pref-symbol{grid-area:1/1/3/2;width:40px;height:40px}
+  .lx-pref-tile .lx-pref-name{grid-area:1/2;font-size:15px}
+  .lx-pref-tile .lx-pref-value{grid-area:2/2;font-size:12px;margin:0}
+  .lx-pref-tile>.lx-glyph{grid-area:1/3/3/4}
+  .lx-page .lx-pref-tile[aria-current=page]{box-shadow:inset 0 0 0 1px var(--pref-accent);border-color:var(--pref-accent);color:var(--pref-accent)}
+  .lx-page .lx-pref-link{font-size:14px;min-height:44px;padding-block:5px}
+  @media (pointer:fine){
+    .lx-page .lx-pref-link,.lx-page .lx-pref-category-title{min-height:38px}
+  }
+  .lx-pref-menu .lx-pref-link .lx-pref-symbol{width:26px;height:26px;border-radius:8px}
+  .lx-page .lx-pref-link+.lx-pref-link:before{inset-inline-start:43px}
+  .lx-page .lx-pref-link[aria-current=page]{background:var(--lx-soft);color:var(--lx-accent);font-weight:650}
+  .lx-pref-editor{position:sticky;top:12px}
+  .lx-pref-editor .lx-model-panel :is(.lx-model-address,.lx-channel-bar[data-lianxi-channel-bar],.lx-model-presets .lx-row,.lx-row[data-lianxi-row=text]){
+    display:grid;grid-template-columns:135px minmax(0,1fr);align-items:center;gap:12px
+  }
+  .lx-page .lx-model-panel>.lx-row .lx-row-label{max-width:none}
+  .lx-pref-editor .lx-model-panel .lx-model-actions{display:flex;justify-content:flex-end;gap:10px}
+  .lx-page .lx-pref-editor .lx-model-actions button{padding-inline:20px;min-width:125px}
+  .lx-pref-editor .lx-model-presets{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+  .lx-pref-editor .lx-model-presets .lx-row{border:0;padding-block:0}
+  .lx-pref-editor .lx-model-presets .lx-channel-actions{justify-content:flex-end}
+  .lx-pref-editor .lx-model-panel .lx-row .lx-row-label{max-width:none}
+  .lx-page .lx-pref-editor .lx-model-panel{gap:14px}
+}
+@container lx (max-width:759.99px){
+  .lx-preferences .lx-preferences-intro-copy,.lx-preferences[data-editing=true] .lx-preferences-intro,.lx-preferences[data-editing=true] .lx-pref-menu,.lx-preferences[data-editing=false] .lx-pref-editor{display:none}
+  .lx-preferences .lx-preferences-search-wrap{max-width:none}
+  .lx-pref-detail-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}
+  .lx-pref-detail-bar button{width:auto;min-width:44px;color:var(--lx-accent);border-radius:12px;gap:4px;padding:4px 6px;font-weight:600}
+  .lx-page .lx-pref-editor :is(input:not([type=checkbox]),select,textarea){min-height:44px;font-size:16px;max-width:100%}
+  .lx-page .lx-pref-editor :is(button,summary){min-height:44px;min-width:44px}
+}
+@container lx (max-width:340px){
+  .lx-pref-quick{gap:8px}
+  .lx-page .lx-pref-tile{padding:12px}
+  .lx-pref-tile .lx-pref-name{font-size:15px}
+  .lx-pref-value{font-size:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .lx-pref-menu,.lx-pref-editor,.lx-pref-links,.lx-pref-editor .lx-section:not([hidden]){animation:lxStatusReveal .2s ease-out}
+  .lx-pref-menu button,.lx-pref-detail-bar button,.lx-pref-category-title svg{transition:transform .15s,opacity .15s}
+  .lx-pref-menu button:active,.lx-pref-detail-bar button:active{transform:scale(.98)}
+}
+
+.lx-page .lx-model-panel{gap:12px}
+.lx-model-top,.lx-model-panel .lx-channel-actions,.lx-pref-limit{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lx-pref-editor .lx-section-title{font-size:18px;font-weight:650;letter-spacing:.015em}
+.lx-model-top .lx-row,.lx-model-panel>.lx-row{padding-block:0;border:0}
+.lx-model-top .lx-row-label,.lx-pref-limit span{font-size:13px;color:var(--lx-muted)}
+.lx-pref-editor .lx-row{min-height:44px}
+.lx-model-panel>.lx-row .lx-row-label{flex-shrink:0;max-width:41%}
+.lx-model-panel [data-lianxi-channel-bar]>.lx-row-label{white-space:nowrap}
+.lx-model-panel .lx-model-conn{flex-wrap:wrap;border-radius:12px;padding:11px 14px;font-size:13px}
+.lx-model-panel .lx-model-conn[data-conn=online]{color:color-mix(in srgb,var(--lx-mint),var(--lx-ink) 17%);background:var(--lx-green);border:0}
+.lx-model-panel .lx-model-conn[data-conn=online] .lx-model-conn-dot{background:currentColor;box-shadow:none;animation:none}
+.lx-model-name,.lx-model-error,.lx-model-advanced-count{overflow-wrap:anywhere}
+.lx-page .lx-model-panel :is(.lx-model-picker-bar,.lx-channel-bar,.lx-headers-box){padding:0;background:none;border:0}
+.lx-model-panel [data-lianxi-channel-bar]{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
+.lx-model-panel .lx-model-picker-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
+.lx-model-panel .lx-model-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);border:0;padding:4px 0;gap:10px}
+.lx-page .lx-model-panel .lx-model-actions .lx-button-primary{background:var(--lx-accent);border-color:transparent;color:var(--lx-surface)}
+.lx-page .lx-model-panel :is(button,select,input,textarea){min-height:44px}
+.lx-page .lx-model-panel button{min-width:44px;white-space:normal;padding-inline:9px;transition:transform .15s,opacity .15s;border-radius:12px}
+.lx-page .lx-model-panel .lx-secret-input button{flex:none;white-space:nowrap}
+.lx-page .lx-model-panel button:active:not(:disabled){transform:scale(.98)}
+.lx-page .lx-model-panel .lx-switch{padding:0}
+.lx-model-advanced,.lx-pref-allocation{border-top:1px solid var(--lx-line);margin-top:2px}
+.lx-pref-editor :is(.lx-model-advanced,.lx-pref-allocation) summary{min-height:44px;line-height:24px;padding-block:10px;cursor:pointer;color:var(--lx-accent);font-weight:600}
+.lx-model-advanced-count{margin-inline-start:6px;font-size:12px;color:var(--lx-muted);font-weight:400}
+.lx-model-advanced-body{display:grid;gap:6px}
+.lx-model-advanced-body .lx-header-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px}
+.lx-pref-editor .lx-input,.lx-pref-editor .lx-select,.lx-pref-editor .lx-text{border-radius:11px;min-height:40px;font-family:inherit;font-size:14px}
+.lx-page .lx-pref-editor .lx-select{text-overflow:ellipsis}
+.lx-pref-editor .lx-model-panel :is(.lx-text,.lx-select){width:100%;max-width:none}
+.lx-model-presets .lx-row-label{flex-shrink:0;max-width:40%}
+.lx-pref-editor .lx-model-presets [data-lianxi-channel-name]{width:auto;flex:1;min-width:0}
+.lx-pref-emotion{display:flex;align-items:center;gap:12px}
+.lx-pref-editor .lx-channel-bar.lx-model-presets{padding-top:14px;border-top:1px solid var(--lx-line);border-radius:0}
+.lx-pref-editor .lx-pref-usage-track{height:6px;overflow:hidden;background:var(--lx-sky);border-radius:4px}
+.lx-pref-usage-track span{display:block;transform-origin:left;background:var(--lx-blue);height:100%;border-radius:4px}
+.lx-pref-editor .lx-cache-usage{margin-block:6px}
+.lx-pref-editor .lx-model-note{font-size:13px;line-height:1.6}
+@media (pointer:coarse){
+  .lx-page .lx-pref-editor :is(.lx-input,.lx-text,.lx-select,textarea){min-height:44px;font-size:16px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .lx-pref-editor details[open]>:not(summary){animation:lxStatusReveal .18s ease-out}
+  .lx-pref-usage-track span{transition:transform .28s ease-out}
 }
 @media(prefers-reduced-motion:reduce){
   .lx-shell *,.lx-page *,.lx-shell *:before,.lx-page *:before{scroll-behavior:auto!important;animation:none!important;transition:none!important}
@@ -4109,6 +4300,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       time: 'M21.3 12a9.3 9.3 0 1 1-18.6 0 9.3 9.3 0 1 1 18.6 0ZM12 6.3v6l3.9 2.2',
       lotus: 'M12 18C5 13 9 6 12 3c3 3 7 10 0 15ZM7.4 10.1C5.9 8.9 4 8.5 2 8.5c.5 7.8 4.1 11 10 11s9.5-3.2 10-11c-2 0-3.9.4-5.4 1.6',
       down: 'm5 9 7 7 7-7',
+      gauge: 'M3.4 18a10 10 0 1 1 17.2 0H3.4Zm8.6-4 4-6M7 11l-1-1m6-3V5m5 6 1-1',
+      storage: 'M4 6h16M3 4h18v4H3zM5 8v12h14V8m-9 4h4',
+      restore: 'M3 4v6h6M3.7 10a8.5 8.5 0 1 1 1.4 7m7-10v5l3 2',
       music: 'M9 17.6a3 2.6 0 1 1-6 0 3 2.6 0 0 1 6 0Zm0 0V6l11-2v11m0 0a3 2.6 0 1 1-6 0 3 2.6 0 0 1 6 0ZM9 9l11-2',
     }
     function Glyph({ name, size = 18 }) {
@@ -4815,7 +5009,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setView(id)
         shell.current?.scrollIntoView?.({ block:'start' })
       }
-      return h('div', { className: 'lx-shell', 'data-night': night, ref: shell },
+      return h('div', { className: 'lx-shell', 'data-night': night, 'data-lianxi-view':view, ref: shell },
         h('header', { className: 'lx-shell-top' },
           h(Brand),
           h('nav', { className: 'lx-shell-nav', 'aria-label': t('overview.nav') },
@@ -7359,11 +7553,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return () => { alive = false }
       }, [])
 
+      // 密钥草稿只属于当前渠道和地址。查看预算再返回时不改变这两项。
+      const clearKeyDraft = () => {
+        setApiKeyDraft('')
+        setSecretResult(null)
+      }
+
       useEffect(() => {
         const nextEp = String(config.chatApiEndpoint || '')
         if (nextEp === lastSyncedEndpointRef.current) return
         lastSyncedEndpointRef.current = nextEp
         if (channelDraftRef.current) return
+        clearKeyDraft()
         setEndpointDraft(nextEp)
       }, [config.chatApiEndpoint])
 
@@ -7380,6 +7581,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (nextChKey === lastSyncedChannelRef.current) return
         lastSyncedChannelRef.current = nextChKey
         if (channelDraftRef.current) return
+        clearKeyDraft()
         if (config.chatChannel === 'host' && config.chatHostProvider) {
           setChannelSelect('host:' + config.chatHostProvider)
           setHostProvider(String(config.chatHostProvider))
@@ -7445,16 +7647,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const keyConfigured = secret !== null && secret !== undefined && secret.configured === true
       const isOnline = modelStatus?.connected === true
       const isHostMode = channelSelect.startsWith('host:')
+      const requestChannel = isHostMode
+        ? { channel:'host', hostProvider, apiKey:'', headers:{} }
+        : { channel:'custom', endpoint:endpointDraft.trim(), apiKey:apiKeyDraft.trim(), headers:rowsToHeaders(headerRows) }
       const activeSavedId = channelSelect.startsWith('saved:') ? channelSelect.slice(6) : null
 
       // 切换渠道（自定义渠道 / 已保存自定义渠道 / DSH 宿主已有渠道）：只修改本地草稿，不污染服务端基线
       const handleChannelChange = (val) => {
         channelDraftRef.current = true
+        clearKeyDraft()
+        setBatchText('')
+        setShowBatchPaste(false)
         setChannelSelect(val)
         setTestPassed(false)
         setTestResult(null)
         setFetchNotice(null)
         if (val === 'custom') {
+          setDiscoveredModels([])
           setHostProvider('')
           setChannelName('')
           return
@@ -7470,7 +7679,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             const nextHdrs = headersToRows(found.headers)
             editingHeadersRef.current = true
             setHeaderRows(nextHdrs)
-            if (Array.isArray(found.models) && found.models.length > 0) setDiscoveredModels(found.models)
+            setDiscoveredModels(Array.isArray(found.models) ? found.models : [])
           }
           return
         }
@@ -7480,15 +7689,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const p = (providers || []).find((x) => x.provider === pid)
           if (p) {
             setChannelName(p.displayName || pid)
-            if (p.baseURL) {
-              let ep = String(p.baseURL).replace(/\/+$/, '')
-              if (!/\/v\d+$/i.test(ep)) ep += '/v1'
-              setEndpointDraft(ep)
-            }
-            if (Array.isArray(p.models) && p.models.length > 0) {
-              setDiscoveredModels(p.models)
-              if (!modelDraft) setModelDraft(p.models[0].id)
-            }
+            setDiscoveredModels([])
+            if (p.models?.length && !p.models.some(m => m.id === modelDraft)) setModelDraft(p.models[0].id)
           }
         }
       }
@@ -7529,6 +7731,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const handleRemoveCustomChannel = async () => {
         if (!activeSavedId) return
         const nextList = savedChannels.filter((c) => c.id !== activeSavedId)
+        clearKeyDraft()
+        setBatchText('')
+        setShowBatchPaste(false)
         setChannelSelect('custom')
         setChannelName('')
         setHostProvider('')
@@ -7561,17 +7766,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const handleFetchModels = async () => {
         setFetchingModels(true)
         setFetchNotice(null)
-        const r = await postJson('/model-models', {
-          channel: isHostMode ? 'host' : 'custom',
-          hostProvider: isHostMode ? hostProvider : '',
-          endpoint: endpointDraft.trim(),
-          apiKey: apiKeyDraft.trim(),
-          headers: rowsToHeaders(headerRows),
-        })
+        const r = await postJson('/model-models', requestChannel)
         setFetchingModels(false)
         if (r.ok === true && Array.isArray(r.models)) {
           setDiscoveredModels(r.models)
-          if (r.endpoint && /^https?:\/\//i.test(r.endpoint) && !endpointDraft.trim()) {
+          if (!isHostMode && r.endpoint && /^https?:\/\//i.test(r.endpoint) && !endpointDraft.trim()) {
+            clearKeyDraft()
             setEndpointDraft(r.endpoint)
           }
           if (!modelDraft.trim() && r.models.length > 0 && r.models[0].id) {
@@ -7588,12 +7788,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setTestingCall(true)
         setTestResult(null)
         const r = await postJson('/model-test', {
-          channel: isHostMode ? 'host' : 'custom',
-          hostProvider: isHostMode ? hostProvider : '',
-          endpoint: endpointDraft.trim(),
+          ...requestChannel,
           model: modelDraft.trim(),
-          apiKey: apiKeyDraft.trim(),
-          headers: rowsToHeaders(headerRows),
           timeoutMs: config.modelTimeoutMs ?? 30000,
           maxTokens: 64,
           temperature: config.modelTemperature ?? null,
@@ -7639,29 +7835,29 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           chatChannel: isHostMode ? 'host' : (activeSavedId || 'custom'),
           chatChannelName: cleanName,
           chatHostProvider: isHostMode ? hostProvider : '',
-          chatApiEndpoint: cleanEp,
           chatModel: cleanModel,
-          chatHeaders: cleanHeaders,
-          chatChannels: nextChannels,
+          ...(!isHostMode && { chatApiEndpoint: cleanEp, chatHeaders: cleanHeaders, chatChannels: nextChannels }),
           chatDiscoveredModels: normalizedDiscovered.slice(0, 200),
         }
         const r = await postJson('/model-connect', {
-          apiKey: apiKeyDraft.trim(),
+          apiKey: requestChannel.apiKey,
           patch,
         })
         setConnectingCall(false)
         if (r.config !== undefined) {
           channelDraftRef.current = false
           editingHeadersRef.current = false
-          lastSyncedHeadersRef.current = JSON.stringify(cleanHeaders)
+          if (!isHostMode) {
+            lastSyncedHeadersRef.current = JSON.stringify(cleanHeaders)
+            lastSyncedEndpointRef.current = cleanEp
+          }
           lastSyncedChannelRef.current = `${patch.chatChannel || ''}|${patch.chatHostProvider || ''}|${cleanName}`
-          lastSyncedEndpointRef.current = cleanEp
           lastSyncedModelRef.current = cleanModel
           if (typeof onConnected === 'function') {
             onConnected(r.config, r.secret, r.model)
           }
         }
-        if (apiKeyDraft.trim().length > 0 && r.secret?.configured) {
+        if (!isHostMode && apiKeyDraft.trim().length > 0 && r.secret?.configured) {
           setApiKeyDraft('')
         }
         if (r.ok === true && r.connected === true) {
@@ -7680,14 +7876,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
 
       const totalModelOptions = normalizedDiscovered.length + hostFlat.length
+      const currentModel = modelStatus?.model || config.chatModel
+      const headerCount = new Set(Object.keys(rowsToHeaders(headerRows)).map(key => key.toLowerCase())).size
 
-      return h('section', { className: 'lx-section', 'data-lianxi-group': 'model' },
-        h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
-        h('p', { className: 'lx-sub' }, t('settings.model.hint')),
+      return h('section', { className: 'lx-section lx-model-panel', 'data-lianxi-group': 'model' },
+        h('div', { className: 'lx-model-top' },
+          h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
+          h(SwitchRow, {
+            label: t('settings.model.enabled'),
+            checked: config.modelEnabled === true,
+            disabled: pending,
+            onChange: (next) => toggle('modelEnabled', next),
+          }),
+        ),
 
         // 实时模型接通状态指示条
         h('div', {
           className: 'lx-model-conn',
+          role: 'status',
           'data-lianxi-model-conn': isOnline ? 'online' : 'offline',
           'data-conn': isOnline ? 'online' : 'offline',
         },
@@ -7695,46 +7901,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('span', { className: 'lx-model-conn-dot' }),
             isOnline ? t('settings.model.conn.online') : t('settings.model.conn.offline'),
           ),
-          h('span', { className: 'lx-item-meta' },
-            isOnline
-              ? (modelStatus?.model || config.chatModel || '')
-              : (modelStatus?.lastError ? String(modelStatus.lastError).slice(0, 38) : (config.chatModel || '')),
-          ),
+          currentModel && h('bdi', { className: 'lx-model-name' }, currentModel),
         ),
+        !isOnline && modelStatus?.lastError && h('p', {
+          className: 'lx-notice lx-model-error', role: 'alert', 'data-lianxi-notice': 'error',
+        }, t('settings.model.lastError', { reason: modelStatus.lastError })),
 
-        h(SwitchRow, {
-          label: t('settings.model.enabled'),
-          checked: config.modelEnabled === true,
-          disabled: pending,
-          onChange: (next) => toggle('modelEnabled', next),
-        }),
-
-        // 渠道选择与自定义渠道管理栏
+        // 在选择模型或发起请求前先核对渠道与目标地址。
         h('div', { className: 'lx-channel-bar', 'data-lianxi-channel-bar': true },
-          h('div', { className: 'lx-channel-top' },
-            h('span', { className: 'lx-row-label' }, t('settings.model.channel')),
-            h('div', { className: 'lx-channel-actions' },
-              h('button', {
-                type: 'button',
-                className: 'lx-button lx-btn-xs',
-                disabled: pending,
-                'data-lianxi-channel-add': true,
-                onClick: handleAddCustomChannel,
-              }, t('settings.model.channel.add')),
-              activeSavedId !== null && h('button', {
-                type: 'button',
-                className: 'lx-button-danger lx-btn-xs',
-                disabled: pending,
-                'data-lianxi-channel-delete': true,
-                onClick: handleRemoveCustomChannel,
-              }, t('settings.model.channel.remove')),
-            ),
-          ),
+          h('span', { className: 'lx-row-label' }, t('settings.model.channel')),
           h('select', {
             className: 'lx-select',
             style: { maxWidth: 'none', width: '100%' },
             value: channelSelect,
-            disabled: pending,
+            disabled: pending || testingCall || connectingCall || fetchingModels || secretBusy,
             'aria-label': t('settings.model.channel'),
             'data-lianxi-channel-select': true,
             onChange: (e) => handleChannelChange(e.target.value),
@@ -7747,28 +7927,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               t('settings.model.channel.hostPrefix') + p.displayName + ` (${(p.models || []).length})`,
             )),
           ),
-          h('div', { className: 'lx-row', style: { padding: '4px 0 0', borderBottom: 0 } },
-            h('span', { className: 'lx-row-label' }, t('settings.model.channel.name')),
-            h('input', {
-              type: 'text',
-              className: 'lx-text',
-              value: channelName,
-              placeholder: t('settings.model.channel.namePlaceholder'),
-              disabled: pending,
-              'aria-label': t('settings.model.channel.name'),
-              'data-lianxi-channel-name': true,
-              onChange: (e) => setChannelName(e.target.value),
-              onBlur: () => {
-                if (channelName.trim() !== String(config.chatChannelName || '')) {
-                  apply({ chatChannelName: channelName.trim() })
-                }
-              },
-            }),
-          ),
         ),
-
-        // API 接口地址（兼容原有 aria-label 与 onBlur 提交）
-        h('div', { className: 'lx-row', 'data-lianxi-row': 'text' },
+        // 宿主渠道使用宿主凭据，配置提交不改写自定义渠道的地址与请求头。
+        h('div', { className: 'lx-row lx-model-address', hidden:isHostMode, 'data-lianxi-row': 'text' },
           h('span', { className: 'lx-row-label' }, t('settings.model.endpoint')),
           h('input', {
             type: 'text',
@@ -7780,6 +7941,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             spellCheck: false,
             'aria-label': t('settings.model.endpoint'),
             onChange: (e) => {
+              if (e.target.value.trim() !== endpointDraft.trim()) clearKeyDraft()
               setEndpointDraft(e.target.value)
               setTestPassed(false)
             },
@@ -7795,9 +7957,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             },
           }),
         ),
+        h('p', { className: 'lx-sub lx-model-note' }, t(isHostMode ? 'settings.model.hostHint' : 'settings.model.hint')),
 
         // 内联 API 密钥输入（主密钥 secret:main，直接集成在模型卡片内，去掉独立密钥页的功能重叠）
-        h('div', { className: 'lx-channel-bar', 'data-lianxi-group': 'secret', 'data-lianxi-model-key-box': true },
+        h('div', { className: 'lx-channel-bar', 'data-lianxi-group': 'secret', 'data-lianxi-model-key-box': true, hidden:isHostMode },
           h('div', { className: 'lx-channel-top' },
             h('span', { className: 'lx-row-label' }, t('settings.model.apiKey')),
             h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
@@ -7816,6 +7979,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: apiKeyDraft,
               placeholder: t('settings.model.apiKeyPlaceholder'),
               autoComplete: 'off',
+              'aria-label': t('settings.model.apiKey'),
               'data-lianxi-secret-input': true,
               'data-lianxi-model-key-input': true,
               onChange: (e) => {
@@ -7833,173 +7997,70 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
           secretResult !== null && h('p', {
             className: 'lx-notice',
+            role: secretResult.kind === 'error' ? 'alert' : 'status',
             'data-lianxi-notice': secretResult.kind,
           }, secretResult.text),
         ),
 
-        // 自定义请求头 (Custom Headers) 编辑器
-        h('div', { className: 'lx-headers-box', 'data-lianxi-custom-headers': true },
-          h('div', { className: 'lx-headers-head' },
-            h('span', { className: 'lx-row-label' },
-              t('settings.model.headers'),
-              headerRows.length > 0 ? ` (${headerRows.length})` : '',
-            ),
-            h('div', { className: 'lx-channel-actions' },
-              h('button', {
-                type: 'button',
-                className: 'lx-button lx-btn-xs',
-                'data-lianxi-header-batch-toggle': true,
-                onClick: () => setShowBatchPaste(!showBatchPaste),
-              }, t('settings.model.headers.batch')),
-              h('button', {
-                type: 'button',
-                className: 'lx-button lx-btn-xs',
-                'data-lianxi-header-add': true,
-                onClick: () => {
-                  editingHeadersRef.current = true
-                  setHeaderRows([...headerRows, { key: '', value: '' }])
-                  setTestPassed(false)
-                },
-              }, t('settings.model.headers.add')),
-            ),
-          ),
-          showBatchPaste && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
-            h('textarea', {
-              className: 'lx-header-textarea',
-              value: batchText,
-              placeholder: t('settings.model.headers.batchHint'),
-              'data-lianxi-header-batch-input': true,
-              onChange: (e) => setBatchText(e.target.value),
-            }),
-            h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
-              h('button', {
-                type: 'button',
-                className: 'lx-button lx-btn-xs',
-                'data-lianxi-header-batch-apply': true,
-                onClick: () => {
-                  const parsed = parseBatchHeadersText(batchText)
-                  if (parsed.length > 0) {
-                    const mergedRows = [...headerRows.filter((r) => r.key.trim()), ...parsed]
-                    setHeaderRows(mergedRows)
-                    setBatchText('')
-                    setShowBatchPaste(false)
-                    setTestPassed(false)
-                    commitHeaders(mergedRows)
-                  }
-                },
-              }, t('settings.model.headers.batchApply')),
-            ),
-          ),
-          headerRows.length === 0
-            ? h('span', { className: 'lx-hint' }, t('settings.model.headers.empty'))
-            : headerRows.map((row, idx) => h('div', { className: 'lx-header-row', key: idx },
-              h('input', {
-                type: 'text',
-                className: 'lx-text',
-                value: row.key,
-                placeholder: t('settings.model.headers.keyPlaceholder'),
-                'data-lianxi-header-key': idx,
-                onChange: (e) => {
-                  editingHeadersRef.current = true
-                  const next = headerRows.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r))
-                  setHeaderRows(next)
-                  setTestPassed(false)
-                },
-                onBlur: () => commitHeaders(headerRows),
-              }),
-              h('input', {
-                type: 'text',
-                className: 'lx-text',
-                value: row.value,
-                placeholder: t('settings.model.headers.valPlaceholder'),
-                'data-lianxi-header-val': idx,
-                onChange: (e) => {
-                  editingHeadersRef.current = true
-                  const next = headerRows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
-                  setHeaderRows(next)
-                  setTestPassed(false)
-                },
-                onBlur: () => commitHeaders(headerRows),
-              }),
-              h('button', {
-                type: 'button',
-                className: 'lx-button-danger lx-btn-xs',
-                'data-lianxi-header-del': idx,
-                onClick: () => {
-                  const next = headerRows.filter((_, i) => i !== idx)
-                  setHeaderRows(next)
-                  setTestPassed(false)
-                  commitHeaders(next)
-                },
-              }, '×'),
-            )),
-        ),
-
         // 获取模型列表 + 选择已有模型列表（当前渠道拉取到的模型 + DSH 宿主已有模型列表）
         h('div', { className: 'lx-model-picker-bar', 'data-lianxi-row': 'model-picker' },
-          h('div', { className: 'lx-headers-head' },
-            h('span', { className: 'lx-row-label' }, t('settings.model.pick')),
+          h('div', { className: 'lx-headers-head lx-model-picker-row' },
+            h('select', {
+              className: 'lx-select',
+              value: '',
+              disabled: pending || testingCall || connectingCall || fetchingModels || secretBusy,
+              'aria-label': t('settings.model.pick'),
+              onChange: (event) => {
+                const rawVal = String(event.target.value)
+                if (!rawVal) return
+                setTestPassed(false)
+                if (rawVal.startsWith('fetched:')) {
+                  const idx = Number(rawVal.slice(8))
+                  const picked = normalizedDiscovered[idx]
+                  if (!picked) return
+                  setModelDraft(picked.id)
+                  apply({ chatModel: picked.id })
+                  return
+                }
+                const pick = hostFlat[Number(rawVal)]
+                if (!pick) return
+                handleChannelChange('host:' + pick.provider.provider)
+                setModelDraft(pick.model.id)
+              },
+            },
+              h('option', { value: '', key: '' }, totalModelOptions === 0 ? t('settings.model.none') : t('settings.model.pick')),
+              ...(normalizedDiscovered.length > 0
+                ? [
+                  h('option', { value: '', key: 'grp-fetched', disabled: true }, t('settings.model.group.fetched')),
+                  ...normalizedDiscovered.map((m, i) => h('option', { key: 'f-' + i, value: 'fetched:' + i },
+                    m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
+                  )),
+                ]
+                : []),
+              ...(hostFlat.length > 0
+                ? [
+                  h('option', { value: '', key: 'grp-host', disabled: true }, t('settings.model.group.host')),
+                  ...hostFlat.map((o, i) => h('option', { key: 'h-' + i, value: String(i) },
+                    `${o.provider.displayName} · ${o.model.name}`,
+                  )),
+                ]
+                : []),
+            ),
             h('button', {
               type: 'button',
               className: 'lx-button lx-btn-xs',
               disabled: fetchingModels || pending,
+              'aria-busy': fetchingModels,
               'data-lianxi-fetch-models': true,
               onClick: handleFetchModels,
             }, fetchingModels ? t('settings.model.fetchingModels') : t('settings.model.fetchModels')),
           ),
           fetchNotice !== null && h('p', {
             className: 'lx-test-banner',
+            role: fetchNotice.kind === 'error' ? 'alert' : 'status',
             'data-test-state': fetchNotice.kind,
             'data-lianxi-fetch-models-result': fetchNotice.kind,
           }, fetchNotice.text),
-          h('select', {
-            className: 'lx-select',
-            value: '',
-            disabled: pending,
-            'aria-label': t('settings.model.pick'),
-            onChange: (event) => {
-              const rawVal = String(event.target.value)
-              if (!rawVal) return
-              setTestPassed(false)
-              if (rawVal.startsWith('fetched:')) {
-                const idx = Number(rawVal.slice(8))
-                const picked = normalizedDiscovered[idx]
-                if (!picked) return
-                setModelDraft(picked.id)
-                apply({ chatModel: picked.id })
-                return
-              }
-              const pick = hostFlat[Number(rawVal)]
-              if (!pick) return
-              setModelDraft(pick.model.id)
-              const patch = { chatModel: pick.model.id }
-              if (pick.provider.baseURL) {
-                let ep = String(pick.provider.baseURL).replace(/\/+$/, '')
-                if (!/\/v\d+$/i.test(ep)) ep += '/v1'
-                setEndpointDraft(ep)
-                patch.chatApiEndpoint = ep
-              }
-              apply(patch)
-            },
-          },
-            h('option', { value: '', key: '' }, totalModelOptions === 0 ? t('settings.model.none') : t('settings.model.pick')),
-            ...(normalizedDiscovered.length > 0
-              ? [
-                h('option', { value: '', key: 'grp-fetched', disabled: true }, t('settings.model.group.fetched')),
-                ...normalizedDiscovered.map((m, i) => h('option', { key: 'f-' + i, value: 'fetched:' + i },
-                  m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
-                )),
-              ]
-              : []),
-            ...(hostFlat.length > 0
-              ? [
-                h('option', { value: '', key: 'grp-host', disabled: true }, t('settings.model.group.host')),
-                ...hostFlat.map((o, i) => h('option', { key: 'h-' + i, value: String(i) },
-                  `${o.provider.displayName} · ${o.model.name}`,
-                )),
-              ]
-              : []),
-          ),
         ),
 
         // 模型名称（支持从上面下拉框选，也支持手动输入）
@@ -8031,48 +8092,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }),
         ),
 
-        h(NumberRow, {
-          label: t('settings.model.timeout'),
-          value: config.modelTimeoutMs ?? 60000,
-          min: 1000,
-          max: 600000,
-          disabled: pending,
-          onCommit: (next) => apply({ modelTimeoutMs: next }),
-        }),
-        h(NumberRow, {
-          label: t('settings.model.maxTokens'),
-          value: config.modelMaxTokens ?? 800,
-          min: 16,
-          max: 32000,
-          disabled: pending,
-          onCommit: (next) => apply({ modelMaxTokens: next }),
-        }),
-        h(NumberRow, {
-          label: t('settings.model.temperature'),
-          value: config.modelTemperature ?? null,
-          min: 0,
-          max: 2,
-          float: true,
-          step: 0.1,
-          nullable: true,
-          disabled: pending,
-          onCommit: (next) => apply({ modelTemperature: next }),
-        }),
-
         // 测试调用结果反馈横幅
         testResult !== null && h('p', {
           className: 'lx-test-banner',
+          role: testResult.kind === 'error' ? 'alert' : 'status',
           'data-test-state': testResult.kind,
           'data-lianxi-model-test-result': testResult.kind,
         }, testResult.text),
 
-        // 底部操作按钮：测试调用 + 保存并立即接通
+        // 操作按钮：测试调用 + 保存并立即接通
         h('div', { className: 'lx-model-actions' },
           h('button', {
             type: 'button',
             className: 'lx-button',
             disabled: testingCall || connectingCall || pending,
             'data-lianxi-model-test': true,
+            'aria-busy': testingCall,
             onClick: handleTestCall,
           }, testingCall ? t('settings.model.testingCall') : t('settings.model.testCall')),
           h('button', {
@@ -8080,10 +8115,186 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             className: 'lx-button-primary',
             disabled: connectingCall || testingCall || pending,
             'data-lianxi-model-connect': true,
+            'aria-busy': connectingCall,
             onClick: handleSaveAndConnect,
           }, connectingCall
             ? t('settings.model.connecting')
             : (testPassed ? t('settings.model.saveConnectReady') : t('settings.model.saveConnect'))),
+        ),
+
+
+        // 渠道预设沿用原来的失焦保存和显式增删。
+        h('div', { className: 'lx-channel-bar lx-model-presets', hidden:isHostMode },
+          h('div', { className: 'lx-row', style: { padding: '4px 0 0', borderBottom: 0 } },
+            h('span', { className: 'lx-row-label' }, t('settings.model.channel.name')),
+            h('input', {
+              type: 'text',
+              className: 'lx-text',
+              value: channelName,
+              placeholder: t('settings.model.channel.namePlaceholder'),
+              disabled: pending,
+              'aria-label': t('settings.model.channel.name'),
+              'data-lianxi-channel-name': true,
+              onChange: (e) => setChannelName(e.target.value),
+              onBlur: () => {
+                if (channelName.trim() !== String(config.chatChannelName || '')) {
+                  apply({ chatChannelName: channelName.trim() })
+                }
+              },
+            }),
+          ),
+          h('div', { className: 'lx-channel-actions' },
+            h('button', {
+              type: 'button',
+              className: 'lx-button lx-btn-xs',
+              disabled: pending,
+              'data-lianxi-channel-add': true,
+              onClick: handleAddCustomChannel,
+            }, t('settings.model.channel.add')),
+            activeSavedId !== null && h('button', {
+              type: 'button',
+              className: 'lx-button-danger lx-btn-xs',
+              disabled: pending,
+              'data-lianxi-channel-delete': true,
+              onClick: handleRemoveCustomChannel,
+            }, t('settings.model.channel.remove')),
+          ),
+        ),
+
+        h('details', { className: 'lx-model-advanced' },
+          h('summary', null,
+            h('span', null, t('settings.model.advanced')), ' ',
+            h('span', { className: 'lx-model-advanced-count' },
+              t(isHostMode ? 'settings.model.hostHeaderCount' : 'settings.model.headerCount', { n: headerCount })),
+          ),
+          h('div', { className: 'lx-model-advanced-body' },
+            h(NumberRow, {
+              label: t('settings.model.timeout'),
+              value: config.modelTimeoutMs ?? 60000,
+              min: 1000,
+              max: 600000,
+              disabled: pending,
+              onCommit: (next) => apply({ modelTimeoutMs: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.model.maxTokens'),
+              value: config.modelMaxTokens ?? 800,
+              min: 16,
+              max: 32000,
+              disabled: pending,
+              onCommit: (next) => apply({ modelMaxTokens: next }),
+            }),
+            h(NumberRow, {
+              label: t('settings.model.temperature'),
+              value: config.modelTemperature ?? null,
+              min: 0,
+              max: 2,
+              float: true,
+              step: 0.1,
+              nullable: true,
+              disabled: pending,
+              onCommit: (next) => apply({ modelTemperature: next }),
+            }),
+
+            // 自定义请求头 (Custom Headers) 编辑器
+            h('div', { className: 'lx-headers-box', 'data-lianxi-custom-headers': true, hidden:isHostMode },
+              h('div', { className: 'lx-headers-head' },
+                h('span', { className: 'lx-row-label' }, t('settings.model.headers')),
+                h('div', { className: 'lx-channel-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'lx-button lx-btn-xs',
+                    'data-lianxi-header-batch-toggle': true,
+                    onClick: () => setShowBatchPaste(!showBatchPaste),
+                  }, t('settings.model.headers.batch')),
+                  h('button', {
+                    type: 'button',
+                    className: 'lx-button lx-btn-xs',
+                    'data-lianxi-header-add': true,
+                    onClick: () => {
+                      editingHeadersRef.current = true
+                      setHeaderRows([...headerRows, { key: '', value: '' }])
+                      setTestPassed(false)
+                    },
+                  }, t('settings.model.headers.add')),
+                ),
+              ),
+              showBatchPaste && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                h('textarea', {
+                  className: 'lx-header-textarea',
+                  value: batchText,
+                  placeholder: t('settings.model.headers.batchHint'),
+                  'aria-label': t('settings.model.headers.batch'),
+                  'data-lianxi-header-batch-input': true,
+                  onChange: (e) => setBatchText(e.target.value),
+                }),
+                h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
+                  h('button', {
+                    type: 'button',
+                    className: 'lx-button lx-btn-xs',
+                    'data-lianxi-header-batch-apply': true,
+                    onClick: () => {
+                      const parsed = parseBatchHeadersText(batchText)
+                      if (parsed.length > 0) {
+                        const mergedRows = [...headerRows.filter((r) => r.key.trim()), ...parsed]
+                        setHeaderRows(mergedRows)
+                        setBatchText('')
+                        setShowBatchPaste(false)
+                        setTestPassed(false)
+                        commitHeaders(mergedRows)
+                      }
+                    },
+                  }, t('settings.model.headers.batchApply')),
+                ),
+              ),
+              headerRows.length === 0
+                ? h('span', { className: 'lx-hint' }, t('settings.model.headers.empty'))
+                : headerRows.map((row, idx) => h('div', { className: 'lx-header-row', key: idx },
+                  h('input', {
+                    type: 'text',
+                    className: 'lx-text',
+                    value: row.key,
+                    placeholder: t('settings.model.headers.keyPlaceholder'),
+                    'aria-label': t('settings.model.headers.keyPlaceholder'),
+                    'data-lianxi-header-key': idx,
+                    onChange: (e) => {
+                      editingHeadersRef.current = true
+                      const next = headerRows.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r))
+                      setHeaderRows(next)
+                      setTestPassed(false)
+                    },
+                    onBlur: () => commitHeaders(headerRows),
+                  }),
+                  h('input', {
+                    type: 'text',
+                    className: 'lx-text',
+                    value: row.value,
+                    placeholder: t('settings.model.headers.valPlaceholder'),
+                    'aria-label': t('settings.model.headers.valPlaceholder'),
+                    'data-lianxi-header-val': idx,
+                    onChange: (e) => {
+                      editingHeadersRef.current = true
+                      const next = headerRows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                      setHeaderRows(next)
+                      setTestPassed(false)
+                    },
+                    onBlur: () => commitHeaders(headerRows),
+                  }),
+                  h('button', {
+                    type: 'button',
+                    className: 'lx-button-danger lx-btn-xs',
+                    'data-lianxi-header-del': idx,
+                    'aria-label': t('settings.model.headers.remove', { n: idx + 1 }),
+                    onClick: () => {
+                      const next = headerRows.filter((_, i) => i !== idx)
+                      setHeaderRows(next)
+                      setTestPassed(false)
+                      commitHeaders(next)
+                    },
+                  }, '×'),
+                )),
+            ),
+          ),
         ),
       )
     }
@@ -8729,7 +8940,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           disabled: disabled === true || testing,
           'data-lianxi-embed-test': 'true',
           onClick: runTest,
-        }, testing ? t('settings.embed.testingCall') : t('settings.embed.testCall')),
+        }, h(Glyph, { name:'nodes', size:16 }), testing ? t('settings.embed.testingCall') : t('settings.embed.testCall')),
         result !== null && h('span', {
           className: 'lx-notice',
           'data-lianxi-embed-test-result': result.kind,
@@ -8839,7 +9050,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [notice, setNotice] = useState(null)
       const [pending, setPending] = useState(false)
       const [confirming, setConfirming] = useState(null)
-      const [subTab, setSubTab] = useState('core')
+      const [selection, setSelection] = useState(null)
+      const [collapsed, setCollapsed] = useState({})
+      const [dailyUsed, setDailyUsed] = useState(null)
       const [portrait, setPortrait] = useState({ theme: 'calm', feeling: 0 })
       const moodTheme = portrait.theme
       const [settingsSearch, setSettingsSearch] = useState('')
@@ -8849,7 +9062,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const lastOwner = useRef(null)
       const settingsRoot = useRef(null)
       const prefCopy = {
-        title: t('overview.settingsTitle'), caption: t('overview.settingsDescription'), search: t('overview.search'),
+        title: t('overview.settingsTitle'), search: t('overview.search'),
         clear: t('overview.clear'), shortcuts: t('overview.shortcuts'), noResults: t('overview.none'),
       }
       const prefIcon = (name, size = 16) => h(Glyph, { name, size })
@@ -8871,7 +9084,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setConfig(result.config === undefined ? null : result.config)
           setSecret(result.secret === undefined ? null : result.secret)
           setSecrets(result.secrets === undefined || result.secrets === null ? {} : result.secrets)
-          if (!result.secret) { setSubTab('core'); setConfirming(null) }
+          if (!result.secret) {
+            setSelection(id => ['features','emotion','windows'].includes(id) ? id : null)
+            setConfirming(null)
+          }
         } else {
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
         }
@@ -8895,7 +9111,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setSecret(null)
             setSecrets({})
             setConfirming(null)
-            setSubTab('core')
+            setSelection(null)
+            setSettingsSearch('')
             setConfig(status.config === undefined ? null : status.config)
           }
           // 同一版本也可能撤权。先收回权限，再区分迟到的旧帧和宿主重启后重置的版本号。
@@ -8907,6 +9124,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const changed = versioned && configRevisionRef.current !== null &&
             (configRevisionRef.current !== status.configRevision || checkingReset.current !== null)
           if (status.model !== undefined) setModelStatus(status.model)
+          setDailyUsed(ownerFrame && Number.isSafeInteger(status.llm?.used) && status.llm.used >= 0 ? status.llm.used : null)
           if (versioned) configRevisionRef.current = status.configRevision
           if (changed || roleChanged) load()
           if (status.config === undefined) return
@@ -9015,57 +9233,123 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           : h('p',{className:'lx-notice',role:'status'},t('overview.ownerSkills')))
       const openSkills=onSkills && h('button',{type:'button', className:'lx-light-act lx-open-skills',
         'data-lianxi-open-skills':true,onClick:onSkills},h(Glyph,{name:'spark',size:17}),t('overview.skillEntry'))
-      const SETTINGS_TABS = [
-        { id: 'core', label: t('tab.settings.core'), icon: 'heart' },
-        { id: 'ai', label: t('tab.settings.ai'), icon: 'spark' },
-        { id: 'gov', label: t('tab.settings.gov'), icon: 'book' },
-      ].filter(item => owner || item.id === 'core')
+      const categories = owner ? ['core','ai','gov'] : ['core']
+      const icons = {
+        model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
+        image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
+        archive:'storage', backup:'restore', retention:'time',
+      }
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
-        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget writes daily quota willpower sleep bucket share cache hit tokens 预算 上限 写入 闸门 意志力 睡眠 分桶 份额 缓存 命中率' },
-        { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key headers token 模型 服务商 接口 密钥 请求头' },
+        { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget daily quota willpower sleep cache hit tokens 预算 每日调用上限 额度 意志力 睡眠 缓存 命中率',
+          advanced: 'daily allocation bucket share 分桶 份额 每日额度分配' },
+        { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key channel 模型 服务商 接口渠道 密钥 连接 测试调用',
+          advanced: 'advanced headers token temperature timeout 高级参数 请求头 温度 超时 最大输出 单次输出上限' },
         { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'skill-evolution', pane: 'gov', title: t('settings.skills.title'), hints: 'skill draft 技能 进化 限额 整理 草案 回测 采纳 撤回' },
-        { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'review audit encryption governance approval 审批 审计 加密 治理' },
+        { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'write gate 写闸 写入 闸门 review audit encryption governance approval 审批 审计 加密 治理' },
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
         { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval 备份 滚动 槽位 间隔' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ].filter(item => owner || (item.pane === 'core' && item.id !== 'budget'))
+      const current = SETTINGS_SEARCH_ITEMS.find(item => item.id === selection)
+        || SETTINGS_SEARCH_ITEMS.find(item => item.id === (owner ? 'model' : 'features'))
+      const subTab = current.pane
+      const name = item => t('prefs.' + item.id)
+      const category = id => t(id === 'core' ? 'tab.settings.core' : 'prefs.' + id)
+      const quickIds = ['model','budget']
+      const section = item => quickIds.includes(item.id) ? t('prefs.quick') : category(item.pane)
       const searchNeedle = settingsSearch.trim().toLocaleLowerCase()
-      const settingsMatches = searchNeedle ? SETTINGS_SEARCH_ITEMS.filter((item) => `${item.title} ${item.hints}`.toLocaleLowerCase().includes(searchNeedle)) : []
-      const goToSetting = (item) => {
-        if (item.id==='skill-evolution' && onSkills) return onSkills()
-        setSubTab(item.pane)
-        setSettingsSearch('')
-        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-          window.requestAnimationFrame(() => {
-            const section = settingsRoot.current?.querySelector('[data-lianxi-group="' + item.id + '"]')
-            if (!section) return
-            section.tabIndex = -1
-            section.focus({ preventScroll: true })
-            section.scrollIntoView({ block: 'start' })
-          })
-        }
-      }
+      const settingsMatches = searchNeedle ? SETTINGS_SEARCH_ITEMS.filter(item =>
+        [name(item), item.title, item.hints, item.advanced, section(item)].join(' ').toLocaleLowerCase().includes(searchNeedle)) : []
 
-      return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-lianxi-mood': moodTheme },
+      // 两种宽度共用一套表单，跳转只改变可见性，保留尚未提交的输入。
+      const focusSetting = (selector, expand) => {
+        if (typeof window.requestAnimationFrame !== 'function') return
+        window.requestAnimationFrame(() => {
+          const target = settingsRoot.current?.querySelector(selector)
+          if (!target) return
+          if (expand) {
+            const details = target.querySelector('[data-lianxi-group="' + expand + '"] details')
+            details.open = true
+            const summary = details.querySelector('summary')
+            summary.focus({ preventScroll:true })
+            summary.scrollIntoView({ block:'start' })
+            return
+          }
+          target.focus({ preventScroll:true })
+          const bar = target.querySelector('.lx-pref-detail-bar')
+          if (!bar) {
+            if (quickIds.includes(target.dataset.lianxiSettingLink)) {
+              const home = target.closest('.lx-shell') || settingsRoot.current
+              return home.scrollIntoView({ block:'start' })
+            }
+            return target.scrollIntoView({ block:'nearest' })
+          }
+          const actions = target.querySelector('.lx-model-actions')?.getBoundingClientRect()
+          if (target.getBoundingClientRect().top < 0 || (bar.offsetHeight && actions?.bottom > window.innerHeight)) {
+            target.scrollIntoView({ block:'start' })
+          }
+        })
+      }
+      const goToSetting = item => {
+        if (item.id === 'skill-evolution' && onSkills) return onSkills()
+        setSettingsSearch('')
+        setSelection(item.id)
+        setNotice(null)
+        if (!quickIds.includes(item.id) && collapsed[item.pane]) setCollapsed(old => ({ ...old, [item.pane]:false }))
+        const expand = searchNeedle && item.advanced?.includes(searchNeedle)
+        focusSetting('[data-lianxi-editor="' + item.id + '"]', expand && item.id)
+      }
+      const back = () => {
+        setSelection(null)
+        focusSetting('[data-lianxi-setting-link="' + current.id + '"]')
+      }
+      const allowance = config.dailyLimit
+      const budgetLabel = !Number.isSafeInteger(allowance) ? t('prefs.unknown') : allowance === 0 ? t('prefs.unlimited')
+        : dailyUsed === null ? t('prefs.limit',{limit:allowance}) : t('prefs.usage',{used:dailyUsed,limit:allowance})
+      const connected = config.modelEnabled !== false && modelStatus?.connected === true
+      const stateLabel = t(config.modelEnabled === false ? 'prefs.off' : connected ? 'prefs.online' : 'prefs.offline')
+      const modelLabel = connected && modelStatus.model ? modelStatus.model
+        : config.chatModel || t('prefs.unknown')
+      const link = (item, quick = false) => h('button', {
+        key:item.id, type:'button', className:quick ? 'lx-pref-tile' : 'lx-pref-link',
+        'data-lianxi-setting-link':item.id, 'aria-current':current.id === item.id ? 'page' : undefined,
+        onClick:() => goToSetting(item),
+      }, h('span',{className:'lx-pref-symbol'},prefIcon(icons[item.id],quick ? 21 : 17)),
+        h('span',{className:'lx-pref-name'},name(item)), prefIcon('chevron',16),
+        quick && h('span',{className:'lx-pref-value'},item.id === 'model'
+          ? h('span',{className:'lx-pref-model',title:modelLabel,'data-connected':connected,
+              'aria-label':stateLabel+' · '+modelLabel},config.modelEnabled === false ? stateLabel : modelLabel)
+          : budgetLabel))
+      const quickLinks = owner && h('div',{className:'lx-pref-quick'},
+        quickIds.map(id=>link(SETTINGS_SEARCH_ITEMS.find(item=>item.id===id),true)))
+      const menu = h('nav',{className:'lx-pref-menu','aria-label':prefCopy.shortcuts},
+        quickLinks,
+        categories.map(id => {
+          const entries = SETTINGS_SEARCH_ITEMS.filter(item => item.pane===id && !quickIds.includes(item.id))
+          return h('div',{className:'lx-pref-category',key:id},
+            h('button',{type:'button',className:'lx-pref-category-title','data-lianxi-subtab':id,
+              'aria-expanded':!collapsed[id],onClick:()=>setCollapsed(old=>({...old,[id]:!old[id]}))},
+            category(id),prefIcon('down',15)),
+            h('div',{className:'lx-pref-links',hidden:!!collapsed[id]},entries.map(item=>link(item))))
+        }))
+
+      return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-editing': !!selection, 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'settings', conn: 'online' }),
         confirmation,
 
         h('header', { className: 'lx-preferences-intro' },
-          h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
           h('div', { className: 'lx-preferences-intro-copy' },
             h('h2', { className: 'lx-preferences-heading' }, prefCopy.title),
-            h('p', { className: 'lx-preferences-caption' }, prefCopy.caption),
           ),
-        ),
-        h('div', { className: 'lx-preferences-search-wrap' },
+          h('div', { className: 'lx-preferences-search-wrap' },
           h('div', { className: 'lx-preferences-search' },
             prefIcon('search', 17),
             h('input', { type: 'search', onKeyDown: (e) => {
@@ -9076,18 +9360,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
           settingsSearch && h('div', { className: 'lx-preferences-results', role: 'group', 'aria-label': prefCopy.shortcuts, 'data-lianxi-settings-results': true },
             settingsMatches.length > 0
-              ? settingsMatches.map((item) => h('button', { key: item.id, type: 'button', className: 'lx-preferences-result', 'data-lianxi-settings-result': item.id, onClick: () => goToSetting(item) }, prefIcon(item.id === 'windows' ? 'moon' : item.id === 'model' ? 'tool' : item.id === 'retention' ? 'book' : 'sliders'), h('span', null, item.title), h('span', { className: 'lx-preferences-result-path' }, t(`tab.settings.${item.pane === 'gov' ? 'gov' : item.pane}`))))
+              ? settingsMatches.map(item => h('button', { key:item.id, type:'button', className:'lx-preferences-result',
+                'data-lianxi-settings-result':item.id, onClick:()=>goToSetting(item) },
+                prefIcon(icons[item.id]), h('span',null,name(item)), h('span',{className:'lx-preferences-result-path'},section(item))))
               : h('p', { className: 'lx-preferences-no-results' }, prefCopy.noResults),
           ),
         ),
-        h(DeckTabs, {
-          tabs: SETTINGS_TABS,
-          active: subTab,
-          onSelect: (id) => {
-            setSubTab(id)
-            setNotice(null)
-          },
-        }),
+        ),
+        h('div',{className:'lx-pref-layout'},
+          menu,
+          h('div',{className:'lx-pref-editor',tabIndex:-1,'data-lianxi-editor':current.id,
+            role:'region','aria-label':name(current)},
+          h('div',{className:'lx-pref-detail-bar'},
+            h('button',{type:'button',className:'lx-pref-back','data-lianxi-settings-back':true,onClick:back},
+              prefIcon('left',17),t('prefs.back')),
+            owner && quickIds.includes(current.id) && h('button',{type:'button',className:'lx-pref-jump',
+              'data-lianxi-settings-jump':current.id==='model'?'budget':'model',
+              onClick:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id!==current.id && quickIds.includes(item.id)))},
+              t('prefs.'+(current.id==='model'?'budget':'model')),prefIcon('chevron',16))),
 
         notice !== null && h('p', {
           className: 'lx-notice',
@@ -9097,7 +9387,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         // ─── 设置子屏 01：核心·节律（功能开关 + 时段 + 预算） ───
         h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'core', hidden: subTab !== 'core' },
           // 功能开关
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'features' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'features', hidden: current.id !== 'features' },
             h('h3', { className: 'lx-section-title' }, t('settings.features.title')),
             h(SwitchRow, {
               label: t('settings.features.engine'),
@@ -9154,8 +9444,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 情绪与脾气表现
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'emotion' },
-            h('h3', { className: 'lx-section-title' }, t('settings.emotion.title')),
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'emotion', hidden: current.id !== 'emotion' },
+            h('div',{className:'lx-pref-emotion'},
+              h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
+              h('h3', { className: 'lx-section-title' }, t('settings.emotion.title'))),
             h(SwitchRow, {
               label: t('settings.emotion.liveMood'),
               hint: t('settings.emotion.liveMood.hint'),
@@ -9201,7 +9493,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 时段
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'windows' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'windows', hidden: current.id !== 'windows' },
             h('h3', { className: 'lx-section-title' }, t('settings.windows.title')),
             h(TimeWindows, { t, config, disabled:pending, onCommit:patch => apply(patch, true) }),
             h(NumberRow, {
@@ -9222,8 +9514,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 预算
-          owner && h('section', { className: 'lx-section', 'data-lianxi-group': 'budget' },
-            h('h3', { className: 'lx-section-title' }, t('settings.budget.title')),
+          owner && h('section', { className: 'lx-section', 'data-lianxi-group': 'budget', hidden: current.id !== 'budget' },
+            h('header',{className:'lx-pref-limit'},
+              h('h3', { className:'lx-section-title' }, t('prefs.budget')),
+              h('span',null,budgetLabel)),
+            Number.isSafeInteger(allowance) && allowance > 0 && dailyUsed !== null && h('div',{
+              className:'lx-pref-usage-track','aria-hidden':true,
+            }, h('span',{style:{transform:'scaleX('+Math.min(1,dailyUsed/allowance)+')'}})),
             h(NumberRow, {
               label: t('settings.budget.dailyLimit'),
               value: config.dailyLimit,
@@ -9248,14 +9545,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onCommit: (next) => apply({ llmLimits: { sleep: next } }),
             }),
-            h(SelectRow, {
-              label: t('settings.budget.writeGate'),
-              value: config.writeGate,
-              options: ['warn', 'enforce', 'off'],
-              disabled: pending,
-              onCommit: (next) => apply({ writeGate: next }),
-            }),
-            h('p', { className: 'lx-sub' }, t('settings.budget.bucketShares') + ' · ' + t('settings.budget.bucketSharesHint')),
+            h(CacheUsage, { t }),
+            h('details', {className:'lx-pref-allocation'},
+              h('summary',null,t('prefs.shares')),
+              h('p', {className:'lx-sub'}, t('settings.budget.bucketSharesHint')),
             ['muse', 'speak', 'sleep', 'feel'].map((bucket) => h(NumberRow, {
               key: bucket,
               label: t('settings.budget.bucket.' + bucket),
@@ -9273,14 +9566,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 },
               }),
             })),
-            h(CacheUsage, { t }),
+            ),
           ),
         ),
 
         // ─── 设置子屏 02：模型·工具（模型接口工作台 + 画图 + 搜索，各服务密钥直接内聚于本卡，消除跨页重叠） ───
         owner && h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'ai', hidden: subTab !== 'ai' },
           // 模型（读情绪的脑子：自定义渠道 + 自定义请求地址 + 主密钥 + 自定义请求头 + 获取模型 + 测试调用并保存连接）
-          h(ModelApiSection, {
+          h('div',{ hidden: current.id !== 'model' },h(ModelApiSection, {
             t,
             config,
             secret,
@@ -9294,10 +9587,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               if (nextSec !== undefined && nextSec !== null) secretSaved('main', nextSec)
               if (nextMod !== undefined) setModelStatus(nextMod)
             },
-          }),
+          })),
 
           // 语义嵌入：本地 1024 维模型与云端 OpenAI 兼容 /embeddings 并存切换
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'embed' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'embed', hidden: current.id !== 'embed' },
             h('h3', { className: 'lx-section-title' }, t('settings.embed.title')),
             h('p', { className: 'lx-sub' }, t('settings.embed.hint')),
             h(SelectRow, {
@@ -9368,7 +9661,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 画图：API 没配好就默认不画（内嵌画图密钥，不再拆去独立标签页重叠）
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'image' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'image', hidden: current.id !== 'image' },
             h('h3', { className: 'lx-section-title' }, t('settings.image.title')),
             h(SwitchRow, {
               label: t('settings.image.enabled'),
@@ -9438,7 +9731,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 搜索：没配密钥就降级免费（内嵌搜索密钥，避免误把密钥填进 API 地址框）
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'search' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'search', hidden: current.id !== 'search' },
             h('h3', { className: 'lx-section-title' }, t('settings.search.title')),
             h('p', { className: 'lx-sub' }, t('settings.search.hint')),
             h(SelectRow, {
@@ -9468,8 +9761,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         // ─── 设置子屏 03：治理·清理（治理 + 日志清理） ───
         owner && h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'gov', hidden: subTab !== 'gov' },
           // 治理
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'governance' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'governance', hidden: current.id !== 'governance' },
             h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),
+            h(SelectRow, {
+              label: t('settings.budget.writeGate'),
+              value: config.writeGate,
+              options: ['warn', 'enforce', 'off'],
+              disabled: pending,
+              onCommit: (next) => apply({ writeGate: next }),
+            }),
             h(SwitchRow, {
               label: t('settings.governance.review'),
               checked: config.reviewEnabled === true,
@@ -9490,13 +9790,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             }),
           ),
 
-          h(EvolutionPanel, { t, config, active:subTab === 'gov' }),
-          onSkills
+          h('div',{hidden:current.id!=='evolution'}, h(EvolutionPanel, { t, config, active:current.id === 'evolution' })),
+          h('div',{hidden:current.id!=='skill-evolution'},onSkills
             ? h('section',{className:'lx-section','data-lianxi-group':'skill-evolution'},
                 h('h3',{className:'lx-section-title'},t('settings.skills.title')),openSkills)
-            : h(SkillPanel, { t, config, active:subTab === 'gov', pending, toggle, apply }),
+            : h(SkillPanel, { t, config, active:current.id === 'skill-evolution', pending, toggle, apply })),
 
-          typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive' },
+          typeof config.archiveEnabled === 'boolean' && h('section', { className:'lx-section', 'data-lianxi-group':'archive', hidden: current.id !== 'archive' },
             h('h3', { className:'lx-section-title' }, t('settings.archive.title')),
             h('p', { className:'lx-sub' }, t('settings.archive.hint')),
             h(SwitchRow, { label:t('settings.archive.enabled'), checked:config.archiveEnabled,
@@ -9509,7 +9809,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 自动全量备份：定时滚动备份整个数据目录（含 sqlite）
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'backup' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'backup', hidden: current.id !== 'backup' },
             h('h3', { className: 'lx-section-title' }, t('settings.backup.title')),
             h('p', { className: 'lx-sub' }, t('settings.backup.hint')),
             h(SwitchRow, {
@@ -9537,7 +9837,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
 
           // 日志清理：每类单独设保留天数，0 = 这一类永不清理
-          h('section', { className: 'lx-section', 'data-lianxi-group': 'retention' },
+          h('section', { className: 'lx-section', 'data-lianxi-group': 'retention', hidden: current.id !== 'retention' },
             h('h3', { className: 'lx-section-title' }, t('settings.retention.title')),
             h('p', { className: 'lx-sub' }, t('settings.retention.hint')),
             h(SwitchRow, {
@@ -9557,6 +9857,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             })),
           ),
         ),
+        )),
       )
     }
 
@@ -9600,12 +9901,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         // key 是 tab 定义的 id，extension 与 builtin 各占一个格位。
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
           { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#status', locale: NS },
-          LianxiShell,
+          props => h('div', {className:'lx-rail'}, h(LianxiShell, props)),
         )), 'lianxi-panel: 状态页正文')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
           { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#settings', locale: NS },
-          SettingsBody,
+          props => h('div', {className:'lx-rail'}, h(SettingsBody, props)),
         )), 'lianxi-panel: 设置页正文')
 
         ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register(

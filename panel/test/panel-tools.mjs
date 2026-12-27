@@ -486,8 +486,13 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
     await settle(25)
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     // 在 UI 上把渠道从 saved:ch_a 切换到 saved:ch_b
+    const modelInput = key => findNode(group(tModel, 'model'), n => n.props?.['data-lianxi-' + key] === true)
+    modelInput('model-key-input').props.onChange({target:{value:'UNSAVED_A'}})
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    check('输入的密钥仍在 A 的表单里', modelInput('model-key-input').props.value === 'UNSAVED_A')
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true).props.onChange({ target: { value: 'saved:ch_b' } })
     tModel = MiniReact.renderToTree(SettingsBody, { t })
+    check('切到 B 时不把 A 的密钥草稿带到新地址', modelInput('model-key-input').props.value === '')
     check('切换到已保存渠道 B 后，表单显示 B 的请求头 X-B',
       findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0)?.props?.value === 'X-B'
       && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value === 'b')
@@ -502,6 +507,12 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
       findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true)?.props?.value === 'saved:ch_b'
       && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0)?.props?.value === 'X-B'
       && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value === 'b')
+    modelInput('model-key-input').props.onChange({target:{value:'UNSAVED_B'}})
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel, 'model'), n => n.props?.['aria-label'] === t('settings.model.endpoint'))
+      .props.onChange({target:{value:chA.endpoint}})
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    check('直接修改地址也清空密钥草稿', modelInput('model-key-input').props.value === '')
     // 清理测试渠道 A/B，通过删除按钮重置回 custom
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-delete'] === true).props.onClick()
     await settle(40)

@@ -1,4 +1,4 @@
-// 合成配置和状态帧，只检查预算区，不加载宿主或模型。
+// 合成配置和状态帧，只检查设置导航与预算区，不加载宿主或模型。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -36,8 +36,9 @@ async function fixture(owner = true) {
     }}})
   const render = () => { tree = React.renderToTree(Settings,{t}) }
   const find = (attr, value, parent = tree) => nodes(parent).find(n=>n.props['data-lianxi-'+attr]===value)
-  function frame(cacheUsage, allowed = owner) {
-    const status = {config,configRevision:1,studio:allowed,cacheUsage}
+  function frame(cacheUsage, allowed = owner, used) {
+    owner = allowed
+    const status = {config,configRevision:1,studio:allowed,cacheUsage,llm:{used}}
     push({data:JSON.stringify({type:'status',status})})
     render()
   }
@@ -47,6 +48,63 @@ async function fixture(owner = true) {
   return { frame, find, requests, render, locale:code=>{language=code;render()},
     daily:()=>nodes(find('group','budget')).find(n=>n.type==='input'&&n.props.max===999) }
 }
+
+test('模型和预算在目录首位，互切、返回和折叠都保留预算草稿', async () => {
+  const f = await fixture()
+  const click = (attr, id) => { f.find(attr,id).props.onClick(); f.render() }
+  const entries = nodes(f.find('settings','ready')).map(n=>n.props['data-lianxi-setting-link']).filter(Boolean)
+  assert.deepEqual(entries.slice(0,2), ['model','budget'])
+  assert.equal(new Set(entries).size, entries.length)
+  assert.match(text(f.find('setting-link','budget')), /每日上限 40/)
+  f.frame(sample,true,0)
+  assert.match(text(f.find('setting-link','budget')), /今日已用 0 .*40/)
+  click('subtab','core')
+  assert.equal(f.find('subtab','core').props['aria-expanded'], false)
+  click('setting-link','budget')
+  assert.equal(f.find('group','budget').props.hidden, false)
+  f.daily().props.onChange({target:{value:'73'}})
+  f.render()
+  click('settings-jump','model')
+  assert.ok(f.find('editor','model'))
+  assert.equal(f.find('group','budget').props.hidden, true)
+  click('settings-jump','budget')
+  click('settings-back',true)
+  assert.equal(f.find('settings','ready').props['data-editing'], false)
+  click('setting-link','budget')
+  assert.equal(f.daily().props.value,'73')
+  assert.ok(f.requests.every(([,method])=>method!=='POST'))
+})
+
+test('中英文搜索按实际入口定位，输入法选字不误跳，撤权时关闭主人详情', async () => {
+  const f = await fixture()
+  const search = () => f.find('settings-search',true).props
+  const type = value => { search().onChange({target:{value}}); f.render() }
+  f.frame(sample,true,8)
+  for (const [term,id] of [['缓存','budget'],['超时','model'],['份额','budget'],['写入','governance'],['渠道','model'],['budget','budget']]) {
+    if (term==='budget') f.locale('en')
+    type(term)
+    const result = f.find('settings-result',id)
+    assert.ok(result,term)
+    if (id==='budget'||id==='model') assert.match(text(result),/常用|Quick access/)
+    search().onKeyDown({key:'Enter',nativeEvent:{isComposing:true}})
+    f.render()
+    assert.equal(search().value,term)
+    search().onKeyDown({key:'Enter'})
+    f.render()
+    assert.ok(f.find('editor',id),term)
+    assert.equal(search().value,'')
+    if (term!=='budget') { f.find('settings-back',true).props.onClick(); f.render() }
+  }
+  f.frame(undefined,false)
+  await new Promise(resolve=>setImmediate(resolve))
+  f.render()
+  assert.equal(f.find('settings','ready').props['data-editing'],false)
+  for (const id of ['model','budget']) {
+    type(id)
+    for (const attr of ['setting-link','settings-result','group']) assert.equal(f.find(attr,id),undefined)
+  }
+  assert.ok(f.find('setting-link','features'))
+})
 
 test('预算区按实际输入分开显示私聊和后台，两种语言下刷新不丢草稿', async () => {
   const f = await fixture()

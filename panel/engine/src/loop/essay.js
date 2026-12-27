@@ -43,7 +43,9 @@ function parsePage(raw,limit) {
   const title=page.title.trim(), text=page.text.trim()
   if (!title || title.length>32 || !text.startsWith('我') || text.length<minChars || text.length>limit) return null
   const prose=title+'\n'+text
-  if (!prose.isWellFormed() || /[<>@`]|https?:|www\.|[\[\]{}]|[“”「」]|[你您妳]|我们|咱们|主人|用户|(?<!无)聊|私信|对话|通话|交谈|消息|来信|发来|告诉我|提到过|答应过|(?:他|她|有人|朋友|我)说/u.test(prose)) return null
+  // 只规整用于判定的副本，写回时保留原来的分段和空格。
+  const check=prose.normalize('NFKC').replace(/\s+/gu,'')
+  if (!prose.isWellFormed() || /[<>@`]|https?:|www\.|[\[\]{}]|[“”「」]|[你您妳]|我们|咱们|主人|用户|(?<!无)聊|私信|对话|通话|交谈|消息|来信|发来|告诉我|提到过|答应过|(?:他|她|有人|朋友|我)说/iu.test(check)) return null
   return { title, text }
 }
 
@@ -108,9 +110,10 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     } catch { return fail('storage') }
 
     const current=pen=new AbortController()
-    const signal=outer ? AbortSignal.any([outer,current.signal]) : current.signal
+    const signal=AbortSignal.any([outer,current.signal,model.signal].filter(Boolean))
     let stateAfter='failed'
     try {
+      const topic=prompt(state,limit)
       let result=null
       for (let attempt=0; attempt<2; attempt++) {
         const spent=now()-at
@@ -123,13 +126,13 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
           const b=llm.usage().buckets.muse
           if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('bad_response')
         }
-        result=await llm.call(prompt(state,limit),{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
+        result=await llm.call(topic,{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
         const elapsed=now()-at
         if (!enabled(auto) || !ready(frame(),auto) || !model.connected() || signal.aborted || elapsed>=timeoutMs || elapsed<0) {
           stateAfter='cancelled'
           return fail('cancelled')
         }
-        if (result?.truncated===true) {
+        if (result?.truncated===true && (result.ok===true || result.errorCode==='bad_response')) {
           if (attempt===0) continue
           return fail('bad_response')
         }

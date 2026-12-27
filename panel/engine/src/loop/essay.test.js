@@ -94,7 +94,23 @@ test('essay：剥离单层合法 json 围栏并保留禁用词与结构校验', 
     nextReply = bad
     assert.deepEqual(await writer.write('manual_essay_req_bad_0' + i), { ok: false, reason: 'bad_response' }, bad)
   }
+  for (const [i, text] of [
+    '我刚才收到了合成标记的口信，他 说今晚一定会来。',
+    '我刚才收到了合成标记的口信，她\n说今晚一定会来。',
+    '我想把这条小路画在 HTTPS://example.invalid/ 里。',
+    '我想把这条小路画在 ＷＷＷ．example.invalid/ 里。',
+  ].entries()) {
+    const json = JSON.stringify({ title:'纸船', text })
+    for (const [j, form] of [json, '\x60\x60\x60json\n' + json + '\n\x60\x60\x60'].entries()) {
+      nextReply = form
+      assert.equal((await writer.write('essay_reject_0000_' + i + '_' + j)).reason, 'bad_response')
+    }
+  }
   assert.equal(notebook.count(), 3)
+  const text = '我把风折成纸船，搁在一页空白里。\n\n我想  让它沿着月光慢慢漂。'
+  nextReply = JSON.stringify({ title:'纸船', text })
+  assert.equal((await writer.write('essay_keep_prose_0001')).ok, true)
+  assert.equal(notebook.list()[0].text, text)
 })
 
 test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试最多 1 次', async (t) => {
@@ -115,8 +131,8 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
       llm: {
         usage: () => ({ buckets: { muse: { used, limit } } }),
         checkBudget: () => overrides.checkBudget ? overrides.checkBudget(used) : used < limit,
-        call: async (_p, opts) => {
-          calls.push(opts)
+        call: async (prompt, opts) => {
+          calls.push({ ...opts, prompt })
           used++
           return overrides.handler(calls.length, opts, { advance: (ms) => { nowVal += ms }, setLimit: (n) => { limit = n } })
         },
@@ -136,10 +152,19 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
   })
   assert.equal((await ok1.writer.write('essay_retry_nonempty_01')).ok, true)
   assert.equal(ok1.calls.length, 2)
+  assert.equal(ok1.calls[1].prompt, ok1.calls[0].prompt, '截断重试仍写同一篇随笔')
   assert.equal(ok1.calls[0].includeMeta, true)
   assert.equal(ok1.calls[0].maxTokens, undefined)
   assert.equal(ok1.notebook.count(), 1)
   assert.match(ok1.notebook.list()[0].title, /重来一次/)
+
+  for (const errorCode of ['budget', 'rate_limit', 'auth', 'aborted', 'network']) {
+    const refused = mk({ handler: () => ({ ok: false, errorCode, truncated: true }) })
+    const result = await refused.writer.write('essay_blocked_0001')
+    assert.equal(result.reason, errorCode === 'budget' ? 'budget' : 'failed')
+    assert.equal(refused.calls.length, 1, errorCode)
+    assert.equal(refused.notebook.count(), 0)
+  }
 
   // 2. 首次空文本截断重试 1 次成功
   const ok2 = mk({

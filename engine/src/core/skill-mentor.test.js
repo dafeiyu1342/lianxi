@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createLLM} from './llm.js'
+import {generateText, ProviderError} from './providers.js'
 import {skillSource, feedbackExcerpt, skillExcerpt, reviewSkill} from './skill-mentor.js'
 
 const trio = {
@@ -335,6 +337,33 @@ test('skill-mentor：全部阶段传 includeMeta 且不传 maxTokens；任一阶
       const res = await f.run()
       assert.deepEqual(res, { status: 'held', reason: 'bad-response' }, `stage=${stageIdx} 截断须拒绝并返 bad-response`)
       assert.equal(f.calls.length, stageIdx, `stage=${stageIdx} 截断后不得继续调用后续阶段`)
+    }
+  }
+})
+
+test('四步技能复盘遇到有效正文附带拒绝、过滤或更换连接，在当前步骤挂起', async () => {
+  for (const stage of [1,2,3,4]) {
+    for (const reason of ['refusal','content_filter','connection']) {
+      const f=fixture()
+      const channel=f.options.llm
+      f.options.model.signal=new AbortController().signal
+      f.options.llm=createLLM({provider:async (prompt,options)=>{
+        const {text}=await channel.call(prompt,options)
+        const choice={message:{content:text},finish_reason:'stop'}
+        if (f.calls.length===stage) {
+          if (reason==='refusal') choice.message.refusal='拒绝'
+          if (reason==='content_filter') choice.finish_reason=reason
+          if (reason==='connection') f.options.model.signal=new AbortController().signal
+        }
+        const result=await generateText({
+          endpoint:'https://stub.invalid/v1',model:'stub',messages:[{role:'user',content:prompt}],
+          fetchFn:async()=>Response.json({choices:[choice]}),
+        })
+        if (!result.ok) throw new ProviderError(result)
+        return result
+      }})
+      assert.deepEqual(await f.run(),{status:'held',reason:reason==='connection'?'changed':'bad-response'})
+      assert.equal(f.calls.length,stage)
     }
   }
 })

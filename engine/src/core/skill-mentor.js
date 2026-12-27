@@ -167,14 +167,14 @@ export async function reviewSkill(args) {
   if (!args || typeof args!=='object') return hold('incomplete')
   const {category,level,samples,checks,choices,llm,model,config,signal,refine=false} = args
   const modelKey=()=>[config?.chatChannel,config?.chatHostProvider,config?.chatApiEndpoint,config?.chatModel]
-  const route=modelKey()
+  const route=modelKey(), connection=model?.signal
   let calls=0
   function blocked() {
     if (signal?.aborted) return 'cancelled'
     if (config?.skillModelReviewEnabled!==true || config.engineEnabled===false || config.workModeEnabled ||
         config.selfEvolutionEnabled===false || config.reviewEnabled===false || config.auditEnabled===false ||
         modelKey().some((v,i)=>v!==route[i])) return calls ? 'changed' : 'unavailable'
-    if (args.config!==config || args.llm!==llm || args.model!==model || args.signal!==signal) return 'changed'
+    if (args.config!==config || args.llm!==llm || args.model!==model || args.signal!==signal || model?.signal!==connection || connection?.aborted) return 'changed'
     try {
       const state=args.valid?.()
       if (state!==true) return state==='changed' ? 'changed' : 'withdrawn'

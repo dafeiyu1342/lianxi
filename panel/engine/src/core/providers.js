@@ -22,25 +22,33 @@ export class ProviderError extends Error {
   }
 }
 
-function failure(error) {
+function failure(error, fallback = 'network') {
   if (error instanceof ProviderError) {
     const base = failed(error.errorCode, error.status)
-    if (error.truncated === true) {
-      base.truncated = true
-      if (error.finishReason) base.finishReason = error.finishReason
-    } else if (error.finishReason) {
-      base.finishReason = error.finishReason
+    if (base.errorCode === 'bad_response' && base.status === undefined && error.truncated === true) {
+      const info = finishInfo(error.finishReason)
+      if (info?.truncated) Object.assign(base, info)
     }
     return base
   }
-  switch (error?.code ?? error?.name) {
-    case 'AUTH': return failed('auth')
-    case 'RATE_LIMIT': return failed('rate_limit')
-    case 'QUOTA': case 'ACCOUNT_QUOTA': return failed('budget')
-    case 'TIMEOUT': case 'ETIMEDOUT': case 'TimeoutError': return failed('timeout')
-    case 'ABORTED': case 'AbortError': case 'ABORT_ERR': return failed('aborted')
-    default: return failed('network')
+  // 兼容网关可能用 200 包装错误。只识别确定的机器码，不检查或回显 message。
+  const raw = error?.code ?? error?.type ?? error?.name
+  const code = typeof raw === 'string' ? raw.trim().toUpperCase() : raw
+  switch (code) {
+    case 'AUTH': case 'INVALID_CREDENTIAL': case 'INVALID_API_KEY':
+    case 'ACCOUNT_TOKEN_INVALID': case 'ACCOUNT_SIGN_IN_REQUIRED': return failed('auth')
+    case 'RATE_LIMIT': case 'RATE_LIMIT_EXCEEDED': case 'RATE_LIMIT_ERROR': return failed('rate_limit')
+    case 'BUDGET': case 'QUOTA': case 'ACCOUNT_QUOTA': case 'INSUFFICIENT_QUOTA': return failed('budget')
+    case 'TIMEOUT': case 'ETIMEDOUT': case 'TIMEOUTERROR': return failed('timeout')
+    case 'ABORTED': case 'ABORTERROR': case 'ABORT_ERR': return failed('aborted')
+    case 'CONTENT_REFUSED': case 'EMPTY_RESPONSE': case 'MALFORMED_RESPONSE': return failed('bad_response')
   }
+  for (const value of [error?.status, code]) {
+    if (typeof value !== 'string' && typeof value !== 'number') continue
+    const status = /^(?:HTTP_)?(401|402|403|408|429|504)$/.exec(value)
+    if (status) return httpFailure(Number(status[1]))
+  }
+  return failed(fallback)
 }
 
 // 同一时限覆盖首包、读响应、宿主流或本地推理。忽略 signal 的实现也不能卡住调用者。
@@ -70,6 +78,7 @@ export async function runProvider({ signal, timeoutMs = 60_000 }, request) {
 
 function httpFailure(status) {
   if (status === 401 || status === 403) return failed('auth', status)
+  if (status === 402) return failed('budget', status)
   if (status === 429) return failed('rate_limit', status)
   if (status === 408 || status === 504) return failed('timeout', status)
   return failed('network', status)
@@ -93,7 +102,7 @@ async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, sign
   let data
   try { data = JSON.parse(raw) }
   catch { return failed('bad_response') }
-  return data?.error != null ? failed('bad_response') : { ok:true, data }
+  return data?.error != null ? failure(data.error,'bad_response') : { ok:true, data }
 }
 
 // 只检查将要交给调用者的字段，服务把认证值回显为普通文本也不能穿过边界。
@@ -111,26 +120,44 @@ export function echoedSecret(text, { apiKey, headers }) {
 }
 
 const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null
-const isLengthEnding = (r) => typeof r === 'string' && ['length', 'max_tokens', 'max-tokens', 'max_output_tokens'].includes(r.trim().toLowerCase())
-const endings = new Set(['stop','length','max-tokens','content_filter','end_turn','max_tokens','stop_sequence','max_output_tokens'])
-
+const lengthEndings = new Set(['length','max_tokens','max-tokens','max_output_tokens'])
+const normalEndings = new Set(['stop','end_turn','stop_sequence'])
 const failedEnding = reason => typeof reason === 'string' &&
-  /^(?:error|failed|failure|aborted|cancelled|canceled)$/i.test(reason.trim())
+  /^(?:error|failed|failure|aborted|cancelled|canceled|incomplete|content[_-]filter|refusal|refused|tool[_-]calls|tool_use|function_call)$/i.test(reason.trim())
 
-function answer(text, input, output, reason, total) {
-  if (failedEnding(reason)) return failed('bad_response')
-  const usage = { input:tokens(input), output:tokens(output) }
-  if (total != null && (tokens(total) == null ||
-      (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
-  const normalizedReason = typeof reason === 'string' ? reason.trim().toLowerCase() : reason
-  if (typeof text !== 'string' || !text.trim()) {
-    if (isLengthEnding(reason)) {
-      return { ...failed('bad_response'), finishReason: normalizedReason, truncated: true }
-    }
-    return failed('bad_response')
+export function responseFailure(value) {
+  if (value?.error != null) return failure(value.error,'bad_response')
+  if (value?.ok === false || value?.errorCode != null) {
+    return failure({code:value.errorCode ?? value.code,status:value.status},'bad_response')
   }
-  return { ok:true, text:text.trim(), usage,
-    finishReason: endings.has(normalizedReason) ? normalizedReason : null }
+  if (value?.refusal || failedEnding(value?.status)) return failed('bad_response')
+}
+
+// 纯文本业务不能消费拒绝或工具调用前的片段。矛盾的结束标记不能触发付费重试。
+export function finishInfo(...values) {
+  let finishReason = null
+  for (const value of values) {
+    if (value == null) continue
+    if (typeof value !== 'string' || failedEnding(value)) return null
+    const reason = value.trim().toLowerCase()
+    if (!normalEndings.has(reason) && !lengthEndings.has(reason)) continue
+    if (finishReason && lengthEndings.has(reason) !== lengthEndings.has(finishReason)) return null
+    finishReason ??= reason
+  }
+  return { finishReason, truncated:lengthEndings.has(finishReason) }
+}
+
+function answer(text, input, output, total, ...endings) {
+  const info = finishInfo(...endings)
+  if (!info || [input,output,total].some(n=>n!=null && tokens(n)===null)) return failed('bad_response')
+  const usage = { input:tokens(input), output:tokens(output) }
+  if (total != null && (input > total || output > total ||
+      (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
+  if (text != null && typeof text !== 'string') return failed('bad_response')
+  if (!text?.trim()) {
+    return info.truncated ? { ...failed('bad_response'), ...info } : failed('bad_response')
+  }
+  return { ok:true, text:text.trim(), usage, finishReason:info.finishReason }
 }
 
 async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, temperature }, signal) {
@@ -143,14 +170,30 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
   const stream = hostLlm.stream({ provider: hostProvider, model, messages: turns, signal,
     ...(system ? { system } : {}), ...(maxTokens != null ? { maxTokens } : {}),
     ...(Number.isFinite(temperature) ? { temperature } : {}) })
-  let text = '', complete = '', usage, reason
+  const blocks = new Map()
+  let next = 0, usage, reason
   for await (const chunk of stream) {
     if (signal.aborted) return failed('aborted')
-    if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-    if (chunk.type === 'block-end' && chunk.block?.type === 'text' && typeof chunk.block.text === 'string') complete += chunk.block.text
+    if (reason !== undefined) return failed('bad_response')
+    // 与 DSH BlockAssembler 对齐：按首次出现顺序收集，闭合块优先于增量。
+    if (chunk.type === 'text-delta' || (chunk.type === 'block-start' && chunk.blockType === 'text') ||
+        (chunk.type === 'block-end' && chunk.block?.type === 'text')) {
+      const index = chunk.index ?? next
+      if (!blocks.has(index)) blocks.set(index,{text:'',closed:false})
+      const block = blocks.get(index)
+      if (block.closed) continue
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') block.text += chunk.text
+      if (chunk.type === 'block-end') {
+        if (typeof chunk.block.text !== 'string') return failed('bad_response')
+        block.text = chunk.block.text
+        block.closed = true
+        if (chunk.index === undefined) next++
+      }
+    }
     if (chunk.type === 'usage') usage = chunk.usage
     if (chunk.type === 'finish') {
-      reason = chunk.reason?.kind
+      reason = typeof chunk.reason === 'string' ? chunk.reason : chunk.reason?.kind
+      if (typeof reason !== 'string' || !reason.trim()) return failed('bad_response')
       if (reason === 'aborted') return failed('aborted')
       if (reason === 'error') return failure(chunk.reason.failure)
     }
@@ -164,7 +207,8 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
     }
     input += cached
   }
-  return answer(text || complete, input, usage?.outputTokens, reason, usage?.totalTokens)
+  const text = Array.from(blocks.values(),block=>block.text).join('')
+  return answer(text, input, usage?.outputTokens, usage?.totalTokens, reason)
 }
 
 export function generateText(options) {
@@ -183,20 +227,33 @@ export function generateText(options) {
     if (!res.data || typeof res.data !== 'object') return failed('bad_response')
     const { choices, usage, content, stop_reason, finish_reason } = res.data
     const choice = Array.isArray(choices) ? choices[0] : null
-    if (choice?.error != null || [choice?.finish_reason,stop_reason,finish_reason,res.data.status,choice?.status].some(failedEnding)) {
-      return failed('bad_response')
-    }
+    const error = responseFailure(res.data) || responseFailure(choice) || responseFailure(choice?.message)
+    if (error) return error
+    if (Array.isArray(content) && content.some(block=>failedEnding(block?.type))) return failed('bad_response')
     // 同一份用量不能因字段顺序而出现两份互相矛盾的账单。
     if ((usage?.prompt_tokens != null && usage.input_tokens != null && usage.prompt_tokens !== usage.input_tokens) ||
         (usage?.completion_tokens != null && usage.output_tokens != null && usage.completion_tokens !== usage.output_tokens)) {
       return failed('bad_response')
     }
+    const input = usage?.prompt_tokens ?? usage?.input_tokens
+    const output = usage?.completion_tokens ?? usage?.output_tokens
+    const reasoning = usage?.completion_tokens_details?.reasoning_tokens
+    const detail = usage?.prompt_tokens_details?.cached_tokens
+    const hit = usage?.prompt_cache_hit_tokens ?? detail
+    const miss = usage?.prompt_cache_miss_tokens
+    if (detail != null && detail !== hit) return failed('bad_response')
+    if (reasoning != null && (tokens(reasoning) === null || (output != null && reasoning > output))) return failed('bad_response')
+    const parts = [hit,miss].filter(n => n != null)
+    if (parts.some(n => tokens(n) === null)) return failed('bad_response')
+    const accounted = parts.reduce((sum,n) => sum + n, 0)
+    if (input != null && (accounted > input || (parts.length === 2 && accounted !== input))) return failed('bad_response')
+    // 缺少某些合计时，已知分项仍是下限。只用来排除矛盾，不把缺失的用量补成零。
+    const minimum = [input ?? accounted, output ?? reasoning].filter(n => n != null).reduce((sum,n) => sum + n, 0)
+    if (usage?.total_tokens != null && minimum > usage.total_tokens) return failed('bad_response')
     const text = choice?.message?.content ?? choice?.text ??
       (Array.isArray(content) ? content.find(b => b?.type === 'text' || b?.type == null)?.text : null)
     if (echoedSecret(text, options) || checkFinalHeaders?.(text)) return failed('bad_response')
-    const pickReason = (...vals) => vals.find((v) => typeof v === 'string' && v.trim()) ?? null
-    return answer(text, usage?.prompt_tokens ?? usage?.input_tokens, usage?.completion_tokens ?? usage?.output_tokens,
-      pickReason(choice?.finish_reason, finish_reason, stop_reason), usage?.total_tokens)
+    return answer(text, input, output, usage?.total_tokens, choice?.finish_reason, finish_reason, stop_reason)
   })
 }
 

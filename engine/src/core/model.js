@@ -153,5 +153,5 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     }
   }
 
-  return { configured, connected, connect, disconnect, ensureConnected, status }
+  return { configured, connected, connect, disconnect, ensureConnected, status, get signal() { return active?.controller.signal } }
 }

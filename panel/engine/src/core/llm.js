@@ -21,9 +21,7 @@
 //   重排 → 规则融合（不经过这里）
 
 import { ymdIn } from './tz.js'
-import { runProvider, providerReason } from './providers.js'
-
-const isLengthEnding = (r) => typeof r === 'string' && ['length', 'max_tokens', 'max-tokens', 'max_output_tokens'].includes(r.trim().toLowerCase())
+import { runProvider, providerReason, finishInfo, responseFailure } from './providers.js'
 
 /** 两个独立的闸（规格 v1.3 Q2）。 */
 export const LLM_GATES = ['daily', 'sleep']
@@ -93,69 +91,39 @@ export function createLLM({
 
   const metaKey = (gate, d) => `llm:${gate}:${d}`
 
-  function getMeta(key) {
-    if (!store) return null
-    try {
-      const row = store.prepare('SELECT value FROM meta WHERE key = ?').get(key)
-      return row ? row.value : null
-    } catch {
-      return null
-    }
+  // 缺行才是当天尚未使用。不可读或损坏的计数显示为未知，并禁止使用这份额度。
+  function readCount(key) {
+    if (!store) return 0
+    let row
+    try { row = store.prepare('SELECT value FROM meta WHERE key = ?').get(key) }
+    catch { return null }
+    if (!row) return 0
+    const count = Number(row.value)
+    return /^\d+$/.test(row.value) && Number.isSafeInteger(count) && count < Number.MAX_SAFE_INTEGER ? count : null
   }
 
-  function setMeta(key, value) {
-    if (!store) return
-    try {
-      store.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-        .run(key, String(value))
-    } catch {
-      // 落不了库不阻断调用（已经在内存里记着了），但不能假装落成功
-    }
+  function loadDay(today) {
+    day = today
+    for (const g of LLM_GATES) used[g] = readCount(metaKey(g, day))
+    for (const b of LLM_BUCKETS) bucketUsed[b] = readCount(metaKey('bucket:' + b, day))
   }
 
-  /** 跨天：把内存里的计数换成新一天的（旧一天的留在库里，不删）。 */
   function rollDay() {
     const today = localDayKey(now())
-    if (today === day) return
-    day = today
-    for (const g of LLM_GATES) {
-      const stored = Number(getMeta(metaKey(g, day)))
-      used[g] = Number.isFinite(stored) && stored > 0 ? stored : 0
-    }
-    for (const b of LLM_BUCKETS) {
-      const stored = Number(getMeta(`llm:bucket:${b}:${day}`))
-      bucketUsed[b] = Number.isFinite(stored) && stored > 0 ? stored : 0
-    }
+    if (today !== day) loadDay(today)
   }
 
-  /** 从库里读回当天的用量（启动时调一次，重启不清零）。 */
   function hydrate() {
-    day = localDayKey(now())
-    for (const g of LLM_GATES) {
-      const stored = Number(getMeta(metaKey(g, day)))
-      used[g] = Number.isFinite(stored) && stored > 0 ? stored : 0
-    }
-    for (const b of LLM_BUCKETS) {
-      const stored = Number(getMeta(`llm:bucket:${b}:${day}`))
-      bucketUsed[b] = Number.isFinite(stored) && stored > 0 ? stored : 0
-    }
+    loadDay(localDayKey(now()))
     return usage()
   }
 
-  /** 这个闸还能不能调？0 = 不限。 */
   function checkBudget(gate = 'daily') {
     rollDay()
     if (!LLM_GATES.includes(gate)) throw new Error(`未知的预算闸：${gate}（可选：${LLM_GATES.join(' / ')}）`)
-    const cap = currentCaps()
-    if (cap[gate] === 0) return true
-    return used[gate] < cap[gate]
-  }
-
-  /** 记一次调用（落库）。 */
-  function spend(gate) {
-    used[gate] += 1
-    setMeta(metaKey(gate, day), used[gate])
-    return used[gate]
+    if (used[gate] === null) used[gate] = readCount(metaKey(gate, day))
+    const cap = currentCaps()[gate]
+    return used[gate] !== null && (cap === 0 || used[gate] < cap)
   }
 
   // ---- 分桶（bucketShares）：按用途归类计数；主动行为（muse/speak）按份额限流 ----
@@ -169,15 +137,39 @@ export function createLLM({
     if (!Number.isFinite(s) || s <= 0) return 0
     return Math.max(1, Math.floor(s * cap.daily))
   }
-  function checkBucket(b) {
-    const lim = bucketLimit(b)
-    if (lim === null) return true
-    return bucketUsed[b] < lim
-  }
-  function spendBucket(b) {
-    if (!b) return
-    bucketUsed[b] += 1
-    setMeta(`llm:bucket:${b}:${day}`, bucketUsed[b])
+  // 先在同一写事务内重读并预扣，提交之后才允许调用模型。多个面板共享数据库时也只发一次。
+  function reserve(gate, bucket) {
+    rollDay()
+    if (!LLM_GATES.includes(gate)) throw new Error('未知的预算闸：' + gate)
+    const key = metaKey(gate, day)
+    const subkey = bucket && metaKey('bucket:' + bucket, day)
+    const limit = currentCaps()[gate]
+    const sublimit = gate === 'daily' ? bucketLimit(bucket) : null
+    let started = false
+    try {
+      if (store) {
+        store.exec('BEGIN IMMEDIATE')
+        started = true
+        used[gate] = readCount(key)
+        if (bucket) bucketUsed[bucket] = readCount(subkey)
+      }
+      if (used[gate] === null || (bucket && bucketUsed[bucket] === null)) return 'budget_unavailable'
+      if (limit && used[gate] >= limit) return 'budget_exceeded'
+      if (sublimit !== null && bucketUsed[bucket] >= sublimit) return 'bucket_exceeded'
+      if (store) {
+        const put = store.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        if (put.run(key, String(used[gate]+1)).changes !== 1 ||
+            (bucket && put.run(subkey, String(bucketUsed[bucket]+1)).changes !== 1)) return 'budget_unavailable'
+        store.exec('COMMIT')
+        started = false
+      }
+      used[gate]++
+      if (bucket) bucketUsed[bucket]++
+    } catch {
+      return 'budget_unavailable'
+    } finally {
+      if (started && store.isTransaction !== false) store.exec('ROLLBACK')
+    }
   }
 
   /**
@@ -188,17 +180,9 @@ export function createLLM({
   async function call(prompt, { purpose = 'chat', gate = bucketOf(purpose) === 'sleep' ? 'sleep' : 'daily',
     signal, timeoutMs, system, responseFormat, includeMeta } = {}) {
     if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
-    if (!checkBudget(gate)) {
-      // fail-closed：不调 provider，也不消耗额度
-      return { ok: false, errorCode: 'budget', reason: 'budget_exceeded', gate, purpose }
-    }
     const bucket = bucketOf(purpose)
-    // 分桶限流只卡日常闸里的主动行为（muse/speak）；feel 是被动的、sleep 有自己的闸
-    if (gate === 'daily' && !checkBucket(bucket)) {
-      return { ok: false, errorCode: 'budget', reason: 'bucket_exceeded', gate, purpose, bucket }
-    }
-    spend(gate)
-    spendBucket(bucket)
+    const reason = reserve(gate, bucket)
+    if (reason) return { ok:false, errorCode:'budget', reason, gate, purpose, ...(reason==='bucket_exceeded' ? {bucket} : {}) }
     const wantMeta = includeMeta === true
     if (!modelProvider) {
       // 哑巴实现：不真调，返回占位（留接口）
@@ -210,17 +194,19 @@ export function createLLM({
       const raw = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
         ...(wantMeta ? { includeMeta: true } : {}),
         ...(responseFormat && {responseFormat}) })
-      const text = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' ? raw.text : null)
-      const finishReason = raw && typeof raw === 'object' && typeof raw.finishReason === 'string'
-        ? raw.finishReason.trim().toLowerCase() : null
-      if (typeof text !== 'string' || !text.trim()) {
-        if (wantMeta && isLengthEnding(finishReason)) {
-          return { ok:false, errorCode:'bad_response', finishReason, truncated:true }
-        }
-        return { ok:false, errorCode:'bad_response' }
+      const object = raw && typeof raw === 'object'
+      const invalid = { ok:false, errorCode:'bad_response' }
+      if (object && (!wantMeta || Array.isArray(raw))) return invalid
+      const error = object && responseFailure(raw)
+      if (error) return error
+      const info = object ? finishInfo(raw.finishReason,raw.finish_reason,raw.stop_reason) : finishInfo()
+      if (!info || (object && raw.truncated!==undefined && raw.truncated!==info.truncated)) return invalid
+      const text = object ? raw.text : raw
+      if (text != null && typeof text !== 'string') return invalid
+      if (!text?.trim()) {
+        return info.truncated ? { ...invalid, ...info } : invalid
       }
-      if (!wantMeta) return { ok:true, text }
-      return { ok:true, text, finishReason, truncated:isLengthEnding(finishReason) }
+      return wantMeta ? { ok:true, text, ...info } : { ok:true, text }
     })
     if (!result.ok) {
       const clean = wantMeta
@@ -245,7 +231,7 @@ export function createLLM({
       used: used[g],
       limit: cap[g],
       unlimited: cap[g] === 0,
-      remaining: cap[g] === 0 ? null : Math.max(0, cap[g] - used[g]),
+      remaining: cap[g] === 0 || used[g] === null ? null : Math.max(0, cap[g] - used[g]),
     }]))
     const limited = LLM_GATES.filter((g) => cap[g] > 0)
     return {
@@ -253,7 +239,7 @@ export function createLLM({
       // 旧字段（面板和历史测试在用）：日常闸的口径
       used: used.daily,
       limit: cap.daily,
-      remaining: cap.daily === 0 ? null : Math.max(0, cap.daily - used.daily),
+      remaining: gates.daily.remaining,
       gates,
       // 分桶用量（bucketShares）：muse/speak 按份额限流，feel/sleep 只计数
       buckets: Object.fromEntries(LLM_BUCKETS.map((b) => [b, {
@@ -263,8 +249,8 @@ export function createLLM({
         share: Number(shares[b]) || 0,
       }])),
       // 两个闸里最紧的那个还剩多少（不限的闸不参与）
-      tightest: limited.length === 0 ? null : Math.min(...limited.map((g) => Math.max(0, cap[g] - used[g]))),
-      persisted: store !== null,
+      tightest: limited.length === 0 || limited.some(g => used[g] === null) ? null : Math.min(...limited.map(g => gates[g].remaining)),
+      persisted: store !== null && ![...Object.values(used), ...Object.values(bucketUsed)].includes(null),
     }
   }
 

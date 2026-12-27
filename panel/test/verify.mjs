@@ -641,6 +641,23 @@ try {
       const r=await post(name,probes[name])
       check(name+' 上游异常只返回固定短码',r.status===500 && !JSON.stringify(r.body).includes(synthetic))
     }
+    for (const [failure,expected] of [
+      [{errorCode:'auth'},'auth'],[{errorCode:'bad_response',truncated:true},'truncated'],
+      [{errorCode:synthetic},undefined],[{errorCode:'__proto__'},undefined],
+    ]) {
+      host.testModelCall=()=>({ok:false,reason:synthetic,message:synthetic,...failure})
+      const r=await post('model-test',probes['model-test'])
+      check('测试调用仅返回受控分类 '+expected, r.status===200 && r.body.ok===false
+        && r.body.reason==='test-call-failed' && r.body.errorCode===expected
+        && !('saved' in r.body) && !JSON.stringify(r.body).includes(synthetic))
+    }
+    let attempts=0
+    host.testModelCall=()=>{attempts++;return {ok:false}}
+    for (const maxTokens of [0,15,32001,1.5,null,'64']) {
+      const r=await post('model-test',{...probes['model-test'],maxTokens})
+      check('无效测试上限不能触发请求 '+String(maxTokens),r.status===400
+        && r.body.errorCode==='invalid_request' && attempts===0)
+    }
   } finally {
     delete ctx.llm
     modelMethods.forEach((k,i)=>{host[k]=previousMethods[i]})
@@ -658,13 +675,19 @@ try {
   const connect = host.connectModel
   restoreMethods.push(() => { host.connectModel=connect })
   const modelInput = {patch:{modelEnabled:true, chatHeaders:{ 'X-Test':'PRIVATE_SENTINEL' }}}
+  host.connectModel=async()=>({ok:false,reason:synthetic,errorCode:'rate_limit',modelStatus:{lastError:synthetic}})
+  const limited=await post('model-connect',modelInput)
+  check('配置已保存但真正的连接失败时，仅返回安全分类',limited.status===200 && limited.body.saved===true
+    && limited.body.errorCode==='rate_limit' && !limited.body.connected && !('config' in limited.body)
+    && !JSON.stringify(limited.body).includes(synthetic))
   for (const simulated of [
-    async () => ({ ok:false, reason:'PRIVATE_SENTINEL' }),
+    async () => ({ ok:false, reason:'PRIVATE_SENTINEL',errorCode:'PRIVATE_SENTINEL' }),
     async () => { throw Error('PRIVATE_SENTINEL') },
   ]) {
     host.connectModel = simulated
     const r = await post('model-connect',modelInput)
     check('模拟连接失败，仅返回固定短码', !r.body.ok && r.body.reason==='connect-failed'
+      && r.body.saved===true && !('errorCode' in r.body)
       && !('config' in r.body) && !JSON.stringify(r.body).includes('PRIVATE_SENTINEL'))
   }
   await post('model-connect',{patch:{modelEnabled:false,chatHeaders:{}}})

@@ -71,7 +71,9 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     if (!p) {
       const reason = !config.modelEnabled ? '模型开关关着' : !config.chatModel ? '没填模型名'
         : config.chatChannel === 'host' ? '未指定宿主渠道' : !key ? '没有密钥' : '端点不合法'
-      last = { ok:false, reason, at:Date.now() }
+      const code = !config.chatModel ? 'missing_model' : config.chatChannel === 'host' ? 'unavailable'
+        : !key ? 'missing_credential' : 'invalid_request'
+      last = { ok:false, reason, code, at:Date.now() }
       return false
     }
     // 探针不占业务预算。旧配置、取消或迟到的探针都不能改变现行状态。
@@ -80,7 +82,8 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
       await p(PROBE_PROMPT, { timeoutMs, signal:pending })
     } catch (error) {
       if (!pending.aborted && current(attempt)) {
-        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', at:Date.now() }
+        const code = error instanceof ProviderError ? (error.truncated ? 'truncated' : error.errorCode) : 'network'
+        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', code, at:Date.now() }
       }
       return false
     }
@@ -149,6 +152,7 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
       maxTokens: c.modelMaxTokens,
       temperature: c.modelTemperature,
       lastError: last.ok === false ? last.reason : null,
+      ...(last.ok === false ? { lastErrorCode:last.code } : {}),
       lastAttemptAt: last.at,
     }
   }

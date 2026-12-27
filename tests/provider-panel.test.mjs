@@ -46,6 +46,56 @@ test('宿主不可用时不泄露给直连端点，待机的宿主流可以取�
 })
 
 
+test('模型探测给宿主独立的临时会话，推理上限遵循所选配置，失败不重投',async()=>{
+  const requests=[]
+  const panel=new EngineHost({
+    hostLlm:{async *stream(request){
+      requests.push(request)
+      if(!request.sessionId) yield {type:'finish',reason:{kind:'error',failure:{code:'INVALID_REQUEST'}}}
+      else if(request.maxTokens<100) yield {type:'finish',reason:{kind:'max-tokens'}}
+      else {
+        yield {type:'text-delta',text:'确认'}
+        yield {type:'finish',reason:{kind:'stop'}}
+      }
+    }},
+    fetchFn:()=>assert.fail('宿主请求不能转发给外部接口'),
+  })
+  const options={channel:'host',hostProvider:'fixture',model:'fixture'}
+  assert.equal((await panel.testModelCall(options)).ok,true)
+  assert.equal((await panel.testModelCall({...options,maxTokens:1400})).ok,true)
+  const short=await panel.testModelCall({...options,maxTokens:48})
+  assert.equal(short.ok,false)
+  assert.equal(short.truncated,true)
+  assert.deepEqual(requests.map(r=>r.maxTokens),[800,1400,48])
+  assert.equal(new Set(requests.map(r=>r.sessionId)).size,3)
+  for(const r of requests) assert.match(r.sessionId,/^[a-f0-9-]{36}$/)
+})
+
+test('宿主连接故障用受控短码表示，绝不转发服务商原文或尝试备用渠道',async()=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-provider-'))
+  let code,calls=0
+  const panel=new EngineHost({dataRoot,hostLlm:{async *stream(){
+    calls++
+    yield {type:'finish',reason:{kind:'error',failure:{code,message:key}}}
+  }},fetchFn:()=>assert.fail('不得自动向其他渠道重试')})
+  try {
+    await panel.start()
+    panel.saveConfig({modelEnabled:true,chatModel:'fixture',chatChannel:'host',chatHostProvider:'fixture-host',embedMode:'off'},{actor:'owner'})
+    panel.writeNamedSecret=()=>assert.fail('宿主渠道不写主密钥')
+    const cases={AUTH:'auth',UNKNOWN_MODEL:'unavailable',MISSING_CREDENTIAL:'missing_credential',
+      INVALID_REQUEST:'invalid_request',UNSUPPORTED_OPTION:'invalid_request',NO_ADAPTER:'unavailable',
+      QUOTA:'budget',RATE_LIMIT:'rate_limit',EMPTY_RESPONSE:'empty_response',TIMEOUT:'timeout',RANDOM:'network'}
+    for (const [raw,expected] of Object.entries(cases)) {
+      code=raw
+      const conn=await panel.connectModel()
+      assert.equal(conn.ok,false)
+      assert.equal(conn.errorCode,expected)
+      assert.ok(!JSON.stringify(conn).includes(key))
+    }
+    assert.equal(calls,Object.keys(cases).length)
+  } finally {panel.stop();rmSync(dataRoot,{recursive:true,force:true})}
+})
+
 test('真实面板和内嵌引擎切换宿主、自定义端点、云向量通道，原提示词不变',async t=>{
   const dataRoot=mkdtempSync(join(tmpdir(),'lianxi-protocol-'))
   const calls=[], streams=[]
@@ -70,6 +120,9 @@ test('真实面板和内嵌引擎切换宿主、自定义端点、云向量通�
   assert.equal((await panel.brain.llm.call('请求',{system:'精确原句',purpose:'judge'})).text,'宿主已接通')
   assert.equal(streams.at(-1).system,'精确原句')
   assert.equal(streams.at(-1).provider,'fixture-host')
+  assert.ok(streams.every(r=>typeof r.sessionId==='string' && r.sessionId.length===36))
+  assert.notEqual(streams[0].sessionId,streams[1].sessionId)
+  assert.equal(panel.readNamedSecret('main'),null)
   assert.equal(calls.length,0)
   save({chatChannel:'custom',chatApiEndpoint:endpoint+'/v1',chatHeaders:{'X-Api-Key':key}})
   assert.equal(panel.brain.model.connected(),false)

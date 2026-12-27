@@ -507,6 +507,16 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
       findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-select'] === true)?.props?.value === 'saved:ch_b'
       && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-key'] === 0)?.props?.value === 'X-B'
       && findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-val'] === 0)?.props?.value === 'b')
+    const field = id => findNode(group(tModel,'model'),n=>n.props?.['aria-label']===t('settings.model.'+id))
+    field('name').props.onKeyDown({key:'Enter'})
+    field('name').props.onBlur()
+    field('endpoint').props.onBlur()
+    findNode(group(tModel,'model'),n=>n.props?.['data-lianxi-header-val']===0).props.onBlur()
+    await settle(30)
+    const active = (await call('/api/lianxi/config')).body.config
+    check('渠道 B 尚未提交时，失焦和回车不能将 B 的模型、端点或请求头写到 A',
+      active.chatChannel===chA.id && active.chatModel===chA.model &&
+      active.chatApiEndpoint===chA.endpoint && active.chatHeaders['X-A']==='a' && !active.chatHeaders['X-B'])
     modelInput('model-key-input').props.onChange({target:{value:'UNSAVED_B'}})
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     findNode(group(tModel, 'model'), n => n.props?.['aria-label'] === t('settings.model.endpoint'))

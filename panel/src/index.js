@@ -432,6 +432,14 @@ function statusForPeer(status, peer) {
   return out
 }
 
+// 供应商错误可能带上游响应、账户或请求内容。只允许有限的分类交给同源所有者。
+const MODEL_FAILURES = new Set(['auth','rate_limit','budget','timeout','aborted','network','bad_response',
+  'missing_model','missing_credential','unavailable','invalid_request','empty_response','truncated'])
+function modelFailureCode(result) {
+  if (result.truncated === true) return 'truncated'
+  if (MODEL_FAILURES.has(result.errorCode)) return result.errorCode
+}
+
 // 使用凭据或可能产生上游调用的路由必须先鉴别身份、来源和格式，读完请求体再核对一次身份。
 function ownerPost(engine, handle) {
   return async (req, res, peer) => {
@@ -861,7 +869,7 @@ export async function apply(ctx, config) {
           timeoutMs: Number(body?.timeoutMs) || 15000,
         })
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
-        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'fetch-models-failed' })
+        if (!r.ok) return sendJson(res, 200, { ok:false, reason:'fetch-models-failed', errorCode:modelFailureCode(r) })
         return sendJson(res, 200, { ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'fetch-models-failed' })
@@ -880,6 +888,9 @@ export async function apply(ctx, config) {
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
       }
       try {
+        if (body.maxTokens !== undefined && MODEL_RULES.modelMaxTokens(body.maxTokens)) {
+          return sendJson(res, 400, { ok:false, reason:'test-call-failed', errorCode:'invalid_request' })
+        }
         const r = await engine.testModelCall({
           channel: typeof body?.channel === 'string' ? body.channel : 'custom',
           hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
@@ -888,13 +899,13 @@ export async function apply(ctx, config) {
           apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
           headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
           timeoutMs: Number(body?.timeoutMs) || 30000,
-          maxTokens: Number(body?.maxTokens) || 64,
+          maxTokens: body.maxTokens,
           temperature: body?.temperature === null || body?.temperature === undefined || body?.temperature === '' ? null : Number(body.temperature),
           prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
         })
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
         if (!r.ok) {
-          return sendJson(res, 200, { ok:false, reason:'test-call-failed' })
+          return sendJson(res, 200, { ok:false, reason:'test-call-failed', errorCode:modelFailureCode(r) })
         }
         return sendJson(res, 200, {
           ok: true,
@@ -970,7 +981,7 @@ export async function apply(ctx, config) {
       }
       publishChange('config')
       const rawKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : ''
-      if (rawKey.length > 0) {
+      if (rawKey.length > 0 && cfgResp.config.chatChannel !== 'host') {
         try {
           engine.writeNamedSecret('main', rawKey)
         } catch {
@@ -990,7 +1001,9 @@ export async function apply(ctx, config) {
         }
         const conn = await engine.connectModel()
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
-        if (conn.ok !== true) return sendJson(res, 200, { ok:false, connected:false, reason:'connect-failed' })
+        if (conn.ok !== true) return sendJson(res, 200, {
+          ok:false, saved:true, connected:false, reason:'connect-failed', errorCode:modelFailureCode(conn),
+        })
         const snap = engine.status()
         return sendJson(res, 200, {
           ok: conn.ok,
@@ -1001,7 +1014,8 @@ export async function apply(ctx, config) {
           model: jsonSafe(snap?.model ?? null),
         })
       } catch {
-        return sendJson(res, 500, { ok: false, reason: 'connect-failed' })
+        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+        return sendJson(res, 500, { ok:false, saved:true, connected:false, reason:'connect-failed' })
       }
     }),
   }), 'lianxi-panel: 模型保存并连接路由')

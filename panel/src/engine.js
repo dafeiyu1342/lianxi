@@ -397,7 +397,7 @@ function publicStatus(status) {
       } : {}),
     }
   }
-  if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, endpoint: undefined }
+  if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, lastErrorCode: undefined, endpoint: undefined }
   return out
 }
 
@@ -672,7 +672,7 @@ export class EngineHost {
   }
 
   /**
-   * 当使用宿主渠道（chatChannel='host'）或自定义请求头自带鉴权 / 本地免密网关时，
+   * 当自定义请求头自带鉴权或使用本地免密网关时，
    * 若 secret:main 尚未配置，则写入占位标记以满足引擎 isModelReady 对非空密钥的检查。
    */
   ensurePlaceholderMainSecret() {
@@ -753,25 +753,28 @@ export class EngineHost {
     headers = {},
     timeoutMs = 30000,
     signal,
-    maxTokens = 64,
+    maxTokens,
     temperature = null,
     prompt = '在吗？请简短回复“连接正常”四个字。',
   } = {}) {
     const t0 = Date.now()
     const cleanModel = String(model ?? '').trim()
     if (!cleanModel) {
-      return { ok: false, reason: '请先选择或填写模型名称', latencyMs: 0 }
+      return { ok: false, errorCode:'missing_model', reason: '请先选择或填写模型名称', latencyMs: 0 }
     }
     if (cleanModel.length > 100 || /[\r\n]/.test(cleanModel)) {
-      return { ok: false, reason: '模型名最长 100 个字符，不能换行', latencyMs: 0 }
+      return { ok: false, errorCode:'invalid_request', reason: '模型名最长 100 个字符，不能换行', latencyMs: 0 }
     }
 
+    // 推理可能先消耗输出额度。测试和实际连接沿用同一组上下限和默认值。
+    const { normalizeModelConfig } = await import('../engine/src/core/chat.js')
+    const { modelMaxTokens } = normalizeModelConfig({ modelMaxTokens:maxTokens ?? this.brain?.config?.modelMaxTokens })
     if (channel === 'host') {
       const r = await this.callHostLlm({
         provider: hostProvider,
         model: cleanModel,
         messages: [{ role: 'user', content: prompt }],
-        maxTokens: Math.min(256, Math.max(16, Number(maxTokens) || 64)),
+        maxTokens: modelMaxTokens,
         temperature, timeoutMs, signal,
       })
       const latencyMs = Math.max(1, Date.now() - t0)
@@ -781,7 +784,7 @@ export class EngineHost {
 
     const rawEp = typeof endpoint === 'string' ? endpoint.trim() : ''
     if (rawEp !== '' && (!/^https?:\/\/[^\s]+$/i.test(rawEp) || rawEp.length > 300)) {
-      return { ok: false, reason: '端点必须是 http(s):// 开头、不含空白的地址', latencyMs: 0 }
+      return { ok: false, errorCode:'invalid_request', reason: '端点必须是 http(s):// 开头、不含空白的地址', latencyMs: 0 }
     }
     const base = normalizeEndpointBase(rawEp)
     const savedKey = this.readNamedSecret('main')
@@ -793,13 +796,13 @@ export class EngineHost {
     const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
     const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
     if (!effectiveKey && !hasCustomAuth && !isLocalEndpoint) {
-      return { ok: false, reason: '未填写 API 密钥（也可在自定义请求头中配置鉴权头）', latencyMs: 0 }
+      return { ok: false, errorCode:'missing_credential', reason: '未填写 API 密钥（也可在自定义请求头中配置鉴权头）', latencyMs: 0 }
     }
 
     const { generateText, providerReason } = await protocols()
     const result = await generateText({
       endpoint:base, model:cleanModel, messages:[{ role:'user', content:prompt }],
-      maxTokens:Math.min(1024, Math.max(16, Number(maxTokens) || 64)),
+      maxTokens:modelMaxTokens,
       temperature, timeoutMs, signal, fetchFn:this.fetchFn || globalThis.fetch,
       headers:mergeHttpHeaders(effectiveKey ? { authorization:'Bearer '+effectiveKey } : {}, customHdrs),
     })
@@ -866,7 +869,7 @@ export class EngineHost {
     const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
     const base = normalizeEndpointBase(cfg.chatApiEndpoint)
     const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
-    if (cfg.chatChannel === 'host' || hasCustomAuth || isLocalEndpoint) {
+    if (cfg.chatChannel !== 'host' && (hasCustomAuth || isLocalEndpoint)) {
       this.ensurePlaceholderMainSecret()
     }
     const connected = (await this.brain.model?.connect?.()) === true
@@ -876,6 +879,7 @@ export class EngineHost {
       ok: connected,
       connected,
       reason: connected ? null : (modelStatus?.lastError || '模型接通失败'),
+      ...(!connected && {errorCode:modelStatus?.lastErrorCode}),
       latencyMs,
       modelStatus,
     }

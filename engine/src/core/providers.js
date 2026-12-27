@@ -1,5 +1,9 @@
 // 模型传输入口。上层负责提示词与预算，协议层不自动重投请求。
+import { randomUUID } from 'node:crypto'
+
 const reasons = {
+  missing_credential: '渠道缺少凭据', unavailable: '渠道或模型不可用',
+  invalid_request: '模型请求参数无效', empty_response: '模型没有返回正文',
   timeout: '模型请求超时', aborted: '模型请求已取消', auth: '模型鉴权失败',
   rate_limit: '模型限流', budget: '模型额度不足', bad_response: '模型响应格式无效', network: '模型连接失败',
 }
@@ -35,13 +39,18 @@ function failure(error, fallback = 'network') {
   const raw = error?.code ?? error?.type ?? error?.name
   const code = typeof raw === 'string' ? raw.trim().toUpperCase() : raw
   switch (code) {
+    case 'MISSING_CREDENTIAL': return failed('missing_credential')
+    case 'NO_ADAPTER': case 'UNKNOWN_MODEL': return failed('unavailable')
+    case 'INVALID_CONFIG': case 'INVALID_REQUEST': case 'UNSUPPORTED_OPTION':
+    case 'UNSUPPORTED_CONTENT': return failed('invalid_request')
+    case 'EMPTY_RESPONSE': return failed('empty_response')
     case 'AUTH': case 'INVALID_CREDENTIAL': case 'INVALID_API_KEY':
     case 'ACCOUNT_TOKEN_INVALID': case 'ACCOUNT_SIGN_IN_REQUIRED': return failed('auth')
     case 'RATE_LIMIT': case 'RATE_LIMIT_EXCEEDED': case 'RATE_LIMIT_ERROR': return failed('rate_limit')
     case 'BUDGET': case 'QUOTA': case 'ACCOUNT_QUOTA': case 'INSUFFICIENT_QUOTA': return failed('budget')
     case 'TIMEOUT': case 'ETIMEDOUT': case 'TIMEOUTERROR': return failed('timeout')
     case 'ABORTED': case 'ABORTERROR': case 'ABORT_ERR': return failed('aborted')
-    case 'CONTENT_REFUSED': case 'EMPTY_RESPONSE': case 'MALFORMED_RESPONSE': return failed('bad_response')
+    case 'CONTENT_REFUSED': case 'MALFORMED_RESPONSE': return failed('bad_response')
   }
   for (const value of [error?.status, code]) {
     if (typeof value !== 'string' && typeof value !== 'number') continue
@@ -77,6 +86,7 @@ export async function runProvider({ signal, timeoutMs = 60_000 }, request) {
 }
 
 function httpFailure(status) {
+  if (status === 400 || status === 422) return failed('invalid_request', status)
   if (status === 401 || status === 403) return failed('auth', status)
   if (status === 402) return failed('budget', status)
   if (status === 429) return failed('rate_limit', status)
@@ -184,7 +194,8 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
     role:m.role, content:[{ type:'text', text:m.content }],
   }))
   if (!turns.length) return failed('bad_response')
-  const stream = hostLlm.stream({ provider: hostProvider, model, messages: turns, signal,
+  // 独立探针与后台任务各用一次性会话。由 DSH 适配器处理路由，不传真人窗口号。
+  const stream = hostLlm.stream({ provider: hostProvider, model, messages: turns, signal, sessionId:randomUUID(),
     ...(system ? { system } : {}), ...(maxTokens != null ? { maxTokens } : {}),
     ...(Number.isFinite(temperature) ? { temperature } : {}) })
   const blocks = new Map()

@@ -1890,6 +1890,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.connecting': '正在连接…',
       'settings.model.connectedOk': '模型已真实接通并保存（{ms} ms）',
       'settings.model.connectFail': '连接失败 · {reason}',
+      'settings.model.savedFail': '已保存，但未接通 · {reason}',
+      'settings.model.fetchFail': '获取模型失败 · {reason}',
+      'settings.model.keyFail': '密钥保存失败，请检查权限。',
+      'settings.model.error.auth': '凭据无效或无权使用该模型。',
+      'settings.model.error.rate_limit': '请求过于频繁，请稍后再试。',
+      'settings.model.error.budget': '额度不足，请检查渠道余额或调用限额。',
+      'settings.model.error.timeout': '请求超时，请检查网络或延长超时时间。',
+      'settings.model.error.aborted': '请求已取消。',
+      'settings.model.error.network': '无法连接服务，请检查网络和服务地址。',
+      'settings.model.error.bad_response': '返回格式异常，请核对接口协议。',
+      'settings.model.error.unavailable': '渠道或模型不可用，请重新获取模型列表。',
+      'settings.model.error.invalid_request': '请求参数不受支持，请核对模型和高级参数。',
+      'settings.model.error.missing_credential': '渠道缺少凭据，请在对应渠道登录或配置密钥。',
+      'settings.model.error.missing_model': '请先选择模型或填写模型名。',
+      'settings.model.error.empty_response': '模型没有返回可用文本。',
+      'settings.model.error.truncated': '输出达到上限，未得到完整回复。',
+      'settings.model.error.unknown': '未提供可识别的原因，请核对渠道和模型。',
       'settings.field.save': '保存',
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
@@ -2978,6 +2995,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.connecting': 'Connecting…',
       'settings.model.connectedOk': 'Connected and saved ({ms} ms)',
       'settings.model.connectFail': 'Connection failed · {reason}',
+      'settings.model.savedFail': 'Settings saved, but connection failed · {reason}',
+      'settings.model.fetchFail': 'Could not list models · {reason}',
+      'settings.model.keyFail': 'Could not save the key. Check your permissions.',
+      'settings.model.error.auth': 'Check your credentials and model access.',
+      'settings.model.error.rate_limit': 'Rate limit reached. Try again later.',
+      'settings.model.error.budget': 'Check the available credit and usage limits.',
+      'settings.model.error.timeout': 'Request timed out. Check the network or increase the timeout.',
+      'settings.model.error.aborted': 'Request cancelled.',
+      'settings.model.error.network': 'Could not reach the service. Check the network and endpoint.',
+      'settings.model.error.bad_response': 'Unexpected response format. Check the API protocol.',
+      'settings.model.error.unavailable': 'Channel or model unavailable. Refresh the model list.',
+      'settings.model.error.invalid_request': 'Check the selected model and advanced parameters.',
+      'settings.model.error.missing_credential': 'Credentials missing. Sign in or add a key for this channel.',
+      'settings.model.error.missing_model': 'Choose a model or enter its name first.',
+      'settings.model.error.empty_response': 'The model returned no usable text.',
+      'settings.model.error.truncated': 'The output limit was reached before the reply was complete.',
+      'settings.model.error.unknown': 'No recognized error details. Check the channel and model.',
       'settings.field.save': 'Save',
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
@@ -7513,10 +7547,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return rows
     }
 
+    const MODEL_FAILURES = new Set(['auth','rate_limit','budget','timeout','aborted','network','bad_response',
+      'unavailable','invalid_request','missing_credential','missing_model','empty_response','truncated'])
+
     /**
      * 模型 API 接口设置工作台（规格 2.5 / 2.6 + 自定义渠道 + 自定义请求地址 + 自定义请求头 + 获取模型 + 已有模型选择 + 测试调用再保存连接）。
      */
-    function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onSecretSaved, onConnected }) {
+    function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onAttempt, onSecretSaved, onConnected }) {
       const [providers, setProviders] = useState(null)
       const [channelSelect, setChannelSelect] = useState(() => {
         if (config.chatChannel === 'host' && config.chatHostProvider) return 'host:' + config.chatHostProvider
@@ -7547,11 +7584,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const editingHeadersRef = useRef(false)
       const channelDraftRef = useRef(false)
 
+      const mounted = useRef(false)
       useEffect(() => {
-        let alive = true
-        getJson('/models').then((r) => { if (alive) setProviders(r.ok === true ? (r.providers || []) : []) })
-        return () => { alive = false }
+        mounted.current = true
+        getJson('/models').then((r) => { if (mounted.current) setProviders(r.ok === true ? (r.providers || []) : []) })
+        return () => { mounted.current = false }
       }, [])
+
+      // 失败只展示已知短码的译文，旧接口的 reason 也须经过同一白名单。
+      const failureHint = result => {
+        const code = result?.errorCode ?? result?.reason
+        return t('settings.model.error.' + (MODEL_FAILURES.has(code) ? code : 'unknown'))
+      }
 
       // 密钥草稿只属于当前渠道和地址。查看预算再返回时不改变这两项。
       const clearKeyDraft = () => {
@@ -7605,6 +7649,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const commitHeaders = (nextRows) => {
         editingHeadersRef.current = false
+        if (channelDraftRef.current) return
         const nextObj = rowsToHeaders(nextRows)
         const nextJson = JSON.stringify(nextObj)
         lastSyncedHeadersRef.current = nextJson
@@ -7620,15 +7665,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setSecretBusy(true)
         setSecretResult(null)
         const answer = await postJson('/secret', { value: raw })
+        if (!mounted.current) return
         setSecretBusy(false)
-        if (answer.ok === true) {
+        if (answer?.ok === true) {
           setApiKeyDraft('')
           setSecretResult({ kind: 'ok', text: t('settings.secret.saved') })
           if (typeof onSecretSaved === 'function' && answer.secret !== undefined) {
             onSecretSaved(answer.secret)
           }
         } else {
-          setSecretResult({ kind: 'error', text: answer.message || answer.reason || 'unknown' })
+          setSecretResult({ kind: 'error', text: t('settings.model.keyFail') })
         }
       }
 
@@ -7646,6 +7692,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const keyConfigured = secret !== null && secret !== undefined && secret.configured === true
       const isOnline = modelStatus?.connected === true
+      const busy = pending || testingCall || connectingCall || fetchingModels || secretBusy
       const isHostMode = channelSelect.startsWith('host:')
       const requestChannel = isHostMode
         ? { channel:'host', hostProvider, apiKey:'', headers:{} }
@@ -7764,11 +7811,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 从当前填写的接口地址 + 密钥 + 自定义请求头实时获取模型列表
       const handleFetchModels = async () => {
+        onAttempt?.()
         setFetchingModels(true)
         setFetchNotice(null)
         const r = await postJson('/model-models', requestChannel)
         setFetchingModels(false)
-        if (r.ok === true && Array.isArray(r.models)) {
+        if (r?.ok === true && Array.isArray(r.models)) {
           setDiscoveredModels(r.models)
           if (!isHostMode && r.endpoint && /^https?:\/\//i.test(r.endpoint) && !endpointDraft.trim()) {
             clearKeyDraft()
@@ -7779,23 +7827,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           setFetchNotice({ kind: 'ok', text: t('settings.model.fetchedCount', { n: r.models.length }) })
         } else {
-          setFetchNotice({ kind: 'error', text: r.message || r.reason || 'fetch-models-failed' })
+          setFetchNotice({ kind: 'error', text: t('settings.model.fetchFail', { reason: failureHint(r) }) })
         }
       }
 
       // 真实测试调用一次模型
       const handleTestCall = async () => {
+        onAttempt?.()
         setTestingCall(true)
         setTestResult(null)
         const r = await postJson('/model-test', {
           ...requestChannel,
           model: modelDraft.trim(),
           timeoutMs: config.modelTimeoutMs ?? 30000,
-          maxTokens: 64,
+          ...(config.modelMaxTokens != null && { maxTokens: config.modelMaxTokens }),
           temperature: config.modelTemperature ?? null,
         })
         setTestingCall(false)
-        if (r.ok === true) {
+        if (r?.ok === true) {
           setTestPassed(true)
           setTestResult({
             kind: 'ok',
@@ -7806,13 +7855,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setTestPassed(false)
         setTestResult({
           kind: 'error',
-          text: t('settings.model.testFail', { reason: r.message || r.reason || 'unknown' }),
+          text: t('settings.model.testFail', { reason: failureHint(r) }),
         })
         return false
       }
 
       // 测试并保存连接（真正写配置 + 写密钥 + 触发引擎 connectModel）
       const handleSaveAndConnect = async () => {
+        onAttempt?.()
         setConnectingCall(true)
         setTestResult(null)
         const cleanHeaders = rowsToHeaders(headerRows)
@@ -7843,8 +7893,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           apiKey: requestChannel.apiKey,
           patch,
         })
+        if (!mounted.current) return
         setConnectingCall(false)
-        if (r.config !== undefined) {
+        if (r?.config !== undefined) {
           channelDraftRef.current = false
           editingHeadersRef.current = false
           if (!isHostMode) {
@@ -7857,10 +7908,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             onConnected(r.config, r.secret, r.model)
           }
         }
-        if (!isHostMode && apiKeyDraft.trim().length > 0 && r.secret?.configured) {
+        if (!isHostMode && apiKeyDraft.trim().length > 0 && r?.secret?.configured) {
           setApiKeyDraft('')
         }
-        if (r.ok === true && r.connected === true) {
+        if (r?.ok === true && r.connected === true) {
           setTestPassed(true)
           setTestResult({
             kind: 'ok',
@@ -7870,7 +7921,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setTestPassed(false)
           setTestResult({
             kind: 'error',
-            text: t('settings.model.connectFail', { reason: r.reason || r.message || 'unknown' }),
+            text: t(r?.saved === true ? 'settings.model.savedFail' : 'settings.model.connectFail', { reason: failureHint(r) }),
           })
         }
       }
@@ -7905,7 +7956,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         ),
         !isOnline && modelStatus?.lastError && h('p', {
           className: 'lx-notice lx-model-error', role: 'alert', 'data-lianxi-notice': 'error',
-        }, t('settings.model.lastError', { reason: modelStatus.lastError })),
+        }, t('settings.model.lastError', { reason: failureHint({ reason: modelStatus.lastError }) })),
 
         // 在选择模型或发起请求前先核对渠道与目标地址。
         h('div', { className: 'lx-channel-bar', 'data-lianxi-channel-bar': true },
@@ -7914,7 +7965,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             className: 'lx-select',
             style: { maxWidth: 'none', width: '100%' },
             value: channelSelect,
-            disabled: pending || testingCall || connectingCall || fetchingModels || secretBusy,
+            disabled: busy,
             'aria-label': t('settings.model.channel'),
             'data-lianxi-channel-select': true,
             onChange: (e) => handleChannelChange(e.target.value),
@@ -7936,7 +7987,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             className: 'lx-text',
             value: endpointDraft,
             placeholder: t('settings.model.endpointPlaceholder'),
-            disabled: pending,
+            disabled: busy,
             autoComplete: 'off',
             spellCheck: false,
             'aria-label': t('settings.model.endpoint'),
@@ -7947,12 +7998,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             },
             onBlur: () => {
               const next = endpointDraft.trim()
-              if (next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
+              if (!channelDraftRef.current && next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
             },
             onKeyDown: (e) => {
               if (e.key === 'Enter') {
                 const next = endpointDraft.trim()
-                if (next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
+                if (!channelDraftRef.current && next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
               }
             },
           }),
@@ -7977,6 +8028,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               type: 'password',
               className: 'lx-input',
               value: apiKeyDraft,
+              disabled: busy,
               placeholder: t('settings.model.apiKeyPlaceholder'),
               autoComplete: 'off',
               'aria-label': t('settings.model.apiKey'),
@@ -7990,7 +8042,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button',
               className: 'lx-button',
-              disabled: secretBusy || apiKeyDraft.trim().length === 0,
+              disabled: busy || apiKeyDraft.trim().length === 0,
               'data-lianxi-secret-submit': true,
               onClick: handleSaveMainSecret,
             }, t('settings.secret.submit')),
@@ -8008,18 +8060,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('select', {
               className: 'lx-select',
               value: '',
-              disabled: pending || testingCall || connectingCall || fetchingModels || secretBusy,
+              disabled: busy,
               'aria-label': t('settings.model.pick'),
               onChange: (event) => {
                 const rawVal = String(event.target.value)
                 if (!rawVal) return
                 setTestPassed(false)
+                setTestResult(null)
                 if (rawVal.startsWith('fetched:')) {
                   const idx = Number(rawVal.slice(8))
                   const picked = normalizedDiscovered[idx]
                   if (!picked) return
                   setModelDraft(picked.id)
-                  apply({ chatModel: picked.id })
+                  if (!channelDraftRef.current) apply({ chatModel: picked.id })
                   return
                 }
                 const pick = hostFlat[Number(rawVal)]
@@ -8049,7 +8102,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button',
               className: 'lx-button lx-btn-xs',
-              disabled: fetchingModels || pending,
+              disabled: busy,
               'aria-busy': fetchingModels,
               'data-lianxi-fetch-models': true,
               onClick: handleFetchModels,
@@ -8071,22 +8124,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             className: 'lx-text',
             value: modelDraft,
             placeholder: t('settings.model.namePlaceholder'),
-            disabled: pending,
+            disabled: busy,
             autoComplete: 'off',
             spellCheck: false,
             'aria-label': t('settings.model.name'),
             onChange: (e) => {
               setModelDraft(e.target.value)
+              setTestResult(null)
               setTestPassed(false)
             },
             onBlur: () => {
               const next = modelDraft.trim()
-              if (next !== String(config.chatModel || '')) apply({ chatModel: next })
+              if (!channelDraftRef.current && next !== String(config.chatModel || '')) apply({ chatModel: next })
             },
             onKeyDown: (e) => {
               if (e.key === 'Enter') {
                 const next = modelDraft.trim()
-                if (next !== String(config.chatModel || '')) apply({ chatModel: next })
+                if (!channelDraftRef.current && next !== String(config.chatModel || '')) apply({ chatModel: next })
               }
             },
           }),
@@ -8105,7 +8159,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button', {
             type: 'button',
             className: 'lx-button',
-            disabled: testingCall || connectingCall || pending,
+            disabled: busy,
             'data-lianxi-model-test': true,
             'aria-busy': testingCall,
             onClick: handleTestCall,
@@ -8113,7 +8167,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button', {
             type: 'button',
             className: 'lx-button-primary',
-            disabled: connectingCall || testingCall || pending,
+            disabled: busy,
             'data-lianxi-model-connect': true,
             'aria-busy': connectingCall,
             onClick: handleSaveAndConnect,
@@ -8137,7 +8191,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               'data-lianxi-channel-name': true,
               onChange: (e) => setChannelName(e.target.value),
               onBlur: () => {
-                if (channelName.trim() !== String(config.chatChannelName || '')) {
+                if (!channelDraftRef.current && channelName.trim() !== String(config.chatChannelName || '')) {
                   apply({ chatChannelName: channelName.trim() })
                 }
               },
@@ -9379,10 +9433,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onClick:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id!==current.id && quickIds.includes(item.id)))},
               t('prefs.'+(current.id==='model'?'budget':'model')),prefIcon('chevron',16))),
 
-        notice !== null && h('p', {
-          className: 'lx-notice',
-          'data-lianxi-notice': notice.kind,
-        }, notice.text),
+        h('p', {
+          className: 'lx-notice', hidden: notice === null, role: 'status',
+          'data-lianxi-notice': notice?.kind,
+        }, notice?.text),
 
         // ─── 设置子屏 01：核心·节律（功能开关 + 时段 + 预算） ───
         h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'core', hidden: subTab !== 'core' },
@@ -9581,6 +9635,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             pending,
             toggle,
             apply,
+            onAttempt: () => setNotice(previous => previous?.kind === 'ok' ? null : previous),
             onSecretSaved: (state) => secretSaved('main', state),
             onConnected: (nextCfg, nextSec, nextMod) => {
               if (nextCfg !== undefined && nextCfg !== null) setConfig(nextCfg)

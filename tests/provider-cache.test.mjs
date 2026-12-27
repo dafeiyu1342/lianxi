@@ -50,6 +50,8 @@ test('宿主业务调用保留原返回，精确总输入可含缺省写缓存�
   assert.equal((await llm.call('缺写入与合计',args)).ok,true)
   usage={inputTokens:8,outputTokens:2,totalTokens:10}
   assert.equal((await llm.call('未报告',args)).ok,true)
+  usage={inputTokens:3,outputTokens:2,cacheWriteTokens:2,totalTokens:6}
+  assert.equal((await llm.call('缺读取且总数小于下限',args)).errorCode,'bad_response')
   usage={...sample,totalTokens:9}
   assert.equal((await llm.call('矛盾',args)).errorCode,'bad_response')
   usage={...sample,cacheWriteTokens:undefined,totalTokens:9}

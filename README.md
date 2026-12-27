@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.1<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.2<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -20,6 +20,8 @@
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
 ## 调整模型和预算
+
+从宿主渠道选定模型后，点「保存并连接」。看到「已接通」才表示模型确实回复。若提示「已保存，但未接通」，可以根据提示核对登录、额度或输出上限。查看[模型连接与排查](docs/design/PROVIDERS.md#模型连接与排查)。
 
 打开「设置」，前两项是**对话模型**和**调用预算**。手机上可以在两页之间直接切换，宽屏上点左侧目录即可。想改温度或查看额度分配，也可以直接搜「温度」或「份额」。
 
@@ -145,7 +147,7 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)。旧版可下载 [1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)。旧版可下载 [1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
@@ -192,6 +194,7 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 本机 0.3.0-rc.4 使用真实 AgentLoop 和回声适配器，可运行 `node scripts/verify-agent-loop.mjs` |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
+| 1.5 模型连接 | 原版 DSH 加回环网关覆盖宿主和自定义渠道、自动重连及错误分类。另用合成短句在一个实际宿主渠道验证测试与连接成功。未验证所有服务商。 |
 | 1.5 设置页 | 隔离 DSH 在 390 像素宽的页面中，设置目录高 1172 像素，原版高 3093 像素。另用中英文合成配置验证窄屏返回、预算切换与渠道密钥隔离，未向服务商发出请求 |
 | 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |

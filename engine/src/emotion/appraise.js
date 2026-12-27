@@ -104,10 +104,13 @@ function isNegated(text, start) {
   return /(?:不|没|没有|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于|说|讲|表达|表示|承认|觉得|认为|算|算是|要|会|想)*$|(?<![特分告离区辞])别(?:太|再|那么)?$/u.test(before)
 }
 
-function isNegatedApology(text, start) {
+function isNegatedApology(text, start, end) {
   const before = text.slice(Math.max(0, start - 24), start)
     .split(/[，。！？!?；;\n]/u).at(-1)
     .replace(/[\s“”‘’「」『』"':：]/gu, '')
+  if (/(?:不是|没有|没)(?:在|想|要)?(?:向你|跟你|给你)?$/u.test(before)) return true
+  const after = text.slice(end,end+14)
+  if (/^[，,、\s]*(?:行了吧|还不行吗|满意了吧|总行了吧)/u.test(after)) return true
   return /(?:没(?:有)?|不(?:想|用)?|并不|未)[^，。！？!?；;\n]{0,12}(?:说|讲|表达|承认|道歉)$/u.test(before)
 }
 
@@ -308,7 +311,8 @@ export function appraiseText(text) {
       const to = from + m[0].length
       if (overlaps(from, to)) continue
       if (isReportedHit(reported, from, to)) continue
-      if (rule.id === 'apology' && isNegatedApology(raw, from)) continue
+      if (rule.id === 'apology' && isNegatedApology(raw, from, to)) continue
+      if (rule.id === 'wrong' && m[0]==='搞错了' && /我(?:自己|刚才|之前)?$/u.test(raw.slice(0,from))) continue
       // 条件句里的表扬尚未发生，不把“如果你做得好”当作已经被夸。
       if (rule.id === 'praise' && /(?:如果|假如|要是|只要|除非)[^，。！？!?；;\n]{0,10}$/u.test(raw.slice(Math.max(0, from - 12), from))) continue
       if (rule.subject && isQuestionAboutYou(raw, from, to)) continue

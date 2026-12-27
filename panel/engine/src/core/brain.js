@@ -55,7 +55,7 @@ import { createNeurochem } from '../emotion/neurochem.js'
 import { createLoop } from '../loop/loop.js'
 import { BORED } from '../loop/boredom.js'
 import { createSleep } from '../loop/sleep.js'
-import { createSleepLlm, createSleepReframe } from '../loop/sleep-llm.js'
+import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sleep-llm.js'
 import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
 import { createModel } from './model.js'
@@ -291,6 +291,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 情绪来源的模型版（规格 2.5）：接上模型就让它读这句话的言外之意（反话、试探、阴阳），
   // 读不出来（没接 / 超时 / 回废话）就返回 null，reactTo 退回规则版。它只递判定，不直接动情绪。
+  let judgeConnection
   const judge = createJudge({
     now,
     ask: async (prompt, { signal, timeoutMs }) => {
@@ -625,13 +626,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return age >= 0 && age < LINGERING_MS ? { kind: row.kind, level: row.level } : null
   }
 
-  function recentTurnsForJudge(windowId, maxAgeMs = 6 * 3600_000) {
-    const ids = windowId == null ? [null] : visibleSessions(config, windowId)
-    const cutoff = now() - maxAgeMs
-    return ids.flatMap(id => (turns.get(id) || []).filter(t => t.at > cutoff && (id === windowId || !t.workLocal)))
-      .sort((a, b) => a.at - b.at)
-      .slice(-4).map(({ who, text }) => ({ who, text }))
-  }
   function hasRuleEmotionClue(r) {
     if (!r) return false
     return Object.keys(r.feelings || {}).length > 0
@@ -641,7 +635,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   function isPureArchiveInput(text) {
     const s = String(text ?? '').trim()
-    return /^(?:查(?:看|一下)?|看看|打开|列出)?(?:我的)?(?:个人)?档案[。？?]?$/u.test(s)
+    return /^(?:查(?:看|一下)?|看看|打开|列出)(?:我的)?(?:个人)?档案[。？?]?$/u.test(s)
   }
   async function readFeeling(text, windowId, signal, work) {
     if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
@@ -651,17 +645,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 有限闭集确定性短路：无活跃余韵且规则版无任何情绪/道歉/哄劝/更正线索时，仅跳过固定字面纯查档指令（零自由文本槽位）。
     // 严禁跳过任何自然语言短话或工作模式代码/日志/URL 输入，避免任何情绪/反话/指令漏判。
     if (!initialLingering && isPureArchiveInput(text) && !hasRuleEmotionClue(appraiseText(text))) return null
-    const context = initialLingering ? recentTurns(windowId) : recentTurnsForJudge(windowId)
+    // 保留原来按归档周期和私聊绑定过滤的来由。判读模板只取最后四句。
+    const context = recentTurns(windowId)
     const closeness = experience.relationship(windowId).closeness
     const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
     return bounded(async signal => {
       if (!model.connected()) await model.ensureConnected({ signal, timeoutMs: limit })
       if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
-      const lingering = activeLingering(windowId, work || config.workModeEnabled)
+      const connection = model.signal
+      if (connection !== judgeConnection) {
+        judge.clear()
+        judgeConnection = connection
+      }
+      const lingering = activeLingering(windowId, effectiveWork)
       return judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
         valid: () => {
-          if (signal?.aborted || Date.now() >= expires || config.feelEnabled === false || config.modelJudgeEnabled === false) return false
+          if (signal?.aborted || connection?.aborted || !model.connected() || Date.now() >= expires
+              || config.feelEnabled === false || config.modelJudgeEnabled === false || (work || config.workModeEnabled) !== effectiveWork) return false
           if (!lingering) return true
           const current = activeLingering(windowId)
           return current?.kind === lingering.kind && current.level === lingering.level
@@ -1621,8 +1622,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     clock.fallAsleep()                                          // 入睡：熬过头记成急债
     // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
-    const sleepLlm = llm || (model.connected() ? createSleepLlm(llmCore) : null)
-    const sleepReframe = reframe || (model.connected() ? createSleepReframe(llmCore) : null)
+    const online = model.connected()
+    const connection = model.signal
+    const guard = guardSleepCalls(() => clock.snapshot().asleep && (!online || (!connection?.aborted && model.connected())))
+    const sleepLlm = guard(llm || (online ? createSleepLlm(llmCore) : null))
+    const sleepReframe = guard(reframe || (online ? createSleepReframe(llmCore) : null))
     if (sleepLlm) modelUse.retell++
     if (sleepReframe) modelUse.reframe++
     try {
@@ -1632,22 +1636,23 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       settleOldMemories(true)
       const indexed = await learn.buildIndex(memory.all())
       if (!clock.snapshot().asleep) return { interrupted: true }
-      const generalized = await sleep.generalize({ llm: sleepLlm })   // 同类经历 → 常识（先于 reflect 消费 jot）
+      const pending = new Set()
+      const generalized = await sleep.generalize({ llm: sleepLlm, pending })   // 同类经历 → 常识（先于 reflect 消费 jot）
       if (!clock.snapshot().asleep) return { interrupted: true }
-      const reflected = learn.reflect()                           // jot 碎片 → 心智模型（过治理闸，随后沉寂）
-      const retold = await sleep.retell({ llm: sleepLlm })        // 复述淡化情绪（趁记录还没被沉淀沉寂）
+      const reflected = learn.reflect({ pending })                           // jot 碎片 → 心智模型（过治理闸，随后沉寂）
+      const retold = await sleep.retell({ llm: sleepLlm, pending })        // 复述淡化情绪（趁记录还没被沉淀沉寂）
       if (!clock.snapshot().asleep) return { interrupted: true }
-      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
+      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
       if (!clock.snapshot().asleep) return { interrupted: true }
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
-        reframe: sleepReframe, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
+        reframe: sleepReframe, pending, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       if (!clock.snapshot().asleep) return { interrupted: true }
-      const consolidated = sleep.consolidate()                    // 其余情景记忆按来源分组沉淀
+      const consolidated = sleep.consolidate({ pending })                    // 其余情景记忆按来源分组沉淀
       const grown = plantProducts({ generalized, reflected, consolidated })   // 加工出来的东西长在加工它的脑区
       emotion.endSleep()                                          // 睡一觉：情绪退到三成，心境缓和，反刍的事放下
       const automated = tunnel.automate(now())                    // 隔开练够天/想起够次的经历练成熟练，随后的 relocate 搬去纹状体
-      const offline = sleep.offline()                             // 回放 → 定型 → REM → 搬家（精神网整理）
+      const offline = sleep.offline({ pending })                             // 回放 → 定型 → REM → 搬家（精神网整理）
       for (const m of offline.moved || []) emotion.retarget(m.from, m.to)   // 反刍的那件事搬了家：接着想新的那份
       neurochem.wake()                                            // 刚醒：多巴胺/乙酰胆碱回基线，去甲从低处慢慢回来
       const causeReflect = cause.reflect()                        // 因果证据 → 多次同向印证才提边（过治理闸）

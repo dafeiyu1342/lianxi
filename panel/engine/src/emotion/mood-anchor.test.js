@@ -130,6 +130,46 @@ test('composeMoodAnchor：三档表达、全场景覆盖、静音与开关守门
   }
 })
 
+test('composeMoodAnchor：各档用具体做法表达感受，去掉共用尾句仍有区别', () => {
+  const now = Date.UTC(2026, 11, 27)
+  const cases = [
+    [{}, { lingering: { kind: 'angry', at: now, soothed: true } }, /语气|放软|轻哼/],
+    [{}, {}, /慢|轻声/, true],
+    [{}, { nuances: ['jealous'] }, /试探|在意/],
+    [{ 怒: .5 }, {}, /短句|直说|简短|说清/],
+    [{}, { nuances: ['excited'] }, /接话|语速|节奏|聊/],
+    [{}, { nuances: ['pity'] }, /听|关心|回应/],
+    [{ 悲: .3 }, {}, /说|语气|放轻/],
+    [{ 内疚: .3 }, {}, /认错|道歉|承认/],
+    [{ 羞愧: .3 }, {}, /说|答|承认/],
+    [{ 无聊: .3 }, {}, /话题|回应/],
+    [{ 思: .3 }, {}, /慢|停/],
+    [{ 惊: .3 }, {}, /问|说|别装/],
+    [{ 喜: .3 }, {}, /笑/],
+    [{ 忧: .3 }, {}, /问|提醒|关心/],
+    [{}, { nuances: ['flustered'] }, /笑|轻声|放轻/],
+    [{}, {}, /回应|接话|回答/],
+  ]
+  for (const [dims, extra, action, sleepy] of cases) {
+    const guides = new Set()
+    for (const level of ['vivid', 'natural', 'restrained']) {
+      const state = {
+        config: { liveMoodEnabled: true, emotionExpression: level },
+        emotion: { dims, mood: .2 },
+        experience: { at: now, about: SENSITIVE[0], ...extra },
+        clock: { sleepiness: sleepy ? .9 : .1 },
+      }
+      const full = composeMoodAnchor(state, now)
+      const slim = composeMoodAnchor(state, now, { includeTail: false })
+      const guide = slim.split('。')[1]
+      assert.match(guide, action, slim)
+      assert.ok(full.includes(guide) && !slim.includes(SENSITIVE[0]), slim)
+      guides.add(guide)
+    }
+    assert.equal(guides.size, 3)
+  }
+})
+
 test('判读和本轮反应只读有效私聊余韵，工作、群聊、其他私聊和到期首轮都不带入', async t => {
   const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-lingering-'))
   let at = Date.UTC(2026, 0, 10)
@@ -288,10 +328,10 @@ test('readFeeling 确定性短路：仅跳过有限闭集纯查档，绝不跳�
   const beforeArch = seen.length
   await brain.receive({ windowId: 's-arch', eventId: 'a3', payload: '翻档案，找一下去年买的车票。' })
   assert.equal(seen.length, beforeArch + 1, '带附言查档须送 judge')
-  for (const [i, shortMsg] of ['嗯', '好吧', '行', '没事', '呵'].entries()) {
+  for (const [i, shortMsg] of ['嗯', '好吧', '行', '没事', '呵', '档案？', '我的档案。'].entries()) {
     await brain.receive({ windowId: 's-short', eventId: 'sh-' + i, payload: shortMsg })
   }
-  assert.equal(seen.length, beforeArch + 6, `短话必须全部送 judge，实际: ${seen.join(' | ')}`)
+  assert.equal(seen.length, beforeArch + 8, `短话必须全部送 judge，实际: ${seen.join(' | ')}`)
 
   const bypasses = [
     ['work_double_fence_sarcasm', true, '```js\nconst a = 1\n```\n呵，你真行啊，随你吧\n```js\nconst b = 2\n```'],
@@ -319,7 +359,7 @@ test('readFeeling 确定性短路：仅跳过有限闭集纯查档，绝不跳�
   }
 })
 
-test('工作模式撤回清空 judge 缓存；recentTurnsForJudge 保留 6h 内上下文且窗口隔离', async (t) => {
+test('工作模式撤回清空 judge 缓存；判读保留前文且窗口隔离', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-judge-detach-'))
   writeFileSync(join(dir, 'config.json'), JSON.stringify({
     modelEnabled: true, chatModel: 'mock', chatApiEndpoint: 'https://mock.invalid/v1',
@@ -346,7 +386,7 @@ test('工作模式撤回清空 judge 缓存；recentTurnsForJudge 保留 6h 内�
 
   const r1 = await brain.receive({ windowId: 'win-w', eventId: 'w1', payload: '秘密任务A出了偏差' })
   assert.equal(prompts.length, 1)
-  // 在无关窗口 win-b 连续发 5 条同文，使 recentTurnsForJudge(slice(-4)) 稳定下来以便精确断言缓存命中
+  // 在无关窗口 win-b 连续发 5 条同文，使判读的最近四句稳定下来以便精确断言缓存命中
   for (let i = 1; i <= 5; i++) {
     await brain.receive({ windowId: 'win-b', eventId: 'b' + i, payload: '无关窗口缓存保持' })
   }
@@ -413,6 +453,7 @@ test('composeMoodAnchor：支持 includeTail:false 保留三档灵魂 shortTail�
   const vividSlim = composeMoodAnchor(mk('vivid'), now, { includeTail: false })
   assert.match(vividFull, /按真脾气直说，禁客服腔与机械道歉/)
   assert.doesNotMatch(vividSlim, /禁客服腔与机械道歉，勿报情绪词/)
+  assert.match(vividSlim, /用标点传情。/)
   assert.match(vividSlim, /真脾气直说，禁机械道歉。$/)
   assert.ok(vividSlim.includes('冷脸带刺') && vividSlim.length < vividFull.length)
   assert.match(composeMoodAnchor(mk('natural'), now, { includeTail: false }), /自然流露。$/)

@@ -11,20 +11,20 @@
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-function collectStringMap(src, skipKey = null) {
+function collectStringMap(src, skipKey, whole) {
   const out = {}
   let any = false
   for (const [k, v] of Object.entries(src)) {
     if (UNSAFE_KEYS.has(k) || (skipKey && k === skipKey)) continue
     if (typeof v !== 'string' || !v.trim()) continue
-    Object.defineProperty(out, k, { value: v.trim().slice(0, 400), writable: true, enumerable: true, configurable: true })
+    Object.defineProperty(out, k, { value: whole ? v.trim() : v.trim().slice(0, 400), writable: true, enumerable: true, configurable: true })
     any = true
   }
   return any ? out : null
 }
 
 /** 从一段回复里掏出第一个「值是字符串的对象」（{ id: 文本 } 或 { items: { id: 文本 } }）。 */
-export function parseIdMap(raw) {
+export function parseIdMap(raw, { whole = false } = {}) {
   if (raw === null || raw === undefined) return {}
   const text = String(raw).trim()
   if (!text) return {}
@@ -44,10 +44,10 @@ export function parseIdMap(raw) {
     // sleep.js 认两种形状：{ id: 文本 } 或 { items: { id: 文本 } }；空 items 不遮蔽外层键值。
     const hasItemsObj = Object.hasOwn(obj, 'items') && obj.items && typeof obj.items === 'object' && !Array.isArray(obj.items)
     if (hasItemsObj) {
-      const fromItems = collectStringMap(obj.items)
+      const fromItems = collectStringMap(obj.items, null, whole)
       if (fromItems) return fromItems
     }
-    const fromRoot = collectStringMap(obj, hasItemsObj ? 'items' : null)
+    const fromRoot = collectStringMap(obj, hasItemsObj ? 'items' : null, whole)
     if (fromRoot) return fromRoot
   }
   return {}
@@ -106,6 +106,17 @@ function makeAliases(items) {
   return { aliased, back }
 }
 
+// 保留公开解析器的旧长度上限。用于写回的值必须先看完整输出，禁止把裁掉限定词的半句当成答案。
+function completeMap(text, ids) {
+  const result = parseIdMap(text, { whole: true })
+  for (const id of ids) {
+    if (Object.hasOwn(result, id) && result[id].length > 400) {
+      throw Object.assign(new Error('oversized output'), { code: 'TRUNCATED' })
+    }
+  }
+  return result
+}
+
 function remapAliases(parsed, back) {
   const out = {}
   for (const [alias, realId] of back) {
@@ -116,7 +127,8 @@ function remapAliases(parsed, back) {
   return out
 }
 
-function assertNotTruncated(r, purpose = 'sleep') {
+function checkResponse(r, purpose) {
+  if (!r?.ok && !(r?.truncated === true && r.errorCode === 'bad_response')) throwLlmError(r)
   if (r?.truncated === true) {
     const err = new Error(`${purpose} output truncated`)
     err.code = 'TRUNCATED'
@@ -131,6 +143,40 @@ function throwLlmError(r) {
   throw err
 }
 
+const TRANSIENT_CODES = new Set(['budget', 'rate_limit', 'timeout', 'auth', 'network', 'aborted', 'provider', 'server', 'unavailable'])
+const TRANSIENT_MSGS = new Set(['budget_exceeded', 'bucket_exceeded', 'rate_limit', 'timeout', 'auth', 'network', 'aborted'])
+export function isTransientFailure(err) {
+  if (!err) return false
+  const rawSt = err.status ?? err.statusCode
+  const st = typeof rawSt === 'number'
+    ? rawSt
+    : (typeof rawSt === 'string' && /^[45]\d\d$/.test(rawSt.trim()) ? Number(rawSt.trim()) : NaN)
+  if (Number.isInteger(st) && st >= 400 && st <= 599) {
+    return st === 401 || st === 402 || st === 403 || st === 408 || st === 429 || st >= 500
+  }
+  return TRANSIENT_CODES.has(err.code) || TRANSIENT_CODES.has(err.errorCode) || TRANSIENT_MSGS.has(err.message) || err.name === 'AbortError' || err.retryable === true
+}
+
+// 同一轮的各阶段共用故障状态。确定性格式错误与输出截断仍按各自原有策略处理。
+export function guardSleepCalls(isCurrent) {
+  let stopped = false
+  function check() {
+    if (stopped || !isCurrent()) throwLlmError({ errorCode: 'aborted' })
+  }
+  return call => !call ? null : async input => {
+    check()
+    try {
+      const result = await call(input)
+      check()
+      if (result?.ok === false) checkResponse(result, 'sleep')
+      return result
+    } catch (error) {
+      if (isTransientFailure(error)) stopped = true
+      throw error
+    }
+  }
+}
+
 /**
  * 造一个适配函数，给 sleep.js 的 retell / retellNodes / generalize 用。
  * @param {{ call: Function }} llm - createLLM() 的实例
@@ -141,23 +187,20 @@ export function createSleepLlm(llm) {
     if (purpose === 'retell' && Array.isArray(items) && items.length > 0) {
       const { aliased, back } = makeAliases(items)
       const r = await llm.call(buildRetellPrompt(aliased), { purpose: 'retell', gate: 'sleep', includeMeta: true })
-      assertNotTruncated(r, 'retell')
-      if (!r.ok) throwLlmError(r)
-      return { items: remapAliases(parseIdMap(r.text), back) }
+      checkResponse(r, 'retell')
+      return { items: remapAliases(completeMap(r.text, back.keys()), back) }
     }
     // 复述单条（retell 的 content 版，暂时只回文本，写回由 sleep.js 决定）
     if (purpose === 'retell' && typeof content === 'string' && content.trim()) {
       const r = await llm.call(buildRetellPrompt([{ id: '_', text: content }]), { purpose: 'retell', gate: 'sleep', includeMeta: true })
-      assertNotTruncated(r, 'retell')
-      if (!r.ok) throwLlmError(r)
-      const map = parseIdMap(r.text)
+      checkResponse(r, 'retell')
+      const map = completeMap(r.text, ['_'])
       return { text: Object.hasOwn(map, '_') ? map._ : null }
     }
     // 泛化（generalize）：回一句话常识
     if (purpose === 'generalize' && Array.isArray(content) && content.length > 0) {
       const r = await llm.call(buildGeneralizePrompt(content), { purpose: 'generalize', gate: 'sleep', includeMeta: true })
-      assertNotTruncated(r, 'generalize')
-      if (!r.ok) throwLlmError(r)
+      checkResponse(r, 'generalize')
       return { text: String(r.text ?? '').trim() }
     }
     throw new Error(`sleep-llm 不认识的用途：${purpose}`)
@@ -173,8 +216,7 @@ export function createSleepReframe(llm) {
     if (!Array.isArray(items) || items.length === 0) return {}
     const { aliased, back } = makeAliases(items)
     const r = await llm.call(buildReframePrompt(aliased), { purpose: 'reframe', gate: 'sleep', includeMeta: true })
-    assertNotTruncated(r, 'reframe')
-    if (!r.ok) throwLlmError(r)
-    return remapAliases(parseIdMap(r.text), back)
+    checkResponse(r, 'reframe')
+    return remapAliases(completeMap(r.text, back.keys()), back)
   }
 }

@@ -256,6 +256,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         turn.final = null
         if (event.data?.interrupted) return
         const msg = event.data?.message
+        // 含纯工具步。只取本轮模型结算事件，忽略重放、流片段与未完成的尝试。
+        if (turn.received && msg?.source?.kind === 'model' && Number.isSafeInteger(turn.number) &&
+            turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq >= 0 &&
+            (turn.usageSeq === undefined || event.seq > turn.usageSeq)) {
+          turn.usageSeq = event.seq
+          brain.noteDialogueUsage?.(windowId, event.data.usage)
+        }
         const text = textOf(msg).trim()
         if (text && (!msg?.source || msg.source.kind === 'model')) {
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')

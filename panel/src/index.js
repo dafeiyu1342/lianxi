@@ -416,6 +416,7 @@ function statusForPeer(status, peer) {
   delete out.studio
   delete out.skillRevision
   delete out.opsHealth
+  delete out.cacheUsage
   if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model

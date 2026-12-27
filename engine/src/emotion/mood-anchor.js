@@ -144,6 +144,7 @@ export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } =
   if (!st || st.config?.engineEnabled === false || st.config?.feelEnabled === false
     || st.config?.liveMoodEnabled !== true || st.config?.workModeEnabled === true) return ''
 
+  if (st.irony === true) return '可能是反话，别当成称赞。先核对刚才的结果，有错就补救，拿不准就轻声确认。'
   const dims = st.emotion?.dims && typeof st.emotion.dims === 'object' ? st.emotion.dims : {}
   const topDims = EMOTIONS
     .map((name) => [name, Number(dims[name]) || 0])

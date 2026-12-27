@@ -49,7 +49,7 @@ import { toneOf, tonesOf, toneMatch } from '../memory/tone.js'
 import { reconsolidate, settleIfLight } from '../memory/reconsolidate.js'
 import { createPsyche, coreAffect, emotionArousal } from '../emotion/psyche.js'
 import { createVoice } from '../emotion/voice.js'
-import { appraiseText, isQuotedReport, normalizeJudged } from '../emotion/appraise.js'
+import { appraiseText, contextualPraise, isQuotedReport, normalizeJudged } from '../emotion/appraise.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { createNeurochem } from '../emotion/neurochem.js'
 import { createLoop } from '../loop/loop.js'
@@ -58,6 +58,7 @@ import { createSleep } from '../loop/sleep.js'
 import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sleep-llm.js'
 import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
+import { hostInputUsage } from './providers.js'
 import { createModel } from './model.js'
 import { createJudge } from '../emotion/judge.js'
 import { LINGERING_MS } from '../emotion/mood-anchor.js'
@@ -256,12 +257,26 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       confidence: Number(m.importance) || 0.5,
     })),
   })
+  // 缓存统计只保留本次启动以来的汇总。没有明确命中数的步骤不参与分母。
+  const emptyUsage = () => ({ reported: 0, unreported: 0, input: 0, cached: 0 })
+  const dialogue = emptyUsage(), background = emptyUsage()
+  function countInput(totals, sample) {
+    if (!sample || !Number.isSafeInteger(totals.input + sample.input)) {
+      totals.unreported++
+      return
+    }
+    totals.reported++
+    totals.input += sample.input
+    totals.cached += sample.cached
+  }
+
   // 预算双闸 + 落库（规格 v1.3 Q2）：日常 / 睡眠各自计数，重启后接着用当天额度
   const llm = createLLM({
     limits: () => ({ daily: config.dailyLimit, ...(config.llmLimits || {}) }),
     store,
     timezone: () => config.timezone,
     bucketShares: () => config.bucketShares,
+    onInputUsage: sample => countInput(background, sample),
     now,
   })
   llm.hydrate()
@@ -458,6 +473,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 每窗仅记一轮编号和是否禁止回写。即便正文被清掉，撤销标记也要留到本轮结束。
   const MAX_TURN_SEARCHES = 3
   const activeTurns = new Map()
+  function noteDialogueUsage(windowId, usage) {
+    const turn = activeTurns.get(windowId)
+    if (!turn || turn.turnSignal?.aborted || !contactWindow(windowId) || !config.engineEnabled) return
+    countInput(dialogue, hostInputUsage(usage))
+  }
   // 只对当前已准入的人类私聊开放。读取时不访问记忆库、联系记录或上一轮会话。
   function senseState(windowId) {
     if (!config.engineEnabled || !config.selfSenseEnabled || store.isOpen === false ||
@@ -534,8 +554,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (result.ok) turn.jots.set(kind,requestId)
     return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
   }
-  function recentTurns(windowId) {
-    const ids = windowId == null ? [null] : visibleSessions(config, windowId)
+  function recentTurns(windowId, localOnly = false) {
+    const ids = windowId == null ? [null] : localOnly ? [windowId] : visibleSessions(config, windowId)
     const cutoff = now() - archiveDays(config.archiveAfterDays)*86400e3
     return ids.flatMap(id=>(turns.get(id) || []).filter(t=>t.at>cutoff && (id===windowId || !t.workLocal)))
       .sort((a, b) => a.at - b.at)
@@ -669,8 +689,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         } })
       // 明确声明只是在转述带引号的话时，按引号外的本人表达判断。转折、纠正和未消的余韵仍交给模型。
       if (result && !result.corrected && !lingering && isQuotedReport(text) && !hasRuleEmotionClue(appraiseText(text))) return null
-      // 事实更正容易被带上示例中唯一的「吃醋」。只过滤孤立标签，保留纠正、主情绪和真实的关系语境。
-      if (result?.corrected && !lingering && result.nuances.length === 1 && result.nuances[0] === 'jealous') {
+      // 模型有时复制示例中唯一的「吃醋」。只过滤无关系线索的孤立标签，不动纠正和主情绪。
+      if (result && !lingering && result.nuances.length === 1 && result.nuances[0] === 'jealous') {
         const cue = /醋|嫉妒|占有|冷落|在乎|偏心|被取代|撒娇|喜欢|爱|陪|恋|前任|别人|另一个|其他人|她|他|jealous|possessive/iu
         if (!cue.test(text) && !context.slice(-4).some(turn => cue.test(turn.text))) result.nuances = []
       }
@@ -694,9 +714,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 情绪、感染和因果预感只结算一次，压抑仍消耗意志力，最低保留三成。
-  function reactTo(text, { vetoFeel, judged, userFeels, work, windowId, markers = [], contact = false, relationSignal }) {
-    const external = normalizeJudged(judged)
-    const j = external || appraiseText(text)
+  function reactTo(text, { vetoFeel, judged, userFeels, work, windowId, markers = [], contact = false, relationSignal, feedback }) {
+    const external = feedback ? null : normalizeJudged(judged)
+    const j = feedback || external || appraiseText(text)
     const enabled = config.feelEnabled !== false
     if (enabled) modelUse[external ? 'judge' : 'rules']++
     const previous = emotion.snapshot().dims
@@ -1020,8 +1040,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         for (const id of visibleSessions(config, windowId)) self.cancelReach(sessionKey(id))
       } else self.resolvePending(true, sessionKey(windowId))
       const markers = config.feelEnabled === false ? [] : cause.preactivateFor(payload).markers
-      const relationSignal = !work && !declined && config.feelEnabled !== false ? relationshipSignal(payload) : null
-      result = reactTo(payload, { vetoFeel, judged, userFeels, work, windowId, markers, contact: true, relationSignal })
+      const personal = !work && !declined && config.feelEnabled !== false
+      const feedback = personal && !input.judged && contactWindow(windowId)
+        ? contextualPraise(payload, recentTurns(windowId, true), judged) : null
+      const relationSignal = personal && (!feedback || feedback.feedback === 'praise') ? relationshipSignal(payload) : null
+      result = reactTo(payload, { vetoFeel, judged, userFeels, work, windowId, markers, contact: true, relationSignal, feedback })
       const { valence, total, about, judged: j } = result
       const replyScope = firstUnscopedReply ? null : sessionKey(windowId)
       const replyAt = consequence.pendingAt(replyScope)
@@ -1076,6 +1099,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       skillEpoch:input.skillEpoch,modelConsent:input.modelConsent,skillReply:null,offered:[],
       profileText:profile && key && !sameTurn && (!work || profile.kind==='project') ? payload.trim() : null,
       profileSignal:profile ? input.signal : null,
+      irony:result.judged.feedback==='irony',
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal)
@@ -2039,12 +2063,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function promptState(windowId) {
     const { stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone } = config
     const localVoice = createVoice()
+    const turn = activeTurns.get(windowId)
     if (windowId) for (const turn of recentTurns(windowId)) {
       if (turn.who === '对方') localVoice.listen(turn.text)
     }
     return {
       config: { stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone },
       experience: experience.view(windowId),
+      irony: turn?.irony === true && !turn.blocked && !turn.turnSignal?.aborted,
       quiet: experience.quiet(windowId),
       psyche: experience.relationship(windowId),
       expressionStyle: expressionStyle.read(windowId),
@@ -2101,6 +2127,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       auditCount: audit.count(),
       opsHealth: {audit:{...auditHealth}},
       llm: llm.usage(),
+      cacheUsage: { dialogue: { ...dialogue }, background: { ...background } },
       lastDeepTidy,
     }
   }
@@ -2154,7 +2181,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   const brain = {
     studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
-    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn,
+    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,
     cognition, promptState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,

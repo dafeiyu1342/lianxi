@@ -309,7 +309,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   function moodKey(windowId) {
     if (typeof windowId !== 'string' || !windowId.trim() || !host?.promptState) return null
     const cfg = host.config || {}
-    const expView = host.experience?.view?.(windowId)
+    const expView = host.moodState?.(windowId)?.experience ?? host.experience?.view?.(windowId)
     const expNeedsState = !expView || expView.at === undefined || expView.nuances === undefined || expView.lingering === undefined
     const needState = !host.clock?.snapshot || expNeedsState
     const st = needState ? stateOf(windowId) : null
@@ -351,7 +351,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     if (typeof windowId !== 'string' || !windowId.trim()) return ''
     if (!host?.promptState || host.config?.engineEnabled === false || host.config?.feelEnabled === false
       || host.config?.liveMoodEnabled !== true) return ''
-    const st = stateOf(windowId)
+    const st = host.moodState ? host.moodState(windowId) : stateOf(windowId)
     return st ? composeMoodAnchor(st, now(), { includeTail }) : ''
   }
 

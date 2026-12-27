@@ -6,7 +6,35 @@
 
 import { EMOTIONS, NATURE, PENT, resolveImpulse } from './emotion.js'
 import { appraiseText, normalizeJudged, normalizeNuances } from './appraise.js'
-import { CONTAGION } from './psyche.js'
+import { CONTAGION, HABIT } from './psyche.js'
+
+// 同窗连续倾诉可能换措辞。只保留受控类别、时间和强度，当前新情况仍按第一轮处理。
+export function companionCue(text, reading, judged, userFeels, previous, at) {
+  const signals=reading.signals ?? []
+  const has=(...types)=>types.some(k=>signals.includes(k))
+  if (judged.corrected || has('wrong','reproach','insult','jealous','possessive') ||
+      /紧急|救命|伤害自己|想死|自杀|火灾|流血不止|呼吸困难/u.test(text)) return
+  const incoming=cleanDims(userFeels ?? judged.userFeels,NATURE)
+  const distressed=Object.keys(incoming).some(k=>NATURE[k].v<0 && !['内疚','羞愧'].includes(k))
+  const support=has('appeal')
+  const firstPerson=has('sad','pity','angry','lonely','worry','fear')
+  const empathy=firstPerson || (distressed && !has('apology','comfort','affection') &&
+    !judged.nuances?.some(x=>['jealous','possessive','furious','sulking'].includes(x)))
+  const feeling=empathy || (support && !has('affection'))
+  const seek=feeling && /怎么办|怎么做|下一步|给我.{0,4}建议|帮我想|怎么处理/u.test(text) &&
+    !/不要|不需要|不用|别给|只想|只要你听/u.test(text)
+  const pace=/快点|赶时间|急用|来不及|抓紧|好慢/u.test(text)
+  const kind=feeling
+    ? !empathy ? 'company' : incoming.喜 ? 'mixed' : pace ? 'pace' : has('worry','fear') && !has('sad') ? 'worry' : 'listen'
+    : has('apology') ? 'apology' : has('thanks','praise') ? 'warm' : has('affection') ? 'affection' : null
+  if (!kind) return
+  const strength=Math.max(0,...Object.values(incoming),...Object.values(cleanDims(judged.feelings,NATURE)))
+  const gap=previous ? at-previous.at : -1
+  const same=previous?.kind===kind && gap>=0 && gap<3*60000 &&
+    strength<=previous.strength*1.5 && !/出了新情况|另一件事|刚刚发生|突然|还有件事/u.test(text)
+  const repeat=same ? previous.repeat+1 : 0
+  return {kind,at,repeat,strength:same?Math.max(strength,previous.strength):strength,feeling,seek,scale:1/(1+HABIT.burstWeight*Math.min(12,repeat))}
+}
 
 const MARKER_WORRY = 0.05
 const RESIDUAL_AT = 0.10   // 与正负混合的最小显著强度一致
@@ -360,6 +388,7 @@ export function evaluateExperience({
   lingering = null,
   sensitivity = 1,
   soothing = false,
+  companion,
 } = {}) {
   const rawText = String(text ?? '')
   const j = resolveJudged(rawText, judged, nature)
@@ -476,6 +505,12 @@ export function evaluateExperience({
       contagion = factors.contagion ?? recent
     } else if (psyche?.habituate && total) scale = psyche.habituate(key, peak, valence)
   }
+  // 同一事件只取两种重复折减中较强的一次，不能把情绪和感染再乘一遍。
+  if (companion?.repeat) {
+    recent = Math.min(recent, companion.scale)
+    scale = Math.min(scale, companion.scale)
+    contagion = Math.min(contagion, companion.scale)
+  }
   const applied = {}
   const selfScale = (care ? .5 + care.w : 1) * scale
   for (const [n, x] of Object.entries(delta)) addDelta(applied, n, x * selfScale, nature)
@@ -518,6 +553,12 @@ export function evaluateExperience({
     prevDims, delta, applied: gains, projected, contagionDims, markerCount, nature,
   })
 
+  if (companion?.feeling && !isWork && !soothed && !apology) {
+    narrative.reason = companion.kind==='company' ? '对方希望有人陪着'
+      : companion.kind==='mixed' ? '听见对方同时有几种感受' : '听见对方的难处，心里有些牵挂'
+    narrative.expression = companion.seek ? '先回应对方的感受，再帮忙理清下一步'
+      : companion.kind==='pace' ? '直接回应眼下最急的事' : '耐心听，不急着给建议'
+  }
   return {
     delta,
     valence,

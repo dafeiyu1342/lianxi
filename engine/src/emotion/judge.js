@@ -132,7 +132,16 @@ export function parseJudgeReply(raw, input) {
     if (judged === null) continue
     // 只清理判读器示例里的占位词，用户确实用了同样的字时保留。
     if (typeof input === 'string') {
-      if (judged.about === EXAMPLE.about && !input.includes(EXAMPLE.about)) judged.about = appraiseText(input).about
+      // 引用、否认、明确改口或操作标签不能借一次过强的判读重新变成本人表态。
+      const reading = appraiseText(input)
+      if (reading.constrained) {
+        // 引文之外若另有本人陈述，不可因前句被排除就抹掉模型读出的隐晦感受。
+        const outside=input.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu,'。')
+        const personal=/(?:^|[，,。；;！？!?\n])\s*(?:但|而|可|不过|可是|今天|其实|说起来)*我(?:自己|心里|感到|感觉|倒|反倒|整天|现在心|今天心|也很|有种|既)/u.test(outside)
+        if (!personal && !reading.signals) return null
+        if (!personal && !reading.corrected) return normalizeJudged({ ...reading, cues:[] })
+      }
+      if (judged.about === EXAMPLE.about && !input.includes(EXAMPLE.about)) judged.about = reading.about
       judged.cues = judged.cues.filter(word => !EXAMPLE.cues.includes(word) || input.includes(word))
     }
     // 全空（既没有感受、关联也没有细分情绪标签）就当没说——别让一句抽风的话把感受抹平，保证规则版兜底不丢

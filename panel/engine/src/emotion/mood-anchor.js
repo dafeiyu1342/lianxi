@@ -44,7 +44,7 @@ const GUIDES = Object.freeze({
     pensive: '走神时慢点说，别急着下结论。',
     surprised: '意外就追问，别装早知道。',
     bright: '笑着接话，语气活泼些。',
-    tense: '先问对方安不安全。',
+    tense: '有些在意，先听清楚再关心。',
     flustered: '害羞地偷笑，嘴上有点别扭。',
     calm: '顺着眼下的心情接话。',
     tail: '按真脾气直说，禁客服腔与机械道歉，勿报情绪词，用语气标点演出来。',
@@ -140,6 +140,16 @@ function clip(text) {
   return s.length <= MAX_CHARS ? s : s.slice(0, MAX_CHARS - 1) + '…'
 }
 
+// 每个提示只表达一种回应方向，不在同一次工具续步中轮换。
+const CARE_GUIDES = {
+  company:['陪对方待一会儿，不揣测原因。','轻声接话，不重复安慰。','留点说话的空间，等对方继续。'],
+  listen:['先听对方说，回应已经说出的感受，不急着给建议。','听这次多说的那一点，别复述上次的安慰。','留一点说话的空间，简单陪着，不追问。'],
+  worry:['先听清担心的事，平静回应，不替对方设想最坏结果。','接住新说的顾虑，别重复追问。','安静陪一会儿，等对方开口。'],
+  pace:['先答最要紧的事，简短说明当前进展。','有新进展再说，别重复保证。','直接回答眼前的问题，不催促。'],
+  mixed:['听见两种感受，别急着替对方下结论。','顺着对方新说的感受回应，不概括成单一心情。','给对方留白，不用重复安慰。'],
+  help:['先回应感受，再答明确的问题。','接着刚才的进度说下一步，不重讲前情。','回应当前问题，保留必要条件。'],
+}
+
 export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } = {}) {
   if (!st || st.config?.engineEnabled === false || st.config?.feelEnabled === false
     || st.config?.liveMoodEnabled !== true || st.config?.workModeEnabled === true) return ''
@@ -167,12 +177,22 @@ export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } =
   const asleep = st.clock?.asleep === true
   const sleepy = asleep || (Number.isFinite(st.clock?.sleepiness) && st.clock.sleepiness >= 0.85)
 
-  if (!topDims.length && !nuances.length && !lingering && !mood && !sleepy) return ''
+  if (!topDims.length && !nuances.length && !lingering && !mood && !sleepy && !(freshExp && st.companion?.feeling)) return ''
 
   const level = Object.hasOwn(GUIDES, st.config?.emotionExpression) ? st.config.emotionExpression : 'vivid'
   const g = GUIDES[level]
   const soothed = lingering?.soothed === true
   const key = pickKey({ soothed, sleepy, nuances, dims, lingering })
+  const cue=st.companion
+  if (cue && !sleepy && freshExp) {
+    if (cue.feeling && Object.hasOwn(CARE_GUIDES,cue.kind)) {
+      const directions=CARE_GUIDES[cue.seek?'help':cue.kind]
+      const style=level==='vivid'?'语气自然亲近。':level==='restrained'?'平静简短。':''
+      const index=Number.isSafeInteger(cue.repeat) && cue.repeat>0 ? cue.repeat%directions.length : 0
+      return clip(style+directions[index])
+    }
+    if (cue.repeat && !soothed) return ''
+  }
 
   const tags = []
   if (topDims.length) {
@@ -187,6 +207,8 @@ export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } =
   if (asleep) tags.push('刚睡醒迷糊')
   else if (sleepy) tags.push('困倦')
 
+  const guide=key==='angry' && level==='vivid' && !(dims.怒>=.22)
+    ? '有点介意就用短句说清，别把分歧扩大。' : g[key]
   const head = tags.length ? `此刻：${tags.join('；')}。` : ''
-  return clip(includeTail === false ? `${head}${g[key]}${g.shortTail}` : `${head}${g[key]}${g.tail}`)
+  return clip(includeTail === false ? `${head}${guide}${g.shortTail}` : `${head}${guide}${g.tail}`)
 }

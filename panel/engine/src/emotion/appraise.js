@@ -59,8 +59,8 @@ const SOOTHING_IDS = new Set(['comfort', 'apology', 'affection', 'praise', 'than
 const CAP = 0.4
 
 // 只排除明确属于他人或被引用的内容，转折后用户自己的感受仍参与判断。
-const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他|她|他们|她们|别人|有人|朋友|同事|同学|老板|用户|对方)/gu
-const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经)*(?:告诉我|提到|表示|说过|说|觉得)/u
+const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他们|她们|他|她|别人|有人|朋友|同事|同学|老板|用户|对方|老师|同桌|家人|妹妹|哥哥|姐姐|弟弟)/gu
+const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经|在群里|发消息)*(?:让我转告你|转告你|告诉我|提到|表示|说过|说|觉得|写道|问我)/u
 const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
 
 // 仅认可引号外、末句明确声明的转述。仍需调用方确认是否夹有个人感受或纠正。
@@ -77,10 +77,21 @@ export function isQuotedReport(text) {
 
 function reportedRanges(text) {
   const ranges = []
+  for (const m of text.matchAll(/`{3}[\s\S]*?`{3}|`[^`\n]+`|^[ \t]*>[^\n]*/gmu)) ranges.push([m.index,m.index+m[0].length])
+  let clauseStart = -1, clauseEnd = -1
   const addUntilClauseEnd = (from) => {
-    const tail = text.slice(from)
-    const end = tail.search(/[，。！？!?；;\n]/u)
-    ranges.push([from, end < 0 ? text.length : from + end])
+    // 同一分句中的连续转述只需扫描一次，不拼入后面的本人表态。
+    if (from>=clauseStart && from<=clauseEnd) return
+    clauseStart = from
+    const end = text.slice(from).search(/[，,。！？!?；;\n]|(?:可是|但(?:是)?|而|可)我/u)
+    clauseEnd = end < 0 ? text.length : from + end
+    ranges.push([from,clauseEnd])
+  }
+
+  for (const m of text.matchAll(/(?:翻译|改写|转述|复述|朗读|翻成|概括)(?:以下|这段|下面的)?(?:文字|文本|句子|内容|原话)?[：:]/gu)) addUntilClauseEnd(m.index+m[0].length)
+
+  for (const m of text.matchAll(/(?:^|[。！？!?\n])([^。！？!?\n]{1,120})[，,]\s*这(?:句|些)?是(?:他|她|别人|同学|朋友)的原话/gu)) {
+    ranges.push([m.index,m.index+m[0].length])
   }
 
   // 第三方转述只屏蔽当前分句，保留转折后的本人感受。
@@ -103,9 +114,11 @@ function reportedRanges(text) {
       if (to < 0) break
       const before = text.slice(Math.max(0, from - 16), from)
       const after = text.slice(to + close.length, Math.min(text.length, to + close.length + 16))
-      const attributed = /(?:他|她|他们|她们|你|用户|对方|我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象))(?:刚才|刚刚|之前)?(?:说|表示|觉得|提到|告诉我)\s*$/u.test(before)
-      const cited = /(?:只是|就是|不过)?(?:在)?引用|(?:只是|就是|不过)?转述/u.test(after)
-      if (attributed || cited) ranges.push([from + open.length, to])
+      const attributed = /(?:他|她|他们|她们|你|用户|对方|朋友|同事|同学|老板|家人|对象|妈妈?|爸爸?|老师|妹妹|姐姐|哥哥|弟弟|有人).{0,9}(?:说过?|写道|表示|觉得|提到|告诉我|问我|转告你|发来.{0,5})[：:，,\s]*$/u.test(before)
+      const cited = /(?:原话|台词|引用|转述|复述|示例|例句|举例|翻译|文案|提示|日志|报错|显示|模板|按钮|写着|写道|发来|留言|转发|摘录|解释|替换|改成|改为|设为|设置为|断行|排版|换行|字号|选项|默认表情)/u.test(before+after)
+        || /(?:这句话|这个词|是什么意思|怎么说|怎么翻|是玩笑|是说笑|开个玩笑|别当真)/u.test(after)
+      const own=/(?:^|[，。！？])我(?:刚刚?|刚才|之前)?(?:对|向|跟)你说[：:\s]*$/u.test(before)
+      if ((!own && attributed) || cited || /(?:没有|没|不是|并非)说[：:\s]*$/u.test(before)) ranges.push([from,to+close.length])
       cursor = to + close.length
     }
   }
@@ -115,6 +128,7 @@ function reportedRanges(text) {
 function isNegated(text, start) {
   // 只在当前分句识别否定，允许中间带“说”“承认”等动词。
   const before = text.slice(Math.max(0, start - 12), start).split(/[，。！？!?；;\n]/u).at(-1)
+  if (/(?:并不|不再|没有|谈不上|未曾|并非|没|不)(?:感到|觉得|有多|那么|任何|这么|真的|特别|很|再){0,3}(?:因此而?|(?:因?为)[^，,。]{1,9})?$/u.test(before)) return true
   return /(?:不|没|没有|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于|说|讲|表达|表示|承认|觉得|认为|算|算是|要|会|想)*$|(?<![特分告离区辞])别(?:太|再|那么)?$/u.test(before)
 }
 
@@ -129,16 +143,12 @@ function isNegatedApology(text, start, end) {
 }
 
 function isQuestionAboutYou(text, start, end) {
-  const left = text.slice(0, start)
+  const left = text.slice(Math.max(0,start-40), start)
   const boundary = Math.max(...['，', '。', '！', '？', '!', '?', '；', ';', '\n', '：', ':'].map((c) => left.lastIndexOf(c)))
   const before = left.slice(boundary + 1).replace(/^[\s“‘「『"']+/u, '')
-  const after = (text.slice(end).split(/[，。！？!?；;\n]/u)[0] || '').replace(/[\s”’」』"']/gu, '')
+  const after = (text.slice(end,end+32).split(/[，。！？!?；;\n]/u)[0] || '').replace(/[\s”’」』"']/gu, '')
   const asksAboutYou = /^你(?:现在|最近|是不是|是否|有点|很|也|怎么|为什么|到底|真的?)*$/u.test(before)
   return asksAboutYou && (/[？?]$/u.test(after) || /[吗呢]$/u.test(after))
-}
-
-function isReportedHit(ranges, start, end) {
-  return ranges.some(([from, to]) => start >= from && end <= to)
 }
 
 /**
@@ -154,20 +164,26 @@ const RULES = [
     re: /对不起|抱歉|不好意思|向你道歉|道个歉|我错了|(?:刚才|刚刚)?我?(?:说话|话)(?:太)?重了|是我不对|怪我/g,
     her: { 感激: 0.1, 喜: 0.08 }, user: { 内疚: 0.4 } },
   { id: 'wrong', corrected: true, label: '被指出弄错',
-    re: /你(?:把(?<target>[^，。！？!?\n]{1,12}))?(?:弄错|搞错|说错|记错|写错|听错|想错|理解错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
+    re: /你(?:真的|好像|的确|确实|刚才|又)?(?:把(?<target>[^，。！？!?\n]{1,12}))?(?:弄错|搞错|说错|记错|写错|听错|想错|理解错|算错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
     her: { 羞愧: 0.15 }, user: {} },
   { id: 'reproach', label: '被说不在乎', nuances: ['sulking'],
     re: /(?:是不是|你)(?:真的)?不(?:爱|喜欢|在乎|关心|想理|理)我/g,
     her: { 内疚: 0.15, 忧: 0.1 }, user: { 悲: 0.4 } },
   { id: 'insult', label: '被骂', nuances: ['furious'],
-    re: /^\s*你(?:真是|就是|是|这个|真|太)?(?:一?个)?(?:废物|蠢货|垃圾|混蛋|没用的东西|没用|蠢)[啊了]*(?=[。！!.\s]*$)|你(?:真|太|好)?(?:烦|笨|蠢|差劲|讨厌|废物|没用(?=了|啊|[，。！!,\s]|$))|讨厌你|(?<![回翻摇打圆水])滚(?![动筒烫雪球石落屏])|闭嘴|烦死你|(?:对你)?(?:很)?失望/g,
+    re: /^\s*你(?:真是|就是|是|这个|真|太)?(?:一?个)?(?:废物|蠢货|垃圾|混蛋|没用的东西|没用|蠢)[啊了]*(?=[。！!.\s]*$)|你(?:真|太|好)?(?:烦|笨|蠢|差劲|讨厌|废物|没用(?=了|啊|[，。！!,\s]|$))|讨厌你|(?<![回翻摇打圆水])滚(?![动筒烫雪球石落屏])|闭嘴|烦死你|对你(?:真|真的|很|太)?失望/g,
     her: { 悲: 0.15, 怒: 0.15 }, user: { 怒: 0.5 } },
   { id: 'praise', label: '被夸',
-    re: /你(?:真|好|太)?(?:厉害|棒|牛|聪明|可爱|贴心|温柔)|(?:你|(?<![\p{L}\p{N}]))(?:干|做)得(?:真|太|很|特别|非常)?好[了呀啊呢啦哦]?(?=$|[，。！!,；;～~\s])|夸你|你最好(?:了|呀|啊|呢)?(?=$|[，。！？!?；;\s])/gu,
+    re: /你表现得(?:真|挺|很|太|特别|非常)?好(?=[呀啊呢啦哦了。！，,\s]|$)|你(?:表现得|真是|真的|确实|实在|可|真|太|很|好|挺|特别|非常){0,4}(?:厉害|棒|牛|聪明|可爱|贴心|温柔|靠谱|细心|周到|出色|给力)|你(?:这次|这回)?[^，,。！？]{0,10}(?:得|又)[^。！？]{0,9}[，,](?:太|真|很)(?:棒|厉害|赞)|你不仅[^，,。！？]{1,12}[，,]还(?:非常|特别|很)?(?:贴心|细心|周到|温柔)|(?:你|(?<![\p{L}\p{N}]))(?:干|做)得(?:真|太|很|特别|非常)?(?:好|棒|出色|漂亮)[了呀啊呢啦哦]?(?=$|[，。！!,；;～~\s])|夸你|你最好(?:了|呀|啊|呢)?(?=$|[，。！？!?；;\s])/gu,
     her: { 自豪: 0.15, 喜: 0.1 }, user: { 喜: 0.4 } },
   { id: 'thanks', label: '被感谢',
     re: /谢谢|感谢|多亏|幸好有你|辛苦(?:了|啦)/g,
     her: { 感激: 0.2, 喜: 0.1 }, user: {} },
+  { id: 'appeal', subject: true,
+    re: /(?:想要|我需要|给我|求)(?:一?个|你的)?(?:拥抱|抱抱)(?!你)|(?:能不能|能|可以|想让你|请你|希望你)(?:先)?(?:陪陪?我|听我说|听我讲|抱抱我)|听我(?:说|讲)(?:完|就好)/gu,
+    her: {}, user: {} },
+  { id: 'their-jealousy', subject: true,
+    re: /我(?:自己|其实|也|真的|有点|有些|很|会|在){0,4}(?:吃醋|嫉妒)(?!吗|么|的例子)/gu,
+    her: { 忧: 0.08 }, user: { 忧: 0.35 } },
   { id: 'affection', label: '被喜欢', nuances: ['flustered'],
     re: /爱你|喜欢你|想你(?:了|啦|呀|啊|呢|哦)?(?=$|[，。！？!?；;\s])|亲亲|亲你|么么|mua|抱抱/gi,
     her: { 喜: 0.2, 感激: 0.1 }, user: { 喜: 0.5 } },
@@ -193,7 +209,7 @@ const RULES = [
     re: /担心|焦虑|发愁|紧张|不安|着急/g,
     her: { 忧: 0.15 }, user: { 忧: 0.5 } },
   { id: 'sad', subject: true,
-    re: /难过|伤心|哭|痛苦|崩溃|心碎|绝望|失恋|郁闷|低落|想死|去世/g,
+    re: /不开心|不高兴|难过|难受|伤心|失落|委屈|失望|哭|痛苦|崩溃|心碎|绝望|失恋|郁闷|低落|想死|去世/g,
     her: { 悲: 0.15, 忧: 0.1 }, user: { 悲: 0.6 } },
   { id: 'pity', subject: true, label: '心疼对方', nuances: ['pity'],
     re: /(?:发烧|生病|胃[痛疼]|头[痛疼]|感冒|受伤|流血|被欺负|受委屈|没吃饭|饿坏|熬夜|通宵|加班到|累垮|累死|好可怜|真可怜|心疼)/gu,
@@ -208,7 +224,7 @@ const RULES = [
     re: /无聊|没意思|闲得慌/g,
     her: { 无聊: 0.15 }, user: { 无聊: 0.5 } },
   { id: 'sleepy', subject: true,
-    re: /晚安|困了|想睡|睡觉|睡了|睡不着|累|休息|歇会/g,
+    re: /晚安|困了|想睡|睡觉|睡了|睡不着|(?<!积|连|拖|劳|受)累(?!计|积|加|赘|乘|进)|休息|歇会/g,
     her: { 思: 0.1 }, user: { 思: 0.4 } },
 ]
 
@@ -281,11 +297,14 @@ export function aboutOf(text, hits = []) {
   }
   const topicOf = (c) => {
     let t = c.text
-    // 把这一小句里所有触发词挖掉（从后往前，下标不乱）
-    for (const h of [...hits].filter((x) => x.index >= c.from && x.index < c.to).sort((a, b) => b.index - a.index)) {
-      const i = h.index - c.from
-      t = t.slice(0, i) + t.slice(i + h.text.length)
+    const parts=[]
+    let start=0
+    for (const h of hits.filter(x=>x.index>=c.from && x.index<c.to).sort((a,b)=>a.index-b.index)) {
+      const index=h.index-c.from
+      parts.push(t.slice(start,index))
+      start=index+h.text.length
     }
+    t=parts.join('')+t.slice(start)
     if (hit && hit.subject) t = t.replace(/^\s*我(?!们)/, '')
     t = cleanClause(t)
     return t.length >= 2 && !DEMONSTRATIVE.test(t) ? t : ''
@@ -418,6 +437,47 @@ export function contextualPraise(text, context, judged) {
   return null
 }
 
+// 只在明确改口或说明当前状态时让较早的表述让路。并列感受仍可共存。
+function presentSpeech(text) {
+  const change=/(?:前天|昨天|上周|前几天|上一句|上一条|原先|本来|刚才|刚刚|先前|之前|以前|起初|一开始|方才|刚刚?还)[^。！？!?\n]{0,64}?[，,。；;]\s*(?:但|可是|可|不过|而)?(?:我)?(?:现在|如今|这会儿|此刻|眼下|其实|只是|应该是|已经|好多了)/u.exec(text)
+  if (!change) return text
+  const first=change[0].split(/[，,。；;]/u)[0]
+  if (!/难过|生气|崩溃|开心|担心|紧张|害怕|伤心|焦虑|恐惧|失落|不安|委屈|愤怒|说反|口误|好累/u.test(first)) return text
+  return text.slice(0,change.index)+text.slice(change.index+first.length)
+}
+
+function mention(id,word,left,right) {
+  const pre=left.split(/[，,。！？!?；;\n]/u).at(-1)
+  const post=right.split(/[，,。！？!?；;\n]/u)[0]
+  if (id==='praise' && (/(?:没(?:有)?在|并非|不是在|到时|然后|以后|再|我就|我才|才会|就会)$/u.test(pre) || /^(?:才怪|不太可能)/u.test(post))) return true
+  if (['jealous','possessive','affection','appeal','insult','praise','thanks','comfort','apology'].includes(id) &&
+      /^(?:效果|开关|按钮|标签|动效|表情包|模式|图标|设置|模板|文案|这[个两三四]字|这个词)/u.test(post)) return true
+  if (/(?:如果|假如|假设|要是|只要|除非|倘若|万一|比如)[^，,。]{0,16}$/u.test(pre)) return true
+  if (/(?:你|他|她|同事|朋友|同学|老师|妹妹|姐姐|哥哥|弟弟|我[爸妈哥姐弟妹])(?:刚才|现在|最近|真的?|好|非常|很|挺|也|有点|太|特别|因为[^我你他她]{1,7}){0,5}$/u.test(pre)
+      && !/我(?:替|为)/u.test(pre) && !['wrong','reproach','jealous','possessive'].includes(id)) return true
+  if (/^(?:吗|了?吗|过吗|了没有|了没|了吗|呢|了嘛|了么)/u.test(post) &&
+      /^(?:goodnews|praise|jealous|possessive|affection)$/u.test(id)) return true
+  if (/(?:你会|你是不是|你有没有|你是否|你也会|你怎么会|你喜欢|你要|是指)$/u.test(pre) &&
+      /^(?:jealous|affection|possessive|angry|sad|worry|fear)$/u.test(id)) return true
+  if (id==='sad' && /不开心|不高兴/u.test(word) && /(?:并|谈不上|不是)$/u.test(pre)) return true
+  if (id==='sad' && word==='崩溃' && !/我(?:也|都|真|快|要|很|已经|有点)*$/u.test(pre) &&
+      /服务|进程|系统|应用|程序|软件|网站|数据库|网页|接口|客户端|浏览器|插件|引擎|内存|线程|日志|代码|测试|次数|崩溃栈|闪退|报错/u.test(pre+word+post)) return true
+  if (id==='wrong' && /不对|搞错了/u.test(word) &&
+      /(?:接口|状态码|地址|参数|代码|文件|格式|颜色|数字|路径|时间|配置|结果|版本|数据|我|他|她)(?:自己|刚才|之前)?$/u.test(pre)) return true
+  if (id==='insult') {
+    if (word==='滚' && (/(?:往[上下]|页面|界面|列表|鼠标|屏幕|往下|向上|向下)$/u.test(pre) || /^(?:到|一[下点]|轮|轴|条)/u.test(post))) return true
+    if (/你没用/u.test(word) && (/(?:版本|代码|功能|文件|工具|这个|那个)/u.test(pre) || /^(?:过|了吧|吧|吗|上)/u.test(post))) return true
+  }
+  if (id==='affection') {
+    if (/^(?:爱你|喜欢你|想你)/u.test(word) &&
+        /^\s*(?:的|刚才|(?:刚|上次|昨天|之前)(?:写|给|做|画)|写|做|给|画|设计|提供|推荐|说|帮|替|把|去|先|再|来|能|可以|查|处理|看|用|这种|这样)/u.test(right)) return true
+    if (/抱抱|亲亲/u.test(word) && !/^你/u.test(post) && /(?:想要?|需要|求|给我)(?:一?个|你)?$/u.test(pre)) return true
+  }
+  if (id==='goodnews' && (/(?:是否|有没有|为什么|怎么|能不能)/u.test(pre) ||
+      /接口|查询|响应|请求|函数|变量|缓存|进程/u.test(pre) && /拿到了|通过了/u.test(word))) return true
+  return false
+}
+
 // ---------- 规则版判断 ----------
 
 /**
@@ -426,32 +486,43 @@ export function contextualPraise(text, context, judged) {
  * @returns {object} judged 形状
  */
 export function appraiseText(text) {
-  const raw = String(text ?? '')
+  const original = String(text ?? '')
+  const raw = presentSpeech(original)
   const reported = reportedRanges(raw)
+  const joke=/(?<!不(?:是|在))开(?:个|个小)?玩笑|逗你(?:玩|的)|别当真|不要当真|说笑的/u.test(outsideQuotes(raw)) && !/没开玩笑|不是开玩笑|没在开玩笑/u.test(raw)
+  const selfCorrection=/(?:是我|我自己|我)(?:刚才|之前|前面)?(?:说反|说错|搞错|弄错|记错|写错|理解错|口误)/u.test(raw)
+  const sarcastic=/才怪|说的是反话|在说反话/u.test(raw) && !/不是(?:说|在说)?反话/u.test(raw)
+  let constrained = original!==raw
   const feelings = {}
   const userFeels = {}
-  const taken = []             // 已被前面的规则占用的区间 [from, to)
+  const taken = new Uint8Array(raw.length)
+  for (const [start,end] of reported) taken.fill(1,start,end)
   let corrected = false
   const hits = []              // 有效触发（用来取 about）
   const whys = []
   const rawNuances = []
-
-  const overlaps = (a, b) => taken.some(([x, y]) => a < y && b > x)
 
   for (const rule of RULES) {
     rule.re.lastIndex = 0
     for (const m of raw.matchAll(rule.re)) {
       const from = m.index
       const to = from + m[0].length
-      if (overlaps(from, to)) continue
-      if (isReportedHit(reported, from, to)) continue
-      if (rule.id === 'apology' && isNegatedApology(raw, from, to)) continue
-      if (rule.id === 'wrong' && m[0]==='搞错了' && /我(?:自己|刚才|之前)?$/u.test(raw.slice(0,from))) continue
-      // 条件句里的表扬尚未发生，不把“如果你做得好”当作已经被夸。
-      if (rule.id === 'praise' && /(?:如果|假如|要是|只要|除非)[^，。！？!?；;\n]{0,10}$/u.test(raw.slice(Math.max(0, from - 12), from))) continue
-      if (rule.subject && isQuestionAboutYou(raw, from, to)) continue
-      if (!rule.noNeg && isNegated(raw, from)) continue
-      taken.push([from, to])
+      if (taken.subarray(from,to).includes(2)) continue
+      if (taken[from]===1 || taken[to-1]===1 ||
+          mention(rule.id,m[0],raw.slice(Math.max(0,from-30),from),raw.slice(to,to+30)) ||
+          (joke && ['insult','jealous','possessive','reproach'].includes(rule.id)) ||
+          (selfCorrection && rule.id==='wrong' && !m[0].startsWith('你')) ||
+          ((sarcastic || (joke && /^是(?:说笑|开玩笑)/u.test(raw.slice(to)))) && rule.id==='praise')) {
+        constrained=true
+        taken.fill(2,from,to)
+        continue
+      }
+      if (rule.id === 'apology' && isNegatedApology(raw, from, to)) { constrained=true; continue }
+      if ((rule.subject && isQuestionAboutYou(raw, from, to)) || (!rule.noNeg && isNegated(raw, from))) {
+        constrained=true
+        continue
+      }
+      taken.fill(2,from,to)
       const k = degree(raw, from, to)
       for (const [n, x] of Object.entries(rule.her)) feelings[n] = round3(Math.min(CAP, Math.max(feelings[n] || 0, x * k)))
       for (const [n, x] of Object.entries(rule.user)) userFeels[n] = round3(clamp01(Math.max(userFeels[n] || 0, x * Math.min(k, 1.3))))
@@ -477,6 +548,8 @@ export function appraiseText(text) {
     hold: false,
     nuances: normalizeNuances(rawNuances),
     soothing: hits.some((hit) => SOOTHING_IDS.has(hit.id)),
+    ...(constrained && {constrained:true}),
+    ...(hits.length && {signals:[...new Set(hits.map(hit=>hit.id))]}),
     cues: [],
     wants: [],
     got: [],

@@ -1,6 +1,6 @@
 # 提示词架构与回归清单
 
-> 对应 1.4.0-preview.9，数据库格式 9。
+> 本版沿用 1.4.0-preview.9 的固定提示词结构和数据库格式 9。1.5.0-preview.3 的请求与摘要边界见[宿主兼容说明](../../integrations/dsh/README.md)。
 > 核心原则：**数据与指令分离、受控词表优先、最小上下文注入、失败安全回退、零隐私泄露。**
 
 ## 1. 运行时提示词与工具全景表
@@ -16,7 +16,7 @@
 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 复述、重评、泛化的摘录上限分别为 400、160、200 字，附情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
 | `engine/src/core/brain.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（截取 `<= 400` 字） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
 | `panel/src/nerve.js` | `wrapSelfSpeech` | 主动发言入队宿主 `followup` 前 | 主动草稿文本与 `reason` | 首行固定标识 + 指引 + 正文 | 防止宿主把主动发言误当对方来信回复；保留测试锚点子串 |
-| `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档限单次请求扩展，查档轮不加技能提示 |
+| `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档须有单次请求通道，查档轮不加技能提示 |
 | `engine/src/core/skill-policy.js`、`skill-context.js` | `decidePolicy` / `decideSkills` | 原私聊有有效技能且本轮符合条件 | 已授权的类别、等级和做法，本轮消息只用于判断 | 本机词表中的短句，或空串 | 本轮要求优先，不把纠正原文、草案文件或模型任意文本拼成指令 |
 | `engine/src/core/skill-mentor.js` | `skillSource` / `feedbackExcerpt` / `reviewSkill` | 所有者单独开启复盘，原窗取证和本地检查满足条件 | 三组合规方法词、受控选项与合成场景 | 最多四次调用，返回选项编号、检查判定或暂缓原因 | 逐次核验授权、来源与模型通道，拒绝不完整输出，禁止工具执行 |
 | `panel/src/work-note.js` | `createWorkNote` | 工作模式工具调用与结果事件 | `tool/call`、`tool/result` 经白名单与敏感名过滤 | 安全中文短摘要（无原始参数与输出） | 敏感文件名过滤；仅影响本会话 `lastWork` 与 `expressionHints` |
@@ -116,8 +116,8 @@
 
 `brain.skillHint` 只读取已准入、仍在进行的真人私聊回合。工作、群聊、查档、已终止或授权版本变化的回合不提供技能提示。`decideSkills` 可在一次请求里组合多条方法，例如先回应感受再给下一步。只想倾诉时让建议暂缓。这里不会回读 `SKILL.md`，也不改变静态 `BRIEF_RULES` 或独立的换位提示。
 
-- **单次请求扩展**　`prepare` 不交付提示。`slot.accept` 接收对应窗口的内容，`project` 在组装请求后确认一次。只读预览、错窗或仅预检均不计入。
-- **原版宿主**　`admitted` 只认本轮 `runtime-context` 快照中名称和完整文本都匹配的段落。用户引用、助手复述和旧快照不能单独作为本轮回执。
+- **受测原版和独立副本**　`prepare` 不交付提示。`slot.accept` 接收对应窗口的内容，`project` 在组装请求后确认一次。只读预览、错窗或仅预检均不计入。
+- **旧式持久快照回执**　`admitted` 只认本轮 `runtime-context` 快照中名称和完整文本都匹配的段落。用户引用、助手复述和旧快照不能单独作为本轮回执。
 - **统计**　宿主确认提示后，还要等匹配的最终输出正常结束才计一次「已提供提示」。同类纠正另计，不能把未收到纠正当作成功。
 
 ### 2.12 可选模型复盘
@@ -138,7 +138,7 @@
 
 ### 2.14 缓存和工具续步
 
-判读的固定字段与示例放在私聊语境前。动态参考每次重新验权，单次请求副本只在同一回合的完整短工具步骤之间复用相同参考的位置。普通工具回合超过 30 秒还须有活动回合和原始信号，档案不延长。现有的上下文长度、事实标注、心境词表和技能边界继续适用。详见[缓存与输入开销](PROMPT-CACHE.md)。
+判读的固定字段与示例放在私聊语境前。动态参考每次重新验权，单次请求路径只在同一回合的完整短工具步骤之间复用相同参考的位置。普通工具回合超过 30 秒还须有活动回合和原始信号，档案不延长。现有的上下文长度、事实标注、心境词表和技能边界继续适用。详见[缓存与输入开销](PROMPT-CACHE.md)。
 
 ## 3. 回归验证清单与改动 Checklist
 

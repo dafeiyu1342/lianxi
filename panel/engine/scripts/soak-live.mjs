@@ -92,10 +92,9 @@ loopDelay.enable()
 const bootAt = Date.now()
 let received = 0
 let feedErrors = 0
-const errors = []
+let errors = 0
 const noteErr = (where, e) => {
-  errors.push({ at: new Date().toISOString(), where, message: String((e && e.stack) || e).slice(0, 500) })
-  if (errors.length > 20) errors.shift()
+  errors++
   log(`错误 ${where}: ${String((e && e.message) || e)}`)
 }
 
@@ -183,10 +182,18 @@ function metric() {
   const clk = brain.clock.snapshot()
   const sum = brain.tunnel.summary()
   const snap = brain.watchdog.stats()
+  const cpu = process.cpuUsage()
+  const status = brain.status()
+  const usage = brain.llm.usage()
+  const resources = Object.groupBy(process.getActiveResourcesInfo(), kind => kind)
   const row = {
     at: new Date().toISOString(),
     upH: Math.round((Date.now() - bootAt) / 360e3) / 10,
-    node: process.version,
+    node: process.version, uptimeSec: Math.round(process.uptime()),
+    cpuMs: Math.round((cpu.user + cpu.system) / 1000),
+    resources: Object.fromEntries(Object.entries(resources).map(([kind, list]) => [kind, list.length])),
+    heartbeatErrors: running.heartbeatErrors(), alive: brain.watchdog.isAlive(),
+    modelCalls: { day: usage.day, daily: usage.gates.daily.used, sleep: usage.gates.sleep.used },
     rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576),
     // monitorEventLoopDelay 的值含 20ms 的采样分辨率底值：减掉才是真正多出来的延迟
     loopLagMs: { mean: lag(loopDelay.mean), p99: lag(loopDelay.percentile(99)), max: lag(loopDelay.max) },
@@ -194,12 +201,13 @@ function metric() {
     cares: brain.psyche.caresView(99).length, notes: brain.notebook.list().length,
     dbMB: mb(sizeOf(join(DATA, 'state.db')) + sizeOf(join(DATA, 'state.db-wal'))),
     snapshotsMB: mb(dirBytes(join(DATA, 'snapshots'))), dataMB: mb(dirBytes(DATA)),
+    backupsMB: mb(dirBytes(DATA + '.backup')), backupSlots: brain.rollingBackup.list().filter(slot => slot.valid).length,
     snap: snap ? { kind: snap.kind, KB: Math.round(snap.bytes / 1024), fullKB: Math.round(snap.fullBytes / 1024) } : null,
     top: top ? [top[0], Math.round(top[1] * 100) / 100] : null, mood: emo.mood,
-    pressure: clk.pressure, debtH: clk.debtHours, asleep: clk.asleep, sleeping: brain.status().sleeping,
-    experience: (() => { const s = brain.status().experience; return { revision: s.revision, source: s.source, processing: s.processing } })(),
+    pressure: clk.pressure, debtH: clk.debtHours, asleep: clk.asleep, sleeping: status.sleeping,
+    experience: (() => { const s = status.experience; return { revision: s.revision, source: s.source, processing: s.processing } })(),
     conflicts: brain.self.conflicts().length,
-    received, automationSent, feedErrors, errors: errors.length,
+    received, automationSent, feedErrors, errors,
   }
   loopDelay.reset()
   return row
@@ -217,9 +225,9 @@ function shutdown(signal) {
   log(`收到 ${signal}：停主循环、存最后一份快照`)
   clearInterval(metricTimer)
   if (feedTimer) clearTimeout(feedTimer)
-  try { writeMetric() } catch { /* 无所谓 */ }
-  try { running.stop() } catch (e) { log(`停机出错：${e.message}`) }
-  process.exit(0)
+  writeMetric()
+  try { running.stop() } catch (e) { noteErr('stop', e) }
+  process.exit(errors || running.heartbeatErrors() ? 1 : 0)
 }
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))

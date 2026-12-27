@@ -218,7 +218,7 @@ test('由鲢汐动笔，取消不调用、重复确认只请求一次，签名�
   assert.equal(f.action('new'),undefined)
   assert.equal(f.field('text'),undefined)
   await f.use('compose')
-  assert.match(f.read(),/走神额度/)
+  assert.match(f.read(),/截断时最多再试一次.*走神额度.*可能收费/)
   await f.confirm(false)
   assert.equal(f.requestsFor('notes.compose').length,0)
   f.intercept(req => {

@@ -14,11 +14,11 @@
 | `liveMoodEnabled` | `true` | 在有情绪波动或困意时，于私聊回合附加紧凑的实时心境与表达指引（≤160 字）；纯平稳及工作模式不注入。 |
 | `emotionExpression` | `'vivid'` | 表达风格：`vivid`（鲜明鲜活，拒客服腔）、`natural`（自然流露）、`restrained`（克制内敛）。 |
 | `emotionSensitivity` | `1.35` | 非工作模式下的情绪灵敏度倍率（0.5–2.0），影响怒/委屈/吃醋/兴奋等响应幅度及负面余韵时长。 |
-| `modelJudgeEnabled` | `true` | 复用已连接对话模型读取反话、阴阳怪气、吃醋与委屈等潜台词（每条私聊多 1 次轻量调用）；关闭则只走规则判读。 |
+| `modelJudgeEnabled` | `true` | 用对话模型辅助识别反话、吃醋和委屈。每条私聊最多一次判读请求，命中判读缓存时可跳过。连接探测另计。关闭后只用本地规则。 |
 | `stateInjectEnabled` | `true` | 沿用旧键名，在新版控制对话中的记忆引用。 |
 | `selfSenseEnabled` | `true` | 允许当前私聊的模型按需调用只读感受工具。旧配置已关闭状态注入时默认关闭。 |
 | `perspectiveHintEnabled` | `false` | 由宿主所有者选择是否使用简短换位提示。保存后下一次对话请求生效。独立于记忆引用和心境工具。 |
-| `autoEssayEnabled` | `false` | 允许空闲走神时调用已接通模型写随笔，每 24 小时最多尝试一次，使用日常和走神额度。 |
+| `autoEssayEnabled` | `false` | 每 24 小时最多发起一次自动写作。手动和自动写作若输出截断，可在剩余时限及额度内再试一次。每次请求均计入日常和走神额度。 |
 | `creativeNotesEnabled` | `true` | 允许鲢汐在已准入的私聊里追加想法和画稿。不能读取、改写、删除或提交出图。 |
 | `localDrawingEnabled` | `true` | 允许鲢汐使用内置 18 种笔触离线绘制本地 PNG（`lianxi_draw` 与自主走神作画），与外部收费绘图及其逐幅确认相互独立。 |
 | `archiveEnabled` | `true` | 允许每小时或睡眠整理前自动归档已符合条件的记录。 |

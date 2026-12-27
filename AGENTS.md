@@ -14,7 +14,7 @@
 
 ## 2. 核心架构与运行时提示词地图
 
-整合预览版（`1.4.0-preview.9`，数据库格式 `SCHEMA_VERSION = 9`）：
+整合预览版（`1.5.0-preview.3`，数据库格式 `SCHEMA_VERSION = 9`）：
 
 | 层级 | 模块路径 | 职责与核心提示词 / 工具 |
 |---|---|---|
@@ -26,6 +26,7 @@
 | 逐轮记忆条 | `engine/src/core/turn-memory.js`、`panel/src/memory-vault.js` | 仅在原会话、回合与最终助手事件完全一致时供同源所有者查阅 |
 | 模型协议 | `engine/src/core/providers.js` | 保持业务提示不变，超时与取消停止等待，避免回显认证值与重复发送 |
 | 静态规则与短引文 | `engine/src/brief.js` | `BRIEF_RULES`（纯英文 58 词，`<= 64` 上限，无禁词）、`expressionHints`（受控表达倾向）、`composeBrief`（预算分级记忆引文） |
+| 单次请求与摘要 | `panel/src/request-isolation.js`、`panel/src/lianxi-request.mjs` | 受测 DSH 实例的动态参考与历史快照过滤，兼容范围见 [宿主说明](integrations/dsh/README.md) |
 | 认知组装 | `engine/src/cognition.js` | `createCognition`、`compose()`（`LIMITS.total = 1500`）、`renderBrief`、`renderMood`、`ANSWER_GROUNDING_RULES` |
 | 睡眠整理 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt`（复述变短变淡）、`buildReframePrompt`（第一人称重评）、`buildGeneralizePrompt`（稳定规律提炼），输入单行 JSON 转义 |
 | 主动发言 | `engine/src/core/brain.js` | `buildSpontaneousPrompt`（`promised` / `desire`，`topic` 单行 JSON 转义），经 `outreach.js` 与冷却/窗口/预算闸门；`outreach.reconcile()` 已接通 `loop.setPromised` |

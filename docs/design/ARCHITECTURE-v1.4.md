@@ -1,7 +1,7 @@
-# 鲢汐（Lianxi）现行总体设计方案 v1.4
+# 鲢汐（Lianxi）架构与数据契约
 
-> 对应 1.4.0-preview.9，数据库格式 9。
-> 本文档统领当前 1.4 预览分支的完整架构、子系统设计、数据契约与演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
+> 1.5.0-preview.3 沿用 1.4 的整体架构和数据库格式 9。当前变化与验证范围见[预览验收](PREVIEW-1.5.0-3.md)。
+> 本文档说明子系统、数据契约和演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
 
@@ -101,7 +101,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 | 公开联网检索 | `lianxi_search`（`panel/src/web-search.js`） | `query` 1–200 字、`limit` 1–5、单回合限 3 次；优先 Tavily，失败/未填/`free` 依次降级必应与 360；结果清洗 `<= 2000` 字、仅保留 `http(s)` URL、声明为不可信摘要且禁传私密词与密钥 |
 | 图像生成配置 | `panel/src/index.js` + 凭据库 `secret:image` | `imageProtocol` 支持 `openai`（OpenAI 兼容同步）与 `dashscope`（阿里百炼通义万相异步提交 + 轮询转存） |
 | 工作模式安全摘要 | `panel/src/work-note.js` | 仅记录白名单且过敏感名过滤的工具摘要；工作记录严格隔离在来源会话 |
-| 宿主单次请求投影 | `integrations/dsh/lianxi-request.mjs` | 剔除旧快照、转义 `</system-reminder>`；支持原私聊显式翻档（最多 2 条） |
+| 宿主单次请求投影 | `panel/src/request-isolation.js`、`panel/src/lianxi-request.mjs` | 在已核对的请求和摘要入口中过滤本插件旧参考。原私聊可明确翻档，最多 2 条。 |
 
 ### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 9`）
 
@@ -153,6 +153,8 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 ## 5. 演进路线图与当前实证边界
 
+[单次请求](../../integrations/dsh/README.md)只改变模型当前收到的临时数组。用于重启的磁盘快照在 `core/watchdog.js` 中独立保存。按发布顺序选择快照，核对 SQLite 回执，缺块或来源不符时回退。复述、沉淀和因果整理各自批量提交本地同步写入，等待模型时不占用这些事务。
+
 - **离线验收**：双引擎必须逐字节一致。运行根目录全量测试和两套隔离宿主回声测试，按实际输出区分通过、失败和可选模型跳过。
 - **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站与主动联系送达回执闭环、真实付费模型下的 `judge`/`sleep-llm`/`spontaneous` 质量与成本采样、跨天大记忆量 soak 与 `scars`/`detours` 常数校准、线上实例 `<dataRoot>` 的 1.3→1.4（格式 3→4→5→6→7）停机备份与升级切换。
-- **下一步优先级**：详见 [../TODO.md](../TODO.md)（P0 收口 3 项 → P1 质量运维 5 项 → P2 长期演进 3 项）及对应可直接派发的施工蓝图 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。
+- [当前待办](../TODO.md)与[原始路线图](ROADMAP-PROMPTS.md)分别记录验收状态和历史设计目标。

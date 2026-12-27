@@ -81,29 +81,43 @@ function insertionPoint(messages,signal,sessionId,turn,generation,text) {
 }
 
 export function requestBrief(sessionId,{signal,turn}={}) {
-  let accepted = false, reference = '', delivered
+  let accepted = false, reference = '', delivered, validate
   const slot = Object.freeze({
-    version: 1, phase: 'request',
-    accept(id, value, onDelivery) {
+    version: 1, phase: 'request', revalidate: true,
+    accept(id, value, onDelivery, onValidate) {
       if (accepted || !sessionId || id !== sessionId || typeof value !== 'string') return
       accepted = true
       reference = value
+      validate = onValidate
       if (value && typeof onDelivery==='function') delivered=onDelivery
     },
   })
   return {
     slot,
     project(messages,generation) {
-      if (signal && (!accepted || !reference || signal.aborted)) positions.delete(signal)
-      // 没有加载面板或宿主禁用了该动态贡献时，保持原请求。
-      if (!accepted || signal?.aborted) return messages
+      // 未获本窗贡献时不改动其他插件的历史。
+      if (!accepted) {
+        if (signal) positions.delete(signal)
+        return messages
+      }
       const next = []
       for (const message of messages) {
         const retained = omitPrevious(message)
         if (retained) next.push(retained)
       }
+      // 临发检查必须同步。失效等同收到空参考，剔除旧快照后既不回执也不恢复旧位置。
+      if (reference && !signal?.aborted && validate !== undefined) {
+        try { if (validate(signal) !== true) reference = '' }
+        catch { reference = '' }
+      }
+      if (signal?.aborted) reference = ''
+      if (!reference) {
+        if (signal) positions.delete(signal)
+        delivered = validate = undefined
+        return next
+      }
       // DSH RequestUserInput 无 Session id 和 source。它仅在请求中出现，不加入事件历史。
-      if (reference) next.splice(insertionPoint(next,signal,sessionId,turn,generation,reference),0,{
+      next.splice(insertionPoint(next,signal,sessionId,turn,generation,reference),0,{
         role: 'user',
         content: [{ type: 'text', text: OPEN + escapeClose(reference) + CLOSE }],
       })

@@ -6,7 +6,7 @@
 //
 // 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
-import { oneBotInput } from './onebot.js'
+import { groupSessionFallback, oneBotInput } from './onebot.js'
 import { randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff } from './nerve-delivery.js'
 
@@ -160,7 +160,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     turn.received = true
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
-    if (!(route.groupSession?.(windowId) ?? /^onebot-group-/i.test(windowId)) && route.detectBedtime?.(text)) {
+    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
     }
     if (section) {

@@ -397,7 +397,7 @@ test('Round 7：section 返回非函数对象时，卸载与回滚均不抛 Type
   secTwo.note('win-two', 'hi2')
   assert.match(secTwo.render('win-two'), /HEAD TAIL/, '新 A/B 均卸载后无参 render 恢复完整版')
 
-  // Round 16：新 A + 旧 B 并存，卸载旧 B 不得清空仍在服宿主 A 的活跃会话记录
+  // 共享对象卸载任意注册时清空旧轮；仍在的注册仅为新输入提供原有规则。
   const secKeep = createSection({
     cognition: {
       briefRules: 'rule',
@@ -408,11 +408,13 @@ test('Round 7：section 返回非函数对象时，卸载与回滚均不抛 Type
   })
   let keepAFn = null
   const dKeepA = secKeep.register({ systemPrompt: { section: () => () => {}, context(spec) { keepAFn = spec.text; return () => {} }, refreshContext() {} } })
-  const dKeepB = secKeep.register({ systemPrompt: { context() { return () => {} }, refreshContext() {} } })
   secKeep.note('win-keep', 'hi')
+  const dKeepB = secKeep.register({ systemPrompt: { context() { return () => {} }, refreshContext() {} } })
   await dKeepB()
-  assert.match(keepAFn({ session: { id: 'win-keep' } }), /Mood\nHEAD$/, '卸载旧 B 后宿主 A 活跃会话仍须正常渲染')
-  assert.equal(secKeep.said.size, 1)
+  assert.equal(keepAFn({ session: { id: 'win-keep' } }), '')
+  assert.equal(secKeep.said.size, 0)
+  secKeep.note('win-keep', 'fresh')
+  assert.match(keepAFn({ session: { id: 'win-keep' } }), /Mood\nHEAD$/, '仍在的 A 可以处理新输入')
   await dKeepA()
-  assert.equal(secKeep.said.size, 0, '最后一个宿主卸载后才清空 said')
+  assert.equal(secKeep.said.size, 0)
 })

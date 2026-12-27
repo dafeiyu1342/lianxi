@@ -54,12 +54,14 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         cognition.forgetEvidence?.(sid)
         return
       }
-      if (said.get(sid)?.profile) {
+      const input=said.get(sid)
+      // 临时参考仍有 30 秒时限，不能像普通工具续步一样延长。
+      if (input.archive && lifetime instanceof AbortSignal) input.lifetime=lifetime
+      if (input.profile) {
         cognition.forgetEvidence?.(sid)
         return
       }
       // 只有真实收件的普通回合可跟随工具续步。临时查档仍按原来的短时授权。
-      const input=said.get(sid)
       if (excludeId && !input.archive && signal instanceof AbortSignal && lifetime instanceof AbortSignal) {
         input.frame=signal
         input.turnSignal=AbortSignal.any([signal,lifetime])
@@ -73,7 +75,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
     const at = Date.now()
-    if (last && (last.at > at || last.turnSignal?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
+    if (last && (last.at > at || last.turnSignal?.aborted || last.lifetime?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
     if (last?.turnSignal && at-last.at>=30_000 && frame!==last.frame) return ''
     try {
       const currentEntry = said.get(windowId)
@@ -170,12 +172,25 @@ export function createSection({ cognition = null, logger = null, config, skillHi
             return ''
           }
           const single = slot?.version === 1 && slot.phase === 'request'
+          const entry = single && said.get(sid)
+          const frame = context?.signal
           let delivered
-          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm},context?.signal, myStaticMood)
+          const value = render(sid, single ? frame : undefined, confirm=>{delivered=confirm},frame, myStaticMood)
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try {
-              if (delivered) slot.accept(sid,text,delivered)
+              if (text && slot.revalidate === true) {
+                // 其他贡献者或同批追加事件可以在刷新后结束本轮。只准发出同一份仍有效的参考。
+                const current = () => entry && said.get(sid) === entry && activeRegistrations.includes(regEntry)
+                  && !frame?.aborted && !entry.turnSignal?.aborted && !entry.lifetime?.aborted
+                  && (!entry.frame || entry.frame === frame) && config?.engineEnabled !== false
+                slot.accept(sid, text, delivered, signal => {
+                  if ((signal && frame && signal !== frame) || !current()) return false
+                  if (render(sid, frame, () => {}, frame, myStaticMood) === value && current()) return true
+                  if (said.get(sid) === entry) cognition.forgetEvidence?.(sid)
+                  return false
+                })
+              } else if (delivered) slot.accept(sid,text,delivered)
               else slot.accept(sid,text)
             } catch {
               cognition.forgetEvidence?.(sid)
@@ -189,8 +204,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         },
       })
       return async () => {
+        if (!activeRegistrations.includes(regEntry)) return
         dropReg()
-        if (activeRegistrations.length === 0) said.clear()
+        said.clear()
         try { if (typeof dispose === 'function') await dispose() } finally {
           try { if (typeof hint === 'function') await hint() } finally {
             if (typeof fixed === 'function') await fixed()

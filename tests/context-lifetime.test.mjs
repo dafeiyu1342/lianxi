@@ -231,3 +231,39 @@ test('Mood 静态规则注册到 lianxi:cognition-rules 后动态端传 includeT
   assert.equal(seen.at(-1),undefined)
   await dNull()
 })
+
+test('单次参考在发出前复查同轮授权，撤权、换轮和卸载后不计交付', async () => {
+  const {preparing,requestBrief}=await import('../integrations/dsh/lianxi-request.mjs')
+  for (const mode of ['ok','withdraw','abort','replace','dispose','profile','temporary','changed','disabled']) {
+    let grant='SYN', delivered=0, dynamic
+    const life=new AbortController(), step=new AbortController()
+    const config={engineEnabled:true,selfEvolutionEnabled:true}
+    const sec=createSection({config,cognition:{
+      prime:async()=>{},renderBrief:()=>grant,
+      isProfileRequest:()=>mode==='profile',
+      isArchiveRequest:()=>mode==='temporary',
+    },profileHint:()=>grant,skillHint:(_id,offer)=>{
+      offer?.(()=>delivered++)
+      return 'cue'
+    }})
+    const stop=sec.register({systemPrompt:{context(def){dynamic=def.text;return ()=>{}},refreshContext(){}}})
+    const ctx={session:'a',signal:step.signal}
+    dynamic({...ctx,lianxiRequest:preparing})
+    await sec.prime('a','fixture','a1',step.signal,life.signal)
+    const req=requestBrief('a',{signal:step.signal,turn:1})
+    dynamic({...ctx,lianxiRequest:req.slot})
+    assert.equal(delivered,0)
+    if (mode==='replace') sec.note('a','fixture','a2')
+    if (mode==='abort' || mode==='temporary') life.abort()
+    if (mode==='dispose') await stop()
+    if (mode==='profile' || mode==='withdraw') grant=''
+    if (mode==='changed') grant='OTHER'
+    if (mode==='disabled') config.engineEnabled=false
+    const messages=req.project([])
+    assert.equal(messages.length,mode==='ok'?1:0,mode)
+    if (mode==='ok') assert.match(messages[0].content[0].text,/SYN/)
+    req.project([])
+    assert.equal(delivered,mode==='ok'?1:0,mode)
+    if (mode!=='dispose') await stop()
+  }
+})

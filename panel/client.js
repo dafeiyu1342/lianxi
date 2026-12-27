@@ -5246,7 +5246,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     function TurnMemory({sessionId,turn,seq,t}) {
       if (window.__LIANXI_PREVIEW__ || typeof sessionId !== 'string' || !sessionId.trim() ||
-          /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(sessionId.trim()) || turn?.status !== 'closed' ||
+          (!/^onebot-private-\d+(?:-[A-Za-z0-9][A-Za-z0-9-]{0,63})?$/u.test(sessionId) &&
+            /^(?:[a-z0-9_]+[-:])*group(?:[-:]|$)/i.test(sessionId.trim())) || turn?.status !== 'closed' ||
           !Number.isSafeInteger(turn.turn) ||
           turn.end?.data?.reason?.kind !== 'completed' || turn.end.data.turn !== turn.turn) return null
       // 只接受 DSH 结束节点的持久消息编号。流式片段和不支持该扩展点的旧宿主没有此编号。

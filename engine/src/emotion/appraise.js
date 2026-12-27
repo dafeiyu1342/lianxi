@@ -62,6 +62,17 @@ const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家
 const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经)*(?:告诉我|提到|表示|说过|说|觉得)/u
 const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
 
+// 仅认可引号外、末句明确声明的转述。仍需调用方确认是否夹有个人感受或纠正。
+export function isQuotedReport(text) {
+  const note = /[，,。！？!?；;\n]\s*我(?:只是|仅(?:仅)?是?|不过是)(?:在|[把将][^，,。！？!?；;\n]{1,12})?(?:引用|转述|复述)[^，,。！？!?；;\n但却我]{0,16}[。.]?\s*$/u.exec(text)
+  if (!note) return false
+  const before = text.slice(0, note.index)
+  return QUOTES.some(([open, close]) => {
+    const from = before.indexOf(open)
+    return from >= 0 && before.lastIndexOf(close) > from + open.length
+  })
+}
+
 function reportedRanges(text) {
   const ranges = []
   const addUntilClauseEnd = (from) => {

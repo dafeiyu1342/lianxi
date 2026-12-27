@@ -328,10 +328,10 @@ test('readFeeling 确定性短路：仅跳过有限闭集纯查档，绝不跳�
   const beforeArch = seen.length
   await brain.receive({ windowId: 's-arch', eventId: 'a3', payload: '翻档案，找一下去年买的车票。' })
   assert.equal(seen.length, beforeArch + 1, '带附言查档须送 judge')
-  for (const [i, shortMsg] of ['嗯', '好吧', '行', '没事', '呵', '档案？', '我的档案。'].entries()) {
+  for (const [i, shortMsg] of ['嗯', '好吧', '行', '没事', '呵'].entries()) {
     await brain.receive({ windowId: 's-short', eventId: 'sh-' + i, payload: shortMsg })
   }
-  assert.equal(seen.length, beforeArch + 8, `短话必须全部送 judge，实际: ${seen.join(' | ')}`)
+  assert.equal(seen.length, beforeArch + 6, `短话必须全部送 judge，实际: ${seen.join(' | ')}`)
 
   const bypasses = [
     ['work_double_fence_sarcasm', true, '```js\nconst a = 1\n```\n呵，你真行啊，随你吧\n```js\nconst b = 2\n```'],

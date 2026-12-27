@@ -49,7 +49,7 @@ import { toneOf, tonesOf, toneMatch } from '../memory/tone.js'
 import { reconsolidate, settleIfLight } from '../memory/reconsolidate.js'
 import { createPsyche, coreAffect, emotionArousal } from '../emotion/psyche.js'
 import { createVoice } from '../emotion/voice.js'
-import { appraiseText, normalizeJudged } from '../emotion/appraise.js'
+import { appraiseText, isQuotedReport, normalizeJudged } from '../emotion/appraise.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { createNeurochem } from '../emotion/neurochem.js'
 import { createLoop } from '../loop/loop.js'
@@ -659,7 +659,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         judgeConnection = connection
       }
       const lingering = activeLingering(windowId, effectiveWork)
-      return judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
+      const result = await judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
         valid: () => {
           if (signal?.aborted || connection?.aborted || !model.connected() || Date.now() >= expires
               || config.feelEnabled === false || config.modelJudgeEnabled === false || (work || config.workModeEnabled) !== effectiveWork) return false
@@ -667,6 +667,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           const current = activeLingering(windowId)
           return current?.kind === lingering.kind && current.level === lingering.level
         } })
+      // 明确声明只是在转述带引号的话时，按引号外的本人表达判断。转折、纠正和未消的余韵仍交给模型。
+      if (result && !result.corrected && !lingering && isQuotedReport(text) && !hasRuleEmotionClue(appraiseText(text))) return null
+      // 事实更正容易被带上示例中唯一的「吃醋」。只过滤孤立标签，保留纠正、主情绪和真实的关系语境。
+      if (result?.corrected && !lingering && result.nuances.length === 1 && result.nuances[0] === 'jealous') {
+        const cue = /醋|嫉妒|占有|冷落|在乎|偏心|被取代|撒娇|喜欢|爱|陪|恋|前任|别人|另一个|其他人|她|他|jealous|possessive/iu
+        if (!cue.test(text) && !context.slice(-4).some(turn => cue.test(turn.text))) result.nuances = []
+      }
+      return result
     }, limit, signal)
   }
 

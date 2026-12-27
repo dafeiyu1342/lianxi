@@ -76,7 +76,19 @@ test('明确否认和敷衍的道歉不会当作安抚，自己认错与指出�
   assert.equal(appraiseText('你搞错了。').corrected,true)
 })
 
-test('同窗隔夜仍保留最近四句的判读语境，不引入其他窗口的内容或超出归档周期的旧句',async t=>{
+test('示例主题和示例联想词不会随有效情绪一起写回，原句用到同词时保留', async()=>{
+  const judge=createJudge({ask:async()=>JSON.stringify({feelings:{喜:.4},about:'我的短主题',cues:['短词','海风']})})
+  const clean=await judge('海风吹在脸上真舒服')
+  assert.equal(clean.feelings.喜,.4)
+  assert.notEqual(clean.about,'我的短主题')
+  assert.deepEqual(clean.cues,['海风'])
+  const literal=await judge('我的短主题是用短词写海风')
+  assert.equal(literal.about,'我的短主题')
+  assert.deepEqual(literal.cues,['短词','海风'])
+  assert.equal(parseJudgeReply('{"feelings":{},"cues":["短词"]}','有点担心'),null)
+})
+
+async function feelingFixture(t, response={feelings:{思:.1}}) {
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-emotion-context-'))
   writeFileSync(join(dataRoot,'config.json'),JSON.stringify({modelEnabled:true,chatModel:'fixture',
     chatApiEndpoint:'https://fixture.invalid/v1',modelJudgeEnabled:true,embedMode:'off',sleepEnabled:false,
@@ -86,7 +98,7 @@ test('同窗隔夜仍保留最近四句的判读语境，不引入其他窗口�
   const brain=createBrain({dataRoot,now:()=>now,chatFetch:async(_url,init)=>{
     const prompt=JSON.parse(init.body).messages.at(-1).content
     prompts.push(prompt)
-    return Response.json({choices:[{message:{content:'{"feelings":{"思":0.1}}'},finish_reason:'stop'}]})
+    return Response.json({choices:[{message:{content:JSON.stringify(response)},finish_reason:'stop'}]})
   }})
   t.after(()=>{brain.studio.close();brain.store.close();rmSync(dataRoot,{recursive:true,force:true})})
   brain.saveSecret('main','local-synthetic')
@@ -97,14 +109,65 @@ test('同窗隔夜仍保留最近四句的判读语境，不引入其他窗口�
     await brain.receive({payload,windowId,eventId:'event-'+(++n)})
     await brain.endTurn(windowId)
   }
+  return {say,prompts,brain,advance:ms=>{now+=ms}}
+}
+
+test('单纯纠正事实不能凭示例生出醋意，当前、上文或余韵有关系线索时保留',async t=>{
+  const {say,brain}=await feelingFixture(t,{feelings:{忧:.2},corrected:true,nuances:['吃醋']})
+  const view=id=>brain.experience.view(id)
+  await say('你算错了，是十七页。','a')
+  assert.ok(!view('a').nuances?.includes('jealous'))
+  assert.notEqual(view('a').lingering?.kind,'jealous')
+  await say('你说错了，我没有去陪别人。','b')
+  assert.ok(view('b').nuances.includes('jealous'))
+  await say('是我听错了时间。','b')
+  assert.ok(view('b').nuances.includes('jealous'))
+  await brain.receive({payload:'我怕被冷落。',windowId:'c',eventId:'c-first',judged:{feelings:{思:.1}}})
+  await brain.endTurn('c')
+  await say('刚才你记反了。','c')
+  assert.ok(view('c').nuances.includes('jealous'))
+  await brain.receive({payload:'外面下雨了。',windowId:'d',eventId:'d-first',judged:{feelings:{怒:.5},nuances:['吃醋']}})
+  await brain.endTurn('d')
+  assert.equal(view('d').lingering?.kind,'jealous')
+  await say('刚才你说反了。','d')
+  assert.ok(view('d').nuances.includes('jealous'))
+})
+
+test('当事人明确仅转述带引号的话，保留判读机会但不继承旁人的情绪',async t=>{
+  const {say,prompts,brain}=await feelingFixture(t,{feelings:{忧:.4},userFeels:{忧:.3},nuances:['吃醋']})
+  const seen=prompts.length
+  await say('同学说“好害怕”，我只是转述。','a')
+  await say('剧中那句「我气死了」是配音，我仅仅是引用这句台词。','b')
+  assert.equal(prompts.length,seen+2)
+  assert.equal(brain.status().model.rules,2)
+  assert.equal(brain.status().model.judge,0)
+  assert.deepEqual(brain.psyche.caresView(),[])
+  await say('同学说“好害怕”，我只是转述，但听得我也有点难过。','c')
+  await say('我今天很难过。有人说“好害怕”，我只是转述。','d')
+  await say('“好害怕”也是我的感受。','e')
+  assert.equal(brain.status().model.judge,3)
+})
+
+test('单独的档案名或反问可能是在纠正，不应视为查档动作',async t=>{
+  const {say,prompts}=await feelingFixture(t)
+  for (const text of ['档案？','我的档案。']) {
+    const before=prompts.length
+    await say(text)
+    assert.equal(prompts.length,before+1)
+    assert.ok(prompts.at(-1).includes(JSON.stringify(text)))
+  }
+})
+
+test('同窗隔夜仍保留最近四句的判读语境，不引入其他窗口的内容或超出归档周期的旧句',async t=>{
+  const {say,prompts,advance}=await feelingFixture(t)
   for(const sentence of ['开场白','先聊一会','项目开始','不用改标题','你又改了标题']) await say(sentence)
   await say('另一边的私聊','b')
-  now+=8*3600_000
+  advance(8*3600_000)
   await say('你可真行啊')
   const current=prompts.at(-1)
   for (const bit of ['先聊一会','项目开始','不用改标题','你又改了标题']) assert.ok(current.includes(bit),bit)
   assert.doesNotMatch(current,/开场白|另一边的私聊/u)
-  now+=4*86400_000
+  advance(4*86400_000)
   await say('晚上好')
   assert.doesNotMatch(prompts.at(-1),/改标题|你可真行啊/u)
 })

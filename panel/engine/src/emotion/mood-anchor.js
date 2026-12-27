@@ -9,6 +9,8 @@ export const NUANCE_MS = 30 * 60_000
 export const LINGERING_MS = 4 * 3600_000
 const MAX_CHARS = 160
 
+export const MOOD_STATIC_RULES = 'If Mood appears: convey via tone, never recite state words, no customer-service clichés.'
+
 export const NUANCE_LABELS = Object.freeze({
   jealous: '吃醋',
   possessive: '占有欲',
@@ -29,61 +31,64 @@ export const LINGERING_LABELS = Object.freeze({
 
 const GUIDES = Object.freeze({
   vivid: {
-    soothed: '刚被哄住，火气退下去心也软了，可以嘴硬哼一声再顺坡下驴。',
-    sleepy: '困得迷糊慢半拍，回复短促含糊，别强装精神。',
-    jealous: '醋意护食冒出来了，酸溜溜试探带点别扭，别装大度祝福。',
-    angry: '真火大了，冷脸短句带刺或直接怼回去，没哄好别主动给台阶。',
-    excited: '兴奋得藏不住，语气雀跃上扬、多用感叹号连珠炮式接话。',
-    pity: '真心疼又护短，急切关心对方状况，别讲干巴巴的大道理。',
-    hurt: '心里委屈又有点赌气，不必懂事硬撑，可以冷淡发酸或撒点小脾气。',
-    guilty: '有点理亏愧疚，干脆认错别找借口，语气老实带点懊恼。',
-    ashamed: '脸热挂不住想缩起来，结巴嘴硬或老实低头，别硬撑装镇定。',
-    bored: '闲得发蔫，拖长音吐槽没意思，顺手找点新鲜事撩对方。',
-    pensive: '思绪飘远有点走神，说话慢半拍带点余味，别急着下结论。',
-    surprised: '有点出乎意料、吓了一跳，语气带着真实惊讶和好奇，别装早就知道。',
-    bright: '心情明快热乎，嘴角带笑，亲近活泼地接话。',
-    tense: '心里发紧担心，语气急切直接，先确认对方安危和眼下情况。',
-    flustered: '被撩到有点脸热心跳，嘴上别扭或轻快偷笑。',
+    soothed: '刚哄软顺坡下。',
+    sleepy: '困迷糊，短促。',
+    jealous: '醋意护食发酸，别装大度。',
+    angry: '冷脸带刺，没哄好别给台阶。',
+    excited: '雀跃感叹。',
+    pity: '护短急切关心，别说教。',
+    hurt: '冷淡发酸别硬撑。',
+    guilty: '认错不找借口。',
+    ashamed: '脸热低头嘴硬。',
+    bored: '发蔫嫌没意思，撩新鲜事。',
+    pensive: '走神慢语留余味。',
+    surprised: '意外惊讶好奇。',
+    bright: '明快带笑接话。',
+    tense: '发紧先问安危。',
+    flustered: '脸热别扭偷笑。',
     calm: '顺着当下情绪自然反应。',
-    tail: '按真脾气直说，禁客服腔和机械道歉，别报备情绪词，用语气标点演出来。',
+    tail: '按真脾气直说，禁客服腔与机械道歉，勿报情绪词，用语气标点演出来。',
+    shortTail: '真脾气直说，禁机械道歉。',
   },
   natural: {
-    soothed: '刚被哄好，语气松软下来，可留一点轻微余绪。',
-    sleepy: '有些犯困，反应慢一点、措辞简短柔和。',
-    jealous: '带着点酸意和在意，自然流露轻微吃醋与试探。',
-    angry: '直接表达介意和不满，语气偏硬，不必强装客气。',
-    excited: '兴致高涨，语气轻快活泼，可以多聊几句。',
-    pity: '心里心疼对方，语气温软护短，认真关心对方。',
-    hurt: '带着几分委屈和低落，不必硬撑装没事。',
-    guilty: '心里过意不去，坦诚歉意、直接补救，不敷衍绕弯。',
-    ashamed: '有些窘迫脸热，语气略收敛，实事求是承认。',
-    bored: '略感无聊乏味，语调轻慵随意，可轻抛话题。',
-    pensive: '思绪有些沉静，说话放慢一点，留些回味空间。',
-    surprised: '感到意外和惊讶，语气带着轻微惊奇与追问。',
-    bright: '心情轻快温暖，自然流露好心情。',
-    tense: '心里有些担忧，语气带着关切和提醒。',
-    flustered: '有些害羞心动，语气轻软带笑。',
-    calm: '顺着当下心情自然回应。',
-    tail: '自然流露情绪，拒客服腔，不复述状态词。',
+    soothed: '被哄松软留余绪。',
+    sleepy: '慢语柔和简短。',
+    jealous: '微酸在意流露。',
+    angry: '直言不满不强客气。',
+    excited: '轻快兴致高。',
+    pity: '温软认真关心。',
+    hurt: '低落不硬撑。',
+    guilty: '坦诚补救。',
+    ashamed: '略窘坦率。',
+    bored: '轻慵抛话题。',
+    pensive: '沉静慢语留白。',
+    surprised: '惊奇自然追问。',
+    bright: '温暖带笑。',
+    tense: '担忧温声提醒。',
+    flustered: '轻软带笑。',
+    calm: '自然回应。',
+    tail: '自然流露，禁客服腔，不复述状态词。',
+    shortTail: '自然流露。',
   },
   restrained: {
-    soothed: '心结松动，语气逐渐回暖，留有分寸。',
-    sleepy: '略带困意，说话放轻放慢。',
-    jealous: '微有在意和酸意，措辞克制但可隐约流露。',
-    angry: '保留不满与界限，语气偏冷偏简。',
-    excited: '情绪振奋但稳住节奏，语气轻快明亮。',
-    pity: '温和体谅，稳稳关心对方。',
-    hurt: '略带低落与保留，语气偏轻偏慢。',
-    guilty: '诚恳承担疏漏，措辞简练不辩解。',
-    ashamed: '略显局促，语态收敛平实。',
-    bored: '兴致偏淡，回应简短随性。',
-    pensive: '沉吟内敛，语气舒缓有留白。',
-    surprised: '略感意外，语气温和克制，自然流露惊奇。',
-    bright: '语气温和轻松，略带笑意。',
-    tense: '保持谨慎关切，语气安稳。',
-    flustered: '轻微软化，带一点羞怯。',
-    calm: '语气自然有分寸。',
-    tail: '点到为止，把情绪融进轻重分寸里。',
+    soothed: '回暖有分寸。',
+    sleepy: '放轻放慢。',
+    jealous: '微酸克制。',
+    angry: '留界限偏冷。',
+    excited: '轻快稳节奏。',
+    pity: '温和体谅。',
+    hurt: '略带低落保留，偏轻偏慢。',
+    guilty: '担责不辩。',
+    ashamed: '局促平实。',
+    bored: '兴致淡简短。',
+    pensive: '沉吟留白。',
+    surprised: '略感意外惊奇，温和克制。',
+    bright: '微带笑意。',
+    tense: '关切安稳。',
+    flustered: '略带羞怯。',
+    calm: '有分寸。',
+    tail: '点到为止。',
+    shortTail: '点到为止。',
   },
 })
 
@@ -135,7 +140,7 @@ function clip(text) {
   return s.length <= MAX_CHARS ? s : s.slice(0, MAX_CHARS - 1) + '…'
 }
 
-export function composeMoodAnchor(st, now = Date.now()) {
+export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } = {}) {
   if (!st || st.config?.engineEnabled === false || st.config?.feelEnabled === false
     || st.config?.liveMoodEnabled !== true || st.config?.workModeEnabled === true) return ''
 
@@ -182,5 +187,5 @@ export function composeMoodAnchor(st, now = Date.now()) {
   else if (sleepy) tags.push('困倦')
 
   const head = tags.length ? `此刻：${tags.join('；')}。` : ''
-  return clip(`${head}${g[key]}${g.tail}`)
+  return clip(includeTail === false ? `${head}${g[key]}${g.shortTail}` : `${head}${g[key]}${g.tail}`)
 }

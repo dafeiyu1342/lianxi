@@ -40,7 +40,7 @@ const VACUUM_AT = 500
 /** 已经被「沉淀 / 反思 / 泛化」消化过的情景记录才会被清；没消化的、受保护的、没沉寂的一律不动。 */
 const DIGESTED_TAGS = ['consolidated', 'reflected', 'generalized']
 
-export function createRetention({ store, audit, config, dataRoot, now = Date.now } = {}) {
+export function createRetention({ store, audit, config, dataRoot, now = Date.now, onPurge } = {}) {
   let lastRunAt = null            // 内存缓存；真正的记录在 meta 里
   let statsCache = null           // { at, value }：面板每秒读状态，统计不能每秒都去 COUNT
 
@@ -138,6 +138,7 @@ export function createRetention({ store, audit, config, dataRoot, now = Date.now
       if (total >= VACUUM_AT) { try { store.exec('VACUUM') } catch { /* 同上 */ } }
       // 清理留痕：只记条数，只在真清掉了东西时才记（清理日志自己不能又制造日志）
       try { audit.record('retention_run', { payload: { purged, at: t } }) } catch { /* 留不下痕也不能让清理失败 */ }
+      try { onPurge?.(purged) } catch { /* 回调失败不影响清理 */ }
     }
     const result = { at: t, purged, total, errors: Object.keys(errors).length ? errors : undefined }
     lastRunAt = t

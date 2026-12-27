@@ -1,6 +1,6 @@
 # 安装说明
 
-版本 <!--v-->1.4.0-preview.8<!--/v-->
+版本 <!--v-->1.4.0-preview.9<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
@@ -60,14 +60,14 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ### 选择缓存行为
 
-`preview.8` 沿用 `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪判读固定前缀和一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。仅升级面板无法更新旧副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
+`preview.9` 沿用 `preview.8` / `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪锚点与判读固定前置、群聊按会话工具过滤、睡眠按会话批量复述与一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。仅升级面板无法更新旧副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
 
 ### 用独立 Web 配置试装
 
 **需要单次记忆参考和按主题翻档时**，从预览包或源码根目录运行下面的命令。脚本只操作新建目录，支持已核对的 DSH 0.3.0-rc.4 安装。复制的宿主和插件共需约 1 GB 空间。可预先将 `TMPDIR` 指向数据盘上的可写目录。示例使用 Linux、Bash、Node.js 和 pnpm。
 
 ```bash
-bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.8.tgz
+bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.9.tgz
 ```
 
 将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录，默认工作区位于该目录的 `work/deepseek-harness/default-workspace`。脚本不会复制现有账户、聊天、模型配置或密钥。
@@ -82,7 +82,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.4.0-preview.8.tgz
 (
   set -eu
   umask 077
-  package="$PWD/local-lianxi-panel-1.4.0-preview.8.tgz"
+  package="$PWD/local-lianxi-panel-1.4.0-preview.9.tgz"
   test -f "$package"
   trial=$(mktemp -d)
   mkdir -p "$trial/home" "$trial/work" "$trial/data"

@@ -94,8 +94,39 @@ export function isModelReady({ config = {}, apiKey = null } = {}) {
   return typeof apiKey === 'string' && apiKey.length > 0
 }
 
+// 仅逐条显式登记已核实的不可变纯非推理固定日期快照精确 ID（区分大小写、零笛卡尔积、零滚动/无日期别名）；
+// 任何推理、混合思考、滚动别名、无日期名称、已停服旧快照、未核验前缀或未知新模型一律保留 modelMaxTokens。
+const NON_REASONING_SNAPSHOTS = new Set([
+  // OpenAI 官方固定日期非推理快照
+  'gpt-4o-2024-05-13',
+  'gpt-4o-2024-08-06',
+  'gpt-4o-2024-11-20',
+  'gpt-4o-mini-2024-07-18',
+  'gpt-4.1-2025-04-14',
+  'gpt-4.1-mini-2025-04-14',
+  'gpt-4.1-nano-2025-04-14',
+  // Qwen 官方 2507 纯非思考固定快照（API 与 HuggingFace 精确 ID）
+  'qwen3-4b-instruct-2507',
+  'qwen3-30b-a3b-instruct-2507',
+  'qwen3-235b-a22b-instruct-2507',
+  'Qwen/Qwen3-4B-Instruct-2507',
+  'Qwen/Qwen3-30B-A3B-Instruct-2507',
+  'Qwen/Qwen3-235B-A22B-Instruct-2507',
+  // 智谱官方固定日期非思考快照
+  'glm-4-flash-250414',
+  'glm-4-air-250414',
+  // DeepSeek-V3-0324 官方 HF 与 OpenRouter 精确快照 ID
+  'deepseek-ai/DeepSeek-V3-0324',
+  'deepseek/deepseek-chat-v3-0324',
+  // Mistral 官方固定日期非推理快照
+  'mistral-large-2411',
+  'mistral-small-2503',
+])
+
+const isKnownNonReasoningModel = (m) => typeof m === 'string' && NON_REASONING_SNAPSHOTS.has(m)
+
 // 保持字符串调用接口。系统提示及用户文本由业务方提供，原样交给协议层。
-export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose, responseFormat } = {}) {
+export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, signal, timeoutMs, purpose, responseFormat, maxTokens } = {}) {
   const c = normalizeModelConfig(cfg)
   if (c.chatChannel !== 'host' && !endpointOk(c.chatApiEndpoint)) {
     return { ok:false, errorCode:'bad_response', reason:'端点必须是合法的 http(s) 地址' }
@@ -104,13 +135,19 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
   const messages = []
   if (typeof cfg.system === 'string' && cfg.system.trim()) messages.push({role:'system', content:cfg.system})
   messages.push({role:'user', content:String(prompt)})
+  const rawModel = typeof cfg?.chatModel === 'string' ? cfg.chatModel.trim() : ''
+  const effectiveMaxTokens = (rawModel === c.chatModel && isKnownNonReasoningModel(rawModel) && Number.isFinite(maxTokens) && maxTokens > 0)
+    ? Math.min(c.modelMaxTokens, Math.max(16, Math.round(maxTokens)))
+    : c.modelMaxTokens
   const result = await generateText({
     provider: c.chatChannel === 'host' ? 'host' : 'openai-compatible', hostLlm, hostProvider: c.chatHostProvider,
     endpoint: c.chatApiEndpoint || DEFAULT_CHAT_ENDPOINT, apiKey: cfg.apiKey, model: c.chatModel, messages,
-    maxTokens: c.modelMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose, responseFormat,
+    maxTokens: effectiveMaxTokens, temperature: c.modelTemperature, fetchFn, signal, purpose, responseFormat,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(c.modelTimeoutMs, timeoutMs) : c.modelTimeoutMs,
   })
-  return result.ok ? { ok:true, text:result.text } : { ...result, reason:providerReason(result) }
+  return result.ok
+    ? { ok:true, text:result.text, finishReason:result.finishReason ?? null }
+    : { ...result, reason:providerReason(result) }
 }
 
 /**
@@ -120,16 +157,17 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
  * provider 调不通时抛出仅含短码和 HTTP 状态的异常，供 llm.call 转换。
  *
  * @param {{ config?: object, apiKey?: string|null, fetchFn?: Function, hostLlm?: object }} input
- * @returns {null | ((prompt: string, opts?: object) => Promise<string>)}
+ * @returns {null | ((prompt: string, opts?: object) => Promise<string | { text: string, finishReason: string|null }>)}
  */
 export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, hostLlm } = {}) {
   if (!isModelReady({ config, apiKey })) return null
   const cfg = normalizeModelConfig(config)
+  const rawModelUnchanged = typeof config?.chatModel === 'string' && config.chatModel.trim() === cfg.chatModel
   const base = { ...cfg, apiKey }
   return async function provider(prompt, opts = {}) {
-    const { system, purpose, signal, timeoutMs, responseFormat } = opts
-    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs, responseFormat })
+    const { system, purpose, signal, timeoutMs, responseFormat, maxTokens, includeMeta } = opts
+    const r = await chatComplete({ ...base, system }, prompt, { fetchFn, hostLlm, purpose, signal, timeoutMs, responseFormat, maxTokens: rawModelUnchanged ? maxTokens : undefined })
     if (!r.ok) throw new ProviderError(r)
-    return r.text
+    return includeMeta === true ? { text: r.text, finishReason: r.finishReason ?? null } : r.text
   }
 }

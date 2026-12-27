@@ -17,11 +17,22 @@ export class ProviderError extends Error {
     super(providerReason(result))
     this.errorCode = result.errorCode
     this.status = result.status
+    this.finishReason = result.finishReason ?? null
+    this.truncated = result.truncated === true
   }
 }
 
 function failure(error) {
-  if (error instanceof ProviderError) return failed(error.errorCode, error.status)
+  if (error instanceof ProviderError) {
+    const base = failed(error.errorCode, error.status)
+    if (error.truncated === true) {
+      base.truncated = true
+      if (error.finishReason) base.finishReason = error.finishReason
+    } else if (error.finishReason) {
+      base.finishReason = error.finishReason
+    }
+    return base
+  }
   switch (error?.code ?? error?.name) {
     case 'AUTH': return failed('auth')
     case 'RATE_LIMIT': return failed('rate_limit')
@@ -100,18 +111,26 @@ export function echoedSecret(text, { apiKey, headers }) {
 }
 
 const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null
-const endings = new Set(['stop','length','max-tokens','content_filter','end_turn','max_tokens','stop_sequence'])
+const isLengthEnding = (r) => typeof r === 'string' && ['length', 'max_tokens', 'max-tokens', 'max_output_tokens'].includes(r.trim().toLowerCase())
+const endings = new Set(['stop','length','max-tokens','content_filter','end_turn','max_tokens','stop_sequence','max_output_tokens'])
 
 const failedEnding = reason => typeof reason === 'string' &&
   /^(?:error|failed|failure|aborted|cancelled|canceled)$/i.test(reason.trim())
 
 function answer(text, input, output, reason, total) {
-  if (typeof text !== 'string' || !text.trim() || failedEnding(reason)) return failed('bad_response')
+  const normalizedReason = typeof reason === 'string' ? reason.trim().toLowerCase() : reason
+  if (typeof text !== 'string' || !text.trim()) {
+    if (isLengthEnding(reason)) {
+      return { ...failed('bad_response'), finishReason: normalizedReason, truncated: true }
+    }
+    return failed('bad_response')
+  }
+  if (failedEnding(reason)) return failed('bad_response')
   const usage = { input:tokens(input), output:tokens(output) }
   if (total != null && (tokens(total) == null ||
       (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
   return { ok:true, text:text.trim(), usage,
-    finishReason: endings.has(reason) ? reason : null }
+    finishReason: endings.has(normalizedReason) ? normalizedReason : null }
 }
 
 async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, temperature }, signal) {

@@ -12,8 +12,8 @@ export const RULES_NAME = 'lianxi:cognition-rules'
 export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
   if (enabled!==true) return ''
   return workMode
-    ? '先说结论。没验证是否能用、完成或恢复时，第一句必须是“还不能确认”，再给一步核实办法。回退先核对备份。'
-    : '只回应对方说出的处境。想倾诉时先听，未经请求不急着给建议。明确提问时直接回答，不替人揣测动机。'
+    ? '先给结论；没验证可用、完成或恢复时，首句须说“还不能确认”并给核实一步；回退先查备份。'
+    : '只回应所说处境；倾诉先听勿擅给建议；明确提问直接答，不揣测动机。'
 }
 
 /**
@@ -26,6 +26,8 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
 export function createSection({ cognition = null, logger = null, config, skillHint, profileHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
+  let staticMoodRules = false
+  let staticMoodGen = 0
   // DSH 为每轮提供独立的 AbortSignal。扩展须在本会话预检和最终请求两处均存在。
   const transientTurns = new WeakMap()
   const canUseArchive = (sid, signal) => !!signal && !signal.aborted && transientTurns.get(signal) === sid
@@ -67,7 +69,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId, signal, onOffer, frame=signal) {
+  function render(sessionId, signal, onOffer, frame=signal, useStaticMood=staticMoodRules) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
@@ -75,13 +77,25 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     if (last && (last.at > at || last.turnSignal?.aborted || (!last.turnSignal && at-last.at>=30_000))) said.delete(windowId)
     if (last?.turnSignal && at-last.at>=30_000 && frame!==last.frame) return ''
     try {
-      const { message = '', excludeId, archive, profile } = said.get(windowId) ?? {}
+      const currentEntry = said.get(windowId)
+      const { message = '', excludeId, archive, profile } = currentEntry ?? {}
       if (archive && !canUseArchive(windowId, signal)) return ''
       if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
         const memoryText = cognition.renderBrief({ windowId, message, excludeId })
-        const moodText = typeof cognition.renderMood === 'function' ? cognition.renderMood({ windowId }) : ''
+        const sig = typeof cognition.moodKey === 'function' ? cognition.moodKey(windowId) : null
+        const staticTail = !!useStaticMood
+        const freezeMood = !!(sig && currentEntry?.turnSignal && !currentEntry.turnSignal.aborted && frame && frame === currentEntry.frame)
+        let moodText
+        if (freezeMood && currentEntry.moodCache && currentEntry.moodCache.frame === frame && currentEntry.moodCache.sig === sig && currentEntry.moodCache.staticTail === staticTail) {
+          moodText = currentEntry.moodCache.text
+        } else {
+          moodText = typeof cognition.renderMood === 'function'
+            ? cognition.renderMood({ windowId, ...(staticTail ? { includeTail: false } : {}) })
+            : ''
+          if (freezeMood) currentEntry.moodCache = { frame, sig, staticTail, text: moodText }
+        }
         const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
         const mood = typeof moodText === 'string' ? moodText.trim() : ''
         const sections=[]
@@ -117,10 +131,16 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       return null
     }
     const rules = brief && typeof cognition.briefRules === 'string' ? cognition.briefRules.trim() : ''
+    const moodRules = brief && typeof cognition.moodRules === 'string' ? cognition.moodRules.trim() : ''
+    const fixedText = rules && moodRules ? rules + '\n' + moodRules : rules
     const hasSection = typeof service.section === 'function'
-    const fixed = rules && hasSection ? service.section({
-      name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: rules,
+    const registeredFixed = !!(fixedText && hasSection)
+    const fixed = registeredFixed ? service.section({
+      name: RULES_NAME, order: SECTION_ORDER - 1, interpolate: false, text: fixedText,
     }) : null
+    const myGen = ++staticMoodGen
+    let myStaticMood = typeof fixed === 'function' && !!(moodRules && rules)
+    staticMoodRules = myStaticMood
     let hint
     try {
       // DSH 只发送非空段。读取实时配置，关闭时不输出文字，开关不必重建宿主。
@@ -147,7 +167,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
           }
           const single = slot?.version === 1 && slot.phase === 'request'
           let delivered
-          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm},context?.signal)
+          const value = render(sid, single ? context.signal : undefined, confirm=>{delivered=confirm},context?.signal, myStaticMood)
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try {
@@ -165,13 +185,25 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         },
       })
       return async () => {
+        myStaticMood = false
+        if (myGen === staticMoodGen) staticMoodRules = false
         said.clear()
-        try { await dispose?.() } finally {
-          try { await hint?.() } finally { await fixed?.() }
+        try { if (typeof dispose === 'function') await dispose() } finally {
+          try { if (typeof hint === 'function') await hint() } finally {
+            if (typeof fixed === 'function') await fixed()
+          }
         }
       }
     } catch (error) {
-      try { hint?.() } finally { fixed?.() }
+      myStaticMood = false
+      if (myGen === staticMoodGen) staticMoodRules = false
+      try {
+        if (typeof hint === 'function') Promise.resolve(hint()).catch(() => {})
+      } catch {} finally {
+        try {
+          if (typeof fixed === 'function') Promise.resolve(fixed()).catch(() => {})
+        } catch {}
+      }
       throw error
     }
   }

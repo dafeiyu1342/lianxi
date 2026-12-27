@@ -12,7 +12,7 @@ const LINGERING_TTL_MS = 4 * 3600e3
 const LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
 const NEGATIVE_LINGERING = new Set(['angry', 'hurt', 'jealous', 'sulking'])
 const CONTACT_BACKFILL = 'experience:contact-backfill-v1-legacy-tags'
-export const groupSession = id => typeof id === 'string' && /^(?:[a-z0-9_]+[-:])?group(?:[-:]|$)/i.test(id.trim())
+export const groupSession = id => typeof id === 'string' && /^(?:(?:[a-z0-9_]+[-:])+)?group(?:[-:]|$)/i.test(id.trim())
 
 // 快照中的待回应状态只需要验证原会话，不能存放可直接读取的会话名。
 export function sessionKey(windowId) {

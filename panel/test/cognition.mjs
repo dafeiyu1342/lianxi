@@ -278,3 +278,80 @@ test('兼容宿主不预取冷档，扩展的查档能力只限原会话与同�
   assert.deepEqual(rendered.slice(1),[['甲',''],['甲','']])
   await dispose()
 })
+
+test('Round 7：section 返回非函数对象时，卸载与回滚均不抛 TypeError', async () => {
+  const nonFn = { dispose() {} }
+  const sec = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+  const dispose = sec.register({
+    systemPrompt: {
+      section: () => nonFn,
+      context: () => () => {},
+      refreshContext() {},
+    },
+  })
+  await dispose()
+
+  const secFail = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+  assert.throws(() => secFail.register({
+    systemPrompt: {
+      section: () => nonFn,
+      context() { throw Error('boom') },
+      refreshContext() {},
+    },
+  }), /boom/)
+
+  // Round 8：同步回滚期间 hint()/fixed() 返回异步 rejected Promise 不触发 unhandledRejection
+  let unhandled = null
+  const onRej = (e) => { unhandled = e }
+  process.once('unhandledRejection', onRej)
+  try {
+    const secRej = createSection({ cognition: { briefRules: 'rule', moodRules: 'mood', renderBrief: () => '' } })
+    assert.throws(() => secRej.register({
+      systemPrompt: {
+        section: ({ name }) => async () => { throw Error(name + '_async_rollback') },
+        context() { throw Error('main_boom') },
+        refreshContext() {},
+      },
+    }), /main_boom/)
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(unhandled, null, '回滚期异步 rejection 必须被吸收，不得触发 unhandledRejection')
+  } finally {
+    process.off('unhandledRejection', onRej)
+  }
+
+  // Round 14：双重 register（无 section 旧宿主 + 有 section 新宿主）互不污染 staticMoodRules
+  const calls = []
+  const secDual = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => { calls.push(opts.includeTail); return opts.includeTail === false ? 'HEAD' : 'HEAD TAIL' },
+    },
+  })
+  let oldTextFn = null
+  let newTextFn = null
+  const dOld = secDual.register({
+    systemPrompt: {
+      context(spec) { oldTextFn = spec.text; return () => {} },
+      refreshContext() {},
+    },
+  })
+  const dNew = secDual.register({
+    systemPrompt: {
+      section: () => () => {},
+      context(spec) { newTextFn = spec.text; return () => {} },
+      refreshContext() {},
+    },
+  })
+  secDual.note('win-dual', 'hi')
+  assert.match(oldTextFn({ session: { id: 'win-dual' } }), /HEAD TAIL/, '旧宿主必须保持完整心境尾句')
+  assert.equal(calls.at(-1), undefined)
+  assert.match(newTextFn({ session: { id: 'win-dual' } }), /Mood\nHEAD$/, '新宿主使用精简心境')
+  assert.equal(calls.at(-1), false)
+  await dNew()
+  secDual.note('win-dual', 'hi2')
+  assert.match(newTextFn({ session: { id: 'win-dual' } }), /HEAD TAIL/, '卸载新宿主后其回调恢复完整心境')
+  assert.match(secDual.render('win-dual'), /HEAD TAIL/, '卸载新宿主后直接 render 恢复完整心境')
+  await dOld()
+})

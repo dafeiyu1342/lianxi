@@ -500,6 +500,36 @@ export async function apply(ctx, config) {
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
 
+  // 群聊中 brain 硬拒感受/手记/画笔（仅允许联网搜索）；在宿主创建群聊 agent 时提前限制工具列表。
+  // 工作模式绝不过滤工具（引擎允许工作模式调用）。
+  if (engine.brain !== null && typeof ctx.on === 'function') {
+    try {
+      const isGroup = (id) => engine.nerveRoute?.groupSession?.(id) ?? /^(?:(?:[a-z0-9_]+[-:])+)?group(?:[-:]|$)/i.test(String(id).trim())
+      const sessionIdOf = (agent) => (typeof agent?.session?.id === 'string' && agent.session.id.trim())
+        ? agent.session.id : (typeof agent?.id === 'string' ? agent.id : '')
+      const restrictGroupAgent = (agent) => {
+        const id = sessionIdOf(agent)
+        if (!id || !isGroup(id) || typeof agent?.ctx?.tools?.restrict !== 'function') return
+        try {
+          agent.ctx.tools.restrict({ deny: ['lianxi_state', 'lianxi_jot', 'lianxi_draw'] })
+        } catch {
+          ctx.logger?.warn?.('[lianxi-panel] 群聊工具过滤失败，由引擎层继续拦截')
+        }
+      }
+      const offCreated = ctx.on('agent/created', (ev) => {
+        restrictGroupAgent(ev?.agent)
+      })
+      if (typeof offCreated === 'function') ctx.effect(() => offCreated, 'lianxi-panel: 群聊工具过滤')
+      try {
+        for (const agent of ctx.agents?.list?.() ?? []) restrictGroupAgent(agent)
+      } catch {
+        ctx.logger?.warn?.('[lianxi-panel] 群聊工具过滤失败，由引擎层继续拦截')
+      }
+    } catch {
+      ctx.logger?.warn?.('[lianxi-panel] 宿主不支持 agent/created，跳过群聊工具过滤')
+    }
+  }
+
   // 动态上下文由神经接线在获准进入本轮后刷新。仅注册一个消息入口，避免重复预取和写入。
   let section = null
   if (engine.brain?.cognition) {

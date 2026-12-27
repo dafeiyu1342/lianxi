@@ -11,6 +11,7 @@
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
+  <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
 
@@ -126,7 +127,7 @@
 
 需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
 
-1. 下载并解压[主分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/main.zip)，或按说明克隆 `main`。
+1. 下载并解压[预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/1.4.0-preview.9.zip)。需要上一版时可取[原版文件](https://github.com/dafeiyu1342/lianxi/tree/527b0a6de36f9fef8739d7ce90209ee382ac1d01)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 

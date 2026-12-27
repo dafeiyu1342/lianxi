@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 请从[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)获取本预览。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
+> 请从[预览分支](https://github.com/dafeiyu1342/lianxi/tree/1.4.0-preview.9)获取本预览。可先查看[兼容性和十轮复核结果](design/PREVIEW9-REVIEW.md)。单次注入和聊天翻档要用[独立 DSH 副本](../integrations/dsh/README.md)。原版宿主只接收精简的普通参考，仍可能重复记录参考。详见[带图导览](../panel/docs/DETAIL.md)。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch main --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch 1.4.0-preview.9 --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -60,7 +60,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ### 选择缓存行为
 
-`preview.9` 沿用 `preview.8` / `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪锚点与判读固定前置、群聊按会话工具过滤、睡眠按会话批量复述与一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。仅升级面板无法更新旧副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
+`preview.9` 沿用 `preview.8` / `preview.7` 的数据库格式 9。安装 TGZ 即可获得精简工具说明、情绪锚点与判读固定前置、群聊按会话工具过滤、睡眠按会话批量复述与一次性查询编码复用。原版 DSH 仍会把普通动态快照写入历史。要让临时参考仅在请求中出现、按工具结果长度选择位置，须用下面的新脚本创建独立副本。本版在模型请求组装前再次核对窗口、授权和内容。此项需要新版面板与新版副本同时启用。请从未修改的 DSH 0.3.0-rc.4 创建新目录，保留旧副本以便回退。仅升级面板无法更新已有副本中的 AgentLoop。详见[缓存与用量](design/PROMPT-CACHE.md)。
 
 ### 用独立 Web 配置试装
 

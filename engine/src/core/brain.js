@@ -1728,15 +1728,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         reframe: sleepReframe, pending, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       if (!current()) return { interrupted: true }
-      const consolidated = sleep.consolidate({ pending })                    // 其余情景记忆按来源分组沉淀
+      // 每个同步阶段各提交一次，仍按原窗、来源和写闸逐组核对。
+      const consolidated = memory.transaction(() => sleep.consolidate({ pending }))
       const grown = plantProducts({ generalized, reflected, consolidated })   // 加工出来的东西长在加工它的脑区
       emotion.endSleep()                                          // 睡一觉：情绪退到三成，心境缓和，反刍的事放下
       const automated = tunnel.automate(now())                    // 隔开练够天/想起够次的经历练成熟练，随后的 relocate 搬去纹状体
       const offline = sleep.offline({ pending })                             // 回放 → 定型 → REM → 搬家（精神网整理）
       for (const m of offline.moved || []) emotion.retarget(m.from, m.to)   // 反刍的那件事搬了家：接着想新的那份
       neurochem.wake()                                            // 刚醒：多巴胺/乙酰胆碱回基线，去甲从低处慢慢回来
-      const causeReflect = cause.reflect()                        // 因果证据 → 多次同向印证才提边（过治理闸）
-      const causeFade = cause.fade(1)                             // 边每日衰减一步
+      const { causeReflect, causeFade } = memory.transaction(() => ({
+        causeReflect: cause.reflect(),
+        causeFade: cause.fade(1),
+      }))
       const consequenceFade = consequence.fade()                  // 做法的预期按真实时间淡化（很久没再印证的不焊死）
       // 睡前认识自己（自我模型）：这一觉距上次反思之间，能动感比对落空的、预料自己猜错的，
       // 以及自己在乎的事/常用做法/心里缺满（原版 cares/wants/habits 材料），有材料才反思，产物过治理闸（self 层）。

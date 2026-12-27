@@ -123,3 +123,23 @@ test('forceAsleep：已经睡着 → 返回 false，不重复', async () => {
   assert.equal(brain.forceAsleep(), false, '已经睡着不再置')
   done()
 })
+
+test('夜间提取因果边失败时不消耗证据，重试后审计仍完整', async t => {
+  const { brain, done } = fresh()
+  t.after(() => { brain.store.close(); done() })
+  brain.config.embedMode = 'off'
+  brain.config.writeGate = 'warn'
+  for (let i = 0; i < 3; i++) brain.cause.retain({ cause:'炉子', effect:'烫', value:-0.8 })
+  const count = brain.store.prepare('SELECT count(*) AS n FROM cause_evidence WHERE digested=0')
+  const fade = brain.cause.fade
+  brain.cause.fade = () => { throw Error('模拟衰减中断') }
+  await assert.rejects(brain.sleepCycle(), /模拟衰减中断/)
+  assert.equal(brain.cause.edges().length, 0)
+  assert.equal(count.get().n, 3)
+  assert.ok(brain.audit.verify().ok)
+  brain.cause.fade = fade
+  await brain.sleepCycle()
+  assert.equal(brain.cause.edges().length, 1)
+  assert.equal(count.get().n, 0)
+  assert.ok(brain.audit.verify().ok)
+})

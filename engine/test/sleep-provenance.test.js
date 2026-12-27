@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { openStore } from '../src/core/store.js'
+import { createBrain } from '../src/core/brain.js'
 import { createAudit } from '../src/governance/audit.js'
 import { createMemory, memoryMetadata, shareable } from '../src/memory/memory.js'
 import { createTunnel } from '../src/memory/tunnel.js'
@@ -296,4 +297,35 @@ test('模型返回前重新核对隧道原件，整批撤回时复述与重评�
   assert.equal(calls,2)
   assert.equal(reappraised.reframed, 0)
   assert.equal(other.reframe, undefined)
+})
+
+test('同轮两窗的摘要中途失败不留半组，重试只关联原窗', async t=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),'sleep-groups-'))
+  const brain=createBrain({dataRoot})
+  t.after(()=>{brain.store.close();rmSync(dataRoot,{recursive:true,force:true})})
+  Object.assign(brain.config,{embedMode:'off',modelEnabled:false,writeGate:'warn'})
+  const {memory,audit}=brain
+  const rows=[['one','上午去植物园浇花'],['two','傍晚想带水杯登山']].map(([session,text])=>
+    memory.add({layer:'contextual',session,content:'['+session+'] '+text,tags:['origin:user','record:speech']}).id)
+  const silence=memory.silence
+  let writes=0
+  memory.silence=(id,reason)=>{
+    if (reason==='consolidated' && ++writes===2) throw Error('第二组失败')
+    return silence(id,reason)
+  }
+  await assert.rejects(brain.sleepCycle(),/第二组失败/)
+  assert.equal(memory.count({layer:'knowledge'}),0)
+  assert.ok(rows.every(id=>!memory.get(id).silenced))
+  assert.ok(audit.verify().ok)
+  memory.silence=silence
+  await brain.sleepCycle()
+  const products=memory.list({layer:'knowledge'})
+  assert.equal(products.length,2)
+  for (const id of rows) {
+    const source=memory.get(id)
+    assert.ok(source.silenced)
+    const summary=products.find(p=>p.session===source.session)
+    assert.deepEqual(summary.tags.filter(tag=>tag.startsWith('derived-from:')),['derived-from:'+id])
+  }
+  assert.ok(audit.verify().ok)
 })

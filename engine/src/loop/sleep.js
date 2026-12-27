@@ -316,17 +316,33 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         retold++
         return true
       }
+      const local = []
       for (const item of toRetell) {
         if (!unchanged([item])) continue
         const content = textOf(item).trim()
         if (!llm || !item.session?.trim() || content.length < RETELL_MIN_LEN || content.length > RETELL_MAX_LEN || jsonEscLen(content) > RETELL_BATCH_CHARS) {
-          markLocal(item)
+          local.push(item)
           continue
         }
         const key = batchKey(item)
         const list = bySession.get(key) || []
         list.push({ item, content })
         bySession.set(key, list)
+      }
+
+      // 只把本地标记放进同一保存点。提交后才更新待重试队列，等待模型时不占用写锁。
+      if (local.length) {
+        const marked = memory.transaction(() => {
+          const ids = []
+          for (const item of local) {
+            if (!unchanged([item])) continue
+            mark(item, 'retold')
+            ids.push(item.id)
+          }
+          return ids
+        })
+        for (const id of marked) retellDeferred.delete(id)
+        retold += marked.length
       }
 
       async function runRetellBatch(rawGroup, { allowSplit = true, allowBatchRetry = true } = {}) {

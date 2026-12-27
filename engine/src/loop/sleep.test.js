@@ -950,3 +950,28 @@ test('截断与超长完整性保护：retellNodes 二分保留原句、generali
     } finally { s3.db.close(); rmSync(s3.root, { recursive: true, force: true }) }
   }
 })
+
+test('本地复述的同批标记一并成功或回滚，调用模型时不持有写锁', async t => {
+  const { root, db, memory, sleep } = fresh()
+  t.after(() => { db.close(); rmSync(root, { recursive:true, force:true }) })
+  const rows = ['看山', '下雨', '读书'].map(content => memory.add({ layer:'contextual', content }))
+  let writes = 0
+  const update = memory.update
+  memory.update = (...args) => {
+    if (++writes === 2) throw Error('模拟标记中断')
+    return update(...args)
+  }
+  await assert.rejects(sleep.retell(), /模拟标记中断/)
+  assert.ok(rows.every(row => !memory.get(row.id).tags.includes('retold')))
+  memory.update = update
+  memory.add({ layer:'contextual', session:'A', content:'[A] 窗外一阵风吹过，叶子落在了门口。', tags:['origin:user'] })
+  let free = false
+  const result = await sleep.retell({ llm: async () => {
+    db.exec('BEGIN IMMEDIATE; ROLLBACK')
+    free = true
+    return '叶子落在门口。'
+  } })
+  assert.ok(free)
+  assert.equal(result.retold, 4)
+  assert.ok(rows.every(row => memory.get(row.id).tags.includes('retold')))
+})

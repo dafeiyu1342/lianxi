@@ -197,3 +197,28 @@ test('从无到有、再改进和降级都用实际决策，不允许自比进�
     }
   }
 })
+
+test('两步答复和被否定的展开要求不会漏记或反向触发',()=>{
+  const short='请不要举例，简短点。'
+  assert.ok(policyIssues('这是一篇很长的说明。'.repeat(20),short).includes('concise-reply'))
+  assert.ok(decide(short).applied.includes('concise-reply'))
+  const only='请只说下一步，不要给完整流程。'
+  assert.ok(policyIssues('先保存，再关闭。',only).includes('one-step'))
+  assert.ok(decide(only).applied.includes('one-step'))
+  assert.ok(!policyIssues('先保存，再关闭。','完整流程是什么？').includes('one-step'))
+  assert.ok(!decide('先别说下一步，请详细列出完整流程。').applied.includes('one-step'))
+  assert.ok(!decide('别只说第一步，我想知道全部。').applied.includes('one-step'))
+})
+
+test('已学会的原场景仍尊重当轮的拒绝、保留和改口',()=>{
+  const learned=all(2).map(p=>({...p,recurring:true,trials:2}))
+  for (const [input,blocked] of [
+    ['现在不想跟你倾诉，请直接给我建议。','listen-first'],
+    ['不用告诉我怎么做，我要自己想想。','one-step'],
+    ['别精简，要完整讲解。','concise-reply'],
+    ['先不用帮我整理一下。','confirm-scope'],
+    ['不用告诉我哪边走，先把过程讲清楚。','answer-first'],
+    ['先别核实，进展如何是上一句引用。','verify-first'],
+  ]) assert.ok(!decidePolicy(learned,input).applied.includes(blocked),input)
+  assert.deepEqual(decidePolicy(learned,'这个到底是什么意思呢？').applied,['concise-reply'])
+})

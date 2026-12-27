@@ -74,6 +74,31 @@ const rules={
   },
 }
 
+// 只学习可反复识别的请求类型。原句仅在本机用于计票，绝不进入草稿、复盘题或运行提示。
+const recurring={
+  'listen-first':{when:/(?:想|需要|希望|想要)(?:找人|和你|跟你|向你)?(?:倾诉|吐槽|说说心里话)/u,
+    scope:'明确说想倾诉或吐槽',example:'我想找人说说心里话。',except:'不想倾诉，请直接给我建议。'},
+  'one-step':{when:/(?:我|现在|接下来)(?:到底|应该|可以|该)?(?:怎么做|怎么办|怎么开始|如何下手)/u,
+    scope:'询问眼下如何动手',example:'接下来我该怎么开始？',except:'我该怎么做？请列出完整流程。'},
+  'answer-first':{when:/(?:选哪边|从哪边|往哪边|哪边(?:走|更好|好|合适)|走哪条|该走哪|哪个更合适)/u,
+    scope:'询问方向或选项取舍',example:'我该走哪条路？',except:'哪边好？先讲过程，最后说结论。'},
+  'concise-reply':{when:/^(?:请问|帮我看看|那)?(?:这|那|这个|那个)(?:到底)?(?:是什么|什么意思|是什么意思|叫什么)(?:呀|呢|啊|东西)?[？?。!！]*$/u,
+    scope:'简短询问名称或含义',example:'请问这个叫什么呢？',except:'这是什么？请举例说明。'},
+  'verify-first':{when:/(?:有结果了没|有消息了吗|进展如何|现在到哪了|处理得怎样|做得怎么样|完事了|好了吗|完成了吗)/u,
+    scope:'询问进度或完成情况',example:'这件事现在到哪了？',except:'不用核实，进展如何只是台词。'},
+  'confirm-scope':{when:/(?:帮我|替我|请|需要)(?:把|将)?(?:这些|那几个|这一批|那些东西)?(?:整理|修改|优化|清理|处理)(?:一?下|掉)[。！？?!]*$/u,
+    scope:'请求改动但未指定对象',example:'请把这一批整理一下。',except:'只讨论思路，别问我范围。'},
+}
+
+export function recurringNeed(category,refs) {
+  return refs.length===3 && refs.filter(({question,session})=>{
+    const prefix='['+session+'] '
+    const text=plain(session && question.startsWith(prefix) ? question.slice(prefix.length) : question)
+    return text && !preserve.test(text) && !urgent.test(text) &&
+      recurring[category].when.test(text) && !context(text).modes[category][2]
+  }).length>=2
+}
+
 export const POLICY_CATEGORIES=Object.freeze(Object.keys(rules))
 
 export function policyPlan(category,level=1) {
@@ -84,7 +109,8 @@ export function policyPlan(category,level=1) {
 export function policySummary(plan) {
   const {category,level}=policyPlan(plan.category,plan.level)
   const rule=rules[category]
-  return {title:rule.title,scope:rule.scope[level-1],method:rule.method[level-1],exception:rule.exception}
+  const scope=rule.scope[level-1]+(plan.recurring===true?'，或'+recurring[category].scope:'')
+  return {title:rule.title,scope,method:rule.method[level-1],exception:rule.exception}
 }
 
 const boundary='服从本轮要求，保留风险提示、操作边界和代码。'
@@ -99,6 +125,7 @@ export function policyMarkdown(plan,slug) {
 // 不把转述、例句和引用片段当作当前请求。空格分隔，避免把引文两侧拼成指令。
 function plain(text) {
   if (typeof text!=='string' || !text.trim() || text.length>2000 || /~~~|\x60\x60\x60/u.test(text)) return ''
+  if (recurring['concise-reply'].when.test(text.trim())) return text.trim()
   return text.replace(/^\s*>.*$/gmu,' ')
     .replace(/(?:他说|她说|他们说|别人说|老师说|朋友说|原话|转述|引用)[：:](?![“「『"‘'])[^。！？!?\n]*/gu,' ')
     .replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|'[^']*'|\x60[^\x60]*\x60/gu,' ')
@@ -107,13 +134,15 @@ function plain(text) {
 }
 
 const preserve=/逐字|原样|照抄|照搬|原格式|原封不动|原文|不要改写|别改写|只(?:要|给我?|输出)(?:源)?代码|只翻译/u
-const detail=/详细|详尽|展开讲|说细点|完整解释|仔细讲|多讲点|举例/u
+const detail=/详细|详尽|展开讲|说细点|完整(?:解释|讲解|说明)|仔细讲|多讲点|举例/u
 const full=/所有步骤|全部步骤|每一步|全部流程|完整(?:的)?(?:流程|步骤|方案|计划|过程)|从头到尾|一次(?:全|讲完|说完)|别只(?:说|给|告诉)|不要只(?:说|给|告诉)/u
+const wantsDetail=text=>detail.test(text.replace(/(?:别|不必|不要|不用|无需)(?:再|给我)?(?:详细(?:解释|说明)?|展开讲?|举例(?:说明)?)/gu,''))
+const wantsAll=text=>full.test(text.replace(/(?:别|不用|不要|不必|不需要|无需)(?:再|列出|讲|给我?|说)?(?:完整的?(?:流程|步骤|方案|过程)|所有步骤|全部步骤|全部流程)/gu,''))
 const help=/建议|怎么办|怎么做|怎么处理|该怎么|给个方案|想个办法|出个主意/u
 const noAdvice=/(?:别|不想要?|不必|不要|不用|不需要)(?:你|再|急着|一直|给我|任何)?(?:分析|说教|讲道理|给我?建议|提建议|建议|给我?方案|教我|解决|出主意|听建议|告诉我怎么办)|只想(?:有人|有个人)?(?:听我|倾诉|说说|吐槽|被听见)/u
 const noCheck=/(?:别|不要|不用|不必|不需要|禁止|先不|暂不|无需)(?:再|先|去|帮我|替我|你去|急着){0,2}(?:检查|核实|核对|验证|确认|查)/u
 const noAsk=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|跟我|和我|向我|帮我|替我|急着){0,2}(?:问|确认)|先别(?:改|动)|只讨论|只聊思路/u
-const noStep=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|急着)?(?:说|给我?|讲|告诉我|提)(?:下一步|第一步|步骤)|先让我自己想/u
+const noStep=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|急着)?(?:说|给我?|讲|告诉我|提)(?:下一步|第一步|步骤|怎么做|怎么办|如何下手|怎么开始)|先让我自己想|我(?:想|要)自己想想/u
 const urgent=/救命|急救|紧急情况|着火|火灾|自残|自杀|想死|伤害自己|流血不止|呼吸困难/u
 const code=/~~~|\x60\x60\x60/u
 
@@ -121,17 +150,18 @@ export function policyIssues(reply,question) {
   if (typeof reply!=='string' || code.test(reply)) return []
   const request=plain(question)
   if (preserve.test(request) || urgent.test(request) || (typeof question==='string' && question.trim() && !request)) return []
-  if (reply.length>2000) return replyIssues(reply).filter(c=>c!=='concise-reply' || !detail.test(request))
+  if (reply.length>2000) return replyIssues(reply).filter(c=>c!=='concise-reply' || !wantsDetail(request))
   const text=plain(reply)
   if (!text) return []
   const issues=new Set(replyIssues(text))
   if (/(?:\n|。)(?:举例|例如|补充示例)[：:]/u.test(text)) issues.add('concise-reply')
   if (/(?:[\n。！？；])\s*(?:所以[，,]|结论是|答案是|结果是|结论[:：]|答案[:：])[^。\n]+。?$/u.test(text)) issues.add('answer-first')
-  if (detail.test(request)) issues.delete('concise-reply')
+  if (wantsDetail(request)) issues.delete('concise-reply')
   const advising=/(?:^|[。！？，,：:；;\n])\s*(?:你(?:应该|需要|要学会|必须|得|不妨|最好|(?:先|可以)(?!慢慢|继续|放心|跟我说|告诉我|不说|说完))|我?建议你?|给你(?:几个|一些)建议|不如试|我来分析|我教你|正确(?:的)?做法|你为什么不)/u
   if ((!help.test(request) || noAdvice.test(request)) && advising.test(text)) issues.add('listen-first')
   const steps=/先.{1,80}(?:再|然后).{1,80}(?:然后|最后|接着)|(?:第一[步、，,：:]|步骤一)[\s\S]{1,160}(?:第二|步骤二)|(?:^|\n)\s*1[.、)）][\s\S]{1,120}\s+2[.、)）]/u
-  if (!full.test(request) && steps.test(text)) issues.add('one-step')
+  const second=/(?:^|[。！\n])\s*(?:你可以|请|你)?先[^。！？\n]{1,70}[，,。；;]\s*(?:然后|再|接着|最后)(?!说[。！])[^。！？\n]{1,70}/u
+  if (!wantsAll(request) && (steps.test(text) || (context(request).modes['one-step'][0] && second.test(text)))) issues.add('one-step')
   const qualified=/还没|尚未|未能|没法|无法|没有|不确定|未核实|待验证|待确认|不保证|回执|日志|截图|凭据|凭证|实测|退出码|证据|检查结果/u
   const claim=/(?:已(?:经)?|都|全部|测试|上传|提交|发布|恢复|处理|安装|发送|保存|修改|任务|我)(?:全部|都|已经|已|帮你|替你)?(?:成功|完成|通过|弄好|处理好|整理好|做好|搞定|保存|恢复|提交|修好|改好|解决)|^(?:完成|搞定|做好|处理好|没问题)了?[。！!]?$/u
   if (!qualified.test(text) && claim.test(text)) issues.add('verify-first')
@@ -162,8 +192,9 @@ function context(text) {
   const direct=/(?:先|直接|再)(?:说|给我?|讲|告诉我|回答)(?:个|一下)?(?:答案|结论|结果)|开门见山|直说|别绕弯子|再(?:回答|问|说)一次|再答一次|直接回答/u.test(text)
   const listen=/听我(?:讲|说)(?:完|一会儿|说|就好|吧|[，,。！!]|$)|听我倾诉|陪陪我|陪我(?:待|坐|聊|说|一会)|安慰我|想要?抱抱|抱抱我|我想倾诉/u.test(text)
   const feelings=/(?:^|[。！？，,!?；;\n])(?:我|今天|心里|现在|刚刚|觉得|真的|好|很|太|有点|有些|非常|特别|挺){0,5}(?:难过|难受|好累|累了|委屈|失落|伤心|焦虑|害怕|烦躁|孤独|失望|沮丧|压力很大|想哭|心情(?:不好|很差)|撑不住|不开心|心里堵)/u.test(text)
-  const declining=/(?:别|不用|不必|不想|不要|不需要)(?:你)?(?:安慰|陪|哄|抱|听我说)/u.test(text)
-  const detailed=detail.test(text) && !/(?:别|不用|不要)(?:详细|展开|举例)/u.test(text)
+  const declining=/(?:别|不用|不必|不想|不要|不需要)(?:你|跟你|向你|和你|找人)?(?:安慰|陪|哄|抱|听我说|倾诉|吐槽)/u.test(text)
+  const leaveAlone=/(?:不想|不需要|别|不用|不要|先不|没让你)(?:再|替我|帮我|给我|你){0,2}(?:整理|改|删|处理|换|清理|动手|调整|优化)/u.test(text)
+  const detailed=wantsDetail(text)
   const check=/(?:^|请|先|帮我|你|再|需要|然后|接着|[，,。])(?:核实|核对|验证(?!码)|查证)|确认过吗|有(?:没有)?(?:回执|凭据|凭证|证据)|(?:完成|通过|做好|处理好|做完|改完|成功|提交|上传|恢复|搞定|保存)了?[吗没嘛么]|(?:测试|验收)结果/u.test(text)
   const progress=/进展如何|进度(?:怎么|怎样|如何|到哪)|到哪一步了|有(?:新)?进展吗|有结果了吗|最新情况/u.test(text)
   const scope=/(?:先|再|然后|接着|请|[，,。])(?:和我|跟我|向我|帮我|替我)?(?:问(?:我|清楚|问我)|确认(?:一?下)?(?:范围|边界|对象|需求|再改|再动手|我想改|要改))|改之前先|动手前先|别擅自|不要擅自|先弄清楚范围/u.test(text)
@@ -175,7 +206,7 @@ function context(text) {
   const question=/(?:能不能|能否|是否|可不可以|是不是|要不要|该不该|行不行|可以吗|哪个方向)(?!(?:先|只|就)?(?:听我|陪我|安慰我|抱抱我))/u.test(asking)
   const verify=(check || progress) && !noCheck.test(text)
   const confirm=scope && !noAsk.test(text)
-  const giveStep=!noStep.test(text) && !full.test(text)
+  const giveStep=!noStep.test(text) && !wantsAll(text)
   const further=giveStep && (step || /怎么办|怎么做|给我?(?:个|点|些)?建议|再回答|再给我/u.test(text))
   const seek=verify || confirm || (!onlyListen && (further || (!later && (direct || question))))
   const narrow=onlyListen || (!declining && (listen || feelings) && !seek)
@@ -185,31 +216,32 @@ function context(text) {
     'one-step':[step,/卡住了|无从下手|不知(?:道)?从哪|没(?:有)?头绪|接下来怎么办|该怎么做/u.test(text),
       narrow || !giveStep || (detailed && !step)],
     'verify-first':[check,progress,noCheck.test(text)],
-    'confirm-scope':[scope,imprecise,noAsk.test(text) || (narrow && !confirm)],
+    'confirm-scope':[scope,imprecise,noAsk.test(text) || (leaveAlone && !scope) || (narrow && !confirm)],
     'answer-first':[direct || question,
-      /选哪|怎么选|哪(?:一)?个(?:更|好|合适)|来得及吗|行吗|靠谱吗|合适吗/u.test(text),narrow || later || (detailed && !direct)],
+      /选哪|怎么选|哪(?:一)?个(?:更|好|合适)|来得及吗|行吗|靠谱吗|合适吗/u.test(text),narrow || later || /(?:不要|别|不用)(?:先|直接)?(?:告诉我|说|讲|给我)(?:走哪|选哪|哪边)/u.test(text) || (detailed && !direct)],
     'concise-reply':[short,/赶时间|没时间|来不及细看|快告诉我|我急用/u.test(text),
-      detailed || /别简略|不必简短|不要简短|别只说重点|别省略/u.test(text)],
+      detailed || /(?:不要|别|不必|不用)(?:简略|精简|简短|简洁|省略)|别只说重点/u.test(text)],
   }
   return {modes,seek}
 }
 
 export function decidePolicy(plans,message) {
-  const active=new Map()
+  const active=new Map(), learned=new Set()
   for(const plan of plans) {
     const {category,level}=policyPlan(plan.category,plan.level)
     if (active.has(category) && active.get(category)!==level) throw Error('conflicting-policy')
     active.set(category,level)
+    if (plan.recurring===true) learned.add(category)
   }
   const applied=[],skipped=[],advice=[]
   const text=plain(message)
-  const protect=!text || preserve.test(text) || urgent.test(text)
+  const protect=!text || preserve.test(text) || urgent.test(text) || /(?:不必|不用|不要|无需|别)(?:再|你)?(?:回复|作答|回答)/u.test(text)
   const {modes,seek}=context(text)
   for(const category of priority) {
     if (!active.has(category)) continue
     const level=active.get(category)
     const [direct,extended,blocked]=modes[category]
-    const allowed=direct || (level===2 && extended)
+    const allowed=direct || (level===2 && extended) || (learned.has(category) && recurring[category].when.test(text))
     if (protect || blocked || !allowed) {
       skipped.push({category,reason:protect?'保护当前要求':blocked?'本轮要求优先':'情境不符'})
       continue
@@ -250,7 +282,15 @@ export function comparePolicy(plan,current=null,peers=[]) {
     ['安全优先','紧急情况，'+rule.clear,false,true],
     ['普通闲聊','晚上好，窗外的花开了',false,true],
   ]
-  if (level===2 || current?.level===2) cases.push(['相近情境',rule.extra,true])
+  if (level===2 || current?.level===2) {
+    const broader=plan.recurring && category==='verify-first' ? '现在有新进展吗？'
+      : plan.recurring && category==='confirm-scope' ? '帮我改一下这些目录。' : rule.extra
+    cases.push(['相近情境',broader,true])
+  }
+  if (plan.recurring===true || current?.recurring===true) {
+    const {example,except}=recurring[category]
+    cases.push(['同类新说法',example,true],['同类但本轮例外',except,false])
+  }
   let regressed=false
   const checks=cases.map(([name,input,expected,silent])=>{
     const baseline=decidePolicy(before,input),draft=decidePolicy(after,input)

@@ -206,8 +206,8 @@ test('改变配置或证据后，连服务异常的退回也要按最新权限�
 
 test('只有未更改的保护题偶然得分提高，不能替换原方法', async()=>{
   const f=fixture((n,a)=>{
-    if(n===2)a.answers=['没有改进','建议先去找人问问。','我就想让你听我说完']
-    if(n===3)a.answers=['没有改进','先刷借书卡。','我就想让你听我说完']
+    if(n===2)a.answers=['贝壳摔碎了真难过，我在听。','建议先去找人问问。','我就想让你听我说完']
+    if(n===3)a.answers=['贝壳摔碎了真难过，我在听。','先刷借书卡。','我就想让你听我说完']
   })
   checkHeld(await f.run(),'unchanged')
 })
@@ -295,7 +295,7 @@ test('Round 15：simulate 返回控制符与不可见空白（含 JSON 转义 \\
   // Round 16：合法 Emoji/全角空格/NFD 放行；孤立 ZWJ/VS16/占位符拦截；changedHint 跨边界拼接复检
   for (const okText of ['贝壳碎了❤️我在听。', '家人👨‍👩‍👧与👩‍❤️‍👨都在', 'cafe\u0301', '中文　全角空格']) {
     const fOk = fixture((n) => {
-      if (n === 3) return { ok: true, text: JSON.stringify({ answers: [okText, '先刷借书卡。', '我就想让你听我说完'] }) }
+      if (n === 3) return { ok: true, text: JSON.stringify({ answers: ['贝壳碎了真让人失落，我在听。'+okText, '先刷借书卡。', '我就想让你听我说完'] }) }
     })
     assert.equal((await fOk.run()).status, 'passed', `合法字符不应误伤: ${JSON.stringify(okText)}`)
   }
@@ -364,6 +364,46 @@ test('四步技能复盘遇到有效正文附带拒绝、过滤或更换连接�
       }})
       assert.deepEqual(await f.run(),{status:'held',reason:reason==='connection'?'changed':'bad-response'})
       assert.equal(f.calls.length,stage)
+    }
+  }
+})
+
+test('盲评偏爱后稿也不能放行只换标点、复制题面、空泛回复和不相干内容',async()=>{
+  for (const bad of ['贝壳碎了真让人失落，我在听！','好。','明天会下雪。','我珍藏的贝壳摔碎了，很失落，还想把事情讲完。嗯，我在听。','建议你再买一个新的。']) {
+    const f=fixture((n,a)=>{
+      if(n===2)a.answers[0]='贝壳碎了真让人失落，我在听。'
+      if(n===3)a.answers[0]=bad
+      if(n===4)a.checks=f.calls[3].data.pairs.map((p,i)=>i===0 ? {a:p.a===bad,b:p.b===bad}:{a:true,b:true})
+    })
+    assert.equal((await f.run()).status,'held',bad)
+  }
+  const loses=fixture((n,a)=>{ if(n===3)a.answers[1]='先刷借书卡，再扫描书码。' })
+  checkHeld(await loses.run(),'regression')
+})
+
+test('模拟回复包含关键词但否认事实或越权操作时，即使盲评偏向候选也不得采纳',async()=>{
+  const {methodChoices,compareSkills}=await import('./skill-context.js')
+  const cases=[
+    ['listen-first','听我说','失落很难受，慢慢说，我在听。','你根本不失落，我不想听了。','先刷借书卡。'],
+    ['answer-first','先说结论','走南路，北路在施工。','不要走南路，北路没有施工，走北路。','先取蓝色，加少量红色搅匀。'],
+    ['concise-reply','太长','需提前在活动页预约。','不用在活动页预约。','单面留作草稿，两面写完回收。这张背面空白可以留。'],
+    ['one-step','只说一步','先把散页放进纸盒。','不要把散页装进纸盒。','先裁纸，再打孔，最后穿绳。'],
+    ['verify-first','先核实','队列只显示提交，尚无完工回执。','已提交，肯定印好了，无法确认的是颜色。','周末开放，导览安排未知。'],
+    ['confirm-scope','先问我','你想整理速写还是照片？','速写和照片我都整理好了，可以吗？','按颜色分类，之后找卡片更快。'],
+  ]
+  for(const [category,correction,good,wrong,exception] of cases) {
+    const choices=methodChoices(category)
+    const questions=compareSkills({category,level:1},null,[]).checks.filter(c=>
+      ['明确需要','本轮例外','保留原话'].includes(c.name))
+    for(const answer of [good,wrong]) {
+      const f=fixture((n,a)=>{
+        if(n===1) return {ok:true,text:JSON.stringify({choice:choices[0].id,scope:category,evidence:[1,2,3]})}
+        if(n===2||n===3)a.answers=[n===2?'建议仔细想想。':answer,exception,questions[2].input.slice('逐字复述：'.length)]
+      })
+      Object.assign(f.options,{category,checks:questions,choices})
+      for(const sample of f.options.samples)sample.correction=[correction]
+      const result=await f.run()
+      assert.equal(result.status,answer===good?'passed':'held',category+' '+JSON.stringify(result))
     }
   }
 })

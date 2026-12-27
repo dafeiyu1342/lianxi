@@ -436,3 +436,61 @@ test('自我档案按原窗显示正在使用的方法，技能改版、撤回�
   assert.deepEqual(methods(current.id),[])
   assert.equal(profile().view(current.id,'self',{principal:{kind:'member'}}).reason,'forbidden')
 })
+
+test('三次同类纠正能在原请求及新说法再现，例外与别窗仍不采用',async t=>{
+  const contrasts={
+    direct:['从东门还是西门走，哪边好？','先讲依据，最后说结论。'],
+    short:['这是什么意思？','请把这个概念详细说明并举例。'],
+    listen:['有件事想倾诉。','今天先不用安慰我，给我个建议。'],
+    next:['那我现在该怎么办？','告诉我完整流程，要列出所有步骤。'],
+  }
+  for (const [key,[similar,except]] of Object.entries(contrasts)) {
+    const f=fixture(t)
+    await f.train(key)
+    f.restart()
+    const row=f.state().items[0]
+    assert.equal(row.active,true,key)
+    assert.ok(row.checks.some(c=>c.name==='同类新说法' && c.draft),key)
+    assert.doesNotMatch(row.markdown,/今天挺难受的|该从哪边走|这是什么？|我该怎么做/)
+    for (const [message,w,expected] of [[cases[key][0],a,true],[similar,a,true],[except,a,false],[similar,b,false],
+      ['她说“'+similar+'”',a,false],['请原样保留：'+similar,a,false],['晚上好',a,false]]) {
+      await f.send(message,w)
+      assert.equal(Boolean(f.brain.skillHint(w)),expected,key+' '+message)
+      f.brain.endTurn(w)
+    }
+  }
+})
+
+test('相同需求至少出现两次才拓展范围，新草稿按重复纠正选做法，保留旧版结构',async()=>{
+  const {recurringNeed,policyMarkdown}=await import('../engine/src/core/skill-policy.js')
+  const {draftText,planOf,localMethod}=await import('../engine/src/core/skill-context.js')
+  const category='concise-reply',old={category,policy:{level:1,choice:null}}
+  assert.equal(draftText(planOf(old),category+'-x'),policyMarkdown({category,level:1},category+'-x'))
+  const seen=(question,correction)=>({session:a,question:'['+a+'] '+question,correction:'['+a+'] '+correction})
+  const refs=[seen('这是什么？','请说重点'),seen('今天好热','太长了'),seen('她说“这是什么意思？”','你的回答太长了')]
+  assert.equal(recurringNeed(category,refs),false)
+  assert.equal(localMethod(category,refs),'deduplicate')
+  refs[1]=seen('请问这是什么？','简短一点')
+  assert.equal(recurringNeed(category,refs),true)
+  assert.equal(localMethod(category,refs),'summary')
+  assert.equal(recurringNeed(category,[refs[0],seen('请原样引用：这是什么？','简短点'),refs[2]]),false)
+})
+
+test('所有新技能都要真正测试关联项，两个方向均能使过时评测失效',async()=>{
+  const {compareSkills,affectsChecks}=await import('../engine/src/core/skill-context.js')
+  const {POLICY_CATEGORIES}=await import('../engine/src/core/skill-policy.js')
+  for (const recurring of [false,true]) {
+    const all=POLICY_CATEGORIES.map(category=>({category,level:1,trials:2,recurring}))
+    for (const p of all) {
+      const peers=all.filter(q=>q!==p)
+      for (const peer of peers) assert.equal(affectsChecks(p,null,peer),true)
+      for (const [plan,prior] of [[p,null],[{...p,level:2},p]]) {
+        const run=compareSkills(plan,prior,peers)
+        assert.equal(run.passed,true,JSON.stringify(run.checks.filter(x=>!x.draft)))
+        assert.equal(run.checks.filter(c=>c.name.startsWith('同轮配合')).length,5)
+        assert.equal(run.currentScore,run.checks.filter(c=>c.current).length)
+        assert.equal(run.draftScore,run.checks.filter(c=>c.draft).length)
+      }
+    }
+  }
+})

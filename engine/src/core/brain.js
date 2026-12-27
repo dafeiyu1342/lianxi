@@ -1075,7 +1075,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       expressionStyle.receive(windowId, payload, at, next.head.revision)
       skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
       skills.receive(windowId, next.head.revision, payload, at,skillEligible,input.modelConsent)
-      if (skillEligible && config.skillAutoAdoptEnabled===true) afterCommit.push(()=>skills.advance(windowId))
+      if (skillEligible) afterCommit.push(()=>skills.advance(windowId))
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)

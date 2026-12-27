@@ -1498,7 +1498,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.example.confirm-scope': '以后改之前先问我',
       'settings.skills.progressCount': '已核实 {count} / {required} 次',
       'settings.skills.improving': '改进已有技能',
-      'settings.skills.waiting': '等待可用额度',
+      'settings.skills.waiting': '已留存。上一批处理完且有额度时，随原私聊下一次来信继续。',
       'settings.skills.updated': '最近纠正 {at}',
       'settings.skills.private': '原私聊 · {scope}',
       'settings.skills.version': '第 {n} 版',
@@ -1506,10 +1506,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.previous': '上一版 · 第 {n} 版',
       'settings.skills.latest': '最新版',
       'settings.skills.method': '本版做法',
+      'settings.skills.recurring': '根据重复纠正，增加了换种问法和例外检查。',
       'settings.skills.beforeMethod': '原有做法',
       'settings.skills.evidence': '纠正日期',
       'settings.skills.usageCount': '已提供提示 {applied} 次，随后同类纠正 {corrected} 次',
       'settings.skills.reason.unchanged': '新方法没有明确改善，保留原有做法。',
+      'settings.skills.blindTie': '综合得分提高了，但盲评没能确认重点问题改善，暂时保留原做法。',
       'settings.skills.recheck': '重新回测关联',
       'settings.skills.recheckTitle': '按最新关联规则再检查一次？',
       'settings.skills.recheckHint': '重新对照合成情境，使用 1 次技能额度，不调用模型。',
@@ -2619,7 +2621,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.example.confirm-scope': '以后改之前先问我',
       'settings.skills.progressCount': '{count} / {required} verified',
       'settings.skills.improving': 'Refining an existing skill',
-      'settings.skills.waiting': 'Waiting for available quota',
+      'settings.skills.waiting': 'Saved. Resumes on the next message in this chat once the prior review is closed and quota is available.',
       'settings.skills.updated': 'Last correction {at}',
       'settings.skills.private': 'Private chat · {scope}',
       'settings.skills.version': 'Version {n}',
@@ -2627,6 +2629,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.previous': 'Previous · Version {n}',
       'settings.skills.latest': 'Latest',
       'settings.skills.method': 'This version',
+      'settings.skills.blindTie': 'The score rose, but the blind review did not confirm improvement on the main issue. The current method stays in use.',
+      'settings.skills.recurring': 'Repeated feedback added checks for a rephrased request and an exception.',
       'settings.skills.beforeMethod': 'Earlier approach',
       'settings.skills.evidence': 'Correction dates',
       'settings.skills.usageCount': 'Hints provided {applied} · Follow-up corrections {corrected}',
@@ -8776,7 +8780,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('ul',{className:'lx-skill-checks'},status.checks.map((c,i)=>h('li',{key:i},
               h('div',{className:'lx-skill-head'},c.name,
                 h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss')))))),
-          status.reason && h('p',null,reason(status.reason)))
+          status.reason && h('p',null,status.reason==='unchanged' && scored && status.draftScore>status.currentScore
+            ? tr('blindTie') : reason(status.reason)))
       }
       function preview({id,markdown}) {
         // 只排版固定模板的二级标题。其余内容始终作为文本节点，不解析 HTML 或外部链接。
@@ -8831,6 +8836,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           row.previousMethod && h('p',{className:'lx-skill-copy'},
             h('b',null,Number.isSafeInteger(row.previousVersion) ? tr('previous',{n:row.previousVersion}) : tr('beforeMethod')),row.previousMethod),
           row.method && h('p',{className:'lx-skill-copy'},h('b',null,tr('method')),row.method),
+          row.checks?.some(check=>check.name==='同类新说法') && h('p',{className:'lx-sub'},tr('recurring')),
           Number.isSafeInteger(row.usage?.applied) && Number.isSafeInteger(row.usage?.corrected) &&
             h('p',{className:'lx-sub'},tr('usageCount',row.usage)),
           dates?.length>0 && h('p',{className:'lx-sub'},tr('evidence')+' · '+dates.join('、')),

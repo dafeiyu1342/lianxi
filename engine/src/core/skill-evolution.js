@@ -4,8 +4,8 @@ import {eventKey, sessionKey} from './experience.js'
 import {contactWindow} from './outreach.js'
 import {getOrCreateAuditSecret} from './credentials.js'
 import {skillMarkdown, safeSkillDraft, compareSkill} from './skill-rules.js'
-import {policyPlan, policyCorrection, policyIssues, POLICY_CATEGORIES} from './skill-policy.js'
-import {decideSkills, method, draftText, methodChoices, compareSkills, relatedTo, relations, affectsChecks} from './skill-context.js'
+import {policyCorrection, policyIssues, recurringNeed, POLICY_CATEGORIES} from './skill-policy.js'
+import {planOf, decideSkills, method, localMethod, draftText, methodChoices, compareSkills, relatedTo, relations, affectsChecks} from './skill-context.js'
 import {skillSource, feedbackExcerpt, reviewSkill} from './skill-mentor.js'
 import {containsCredential} from '../memory/archive.js'
 import {draftFile} from './skill-store.js'
@@ -24,7 +24,6 @@ const meterKey='skill:meter:v1'
 const free=action=>action==='reject'||action==='rollback'
 const isPending=state=>Object.hasOwn(nextAction,state)
 const lifetime=30*60000
-const planOf=row=>row.policy ? {...policyPlan(row.category,row.policy.level),choice:row.policy.choice} : policyPlan(row.category)
 const generation=row=>row.policy ? row.policy.version : 1
 const fixedText=row=>row.policy ? draftText(planOf(row),row.slug) : skillMarkdown(row.category,row.slug)
 const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft',
@@ -174,7 +173,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     if (!issues.length) return
     const sample=permitted && config.skillModelReviewEnabled===true && !containsCredential(question) &&
       !containsCredential(text) ? skillSource(question,text) : null
-    pending.set(windowId,{revision,replyKey,issues,at:now(),sample,epoch})
+    pending.set(windowId,{revision,replyKey,issues,at:now(),sample,epoch,auto:automatic()})
     if (pending.size>100) pending.delete(pending.keys().next().value)
   }
 
@@ -215,16 +214,21 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return result
   }
 
-  // 当天最后一步之后才凑齐三条时，只保留已授权的回执组合。旧人工样本没有此标记。
+  // 同窗同类最多保留一个待审项和一批等候依据。授权绑定原件，不从当前开关倒推。
   const waitKey=(scope,category)=>'skill:waiting:'+scope+':'+category
-  const waitingSeal=(key,refs)=>sign([key,...refs.map(row=>row.revision)])
-  function waiting(scope,category) {
-    const key=waitKey(scope,category), saved=getMeta(store,key)
-    if (!saved) return null
+  const pendingRow=store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state IN ('candidate','drafted','evaluated')")
+  const queued=store.prepare("SELECT key,value FROM meta WHERE key GLOB ? AND value NOT GLOB 'partial:*'")
+  const stamp=(key,refs,kind)=>kind+':'+sign([key,kind,proof(refs)])
+  function waiting(scope,category,saved) {
+    const key=waitKey(scope,category)
+    if (saved===null) return null
     const refs=evidence(scope,category,null)
     if (refs.length!==3) return null
-    if (saved!==waitingSeal(key,refs)) throw Error('integrity')
-    return refs
+    // 旧版只给符合自主条件、恰逢额度耗尽的三份回执签过此标记。
+    if (saved===sign([key,...refs.map(r=>r.revision)])) return {refs,auto:true}
+    const kind=saved.split(':',1)[0]
+    if (!['auto','manual','auto-review','manual-review'].includes(kind) || saved!==stamp(key,refs,kind)) throw Error('integrity')
+    return {refs,auto:kind.startsWith('auto'),review:kind.endsWith('-review')}
   }
 
   function feedback(windowId,prior,revision,at,category) {
@@ -235,27 +239,35 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     // 同类候选正在复核时，新的纠正仍计入实际收到过该提示的那一版。
     store.prepare('UPDATE skill_usage SET corrected=1 WHERE reply_key=? AND proposal_id IN '+
       '(SELECT id FROM skill_proposals WHERE owner_hash=? AND category=?)').run(prior.replyKey,scope,category)
-    if (store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state IN ('candidate','drafted','evaluated')")
-      .get(scope,category)) return
-    if (automatic() && waiting(scope,category)) return
+    const key=waitKey(scope,category), saved=getMeta(store,key)
+    if (waiting(scope,category,saved)) return
     const result=store.prepare('INSERT OR IGNORE INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
       .run(revision,prior.revision,prior.replyKey,scope,category)
     if (!result.changes) return
     const refs=evidence(scope,category,null)
-    if (refs.length!==3) return true
-    if (!audit.verify().ok) throw Error('integrity')
-    const charge=meter()
-    if (!charge.quota.remaining) {
-      if (!automatic()) throw Error('limit')
-      const key=waitKey(scope,category)
-      saveMeta(key,waitingSeal(key,refs))
+    if (refs[0]?.revision!==revision) return
+    const auto=prior.auto && automatic() && (refs.length===1 || saved===stamp(key,refs.slice(1),'partial'))
+    if (refs.length<3) {
+      // 只给整批均获授权的部分证据保留许可。容量之外只失去自动许可，人工证据仍在。
+      if (auto) {
+        saveMeta(key,stamp(key,refs,'partial'))
+        store.prepare("DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key GLOB 'skill:waiting:*' "+
+          "AND value GLOB 'partial:*' ORDER BY rowid DESC LIMIT -1 OFFSET 96)").run()
+      } else if (saved!==null) store.prepare('DELETE FROM meta WHERE key=?').run(key)
       return true
     }
-    propose(scope,category,refs,charge)
+    if (!audit.verify().ok) throw Error('integrity')
+    const charge=meter()
+    if (pendingRow.get(scope,category) || !charge.quota.remaining) {
+      const kind=(auto?'auto':'manual')+(config.skillModelReviewEnabled===true?'-review':'')
+      saveMeta(key,stamp(key,refs,kind))
+      return true
+    }
+    propose(scope,category,refs,charge,auto)
     return true
   }
 
-  function propose(scope,category,refs,charge) {
+  function propose(scope,category,refs,charge,auto,review=false) {
     const id=randomUUID()
     const row={id,slug:category+'-'+id,category,owner_hash:scope,state:'candidate',draft_markdown:'',
       evidence_count:refs.length,current_score:null,draft_score:null,redaction_ok:0,created_at:charge.at,
@@ -264,7 +276,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const prior=parent && sourcesValid(parent) ? planOf(parent) : null
     const previous=store.prepare('SELECT count(*) AS n FROM skill_proposals WHERE owner_hash=? AND category=?').get(scope,category).n
     row.policy={version:previous+1,level:prior?2:1,base:prior,parent:parent?.id ?? null,parentSeal:parent?.seal ?? null,
-      proof:proof(refs),review:config.skillModelReviewEnabled===true?'waiting':'local',choice:null}
+      trials:2,recurring:prior?.recurring===true || recurringNeed(category,refs),
+      proof:proof(refs),review:(review || config.skillModelReviewEnabled===true)?'waiting':'local',choice:null}
+    if (row.policy.review==='local') row.policy.choice=localMethod(category,refs)
     row.seal=seal(row)
     const insert=store.prepare('INSERT INTO skill_proposals('+fields.join(',')+',seal) VALUES ('+fields.map(()=>'?').join(',')+',?)')
     if (insert.run(...fields.map(k=>row[k]),row.seal).changes!==1) throw Error('proposal')
@@ -273,7 +287,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     writeDetails.run(id,JSON.stringify(row.policy))
     const saved=checked(get(id))
     if (saved.seal!==row.seal) throw Error('integrity')
-    if (automatic()) saveMeta(grantKey(row),permission(row,'auto'))
+    if (auto && automatic()) saveMeta(grantKey(row),permission(row,'auto'))
     store.prepare('DELETE FROM meta WHERE key=?').run(waitKey(scope,category))
     record(row,'candidate','engine',charge)
   }
@@ -456,7 +470,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     if (row.policy) {
       if (parentChanged(row)) throw Error('related-changed')
       const {key,peers}=basis(row)
-      Object.assign(row.policy,{peers,context:key,choice:null})
+      Object.assign(row.policy,{peers,context:key})
+      if (row.policy.review==='waiting') row.policy.choice=null
       row.draft_markdown=fixedText(row)
     }
     const run=checkedRun(row)
@@ -608,16 +623,20 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 只在原窗有新输入时推进。恢复受额度限制的候选不会重发模型任务。
   function advance(windowId) {
     let steps=0
-    if (!automatic() || !collect() || !contactWindow(windowId)) return {ok:true,steps}
+    if (!collect() || !contactWindow(windowId)) return {ok:true,steps}
     try {
+      if (!limit()) return {ok:true,steps}
       const scope=sessionKey(windowId)
+      const queue=queued.all(waitKey(scope,'*'))
       for (const category of POLICY_CATEGORIES) {
-        const refs=waiting(scope,category)
-        if (!refs) continue
+        const saved=queue.find(item=>item.key===waitKey(scope,category))
+        if (!saved || pendingRow.get(scope,category)) continue
+        const batch=waiting(scope,category,saved.value)
+        if (!batch) continue
         store.exec('SAVEPOINT skill_resume')
         try {
           if (!audit.verify().ok) throw Error('integrity')
-          propose(scope,category,refs,ticket())
+          propose(scope,category,batch.refs,ticket(),batch.auto,batch.review)
           store.exec('RELEASE skill_resume')
           sequence++
           steps++
@@ -626,6 +645,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
           throw error
         }
       }
+      if (!automatic()) return {ok:true,steps}
       const pendingRows=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND state IN "+
         "('candidate','drafted','evaluated') ORDER BY rowid LIMIT ?").all(scope,POLICY_CATEGORIES.length)
       for (let row of pendingRows) {

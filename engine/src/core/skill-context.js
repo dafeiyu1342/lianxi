@@ -1,5 +1,5 @@
 // 方案只能引用本机动作。模型可以选择做法，但永远不能把返回的正文送进真实对话。
-import {comparePolicy,decidePolicy,policyMarkdown,policySummary} from './skill-policy.js'
+import {comparePolicy,decidePolicy,policyMarkdown,policyPlan,policySummary} from './skill-policy.js'
 
 const options={
   'listen-first':{reflect:'先用一句话回应对方已经说出的感受。',space:'留一点说话的空间，不代替对方下判断。',present:'用简短陪伴代替替对方解释原因。'},
@@ -8,6 +8,34 @@ const options={
   'confirm-scope':{target:'只确认影响范围最大的一个歧义。',boundary:'先复述获准范围，超出范围先问。',options:'用两个简短选项让对方确认范围。'},
   'answer-first':{evidence:'结论后保留最关键的一条依据。',uncertainty:'证据不足时先说还不能确认。',choice:'有明确可选项时先指出可行项，再说明条件。'},
   'concise-reply':{focus:'先保留回答问题所需的最短说明。',deduplicate:'合并重复铺垫，保留必要限制。',summary:'先用一句话概括，按需补充理由。'},
+}
+
+// 新草案才附带场景投票和扩展检查。旧版的正文、对照题和签名继续按原格式核验。
+export function planOf(row) {
+  const {category,policy}=row
+  if (!policy) return policyPlan(category)
+  return {...policyPlan(category,policy.level),choice:policy.choice,
+    ...(policy.trials===2 && {trials:2,recurring:policy.recurring===true})}
+}
+
+// 三条纠正中至少两条指向同一种具体做法，才给本地草稿加一条受控补充。
+const preferences={
+  'listen-first':{space:/听我|说完|倾诉|吐槽/u,present:/建议|分析|道理|说教/u},
+  'answer-first':{choice:/答案|结果/u,evidence:/太绕|绕远|委婉|直接|结论/u},
+  'one-step':{pause:/一步一步|一次|一口气|一下子/u,start:/第一步|下一步|只.*一步/u},
+  'verify-first':{state:/没做完|没完成|报喜|说完成/u,source:/核实|核对|检查|验证|先测/u},
+  'confirm-scope':{boundary:/擅自|顺便|范围|边界/u,target:/先问|问清楚|跟我确认/u},
+  'concise-reply':{summary:/简短|简洁|重点|短一点/u,deduplicate:/太长|啰嗦|罗嗦|冗长|废话|长篇/u},
+}
+
+export function localMethod(category,refs) {
+  if (refs.length!==3) return null
+  const votes=refs.map(({session,correction})=>{
+    const prefix='['+session+'] '
+    const words=session && correction.startsWith(prefix) ? correction.slice(prefix.length) : correction
+    return Object.keys(preferences[category]).find(id=>preferences[category][id].test(words))
+  })
+  return votes.find(id=>id && votes.filter(v=>v===id).length>=2) ?? null
 }
 
 export function methodChoices(category) {
@@ -76,6 +104,7 @@ export function relations(plan,peers) {
 // 只冻结可能影响这次对照题的版本。其它规则如无共同触发情境，可以独立推进。
 export function affectsChecks(plan,base,other) {
   if (!relatedTo(plan.category,other.category)) return false
+  if (plan.trials===2) return true
   const own=comparePolicy(plan,base).checks
   const peer=comparePolicy(other).checks
   return [...own,...peer].some(c=>decidePolicy([plan,other],c.input).applied.length===2)
@@ -93,6 +122,20 @@ export function compareSkills(plan,baseline,peers) {
     c.after=decideSkills(after,c.input).hint
   }
   for (const peer of peers) {
+    if (plan.trials===2) {
+      const link=pairs.find(([a,b])=>(a===plan.category && b===peer.category) || (a===peer.category && b===plan.category))
+      if (link) {
+        const [a,b,input]=link
+        const prior=decideSkills(before,input), next=decideSkills(after,input)
+        const listenOnly=a==='listen-first' && (b==='one-step' || b==='answer-first')
+        const ok=({applied})=>applied.includes(a) && applied.includes(b)!==listenOnly
+        const current=ok(prior), draft=ok(next) && prior.applied.every(c=>next.applied.includes(c))
+        run.checks.push({name:'同轮配合 · '+policySummary(peer).title,input,before:prior.hint,after:next.hint,current,draft})
+        if (current) run.currentScore++
+        if (draft) run.draftScore++
+        if (!draft) {run.regressed=true;run.passed=false}
+      }
+    }
     const others=peers.filter(p=>p.category!==peer.category)
     const old=comparePolicy(peer,null,baseline?[...others,baseline]:others)
     const next=comparePolicy(peer,null,[...others,plan])

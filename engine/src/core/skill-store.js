@@ -2,7 +2,7 @@ import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync,
   readFileSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { safeSkillDraft } from './skill-rules.js'
-import { draftText } from './skill-context.js'
+import { draftText, planOf } from './skill-context.js'
 
 export function ensureSkillSchema(db) {
   db.exec(
@@ -51,7 +51,7 @@ function privateDirectory(dir) {
 // 只发布已核准的固定内容。既有目录（包括空目录）、其他人的文件和链接一概不接管。
 export function draftFile(root,row,publish) {
   const {category,slug,draft_markdown:text}=row
-  if (row.policy ? draftText({category,level:row.policy.level,choice:row.policy.choice},slug)!==text : !safeSkillDraft(category,slug,text)) throw Error('unsafe-draft')
+  if (row.policy ? draftText(planOf(row),slug)!==text : !safeSkillDraft(category,slug,text)) throw Error('unsafe-draft')
   const base=resolve(root)
   privateDirectory(base)
   const parent=join(base,'skill-drafts'), dir=join(parent,slug), file=join(dir,'SKILL.md')

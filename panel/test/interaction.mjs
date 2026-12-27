@@ -629,6 +629,10 @@ globalThis.fetch = online
   Object.assign(row,{modelReview:{status:'held',reason:'PRIVATE'},state:'evaluated',active:false,canRetry:true,blocker:'model'})
   tree();await flush()
   check('模型短码不直接输出，暂缓时不可导出',html().includes('结果需要核对') && !html().includes('PRIVATE') && action('approve').props.disabled)
+  row.modelReview={status:'held',reason:'unchanged',currentScore:1,draftScore:3,total:3}
+  await refresh()
+  check('本地指标提高但盲评未确认时解释暂缓，仍禁止采纳',
+    html().includes('盲评没能确认') && action('approve').props.disabled)
   await press(action('retry'))
   check('再次请求复盘前提示费用且未发出',html().includes('可能产生费用') && !calls.some(v=>v.action==='retry'))
   row.modelReview={status:'running'}

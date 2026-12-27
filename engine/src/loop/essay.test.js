@@ -217,3 +217,73 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
   assert.equal(aborted.calls.length, 1)
   assert.equal(aborted.notebook.count(), 0)
 })
+
+test('关停中止写作，晚到的结果不碰已关的库或在重启后重复生成', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-essay-stop-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const artistKey = Symbol('artist')
+  const result = Promise.withResolvers()
+  let calls = 0
+  function open() {
+    const store = openStore(dir)
+    const notebook = createNotebook({ store, artistKey })
+    const writer = createEssayWriter({
+      store, notebook, artistKey,
+      config: { engineEnabled: true, creativeNotesEnabled: true, modelTimeoutMs: 10000 },
+      model: { connected: () => true },
+      llm: {
+        usage: () => ({ buckets: { muse: { used: calls, limit: 12 } } }),
+        checkBudget: () => true,
+        call: () => { calls++; return result.promise },
+      },
+      frame: () => ({ hour: 21, mood: 0.2, ready: true }),
+    })
+    return { store, notebook, writer }
+  }
+  const a = open()
+  const id = 'manual_essay_stop_0001'
+  const pending = a.writer.write(id)
+  assert.equal(calls, 1)
+  a.writer.close()
+  a.store.close()
+  result.resolve({ ok: true, text: '{"title":"窗前","text":"我听见小雨把窗沿敲得柔和，风慢慢静了下来。"}' })
+  assert.equal((await pending).reason, 'cancelled')
+  const b = open()
+  t.after(() => { b.writer.close(); b.store.close() })
+  assert.equal(b.store.prepare("SELECT state FROM studio_requests WHERE kind='note'").get().state, 'cancelled')
+  assert.equal((await b.writer.write(id)).reason, 'duplicate')
+  assert.equal(calls, 1)
+  assert.equal(b.notebook.count(), 0)
+})
+
+test('鉴权失败阻止自动随笔和自动截断重投，不拦主人手动创作', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'essay-paused-'))
+  const store = openStore(dir), artistKey = Symbol('artist')
+  const notebook = createNotebook({ store, artistKey })
+  let now = 0, calls = 0
+  const model = { connected:() => true, autoPaused:true }
+  const writer = createEssayWriter({
+    store, notebook, artistKey, now:() => now, model,
+    config:{engineEnabled:true, creativeNotesEnabled:true, museEnabled:true, autoEssayEnabled:true, modelTimeoutMs:1000},
+    frame:() => ({ready:true, idle:true, hour:13, mood:0}), notify:() => {},
+    llm:{
+      usage:() => ({buckets:{muse:{limit:10,used:calls}}}), checkBudget:() => true,
+      async call() {
+        if (++calls === 1) {
+          model.autoPaused = true
+          return { ok:true, truncated:true }
+        }
+        return { ok:true, text:JSON.stringify({title:'小船',text:'我想让一只纸船顺着月光驶入春天。'}) }
+      },
+    },
+  })
+  t.after(() => { writer.close(); store.close(); rmSync(dir,{recursive:true,force:true}) })
+  now += 21*60000
+  assert.equal((await writer.muse()).ok,false)
+  assert.equal(calls,0)
+  model.autoPaused = false
+  assert.equal((await writer.muse()).ok,false)
+  assert.equal(calls,1)
+  assert.equal((await writer.write('manual-essay-confirmed')).ok,true)
+  assert.equal(calls,2)
+})

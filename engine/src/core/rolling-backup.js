@@ -11,7 +11,8 @@
 import { cpSync, mkdirSync, rmSync, existsSync, renameSync, writeFileSync, readFileSync,
   chmodSync, mkdtempSync, closeSync, constants, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { dirname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { basename, dirname, join, resolve } from 'node:path'
 
 // 轻量巡检不打开 SQLite，不创建目录、WAL 或临时文件。完整性与审计另由离线 CLI 核验。
 export function inspectBackupSlot(dir, outer, slot) {
@@ -44,6 +45,39 @@ export function inspectBackupSlot(dir, outer, slot) {
     } finally { closeSync(fd) }
   } catch { /* 单个文件丢失或损坏不妨碍列出其他槽位。 */ }
   return result
+}
+
+// 只为即将轮换的完整暂存登记目录身份与文件清单，不读取正文。重命名不改变 inode 和 mtime。
+function treeStamp(path) {
+  const hash=createHash('sha256')
+  function visit(file,name) {
+    const stat=lstatSync(file,{bigint:true})
+    if (!stat.isDirectory() && !(stat.isFile() && stat.nlink===1n)) throw Error('暂存包含异常文件')
+    hash.update(JSON.stringify([name,String(stat.dev),String(stat.ino),String(stat.size),String(stat.mtimeNs)]))
+    if (stat.isDirectory()) for (const part of readdirSync(file).sort()) visit(join(file,part),join(name,part))
+  }
+  visit(path,'.')
+  return hash.digest('hex')
+}
+
+// 只收回本轮开始前、同槽、同目录名、清单仍吻合的中断任务。旧版本、额外文件或链接留给人工检查。
+function reclaim(root,dirs,slot) {
+  for (const entry of dirs) {
+    if (!entry.isDirectory() || !/^\.writing-[a-zA-Z0-9]{6}$/.test(entry.name)) continue
+    try {
+      const dir=join(root,entry.name), mark=join(dir,'.rotation-v1')
+      if (!lstatSync(dir).isDirectory()) continue
+      const stat=lstatSync(mark,{throwIfNoEntry:false})
+      if (!stat?.isFile() || stat.nlink!==1 || stat.size>1024) continue
+      const receipt=JSON.parse(readFileSync(mark,'utf8'))
+      if (receipt.slot!==slot || receipt.job!==entry.name ||
+          ![receipt.next,receipt.meta].every(token=>typeof token==='string' && /^[0-9a-f]{64}$/.test(token))) continue
+      if (readdirSync(dir).every(name=>name==='.rotation-v1' ||
+          (['previous','next','meta'].includes(name) && treeStamp(join(dir,name))===receipt[name]))) {
+        rmSync(dir,{recursive:true})
+      }
+    } catch { /* 不确定时保留，清理失败不撤销已发布的新备份。 */ }
+  }
 }
 
 export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpoint = null, now = Date.now } = {}) {
@@ -80,6 +114,7 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     const {slot:i} = ordered.find(row=>!row.ok) || ordered.find(row=>!row.valid) ||
       ordered.sort((a,b)=>a.at-b.at)[0]
     const target = slotDir(i)
+    const dirs = readdirSync(backupRoot,{withFileTypes:true})
     const temp = mkdtempSync(join(backupRoot,'.writing-'))
     const next = join(temp,'next'), previous = join(temp,'previous'), meta = join(temp,'meta')
     let done = false
@@ -111,6 +146,9 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
       writeFileSync(join(next,'.backup-meta.json'),json)
       writeFileSync(meta,json)
       if (!inspectBackupSlot(next,meta,i).valid) throw new Error('备份初检失败')
+      const receipt = {slot:i,job:basename(temp),next:treeStamp(next),meta:treeStamp(meta),
+        previous:existsSync(target)?treeStamp(target):null}
+      writeFileSync(join(temp,'.rotation-v1'),JSON.stringify(receipt),{flag:'wx',mode:0o600})
       if (existsSync(target)) renameSync(target,previous)
       try {
         renameSync(next,target)
@@ -121,6 +159,7 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
         if (existsSync(previous)) renameSync(previous,target)
         throw error
       }
+      if (inspectBackupSlot(target,metaFile(i),i).valid) reclaim(backupRoot,dirs,i)
       cursor = (i+1)%rows.length
       return {slot:i,at,file:target}
     } finally {

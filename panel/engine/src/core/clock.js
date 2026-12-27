@@ -63,11 +63,19 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   let lastSeen = now()  // 上次和用户对话的时间（gap 时间感知，Lianxi 扩展）
   let absentMin = 0     // 累计不在场（分钟，Lianxi 扩展）
 
+  // 同一拍内反复读取只换算一次。按原始毫秒和当前时区匹配，不推算下一分钟或夏令时。
+  let lastHour
   /** 现在几点（0~24，带分钟）：真实的几点。 */
   function hour() {
     const tz = resolveTimezone()
-    if (tz) return hourIn(now(), tz)     // 格式化器缓存在 tz.js：hour() 每次心跳被调用几十次，不能每次新建
-    const d = new Date(now())
+    const at = now()
+    if (tz) {
+      if (lastHour && lastHour.at === at && lastHour.zone === tz) return lastHour.value
+      const value = hourIn(at, tz)
+      lastHour = { at, zone: tz, value }
+      return value
+    }
+    const d = new Date(at)
     return d.getHours() + d.getMinutes() / 60
   }
 

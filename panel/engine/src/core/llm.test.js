@@ -216,3 +216,78 @@ test('同一个账本两个实例只能用掉一次剩余额度，分桶亦如�
     })
   }
 })
+
+test('同一本地日切换时区写法、跨实例重启后共用日额及主动份额', async () => {
+  await withStore(async store => {
+    let zone = null, sent = 0
+    const at = new Date(2026, 0, 2, 12).getTime()
+    const options = {
+      store, now:() => at, timezone:() => zone, limits:{ daily:2, sleep:1 },
+      bucketShares:{ speak:.5 }, provider:async () => { sent++; return '好' },
+    }
+    const first = createLLM(options)
+    first.hydrate()
+    assert.ok((await first.call('甲',{ purpose:'spontaneous' })).ok)
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    assert.equal(first.usage().used, 1)
+    const second = createLLM(options)
+    assert.equal(second.hydrate().buckets.speak.used, 1)
+    assert.equal((await second.call('乙',{ purpose:'spontaneous' })).reason, 'bucket_exceeded')
+    assert.ok((await second.call('丙',{ purpose:'judge' })).ok)
+    zone = null
+    assert.equal((await first.call('丁',{ purpose:'judge' })).reason, 'budget_exceeded')
+    assert.equal(sent,2)
+  })
+})
+
+test('新旧日期账按天相加，仅递增规范键，日常、睡眠、分桶和跨天独立', async () => {
+  await withStore(async store => {
+    const add = store.prepare('INSERT INTO meta(key,value) VALUES(?,?)')
+    const read = key => store.prepare('SELECT value FROM meta WHERE key=?').get(key).value
+    for (const name of ['daily','bucket:muse','sleep','bucket:sleep']) {
+      add.run('llm:'+name+':2026-2-3','2')
+      add.run('llm:'+name+':2026-02-03','1')
+    }
+    let at = Date.parse('2026-02-03T23:59:59Z')
+    const opts = { store, now:() => at, timezone:'UTC', limits:{ daily:8,sleep:4 }, bucketShares:{ muse:.5 } }
+    const llm = createLLM(opts)
+    assert.equal(llm.hydrate().used,3)
+    assert.ok((await llm.call('甲',{ purpose:'muse' })).ok)
+    assert.ok((await llm.call('乙',{ purpose:'retell' })).ok)
+    const repeated = createLLM(opts)
+    assert.equal(repeated.hydrate().used,4)
+    assert.equal((await repeated.call('丙',{ purpose:'muse' })).reason,'bucket_exceeded')
+    assert.equal((await repeated.call('丁',{ purpose:'retell' })).reason,'budget_exceeded')
+    for (const name of ['daily','bucket:muse','sleep','bucket:sleep']) {
+      assert.equal(read('llm:'+name+':2026-2-3'),'2')
+      assert.equal(read('llm:'+name+':2026-02-03'),'2')
+    }
+    at += 1000
+    assert.equal(repeated.usage().used,0)
+    assert.equal(repeated.usage().gates.sleep.used,0)
+    assert.ok((await repeated.call('新日',{ purpose:'muse' })).ok)
+    at -= 1000
+    assert.equal(repeated.usage().used,4)
+    assert.equal(repeated.usage().buckets.muse.used,4)
+  })
+})
+
+test('单一日期键不重复扣，损坏旧账和溢出合计须拒绝调用', async () => {
+  await withStore(async store => {
+    const add = store.prepare('INSERT INTO meta(key,value) VALUES(?,?)')
+    add.run('llm:daily:2026-12-23','5')
+    add.run('llm:daily:2026-12-2','坏账')
+    add.run('llm:daily:2026-12-02','1')
+    add.run('llm:daily:2026-02-13',String(Number.MAX_SAFE_INTEGER-2))
+    add.run('llm:daily:2026-2-13','3')
+    let at = Date.parse('2026-12-23T00:00:00Z'), sent = 0
+    const llm = createLLM({ store, now:() => at, timezone:'UTC', provider:async () => { sent++; return '好' } })
+    assert.equal(llm.hydrate().used,5)
+    for (const time of ['2026-12-02','2026-02-13']) {
+      at = Date.parse(time+'T00:00:00Z')
+      assert.equal(llm.usage().used,null)
+      assert.equal((await llm.call('合成任务')).reason,'budget_unavailable')
+    }
+    assert.equal(sent,0)
+  })
+})

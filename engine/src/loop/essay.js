@@ -64,9 +64,12 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
   const done=store.prepare("UPDATE studio_requests SET state=?,result_id=?,fingerprint=?,updated=? WHERE request_id=? AND kind='note' AND state='running'")
   const repeated=store.prepare("SELECT 1 FROM studio_requests WHERE kind='note' AND state='succeeded' AND request_id GLOB 'essay:*' AND fingerprint=? LIMIT 1")
 
+  // 只接管已超过最长等待两倍的旧写作，别的进程可能仍在等待回复。
+  expired.run(started,started-2*maxWait)
+
   function enabled(auto) {
     return !closed && store.isOpen!==false && typeof artistKey==='symbol' && config.engineEnabled===true && config.creativeNotesEnabled===true &&
-      (!auto || (config.autoEssayEnabled===true && config.museEnabled===true))
+      (!auto || (config.autoEssayEnabled===true && config.museEnabled===true && !model.autoPaused))
   }
   const ready=(f,auto)=>!config.workModeEnabled && f.ready===true && (!auto || (f.idle===true && now()-started>=20*minute))
 
@@ -91,6 +94,10 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     if (!enabled(auto)) return fail('disabled')
     if (!auto) {
       const receipt=prior.get(id)
+      if (receipt?.state==='running' && !pen) {
+        const at=now()
+        expired.run(at,at-2*maxWait)
+      }
       if (receipt) return receipt.state==='succeeded' && exists.get(receipt.result_id)
         ? {ok:true,id:receipt.result_id} : fail('duplicate')
     }
@@ -109,7 +116,8 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
       if (reserve.run(id,hash(id),at,at,Number(!auto),at-day).changes!==1) return fail('busy')
     } catch { return fail('storage') }
 
-    const current=pen=new AbortController()
+    const current=new AbortController()
+    pen={id,controller:current}
     const signal=AbortSignal.any([outer,current.signal,model.signal].filter(Boolean))
     let stateAfter='failed'
     try {
@@ -160,7 +168,13 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     },
     muse() { return compose('essay:auto:'+randomUUID(),true) },
     get writing() { return pen!==null },
-    interrupt() { pen?.abort() },
-    close() { closed=true; pen?.abort() },
+    interrupt() { pen?.controller.abort() },
+    close() {
+      if (closed) return
+      closed=true
+      if (!pen) return
+      pen.controller.abort()
+      if (store.isOpen!==false) done.run('cancelled',null,hash(pen.id),now(),pen.id)
+    },
   }
 }

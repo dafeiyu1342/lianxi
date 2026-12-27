@@ -58,7 +58,7 @@ const RECALL_COARSE_STOP = new Set([
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
 export function createLearn({ memory, audit, config = null, writeGate = 'warn', now = Date.now, embedder: initial = null,
-  getEmbedder = () => initial } = {}) {
+  getEmbedder = () => initial, signal } = {}) {
   const gateMode = () => config ? effectiveWriteGate(config, writeGate) : writeGate
   // ---- 判断：这条话值不值得记 ----
   /**
@@ -274,10 +274,11 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
 
   /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
   async function buildIndex(items) {
+    if (signal?.aborted) return 0
     const embedder = getEmbedder()
     if (!embedder) return 0
     try {
-      return await embedder.index(items)
+      return await embedder.index(items, { signal })
     } catch {
       return 0
     }

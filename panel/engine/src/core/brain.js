@@ -290,7 +290,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const model = createModel({
     getConfig: () => config,
     getApiKey: () => getSecret(store, 'main'),
-    llm, hostLlm,
+    llm, hostLlm, store, now,
     ...(chatFetch === undefined ? {} : { fetchFn: chatFetch }),
     ...(chatSleep === undefined ? {} : { sleep: chatSleep }),
   })
@@ -418,7 +418,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       cloud: { configured: cloudConfigured, model: cloud.model, dimensions: Number.isInteger(config.embedDimensions) ? config.embedDimensions : null, ready: !!cloud.ready, broken: cloud.broken ?? null, vectors: Number(cloud.vectors) || 0, dim: cloud.dim ?? null },
     }
   }
-  const learn = createLearn({ memory, audit, config, writeGate: config.writeGate, now, getEmbedder: embeddings })
+  const lifetime = new AbortController()
+  const learn = createLearn({ memory, audit, config, writeGate: config.writeGate, now, getEmbedder: embeddings,
+    signal: lifetime.signal })
   let pendingIndexes = Promise.resolve()
   function indexMemories(items) {
     pendingIndexes = pendingIndexes.then(() => learn.buildIndex(items)).catch(() => 0)
@@ -463,7 +465,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let lastSelfMaterial = '' // 上次睡前反思用的自我材料：没有新变化时不重复写同一条
   let lastForeseeAt = 0     // 上次生成「预料自己」的时刻：节流，不是每拍都下判断
   let queuedInputs = 0
-  let generating = false
+  let generating = null
+  function interruptSpeak() { generating?.abort() }
   let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
   // 兼容独立调用 noteReply(text) 早于第一次 receive 的单会话用法。重启后不推断旧回复归属。
   let firstUnscopedReply = false
@@ -627,9 +630,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 外部判定与向量查找都可能超时。只有同步提交段能改动体验，新到的结果不能重算已提交的一轮。
   async function bounded(task, ms, outer) {
-    if (outer?.aborted) return null
+    if (lifetime.signal.aborted || outer?.aborted) return null
     const deadline = new AbortController()
-    const signal = outer ? AbortSignal.any([outer, deadline.signal]) : deadline.signal
+    const signal = AbortSignal.any([outer, lifetime.signal, deadline.signal].filter(Boolean))
     const stop = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once:true }))
     const timer = setTimeout(() => deadline.abort(), ms)
     try { return await Promise.race([task(signal), stop]) }
@@ -880,9 +883,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
     const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
-      (!writer.writing || !experience.seen(eventKey(input.windowId,input.eventId)))
+      ((!writer.writing && !generating) || !experience.seen(eventKey(input.windowId,input.eventId)))
     if (incoming) {
       queuedInputs++
+      interruptSpeak()
       writer.interrupt()
       skills.interrupt(input.windowId)
     }
@@ -894,7 +898,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   async function receiveHuman(input) {
     const { windowId, payload, signal, turnSignal, eventId, judged, meaning } = input
-    if (config.engineEnabled === false || signal?.aborted || turnSignal?.aborted) return { ok: true, disabled: true }
+    if (store.isOpen === false || config.engineEnabled === false || signal?.aborted || turnSignal?.aborted) return { ok: true, disabled: true }
     const key = eventKey(windowId, eventId)
     const first = experience.seen(key)
     if (first) return { ok: true, source: 'human', routed: 'human', revision: first.revision, memoryId: first.memoryId, duplicate: true }
@@ -927,6 +931,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return Promise.resolve({ ok: false, reason: 'invalid-id' })
     }
     return serial.run(() => {
+      if (store.isOpen === false) return { ok: false, reason: 'engine-disabled' }
       try { return commitInteraction(kind, eventId) }
       catch {
         experience.setProcessing(false)
@@ -1179,7 +1184,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    *   它过去只能靠运气（贴着创建时间调用时是否落在同一毫秒），CI 上因此偶发失败过。
    */
   async function tickAll(opts = {}) {
-    return serial.run(() => _tickAll(opts))
+    return serial.run(() => store.isOpen === false ? null : _tickAll(opts))
   }
   function _tickAll({ at = now() } = {}) {
     const nowMs = at
@@ -1187,7 +1192,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     lastTickAt = nowMs
     // 总开关（设置 engineEnabled）：关着整个大脑停摆——不驱动任何子系统演化。
     // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
+    if (generating && !canSpeak()) interruptSpeak()
     if (config.engineEnabled === false) return null
+    model.resumeAutoConnect()
     // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：
     // 否则同一毫秒内被调用（进程刚起、测试紧贴创建）整段跳过，restless 永远停在旧值——面板和走神节奏都会拿到脏值。
     // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
@@ -1310,10 +1317,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function goToSleep() {
     if (clock.snapshot().asleep) return Promise.resolve(false)
-    if (sleeping) return Promise.resolve(false)
+    if (lifetime.signal.aborted || sleeping) return Promise.resolve(false)
     sleeping = true
     return sleepCycle({ reason: 'manual', stayAsleep: true })
       .catch((e) => {
+        if (lifetime.signal.aborted || store.isOpen === false) return null
         audit.record('sleep_error', { payload: { message: String(e.message || e), reason: 'manual' } })
         return null
       })
@@ -1333,6 +1341,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function forceAsleep() {
     if (clock.snapshot().asleep) return false
+    interruptSpeak()
     writer.interrupt()
     clock.fallAsleep()
     if (sleepSince === null) sleepSince = now()
@@ -1556,23 +1565,32 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * @returns {boolean} 是否接下了这次 urge（接下了就不必再退回去走神）
    */
   function maybeSpeak(action) {
-    if (generating || speakQueue.length || !model.connected() || !canSpeak() || outreach.cooling()) return false
+    if (lifetime.signal.aborted || generating || speakQueue.length || model.autoPaused || !model.connected() || !canSpeak() || outreach.cooling()) return false
     const reason = action?.type === 'promised' ? 'promised' : 'desire'
     const request = reason === 'promised' ? outreach.next() : null
     if (reason === 'promised' && !request) { outreach.reconcile(); return false }
     const targetWindow = request?.windowId ?? lastHumanWindow
     if (!targetWindow || !canSpeak(targetWindow) || !llm.checkBudget('daily')) return false
+    const bucket = llm.usage().buckets.speak
+    if (bucket.used === null || (bucket.limit !== null && bucket.used >= bucket.limit)) return false
     const topic = request?.text ?? '想问候对方'
     const revision = experience.snapshot().revision
     const prompt = buildSpontaneousPrompt(topic, reason, targetWindow)
     outreach.attempted()
     const id = outreach.delivery.start(targetWindow, request?.id)
-    generating = true
+    const started = now()
+    const timeoutMs = Math.min(SPEAK_TTL, config.modelTimeoutMs)
+    const task = generating = new AbortController()
     // 异步生成：等待时有了新经历、用户拒绝或切换模式，旧话就不再发。
     void (async () => {
       try {
-        const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily', includeMeta: true })
-        if (store.isOpen === false) return
+        const r = await llm.call(prompt, { purpose: 'spontaneous', gate: 'daily', includeMeta: true, signal:task.signal, timeoutMs })
+        if (lifetime.signal.aborted || store.isOpen === false) return
+        const elapsed = now() - started
+        if (task.signal.aborted || elapsed < 0 || elapsed >= timeoutMs) {
+          outreach.delivery.move(id, targetWindow, 'cancelled')
+          return
+        }
         const text = typeof r.text === 'string' ? r.text.trim() : ''
         if (!r.ok || r.truncated || !text || text.length > 400) {
           outreach.delivery.move(id, targetWindow, 'failed')
@@ -1595,10 +1613,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           if (greetings.length > 64) greetings.shift()
         }
       } catch {
+        if (lifetime.signal.aborted || store.isOpen === false) return
         try { outreach.delivery.move(id, targetWindow, 'failed') } catch {}
         console.error('[speak] 主动说话生成失败（不影响心跳）')
       }
-      finally { generating = false }
+      finally { generating = null }
     })()
     return true
   }
@@ -1616,6 +1635,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     sleeping = true
     // 困到撑不住的自动睡眠：整理完保持睡着，睡够了才醒；深度整理的闹钟兜底只整理，不睡
     const p = sleepCycle({ reason, stayAsleep: reason === 'tired' }).catch((e) => {
+      if (lifetime.signal.aborted || store.isOpen === false) return { interrupted: true }
       audit.record('sleep_error', { payload: { message: String(e.message || e), reason } })
       return { error: e.message }
     }).finally(() => {
@@ -1673,6 +1693,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // stayAsleep：整理完不立刻醒，保持睡着（自动睡眠用；由 tickAll 在睡够 / 睡满时叫醒）。默认整理完就醒（手动调用 / 测试）。
   async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false } = {}) {
     let finished = false
+    interruptSpeak()
     writer.interrupt()
     const tidyOnly = reason === 'alarm' && !stayAsleep
     if (tidyOnly) clock.tick()
@@ -1680,9 +1701,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     clock.fallAsleep()                                          // 入睡：熬过头记成急债
     // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
-    const online = model.connected()
+    const current = () => !lifetime.signal.aborted && store.isOpen !== false && clock.snapshot().asleep
+    const online = !model.autoPaused && model.connected()
     const connection = model.signal
-    const guard = guardSleepCalls(() => clock.snapshot().asleep && (!online || (!connection?.aborted && model.connected())))
+    const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !model.autoPaused && model.connected())))
     const sleepLlm = guard(llm || (online ? createSleepLlm(llmCore) : null))
     const sleepReframe = guard(reframe || (online ? createSleepReframe(llmCore) : null))
     if (sleepLlm) modelUse.retell++
@@ -1693,19 +1715,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       // 语义召回不再受最近 200 条的限制；建不上只影响语义分，不影响字面兜底。
       settleOldMemories(true)
       const indexed = await learn.buildIndex(memory.all())
-      if (!clock.snapshot().asleep) return { interrupted: true }
+      if (!current()) return { interrupted: true }
       const pending = new Set()
       const generalized = await sleep.generalize({ llm: sleepLlm, pending })   // 同类经历 → 常识（先于 reflect 消费 jot）
-      if (!clock.snapshot().asleep) return { interrupted: true }
+      if (!current()) return { interrupted: true }
       const reflected = learn.reflect({ pending })                           // jot 碎片 → 心智模型（过治理闸，随后沉寂）
       const retold = await sleep.retell({ llm: sleepLlm, pending })        // 复述淡化情绪（趁记录还没被沉淀沉寂）
-      if (!clock.snapshot().asleep) return { interrupted: true }
+      if (!current()) return { interrupted: true }
       const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
-      if (!clock.snapshot().asleep) return { interrupted: true }
+      if (!current()) return { interrupted: true }
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
         reframe: sleepReframe, pending, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
-      if (!clock.snapshot().asleep) return { interrupted: true }
+      if (!current()) return { interrupted: true }
       const consolidated = sleep.consolidate({ pending })                    // 其余情景记忆按来源分组沉淀
       const grown = plantProducts({ generalized, reflected, consolidated })   // 加工出来的东西长在加工它的脑区
       emotion.endSleep()                                          // 睡一觉：情绪退到三成，心境缓和，反刍的事放下
@@ -2142,7 +2164,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       consequence: consequence.snapshot(),
       sleeping: { asleep: clock.snapshot().asleep, sinceMs: sleepSince, ...sleepStats, woke: { ...sleepStats.woke } },
       // model：规则 / 模型各用了几次（规矩 2.5 / 2.6 的计数），connected 是「真的接上并且在用」
-      model: { ...modelUse, ...model.status(), connected: model.connected() },
+      model: { ...modelUse, ...model.status() },
       voice: { ...voice.snapshot(), closeness: psyche.closeness(), prompt: voice.prompt(psyche.closeness()) },
       psyche: { ...psyche.snapshot(), coreAffect: affectOf(frame) },
       neurochem: neurochem.snapshot(),
@@ -2204,7 +2226,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
-    onClose:()=>{ skills.reset(); writer.close(); artist.close() },
+    onClose:()=>{ lifetime.abort(); interruptSpeak(); skills.reset(); writer.close(); artist.close() },
     notify:notifyStudio})
   const artist=createArtist({studio,artistKey,config,now,
     frame() {
@@ -2219,7 +2241,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, interruptSpeak, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,

@@ -42,6 +42,13 @@ export function openStore(dataRoot) {
   const file = join(dataRoot, 'state.db')
   prepareDataRoot(dataRoot)
   const db = new DatabaseSync(file)
+  // Node 22.13 的 DatabaseSync 尚无 isOpen。异步回调和单写队列也需要知道关停边界。
+  if (!('isOpen' in db)) {
+    let open = true
+    Object.defineProperty(db, 'isOpen', { get: () => open })
+    db.close = () => { DatabaseSync.prototype.close.call(db); open = false }
+    db.open = () => { DatabaseSync.prototype.open.call(db); open = true }
+  }
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;')
   db.exec(SCHEMA)
   storeRoots.set(db, dataRoot)

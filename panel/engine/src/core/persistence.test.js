@@ -195,3 +195,75 @@ test('重启后时钟：关着的那段不算醒着（程序关了就是不在�
   assert.ok(c.awakeHours < 0.1, '关着的那段不算醒着')
   rmSync(dir, { recursive: true, force: true })
 })
+
+test('拒绝空壳、缺主块、超前修订、跨窗回执，按旧快照补齐已提交的经历', async (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const a = createBrain({ dataRoot: dir })
+  const good = a.watchdog.snapshot()
+  await a.receive({ windowId: 'A', eventId: 'event', payload: '今天很开心' })
+  const state = a.experience.state()
+  for (const modify of [
+    () => ({}),
+    raw => ({ ...raw, parts: { experience: state } }),
+    raw => { raw.parts.experience = { ...state, head: { ...state.head, revision: 101 } }; return raw },
+    raw => { raw.parts.experience = { ...state, owner: '另一个窗口' }; return raw },
+  ]) {
+    const file = a.watchdog.snapshot()
+    writeFileSync(file, JSON.stringify(modify(JSON.parse(readFileSync(file)))))
+  }
+  a.store.close()
+  const b = boot({ dataRoot: dir })
+  t.after(() => b.stop())
+  assert.equal(b.restored.skipped, 4)
+  assert.ok(good.endsWith(b.restored.file))
+  assert.equal(b.restored.recovered, 1)
+  assert.equal(b.brain.experience.snapshot().revision, 1)
+  assert.equal(b.brain.tunnel.nodes.length, 1)
+})
+
+test('快照目录不可读仍从 SQLite 检查点恢复，旧事件不能重播', async (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const a = createBrain({ dataRoot: dir })
+  const message = { windowId: 'A', eventId: 'event', payload: '我喜欢你的画' }
+  await a.receive(message)
+  const state = a.experience.state()
+  a.store.close()
+  writeFileSync(join(dir, 'snapshots'), '阻止访问目录')
+  t.mock.method(console, 'error', () => {})
+  const b = boot({ dataRoot: dir })
+  t.after(() => b.stop())
+  assert.equal(b.restored.recovered, 1)
+  assert.deepEqual(b.brain.experience.state(), state)
+  assert.ok((await b.brain.receive(message)).duplicate)
+  assert.equal(b.brain.experience.snapshot().revision, 1)
+})
+
+test('快照与 SQLite 检查点同时不可用时不落空状态，修复后可再启动', async (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const a = createBrain({ dataRoot: dir })
+  await a.receive({ windowId: 'A', eventId: 'input', payload: '我在看下雨' })
+  const read = "SELECT value FROM meta WHERE key='experience:head'"
+  const update = "UPDATE meta SET value=? WHERE key='experience:head'"
+  const raw = a.store.prepare(read).get().value
+  a.store.close()
+  for (const bad of ['{', '{}', JSON.stringify({ ...JSON.parse(raw), owner: 'mismatch' })]) {
+    const b = createBrain({ dataRoot: dir })
+    b.store.prepare(update).run(bad)
+    b.store.close()
+    assert.throws(() => {
+      const unexpected = boot({ dataRoot: dir })
+      t.after(() => unexpected.stop())
+    }, /经历检查点/)
+    assert.equal(existsSync(join(dir, 'snapshots')), false)
+    const check = createBrain({ dataRoot: dir })
+    assert.equal(check.store.prepare(read).get().value, bad)
+    check.store.prepare(update).run(raw)
+    check.store.close()
+  }
+  const next = boot({ dataRoot: dir })
+  t.after(() => next.stop())
+  assert.equal(next.brain.experience.snapshot().revision, 1)
+})

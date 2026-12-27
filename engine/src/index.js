@@ -30,16 +30,22 @@ export function boot(options = {}) {
   catch (cause) { lock.close(); throw cause }
 
   // 崩溃恢复：把上次的快照写回（情绪/神经化学/身体时钟/欲望/性格/自我/精神网）。
-  // 没有快照就是第一次启动；快照坏了退到上一份；任何失败都不能让启动失败。
+  // 快照坏了退到上一份；没有可用快照时仍要读取 SQLite 的经历检查点。
   let restored = { ok: false, reason: 'not_run' }
   try {
     restored = brain.watchdog.restore()
-    if (!restored.ok) {
+  } catch (cause) {
+    restored = { ok: false, reason: 'snapshot_unavailable' }
+    console.error('[boot] 快照不可用，改从已提交的经历恢复：', cause)
+  }
+  if (!restored.ok) {
+    try {
       const recovered = brain.recoverExperiences()
       if (recovered) restored = { ...restored, recovered }
+    } catch (cause) {
+      try { brain.store.close() } finally { lock.close() }
+      throw new Error('鲢汐经历检查点无法恢复，停止启动以免覆盖原状态', { cause })
     }
-  } catch (cause) {
-    console.error('[boot] 快照恢复失败，按全新状态启动：', cause)
   }
   // 定时快照（默认每分钟；记忆本体在 sqlite 里自带持久化，这里存的是随时间演化的状态）
   brain.watchdog.start()
@@ -49,15 +55,19 @@ export function boot(options = {}) {
   // 一次心跳出错不能把整个进程带走：嵌在宿主里（DSH 面板）时，未捕获异常 = 宿主退出。
   // 出错就记下来、跳过这一拍，下一拍照常。
   let heartbeatErrors = 0
-  const heartbeat = setInterval(() => {
+  // tickAll 按实际经过时间演化。前一拍还在排队时无需追加重复的心跳。
+  let ticking = false
+  const heartbeat = setInterval(async () => {
+    if (stopped || ticking) return
+    ticking = true
     try {
-      const p = brain.tickAll()  // 心跳驱动（单写者串行链已排队；fire-and-forget 即可，不需要等）
-      if (p && typeof p.catch === 'function') {
-        p.catch((cause) => { heartbeatErrors++; console.error('[heartbeat] tickAll 出错（不影响下一拍）：', cause) })
-      }
+      await brain.tickAll()
+      if (!stopped) brain.watchdog.beat()
     } catch (cause) {
       heartbeatErrors++
-      console.error('[heartbeat] tickAll 同步出错：', cause)
+      console.error('[heartbeat] tickAll 出错（不影响下一拍）：', cause)
+    } finally {
+      ticking = false
     }
   }, TICK_MS)
 
@@ -69,10 +79,20 @@ export function boot(options = {}) {
       if (stopped) return
       stopped = true
       clearInterval(heartbeat)
-      brain.studio?.close()
       brain.watchdog.stop()
-      try { brain.watchdog.snapshot() } catch { /* 最后一份快照写不下也不能让停机失败 */ }
-      try { brain.store.close() } finally { lock.close() }
+      try {
+        brain.model.disconnect()
+        brain.studio?.close()
+        try {
+          brain.watchdog.snapshot()
+          return true
+        } catch (cause) {
+          console.error('[boot] 停机快照写入失败，保留上一份：', cause)
+          return false
+        }
+      } finally {
+        try { brain.store.close() } finally { lock.close() }
+      }
     },
   }
 }
@@ -87,11 +107,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const shutdown = (signal) => {
     if (stopping) return
     stopping = true
-    running.stop()
-    console.log(`[lianxi] 收到 ${signal}：已存快照并停止`)
+    const saved = running.stop()
+    console.log('[lianxi] 收到 ' + signal + (saved ? '：已存快照并停止' : '：已停止，未写入新快照'))
     process.exit(0)
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))
-  console.log(`[lianxi] 已启动，数据目录：${defaultDataRoot()}；${running.restored.ok ? '已从快照恢复' : '没有可恢复的快照，按全新状态启动'}`)
+  console.log(`[lianxi] 已启动，数据目录：${defaultDataRoot()}；${running.restored.ok ? '已从快照恢复' : running.restored.recovered ? '已从经历检查点恢复' : '没有可恢复的快照'}`)
 }

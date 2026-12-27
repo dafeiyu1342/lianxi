@@ -849,6 +849,39 @@ export async function apply(ctx, config) {
     },
   }), 'lianxi-panel: 模型列表路由')
 
+  // 只读探针随本次授权、客户端和插件的生命期取消；已确认的保存操作不走这里。
+  const probes = new AbortController()
+  const hostSignal = ctx.fiber?.signal
+  ctx.effect(() => () => probes.abort(), 'lianxi-panel: 取消未完成的探针')
+  async function probe(res, peer, reason, invoke, respond) {
+    const client = new AbortController()
+    const close = () => client.abort()
+    const signal = AbortSignal.any([probes.signal, hostSignal, peer.signal, client.signal].filter(Boolean))
+    let started = false
+    function finished(cancelled = false) {
+      if (res.destroyed || res.writableEnded || client.signal.aborted) return true
+      if (!owner(peer)) {
+        sendJson(res, 403, { ok:false, reason:'forbidden' })
+        return true
+      }
+      if (!signal.aborted && !cancelled) return false
+      // 已交给引擎不表示网关收到了请求。不要自动重发，也不承诺本次没有计费。
+      sendJson(res, 200, { ok:false, reason, errorCode:'aborted', dispatch:started?'unconfirmed':'not-started' })
+      return true
+    }
+    res.once?.('close', close)
+    try {
+      if (finished()) return
+      started = true
+      const result = await invoke(signal)
+      if (!finished(result?.errorCode==='aborted')) return respond(result)
+    } catch {
+      if (!finished()) return sendJson(res, 500, { ok:false, reason })
+    } finally {
+      res.off?.('close', close)
+    }
+  }
+
   // 实时从指定渠道/端点获取模型列表（支持自定义渠道、自定义请求头、未保存的草稿密钥或已保存密钥）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -859,21 +892,18 @@ export async function apply(ctx, config) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
       }
-      try {
-        const r = await engine.fetchModelsFromEndpoint({
-          channel: typeof body?.channel === 'string' ? body.channel : 'custom',
-          hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
-          endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
-          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
-          headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
-          timeoutMs: Number(body?.timeoutMs) || 15000,
-        })
-        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+      return probe(res, peer, 'fetch-models-failed', signal => engine.fetchModelsFromEndpoint({
+        signal,
+        channel: typeof body?.channel === 'string' ? body.channel : 'custom',
+        hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
+        endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
+        apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+        headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
+        timeoutMs: Number(body?.timeoutMs) || 15000,
+      }), r => {
         if (!r.ok) return sendJson(res, 200, { ok:false, reason:'fetch-models-failed', errorCode:modelFailureCode(r) })
         return sendJson(res, 200, { ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
-      } catch {
-        return sendJson(res, 500, { ok:false, reason:'fetch-models-failed' })
-      }
+      })
     }),
   }), 'lianxi-panel: 远端获取模型路由')
 
@@ -887,23 +917,22 @@ export async function apply(ctx, config) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
       }
-      try {
-        if (body.maxTokens !== undefined && MODEL_RULES.modelMaxTokens(body.maxTokens)) {
-          return sendJson(res, 400, { ok:false, reason:'test-call-failed', errorCode:'invalid_request' })
-        }
-        const r = await engine.testModelCall({
-          channel: typeof body?.channel === 'string' ? body.channel : 'custom',
-          hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
-          endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
-          model: typeof body?.model === 'string' ? body.model : '',
-          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
-          headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
-          timeoutMs: Number(body?.timeoutMs) || 30000,
-          maxTokens: body.maxTokens,
-          temperature: body?.temperature === null || body?.temperature === undefined || body?.temperature === '' ? null : Number(body.temperature),
-          prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
-        })
-        if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+      if (body.maxTokens !== undefined && MODEL_RULES.modelMaxTokens(body.maxTokens)) {
+        return sendJson(res, 400, { ok:false, reason:'test-call-failed', errorCode:'invalid_request' })
+      }
+      return probe(res, peer, 'test-call-failed', signal => engine.testModelCall({
+        signal,
+        channel: typeof body?.channel === 'string' ? body.channel : 'custom',
+        hostProvider: typeof body?.hostProvider === 'string' ? body.hostProvider : '',
+        endpoint: typeof body?.endpoint === 'string' ? body.endpoint : '',
+        model: typeof body?.model === 'string' ? body.model : '',
+        apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+        headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
+        timeoutMs: Number(body?.timeoutMs) || 30000,
+        maxTokens: body.maxTokens,
+        temperature: body?.temperature === null || body?.temperature === undefined || body?.temperature === '' ? null : Number(body.temperature),
+        prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
+      }), r => {
         if (!r.ok) {
           return sendJson(res, 200, { ok:false, reason:'test-call-failed', errorCode:modelFailureCode(r) })
         }
@@ -914,9 +943,7 @@ export async function apply(ctx, config) {
           model: r.model,
           endpoint: r.endpoint,
         })
-      } catch {
-        return sendJson(res, 500, { ok:false, reason:'test-call-failed' })
-      }
+      })
     }),
   }), 'lianxi-panel: 模型测试调用路由')
 
@@ -946,15 +973,14 @@ export async function apply(ctx, config) {
       if (body?.apiKey !== undefined && (typeof body.apiKey !== 'string' || /[\r\n\0]/.test(body.apiKey))) {
         return sendJson(res, 400, { ok: false, reason: 'invalid-key' })
       }
-      try {
-        const r = await engine.testEmbedCall({
-          endpoint,
-          model,
-          apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
-          dimensions,
-          timeoutMs: Number(body?.timeoutMs) || 15000,
-        })
-        if (!owner(peer)) return sendJson(res, 403, { ok: false, reason: 'forbidden' })
+      return probe(res, peer, 'embed-test-failed', signal => engine.testEmbedCall({
+        signal,
+        endpoint,
+        model,
+        apiKey: typeof body?.apiKey === 'string' ? body.apiKey : '',
+        dimensions,
+        timeoutMs: Number(body?.timeoutMs) || 15000,
+      }), r => {
         if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'embed-test-failed' })
         return sendJson(res, 200, {
           ok: true,
@@ -963,9 +989,7 @@ export async function apply(ctx, config) {
           model: r.model,
           endpoint: r.endpoint,
         })
-      } catch {
-        return sendJson(res, 500, { ok: false, reason: 'embed-test-failed' })
-      }
+      })
     }),
   }), 'lianxi-panel: 云端嵌入测试路由')
 

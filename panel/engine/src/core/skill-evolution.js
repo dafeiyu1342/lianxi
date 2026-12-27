@@ -428,14 +428,30 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return result
   }
 
-  const openItems=store.prepare("SELECT * FROM skill_proposals WHERE state NOT IN ('rejected','rolled_back') ORDER BY rowid DESC")
-  function overview(peer) {
+  const pageSize=100
+  const validPage=n=>Number.isSafeInteger(n) && n>0
+  function listing(filter) {
+    const from=' FROM skill_proposals'+filter
+    return {
+      count:store.prepare('SELECT count(*) AS total'+from),
+      rows:store.prepare('SELECT *'+from+" ORDER BY state IN ('rejected','rolled_back'),rowid DESC LIMIT ? OFFSET ?"),
+    }
+  }
+  const allItems=listing(''), openItems=listing(" WHERE state NOT IN ('rejected','rolled_back')")
+  function overview(peer,page=1) {
     if (!owner(peer)) return fail('forbidden')
+    if (!validPage(page)) return fail('invalid')
     try {
-      if (!enabled()) return {ok:true,state:{enabled:false,items:openItems.all().map(row=>view(row,false))}}
-      const rows=store.prepare("SELECT * FROM skill_proposals ORDER BY state IN ('rejected','rolled_back'),rowid DESC LIMIT 100").all()
-      const healthy=audit.verify().ok
-      const state={enabled:true,autoAdopt:automatic(),items:rows.map(row=>view(row,healthy)),progress:progress()}
+      const on=enabled(), list=on?allItems:openItems
+      const {total}=list.count.get()
+      const pages=Math.max(1,Math.ceil(total/pageSize)), currentPage=Math.min(page,pages)
+      const rows=list.rows.all(pageSize,(currentPage-1)*pageSize)
+      const healthy=on && audit.verify().ok
+      const state={enabled:on,items:rows.map(row=>view(row,healthy))}
+      if (pages>1 || page>1) state.pagination={page:currentPage,pages,total}
+      if (!on) return {ok:true,state}
+      state.autoAdopt=automatic()
+      state.progress=progress()
       try { state.quota=meter().quota }
       catch (error) { state.quotaError=failure(error).reason }
       if (!healthy) state.quotaError='integrity'
@@ -443,13 +459,13 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     } catch { return fail('integrity') }
   }
 
-  function act(body,peer) {
+  function act(body,peer,page=1) {
     if (!owner(peer)) return fail('forbidden')
-    if (!valid(body)) return fail('invalid')
+    if (!validPage(page) || !valid(body)) return fail('invalid')
     if (!enabled() && !free(body.action)) return fail('disabled')
     const result=change(body,'owner')
     if (result.ok) registerReview(result.row,false)
-    return result.ok?overview(peer):result
+    return result.ok?overview(peer,page):result
   }
 
   function update(row,revision,actor,action,charge,permissionKind) {
@@ -466,7 +482,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     if (!audit.verify().ok) throw Error('integrity')
   }
 
-  function evaluate(row) {
+  function evaluate(row, auto) {
     if (row.policy) {
       if (parentChanged(row)) throw Error('related-changed')
       const {key,peers}=basis(row)
@@ -479,7 +495,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     row.draft_score=run.draftScore
     if (row.policy?.review==='waiting') {
       const blocked=!config.skillModelReviewEnabled?'cancelled':!run.passed && !refining(row,run)?'regression':
-        !samplesFor(row,refsOf(row))?'privacy':!model?.connected()?'not-connected':null
+        !samplesFor(row,refsOf(row))?'privacy':!model?.connected() || (auto && model.autoPaused)?'not-connected':null
       row.policy.model=blocked?{status:'held',reason:blocked}:{status:'pending'}
     }
   }
@@ -512,7 +528,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
         row.draft_markdown=fixedText(row)
         row.redaction_ok=1
       }
-      if (action==='evaluate' || action==='retry') evaluate(row)
+      if (action==='evaluate' || action==='retry') evaluate(row,fromEngine)
       if (action==='approve' || action==='activate') {
         if (changed(row)) throw Error('related-changed')
         if (row.policy?.model && row.policy.model.status!=='passed') throw Error('review-required')
@@ -555,7 +571,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
   const checkJob=job=>{
     if (job.controller.signal.aborted || job.epoch!==epoch || !collect() || !config.skillModelReviewEnabled ||
-        store.isOpen===false || (job.auto && !automatic()) || !limit()) return 'changed'
+        store.isOpen===false || (job.auto && (!automatic() || model?.autoPaused)) || !limit()) return 'changed'
     const row=checked(get(job.id))
     if (row.seal!==job.seal || !audit.verify().ok || changed(row)) return 'changed'
     const refs=refsOf(row)

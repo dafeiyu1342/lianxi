@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
 import { createWatchdog, splitParts, joinParts, CHUNK } from './watchdog.js'
 import { createBrain } from './brain.js'
+import { createTunnel } from '../memory/tunnel.js'
 
 const root = () => mkdtempSync(join(tmpdir(), 'lianxi-incr-'))
 
@@ -305,4 +306,107 @@ test('时间戳带小数 / 倒退 / 不是数：快照文件名照样按先后�
     assert.equal(r.ok, true)
     assert.equal(b2.mood.mood, 0.4, '拿到的是最后写的那一份，不是文件名恰好排在最后的')
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('最后一拍遇到回拨，重启后同一毫秒再拍也不会覆盖或错序', (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const b = fakeBrain()
+  const w = createWatchdog({ dataRoot: dir, brain: b })
+  let now = 1700000000000
+  t.mock.method(Date, 'now', () => now)
+  const first = w.snapshot()
+  now -= 120_000
+  b.mood.mood = 0.2
+  const second = w.snapshot()
+  const next = createWatchdog({ dataRoot: dir, brain: b })
+  assert.ok(second > first)
+  assert.equal(next.restore().restoredAt, now)
+  assert.equal(b.mood.mood, 0.2)
+  const third = next.snapshot()
+  assert.ok(third > second)
+  assert.equal(names(dir).length, 3)
+})
+
+test('基底被截断后立即重建整份，轮换不删同目录的其他文件', (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const b = fakeBrain()
+  b.tun.nodes = items(CHUNK + 1)
+  const w = createWatchdog({ dataRoot: dir, brain: b, keep: 2 })
+  const base = w.snapshot()
+  const other = join(dir, 'snapshots', 'other.json')
+  writeFileSync(other, 'other')
+  writeFileSync(base, '{')
+  b.mood.mood = 0.1
+  w.snapshot()
+  assert.equal(w.stats().kind, 'full')
+  b.mood.mood = 0.2
+  w.snapshot()
+  w.snapshot()
+  assert.equal(w.restore().ok, true)
+  assert.equal(readFileSync(other, 'utf8'), 'other')
+})
+
+test('子系统拒绝坏快照，部分写回的值不能污染旧版只含部分字段的快照', (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const b = fakeBrain()
+  const w = createWatchdog({ dataRoot: dir, brain: b, fullEvery: 0 })
+  writeFileSync(w.snapshot(), JSON.stringify({ at: 100, stage: { pending: 0 } }))
+  b.mood.mood = 0.8
+  const file = w.snapshot()
+  const raw = JSON.parse(readFileSync(file))
+  raw.parts.tunnel.invalid = true
+  writeFileSync(file, JSON.stringify(raw))
+  const load = b.tunnel.loadState
+  b.tunnel.loadState = (s) => { if (s.invalid) throw new Error('格式损坏'); load(s) }
+  b.mood.mood = 0
+  const restored = w.restore()
+  assert.equal(restored.restoredAt, 100)
+  assert.equal(restored.skipped, 1)
+  assert.equal(b.mood.mood, 0)
+})
+
+test('中断的临时文件撞上重启后的同一毫秒，跳号发布后再回收', (t) => {
+  const dir = root()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const b = fakeBrain()
+  t.mock.method(Date, 'now', () => 1700000000000)
+  const w = createWatchdog({ dataRoot: dir, brain: b })
+  w.snapshot()
+  const old = join(dir, 'snapshots', 'snapshot-001700000000000-0001.json.tmp')
+  writeFileSync(old, '{')
+  const next = createWatchdog({ dataRoot: dir, brain: b })
+  b.mood.mood = 0.3
+  const saved = next.snapshot()
+  assert.ok(saved > old)
+  assert.ok(!readdirSync(join(dir, 'snapshots')).includes(basename(old)))
+  assert.equal(next.restore().file, basename(saved))
+})
+
+test('直接序列化精神网与旧 state 接口的整份和增量逐字节一致，签出对象不与原件共享', (t) => {
+  const fastRoot = root(), oldRoot = root()
+  t.after(() => { for (const dir of [fastRoot, oldRoot]) rmSync(dir, { recursive: true, force: true }) })
+  t.mock.method(Date, 'now', () => 1710000000000)
+  const b = fakeBrain()
+  const net = createTunnel()
+  net.loadState({ nodes: items(CHUNK * 2 + 7), tunnels: [], contacts: [['x1', 'x2']] })
+  const legacy = createWatchdog({ dataRoot: oldRoot, brain: { ...b, tunnel: { state: net.state } } })
+  const direct = createWatchdog({ dataRoot: fastRoot, brain: { ...b, tunnel: net } })
+  const copy = net.state()
+  copy.nodes[0].text = '不会回写'
+  assert.notEqual(net.nodes[0].text, copy.nodes[0].text)
+  const entries = net.snapshotTexts()
+  assert.ok(entries.every(([key, value]) => typeof key === 'string' && typeof value === 'string'))
+  entries[0][1] = '不会回写'
+  assert.ok(net.snapshotTexts().every(([, value]) => value !== '不会回写'))
+  for (const expected of ['full', 'delta']) {
+    if (expected === 'delta') { net.nodes.at(-1).text = '只动最后一个块'; net.nodes[1].note = undefined }
+    const file = direct.snapshot()
+    assert.equal(direct.stats().kind, expected)
+    assert.deepEqual(readFileSync(file), readFileSync(legacy.snapshot()))
+    assert.deepEqual(direct.read(basename(file)).tunnel, net.state())
+    assert.equal(direct.stats().bytes, statSync(file).size)
+  }
 })

@@ -5,8 +5,9 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, renameSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createRollingBackup } from './rolling-backup.js'
@@ -228,4 +229,67 @@ test('Q4 接线：backupEnabled 关掉不备份', async () => {
     const list = brain.rollingBackup.list()
     assert.equal(list.filter((x) => x.ok).length, 0, '开关关了不备份')
   } finally { cleanup(dir) }
+})
+
+
+test('中断轮换只在同槽成功替换后清理原封未动的自有暂存，损坏的和无主的一律保留',()=>{
+  const {dir,store}=makeRoot()
+  let tick=1,slots=1
+  const rb=createRollingBackup({dataRoot:dir,store,slots:()=>slots,now:()=>tick++})
+  const root=rb.backupRoot()
+  const files=()=>readdirSync(root).filter(n=>n.startsWith('.writing-'))
+  function interrupt(edge) {
+    const prior=new Set(files())
+    const out=spawnSync(process.execPath,['--input-type=module','-e',`
+      import fs from 'node:fs'
+      import {syncBuiltinESMExports} from 'node:module'
+      import {DatabaseSync} from 'node:sqlite'
+      import {join} from 'node:path'
+      const [src,dataRoot,edge,tick]=process.argv.slice(1),rename=fs.renameSync
+      const target=join(dataRoot+'.backup','slot-0')
+      fs.renameSync=(a,b)=>{
+        if(edge==='meta' && b===target+'.meta.json')process.exit(73)
+        rename(a,b)
+        if(edge==='move' && a===target)process.exit(73)
+      }
+      syncBuiltinESMExports()
+      const {createRollingBackup}=await import(src)
+      const store=new DatabaseSync(join(dataRoot,'state.db'))
+      createRollingBackup({dataRoot,store,slots:1,now:()=>Number(tick)}).backup()
+    `,new URL('./rolling-backup.js',import.meta.url).href,dir,edge,String(tick++)],{env:{},timeout:15000})
+    assert.equal(out.status,73)
+    const fresh=files().filter(name=>!prior.has(name))
+    assert.equal(fresh.length,1)
+    return join(root,fresh[0])
+  }
+  try {
+    rb.backup()
+    const unknown=mkdtempSync(join(root,'.writing-'))
+    writeFileSync(join(unknown,'kept'),'original')
+    const moved=interrupt('move')
+    assert.equal(rb.list()[0].dir,join(moved,'previous'))
+    slots=2
+    assert.equal(rb.backup().slot,1)
+    assert.equal(rb.list()[0].dir,join(moved,'previous'))
+    slots=1
+    store.exec('BEGIN IMMEDIATE')
+    try { assert.throws(()=>rb.backup()) } finally { store.exec('ROLLBACK') }
+    assert.ok(rb.list()[0].valid && existsSync(join(moved,'previous','state.db')))
+    rb.backup()
+    assert.ok(!existsSync(moved) && rb.list()[0].valid)
+    const published=interrupt('meta')
+    const repeated=interrupt('meta')
+    const changed=interrupt('meta')
+    writeFileSync(join(changed,'previous','keep.txt'),'untouched')
+    const linked=interrupt('meta')
+    if (process.platform==='win32') mkdirSync(join(linked,'unexpected'))
+    else symlinkSync(join(dir,'note.txt'),join(linked,'previous','link'))
+    assert.ok(rb.list()[0].valid)
+    rb.backup()
+    assert.ok(rb.list()[0].valid && !existsSync(published) && !existsSync(repeated))
+    assert.equal(readFileSync(join(changed,'previous','keep.txt'),'utf8'),'untouched')
+    assert.equal(readFileSync(join(unknown,'kept'),'utf8'),'original')
+    assert.ok(existsSync(linked))
+    if (process.platform!=='win32') assert.equal(readFileSync(join(linked,'previous','link'),'utf8'),'hello')
+  } finally {store.close();cleanup(dir)}
 })

@@ -318,6 +318,14 @@ export function createExperience({ store, config }) {
       workBySession: workBySession.map(row => ({ ...row })), automation, invalidSource, legacyPending }
   }
 
+  // 只接纳本库确实提交过的回执。备份错配时，同一个修订号也可能来自别的会话。
+  function matchesReceipt({ head: saved, owner }) {
+    if (!Number.isSafeInteger(saved?.revision) || saved.revision < 0) return false
+    if (saved.revision === 0) return owner == null && saved.at == null && saved.source == null
+    const row = store.prepare('SELECT at, source, session_hash FROM experiences WHERE revision = ?').get(saved.revision)
+    return !!row && row.at === saved.at && row.source === saved.source && row.session_hash === owner
+  }
+
   function loadState(saved) {
     if (!Number.isSafeInteger(saved?.head?.revision) || saved.head.revision < 0) return
     head = { ...saved.head, nuances: Array.isArray(saved.head.nuances) ? saved.head.nuances.slice(0, 3) : [] }
@@ -363,8 +371,13 @@ export function createExperience({ store, config }) {
       const n = snap.stage.lanes?.human ?? snap.stage.pending
       legacyPending = Number.isSafeInteger(n) && n > 0 ? n : 0
     }
+    const latest = store.prepare('SELECT revision FROM experiences ORDER BY revision DESC LIMIT 1').get()
+    if (!latest || latest.revision === head.revision) return 0
     const saved = JSON.parse(getMeta(store, HEAD, 'null'))
-    if (!saved?.head || saved.head.revision <= head.revision) return 0
+    // 旧工作回执有显式的 state:null，仍须按原件类型补图，不能误判成丢失的回执。
+    if (!saved || !Object.hasOwn(saved, 'state') || saved.head?.revision !== latest.revision || !matchesReceipt(saved)) {
+      throw new Error('经历检查点与最近一次已提交的回执不符')
+    }
     const rows = store.prepare(`SELECT revision, memory_id AS memoryId, at, tone FROM experiences
       WHERE revision > ? AND memory_id IS NOT NULL ORDER BY revision`).all(head.revision)
     let recall
@@ -372,8 +385,8 @@ export function createExperience({ store, config }) {
     recentRecall.clear()
     if (recall?.revision > head.revision && recall.revision <= saved.head.revision) {
       // 后续工作或互动已经有了自己的新感受，旧补记只能恢复次数。
-      if (recall.revision === saved.head.revision && recall.emotion?.dims) saved.state.emotion = recall.emotion
-      if (recall.revision === saved.head.revision && recall.neurochem?.transmitters) saved.state.neurochem = recall.neurochem
+      if (saved.state && recall.revision === saved.head.revision && recall.emotion?.dims) saved.state.emotion = recall.emotion
+      if (saved.state && recall.revision === saved.head.revision && recall.neurochem?.transmitters) saved.state.neurochem = recall.neurochem
       if (Array.isArray(recall.nodes)) for (const pair of recall.nodes.slice(-RECENT_RECALL_LIMIT)) {
         if (!Array.isArray(pair)) continue
         const [id, r] = pair
@@ -387,6 +400,6 @@ export function createExperience({ store, config }) {
     return rows.length
   }
 
-  return { seen, queuedWork, setQueuedWork, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, clearLingering, saveRecall, snapshot, state, loadState, view, recover,
+  return { seen, queuedWork, setQueuedWork, lastInteractionAt, ignore, relationship, summary, setQuiet, quiet, acceptReply, commit, clearLingering, saveRecall, snapshot, state, loadState, matchesReceipt, view, recover,
     setProcessing(value) { processing = !!value } }
 }

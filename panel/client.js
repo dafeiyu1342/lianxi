@@ -1469,6 +1469,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.explain': '用合成问题检查是否选对了表达提示。这里没有生成模型回复。',
       'settings.skills.failed': '本次操作未确认。请刷新核对来源、审计和导出目录。',
       'settings.skills.workspace': '技能进度',
+      'settings.skills.pages': '技能记录翻页',
+      'settings.skills.pageInfo': '第 {page}/{pages} 页，共 {total} 条',
+      'settings.skills.pageEmpty': '本页没有这类技能。',
+      'settings.skills.recentProgress': '这里显示最近 80 组学习进度。',
       'settings.skills.progress': '收集中',
       'settings.skills.pending': '待审核',
       'settings.skills.active': '使用中',
@@ -1900,6 +1904,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.error.budget': '额度不足，请检查渠道余额或调用限额。',
       'settings.model.error.timeout': '请求超时，请检查网络或延长超时时间。',
       'settings.model.error.aborted': '请求已取消。',
+      'settings.model.autoPaused': '鉴权失败，已暂停自主调用。请检查渠道或密钥后重新连接。',
+      'settings.model.error.notStarted': '已取消，未发起调用。',
+      'settings.model.error.unconfirmed': '已停止等待，请求可能已发出。',
       'settings.model.error.network': '无法连接服务，请检查网络和服务地址。',
       'settings.model.error.bad_response': '返回格式异常，请核对接口协议。',
       'settings.model.error.unavailable': '渠道或模型不可用，请重新获取模型列表。',
@@ -2592,6 +2599,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.explain': 'These sample questions check which instructions are selected. No model replies were generated.',
       'settings.skills.failed': 'Could not confirm the result. Refresh and check the evidence, audit log and export folder.',
       'settings.skills.workspace': 'Skill activity',
+      'settings.skills.pages': 'Skill record pages',
+      'settings.skills.pageInfo': 'Page {page}/{pages} · {total} records',
+      'settings.skills.pageEmpty': 'No matching skills on this page.',
+      'settings.skills.recentProgress': 'Showing the 80 most recent learning groups.',
       'settings.skills.progress': 'Learning',
       'settings.skills.pending': 'To review',
       'settings.skills.active': 'In use',
@@ -3007,6 +3018,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.error.budget': 'Check the available credit and usage limits.',
       'settings.model.error.timeout': 'Request timed out. Check the network or increase the timeout.',
       'settings.model.error.aborted': 'Request cancelled.',
+      'settings.model.autoPaused': 'Automatic calls paused after authentication failed. Check the channel or key and reconnect.',
+      'settings.model.error.notStarted': 'Cancelled before the call started.',
+      'settings.model.error.unconfirmed': 'Stopped waiting. The request may already have been sent.',
       'settings.model.error.network': 'Could not reach the service. Check the network and endpoint.',
       'settings.model.error.bad_response': 'Unexpected response format. Check the API protocol.',
       'settings.model.error.unavailable': 'Channel or model unavailable. Refresh the model list.',
@@ -3442,6 +3456,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-page .lx-skill-groups button{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:8px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px}
 .lx-page .lx-skill-groups button[aria-pressed=true]{color:var(--lx-accent);background:var(--lx-accent-soft);box-shadow:inset 0 0 0 1.5px currentColor;font-weight:600}
 .lx-skill-groups b{font-variant-numeric:tabular-nums}
+.lx-skill-pages{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;text-align:center;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.lx-skill-pages .lx-light-act{padding:8px 10px;font-size:14px;border-radius:12px}
+.lx-skill-pages button:disabled{opacity:.55}
+.lx-skill-panel dialog.lx-dialog::backdrop,.lx-skill-panel .lx-dialog-backdrop{backdrop-filter:none}
 .lx-skill-track{display:flex;gap:4px}
 .lx-skill-track i{flex:1;height:5px;border-radius:4px;background:var(--lx-line)}
 .lx-skill-track i[data-filled=true]{background:var(--lx-accent)}
@@ -5210,12 +5228,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       } catch { return origin + root }
     })()
 
-    async function getJson(path) {
+    async function getJson(path, controller) {
+      // 宿主逐渠道枚举模型可能较慢。仅限制只读请求，写操作不做超时重发。
+      const timeout = setTimeout(() => controller.abort(), path === '/models' ? 600_000 : 15_000)
       try {
-        const response = await fetch(API_BASE + path, { method: 'GET' })
+        const response = await fetch(API_BASE + path, { method: 'GET', signal: controller.signal })
         return await response.json()
       } catch (cause) {
+        if (controller.signal.aborted) return { ok: false, reason: 'timeout' }
         return { ok: false, reason: 'network', message: String(cause) }
+      } finally {
+        clearTimeout(timeout)
       }
     }
 
@@ -5257,27 +5280,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       /** @type {ReturnType<typeof setInterval> | null} */
       let timer = null
       let generation = 0
+      let poll = null
 
       /** 退回轮询。 */
       const startPolling = () => {
         if (disposed || timer !== null) return
         const active = ++generation
-        let loading = false
         const tick = async () => {
-          if (disposed || loading || active !== generation) return
-          loading = true
-          const result = await getJson('/status')
-          loading = false
-          // SSE 已恢复或已再次断开时，这一轮的旧快照不能让她倒退到先前的状态。
+          if (disposed || poll || active !== generation) return
+          poll = new AbortController()
+          const result = await getJson('/status', poll)
+          // SSE 已恢复或已再次断开时，旧请求不能覆盖快照或释放新一轮的请求。
           if (disposed || active !== generation) return
+          poll = null
           if (result.ok === true && result.status !== undefined) {
             onStatus(result.status)
           } else {
             onError(result.message || result.reason || 'unknown')
           }
         }
-        tick()
         timer = setInterval(tick, POLL_INTERVAL_MS)
+        tick()
       }
 
       /** 停掉轮询。 */
@@ -5286,6 +5309,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           generation++
           clearInterval(timer)
           timer = null
+          poll?.abort()
+          poll = null
         }
       }
 
@@ -7591,13 +7616,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const mounted = useRef(false)
       useEffect(() => {
         mounted.current = true
-        getJson('/models').then((r) => { if (mounted.current) setProviders(r.ok === true ? (r.providers || []) : []) })
-        return () => { mounted.current = false }
+        const controller = new AbortController()
+        getJson('/models', controller).then((r) => {
+          if (mounted.current && !controller.signal.aborted) setProviders(r.ok === true ? (r.providers || []) : [])
+        })
+        return () => { mounted.current = false; controller.abort() }
       }, [])
 
       // 失败只展示已知短码的译文，旧接口的 reason 也须经过同一白名单。
       const failureHint = result => {
         const code = result?.errorCode ?? result?.reason
+        if (code === 'aborted' && result.dispatch === 'not-started') return t('settings.model.error.notStarted')
+        if (code === 'aborted' && result.dispatch === 'unconfirmed') return t('settings.model.error.unconfirmed')
         return t('settings.model.error.' + (MODEL_FAILURES.has(code) ? code : 'unknown'))
       }
 
@@ -7958,9 +7988,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
           currentModel && h('bdi', { className: 'lx-model-name' }, currentModel),
         ),
-        !isOnline && modelStatus?.lastError && h('p', {
+        !isOnline && (modelStatus?.autoPaused === true || modelStatus?.lastError) && h('p', {
           className: 'lx-notice lx-model-error', role: 'alert', 'data-lianxi-notice': 'error',
-        }, t('settings.model.lastError', { reason: failureHint({ reason: modelStatus.lastError }) })),
+        }, modelStatus.autoPaused === true ? t('settings.model.autoPaused')
+          : t('settings.model.lastError', { reason: failureHint({ reason: modelStatus.lastError }) })),
 
         // 在选择模型或发起请求前先核对渠道与目标地址。
         h('div', { className: 'lx-channel-bar', 'data-lianxi-channel-bar': true },
@@ -8635,6 +8666,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const intent=useRef(null)
       const polls=useRef(0)
       const streamRevision=useRef(null)
+      const pageStart=useRef(null)
       const [updated,setUpdated]=useState(0)
       const tr=(name,args)=>t('settings.skills.'+name,args)
       const reason=code=>tr('reason.'+(SKILL_MESSAGES.has(code) ? code : 'unknown'))
@@ -8659,7 +8691,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setBusy(false)
         setFailure(null)
         setNotice(null)
-        if (active && standalone) send(null,'open')
+        if (active && standalone) send(null,'open',1)
         return ()=>{
           request.current?.abort()
           request.current=null
@@ -8690,7 +8722,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       },[active,standalone,model,paused,running,pending,busy,confirm,review])
       if (!active) return null
 
-      async function send(body,why='action') {
+      async function send(body,why='action',page=review?.pagination?.page) {
         if (request.current || (body && (pending || latest.current!==review))) return
         const controller=new AbortController()
         request.current=controller
@@ -8702,7 +8734,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setFailure(null)
         if (why!=='sync') setNotice(null)
         try {
-          const result=await fetch(API_BASE+'/skill-evolution',{
+          const query=Number.isSafeInteger(page) && page>1 ? '?page='+page : ''
+          const result=await fetch(API_BASE+'/skill-evolution'+query,{
             method:body?'POST':'GET',signal:controller.signal,cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',
             ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}),
           })
@@ -8722,6 +8755,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setView(changed ? skillGroup(changed) : null)
             setNotice(tr('saved'))
           } else if (why==='refresh') setNotice(tr('refreshed'))
+          else if (why==='page') {
+            setSource(null)
+            if (!data.state.items.some(row=>skillGroup(row)===view)) setView(null)
+            pageStart.current?.scrollIntoView?.({block:'nearest'})
+          }
         } catch {
           if (request.current===controller) {
             latest.current=null
@@ -8867,7 +8905,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           groups.push({name,items:name==='progress' ? (review.enabled ? review.progress : []) : review.items.filter(row=>skillGroup(row)===name)})
         }
       }
-      const current=groups.find(g=>g.name===view) || groups.find(g=>g.items.length) || groups[0]
+      const pages=review?.pagination
+      const paged=pages?.pages>1
+      const current=groups.find(g=>g.name===view) ||
+        (paged && groups.find(g=>g.name!=='progress' && g.items.length)) || groups.find(g=>g.items.length) || groups[0]
+      function pager(top) {
+        if (!paged) return null
+        const page=pages.page
+        const link=(name,n)=>h('button',{type:'button',className:'lx-light-act','data-lianxi-skill-page':name,
+          disabled:pending || busy || !!confirm || n<1 || n>pages.pages,onClick:()=>send(null,'page',n)},t('vault.'+name))
+        return h('nav',{className:'lx-skill-pages','aria-label':tr('pages'),ref:top?pageStart:null},
+          link('prev',page-1),h('span',{className:'lx-sub',role:top?'status':undefined},tr('pageInfo',pages)),link('next',page+1))
+      }
       const controls=h('div',{className:'lx-skill-controls'},
         standalone && config.selfEvolutionEnabled===true && h(SwitchRow,{
           label:t('settings.features.evolution'),checked:true,disabled:busy||pending,onChange:next=>toggle('selfEvolutionEnabled',next),
@@ -8909,15 +8958,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         failure && h('p',{className:'lx-notice',role:'alert','data-lianxi-skill-error':true},failure),
         notice && h('p',{className:'lx-sub',role:'status','data-lianxi-skill-notice':true},notice),
         !busy && running && polls.current>=5 && h('p',{className:'lx-sub',role:'status'},tr('model.wait')),
+        pager(true),
         standalone && current && h('div',{className:'lx-skill-groups',role:'group','aria-label':tr('workspace')},
           groups.map(group=>h('button',{type:'button',key:group.name,'data-lianxi-skill-view':group.name,
             'aria-pressed':group===current,onClick:()=>setView(group.name)},tr(group.name),h('b',null,String(group.items.length))))),
-        standalone && current && !current.items.length && h('p',{className:'lx-sub',role:'status'},tr(enabled ? current.name+'Empty' : 'ready')),
+        standalone && current && !current.items.length && h('p',{className:'lx-sub',role:'status'},
+          tr(paged && current.name!=='progress' ? 'pageEmpty' : enabled ? current.name+'Empty' : 'ready')),
+        standalone && current?.name==='progress' && current.items.length===80 && h('p',{className:'lx-sub'},tr('recentProgress')),
         standalone && current && current.items.length>0 && h('ul',{className:'lx-list lx-evolution-content',key:current.name},
           current.items.map(current.name==='progress'?progress:item)),
         standalone && current && (current.name==='progress' || !groups.some(g=>g.items.length)) && examples(),
         !standalone && review?.items.length===0 && h('p',{className:'lx-sub',role:'status'},tr('empty')),
         !standalone && review?.items.length>0 && h('ul',{className:'lx-list lx-evolution-content'},review.items.map(item)),
+        (standalone ? current && current.name!=='progress' && current.items.length>6 : review?.items.length>6) && pager(false),
         !standalone && controls,
         confirm && h(ConfirmDialog,{title:tr(confirm.hint==='recheckHint'?'recheckTitle':confirm.payload.action+'Title'),
           body:[tr(confirm.category),confirm.scope,tr(confirm.hint)].filter(Boolean).join(' · '),
@@ -9118,6 +9171,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [settingsSearch, setSettingsSearch] = useState('')
       const configRevisionRef = useRef(null)
       const configLoad = useRef(0)
+      const configRequest = useRef(null)
       const checkingReset = useRef(null)
       const lastOwner = useRef(null)
       const settingsRoot = useRef(null)
@@ -9131,8 +9185,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const revision = ++configLoad.current
         const previous = configRevisionRef.current
         checkingReset.current = resetFrame
-        const result = await getJson('/config')
+        configRequest.current?.abort()
+        configRequest.current = new AbortController()
+        const result = await getJson('/config', configRequest.current)
         if (revision !== configLoad.current) return
+        configRequest.current = null
         checkingReset.current = null
         if (result.ok === true) {
           if (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current) {
@@ -9155,6 +9212,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       useEffect(() => {
         load()
+        return () => {
+          configLoad.current++
+          configRequest.current?.abort()
+          configRequest.current = null
+        }
       }, [load])
 
       // 配置被别人改了（比如直接编辑 config.json、另一个窗口的设置面板）时，
@@ -9216,6 +9278,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const apply = useCallback(async (patch, inline = false) => {
         const sequence = ++configLoad.current
+        configRequest.current?.abort()
+        configRequest.current = null
         const previous = configRevisionRef.current
         checkingReset.current = null
         setPending(true)

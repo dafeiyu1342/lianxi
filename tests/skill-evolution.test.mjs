@@ -38,7 +38,7 @@ test('技能草案只向同源宿主所有者开放，普通状态与模型工�
   const path='/api/lianxi/skill-evolution'
   const route=routes.get(path)
   assert.equal(route?.auth,'required')
-  const call=(body,peer=TEST_OWNER,headers={},method=body?'POST':'GET')=>invokeJson(route,new Request('http://127.0.0.1'+path,
+  const call=(body,peer=TEST_OWNER,headers={},method=body?'POST':'GET',query='')=>invokeJson(route,new Request('http://127.0.0.1'+path+query,
     {method,headers:{'content-type':'application/json',...headers},body:body?JSON.stringify(body):undefined}),peer)
   const read=await call()
   assert.equal(read.status,200)
@@ -56,7 +56,21 @@ test('技能草案只向同源宿主所有者开放，普通状态与模型工�
   assert.equal((await call(null,TEST_OWNER,{},'DELETE')).status,405)
   assert.equal((await call({},TEST_OWNER,{'content-type':'text/plain'})).status,415)
   assert.equal((await call({...command('draft',first),text:'写入任意内容'})).status,400)
-  const draft=(await call(command('draft',first))).body.state.items[0]
+  for(const query of ['?page=','?page=0','?page=-1','?page=1.2','?page=1e2','?page=0x10','?page=1&page=2','?page=1&%70age=2']) {
+    assert.equal((await call(null,TEST_OWNER,{},'GET',query)).status,400)
+    assert.equal((await call(command('draft',first),TEST_OWNER,{},'POST',query)).status,400)
+  }
+  assert.equal((await call(null,null,{},'GET','?page=0')).status,403)
+  assert.equal((await call(null,TEST_OWNER,{origin:'https://unrelated.invalid'},'GET','?page=2')).status,403)
+  const single={page:1,pages:1,total:1}
+  assert.deepEqual((await call(null,TEST_OWNER,{},'GET','?page=2')).body.state.pagination,single)
+  const absolute={handler:(req,res,peer)=>route.handler({...req,url:new URL(req.url,'http://localhost').href},res,peer)}
+  const query=new Request('http://localhost'+path+'?page=99999999999999999999')
+  assert.deepEqual((await invokeJson(absolute,query,TEST_OWNER)).body.state.pagination,single)
+  assert.equal((await call({...command('draft',first),page:2})).status,400)
+  const result=await call(command('draft',first),TEST_OWNER,{},'POST','?page=2')
+  assert.deepEqual(result.body.state.pagination,single)
+  const draft=result.body.state.items[0]
   assert.equal((await call(command('draft',first))).status,409)
   const assessed=(await call(command('evaluate',draft))).body.state.items[0]
   assert.ok(assessed.draftScore>assessed.currentScore)

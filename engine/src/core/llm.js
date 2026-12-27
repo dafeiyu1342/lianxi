@@ -87,13 +87,13 @@ export function createLLM({
       const { year, month, day } = ymdIn(ts, tz)
       return `${year}-${month}-${day}`
     }
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
   }
 
   const metaKey = (gate, d) => `llm:${gate}:${d}`
 
   // 缺行才是当天尚未使用。不可读或损坏的计数显示为未知，并禁止使用这份额度。
-  function readCount(key) {
+  function readRow(key) {
     if (!store) return 0
     let row
     try { row = store.prepare('SELECT value FROM meta WHERE key = ?').get(key) }
@@ -101,6 +101,15 @@ export function createLLM({
     if (!row) return 0
     const count = Number(row.value)
     return /^\d+$/.test(row.value) && Number.isSafeInteger(count) && count < Number.MAX_SAFE_INTEGER ? count : null
+  }
+
+  // 旧版系统时区不补零，显式时区补零。两种写法曾独立扣额，同一天要合计。
+  function readCount(key) {
+    const current = readRow(key)
+    const legacy = key.replaceAll('-0', '-')
+    if (legacy === key || current === null) return current
+    const prior = readRow(legacy)
+    return prior === null || current + prior >= Number.MAX_SAFE_INTEGER ? null : current + prior
   }
 
   function loadDay(today) {
@@ -158,9 +167,10 @@ export function createLLM({
       if (limit && used[gate] >= limit) return 'budget_exceeded'
       if (sublimit !== null && bucketUsed[bucket] >= sublimit) return 'bucket_exceeded'
       if (store) {
-        const put = store.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-        if (put.run(key, String(used[gate]+1)).changes !== 1 ||
-            (bucket && put.run(subkey, String(bucketUsed[bucket]+1)).changes !== 1)) return 'budget_unavailable'
+        // 只在规范键原值上加一，不能写回合计再与保留的旧账相加。
+        const put = store.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(meta.value AS INTEGER) + 1")
+        if (put.run(key).changes !== 1 ||
+            (bucket && put.run(subkey).changes !== 1)) return 'budget_unavailable'
         store.exec('COMMIT')
         started = false
       }

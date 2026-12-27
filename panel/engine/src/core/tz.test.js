@@ -94,3 +94,22 @@ test('配了时区的大脑，每次心跳不再新建格式化器（原来每�
     assert.ok(n <= 2, `100 次心跳构造了 ${n} 个 Intl.DateTimeFormat（原来约 6000 个）`)
   } finally { Date.now = realNow; rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('同一个时钟的重复读取只换算一次。切时区、夏令时交界或时间回拨立即重算', (t) => {
+  let at = Date.UTC(2026, 10, 1, 5, 59, 59, 999)
+  let zone = 'America/New_York'
+  const clock = createClock({ now: () => at, timezone: () => zone })
+  const format = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts')
+  for (let i = 0; i < 60; i++) assert.equal(clock.hour(), 1 + 59 / 60)
+  assert.equal(format.mock.callCount(), 1)
+  at++
+  assert.equal(clock.hour(), 1)
+  zone = 'Asia/Shanghai'
+  assert.equal(clock.hour(), 14)
+  at--
+  assert.equal(clock.hourOf(), 13)
+  assert.equal(format.mock.callCount(), 4)
+  zone = 'bad/timezone'
+  assert.throws(() => clock.hour(), RangeError)
+  assert.throws(() => clock.hour(), RangeError)
+})

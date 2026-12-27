@@ -545,7 +545,7 @@ globalThis.fetch = online
 // 单独挂载刚才在右栏用过的真实技能组件。所有接口均由内存夹具接收。
 {
   polls=new Map()
-  const calls=[], changes=[]
+  const calls=[], changes=[], urls=[]
   const props={t,active:true,standalone:true,pending:false,
     config:{selfEvolutionEnabled:false,reviewEnabled:true,auditEnabled:true,skillAutoAdoptEnabled:false,
       skillModelReviewEnabled:false,skillDailyLimit:30},
@@ -559,7 +559,9 @@ globalThis.fetch = online
   const state={enabled:false,items:[],progress:[]}
   let delayed, fault
   globalThis.fetch=async (url,init)=>{
-    if (url!=='/api/lianxi/skill-evolution' || init.mode!=='same-origin' || init.redirect!=='error') throw Error('技能页面只允许同源端点')
+    const base='/api/lianxi/skill-evolution'
+    if (![base,base+'?page=2'].includes(url) || init.mode!=='same-origin' || init.redirect!=='error') throw Error('技能页面只允许同源端点')
+    urls.push(url)
     calls.push(init.method==='POST'?JSON.parse(init.body):init.method)
     if (delayed) return delayed(init)
     if (fault) return Response.json({ok:false,reason:fault,message:'PRIVATE'},{status:409})
@@ -648,6 +650,32 @@ globalThis.fetch = online
   }
   check('自动复查最多五次，只有读取，无隐式重试',calls.length===beforePoll+5 && calls.slice(beforePoll).every(call=>call==='GET')
     && polls.size===0 && html().includes('稍后可手动刷新'))
+  check('单页不显示多余翻页入口',!pick('skill-page','next'))
+  state.pagination={page:1,pages:2,total:101}
+  state.items=[{...row,modelReview:null}]
+  await refresh()
+  check('多页时列出总数和翻页入口',html().includes('101 条') && pick('skill-page','prev').props.disabled)
+  const old={...row,scope:'窗 C9',id:'OLD',revision:17,state:'approved',active:true,adoptedBy:'engine',modelReview:null,
+    blocker:null,canActivate:false,canRollback:true}
+  state.items=[old]
+  state.pagination.page=2
+  await press(pick('skill-page','next'))
+  check('请求第二页，不用第一页条数冒充全部',urls.at(-1).endsWith('?page=2') &&
+    calls.at(-1)==='GET' && pick('skill-page','next').props.disabled && !html().includes('窗 B8'))
+  await press(pick('skill-view','active'))
+  await refresh()
+  check('翻页后刷新保留当前位置和原窗',html().includes('窗 C9') && urls.at(-1).endsWith('?page=2'))
+  await press(action('rollback'))
+  check('翻页不能跳过撤回确认',pick('skill-page','prev').props.disabled && !calls.some(v=>v.action==='rollback'))
+  Object.assign(old,{state:'rolled_back',active:false,canRollback:false})
+  await press(pick('confirm','accept'))
+  check('只撤回所选页的原版本',urls.at(-1).endsWith('?page=2') &&
+    JSON.stringify(calls.at(-1))==='{"action":"rollback","id":"OLD","revision":17,"confirmed":true}')
+  state.pagination.page=1
+  state.items=[row]
+  await press(pick('skill-page','prev'))
+  check('回第一页沿用原路由并切到有记录的分类',urls.at(-1)==='/api/lianxi/skill-evolution' && calls.at(-1)==='GET'
+    && html().includes('窗 B8') && pick('skill-view','pending').props['aria-pressed']===true)
   fault='forbidden'
   await refresh()
   check('失权后收回旧内容且不回显错误正文',html().includes('需要面板所有者权限') && !html().includes('窗 B8') && !html().includes('PRIVATE'))

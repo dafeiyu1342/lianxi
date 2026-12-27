@@ -501,3 +501,80 @@ test('面板原子保存 dailyLimit、bucketShares 与 timezone 后无需重启�
   assert.equal(brain.llm.usage().day, '2026-12-10')
   assert.equal(brain.clock.hourOf(), 11)
 })
+
+test('后台自动探针按数据根退避，重启后心跳可恢复，暂停和额度耗尽时不请求', async t => {
+  await import('../engine/src/core/providers.js')
+  let at = Date.parse('2026-12-02T10:00:00Z'), calls = 0
+  t.mock.method(Date,'now',() => at)
+  const boot = async dir => {
+    const host = new EngineHost({ engineRoot:engine, dataRoot:dir, fetchFn:async () => {
+      calls++
+      return Response.json({ choices:[{ message:{ content:'正常' } }] })
+    } })
+    await host.start()
+    if (host.error) throw host.error
+    await new Promise(resolve => setImmediate(resolve))
+    return host
+  }
+  const setup = (enabled = true) => {
+    const dir = root(t)
+    writeFileSync(join(dir,'config.json'), JSON.stringify({
+      engineEnabled:enabled, modelEnabled:true, chatAutoConnect:true,
+      chatModel:'fixture', chatApiEndpoint:'https://fixture.invalid/v1',
+      embedMode:'off', sleepEnabled:false, backupEnabled:false, dailyLimit:1,
+    }))
+    const brain = createBrain({ dataRoot:dir })
+    brain.saveSecret('main','fixture-probe-only')
+    brain.store.close()
+    return dir
+  }
+  const a = setup(), b = setup(), paused = setup(false)
+  const start = await boot(a)
+  start.stop()
+  assert.equal(calls, 1)
+  const repeat = await boot(a)
+  try {
+    assert.equal(calls, 1)
+    const independent = await boot(b)
+    independent.stop()
+    assert.equal(calls, 2)
+    const off = await boot(paused)
+    off.stop()
+    assert.equal(calls, 2)
+    at += 30000
+    await repeat.brain.tickAll()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls, 3)
+    assert.equal(repeat.brain.model.connected(), true)
+    assert.equal(repeat.brain.llm.usage().used, 0)
+    repeat.brain.llm.useProvider(async () => '正常')
+    await repeat.brain.llm.call('合成调用', { purpose:'judge' })
+  } finally { repeat.stop() }
+  at += 60000
+  const spent = await boot(a)
+  spent.stop()
+  assert.equal(calls, 3)
+})
+
+test('后台主动生成在暂停后重开仍失效，已发出的调用仍计入额度', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-02T10:00:00Z'))
+  const { brain, host } = fixture(t)
+  host.saveConfig({ speakStart:'00:00', speakEnd:'23:59', quietStart:'00:00', quietEnd:'00:00',
+    timezone:'UTC', bucketShares:{ muse:.4, speak:.2, sleep:.2, feel:.2 } })
+  const room = 'web:pending-contact'
+  await brain.receive({ source:'human', windowId:room, payload:'请提醒我取书',
+    judged:{ feelings:{} }, meaning:new Map() })
+  brain.model.connected = () => true
+  let release, signal
+  brain.llm.useProvider((_text, opts) => new Promise(resolve => { release=resolve; signal=opts.signal }))
+  await brain.tickAll({ at:Date.now()+1000 })
+  assert.ok(release)
+  host.saveConfig({ workModeEnabled:true })
+  host.saveConfig({ workModeEnabled:false })
+  const aborted = signal.aborted
+  release('已过期')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(aborted)
+  assert.equal(brain.pendingSpeak(),0)
+  assert.equal(brain.llm.usage().used,1)
+})

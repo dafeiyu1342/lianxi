@@ -120,3 +120,77 @@ test('惰性接通失败：密钥错了退回规则，30 秒内不重复试', as
   assert.equal(broken.calls.length, 1, '节流期内没再试')
   rmSync(root, { recursive: true, force: true })
 })
+
+test('后台探针发出后被上层取消仍退避，手工连接可用且不占业务预算', async t => {
+  let sent = 0
+  const { brain, root } = makeBrain({}, async () => {
+    if (++sent === 1) return new Promise(() => {})
+    return Response.json({ choices:[{ message:{ content:'正常' } }] })
+  })
+  t.after(() => { brain.store.close(); rmSync(root, { recursive:true, force:true }) })
+  const ctrl = new AbortController()
+  const pending = brain.model.ensureConnected({ signal:ctrl.signal })
+  assert.equal(sent, 1)
+  ctrl.abort()
+  assert.equal(await pending, false)
+  assert.equal(await brain.model.ensureConnected(), false)
+  assert.equal(sent, 1)
+  assert.equal(await brain.model.connect(), true)
+  assert.equal(sent, 2)
+  assert.equal(brain.llm.usage().used, 0)
+})
+
+test('鉴权失败只暂停这条连接的自动任务，真实来信或手工重连成功后恢复', async t => {
+  let status = 200
+  const { brain, root } = makeBrain({ embedMode:'off' }, async () => status === 200
+    ? Response.json({ choices:[{ message:{ content:judged({feelings:{喜:.15}}) } }] })
+    : Response.json({ error:{ message:'PRIVATE_DETAIL' } }, { status }))
+  t.after(() => { brain.store.close(); rmSync(root,{ recursive:true, force:true }) })
+  const model = brain.model
+  const ask = () => brain.llm.call('合成请求',{purpose:'judge'})
+  assert.equal(await model.connect(),true)
+  for (const code of [429,503]) {
+    status = code
+    assert.equal((await ask()).ok,false)
+    assert.equal(model.status().connected,true)
+  }
+  status = 401
+  assert.equal((await ask()).errorCode,'auth')
+  assert.equal(model.autoPaused,true)
+  assert.equal(model.status().lastErrorCode,'auth')
+  assert.doesNotMatch(model.status().lastError,/PRIVATE_DETAIL/)
+  assert.equal(brain.view().model.connected,false)
+  assert.equal(brain.view().model.autoPaused,true)
+  status = 503
+  await ask()
+  assert.equal(model.autoPaused,true)
+  status = 200
+  await brain.receive({ source:'human', windowId:'web:fixture', payload:'我刚刚回来。', meaning:new Map() })
+  assert.equal(model.autoPaused,false)
+  assert.equal(brain.view().model.autoPaused,undefined)
+  assert.equal(model.status().connected,true)
+  assert.equal(model.status().lastError,null)
+  for (const next of ['m','other']) {
+    status = 403
+    assert.equal((await ask()).errorCode,'auth')
+    assert.equal(model.autoPaused,true)
+    status = 200
+    brain.config.chatModel = next
+    assert.equal(await model.connect(),true)
+    assert.equal(model.autoPaused,false)
+  }
+})
+
+test('同一运行实例显式断开后可立即重新连接，仍共用一个在途探针', async t => {
+  let sent = 0
+  const { brain, root } = makeBrain({}, async () => {
+    sent++
+    return Response.json({ choices:[{ message:{ content:'好' } }] })
+  })
+  t.after(() => { brain.store.close(); rmSync(root, { recursive:true, force:true }) })
+  assert.equal(await brain.model.ensureConnected(), true)
+  assert.equal(brain.model.disconnect(), true)
+  const connect = () => brain.model.ensureConnected()
+  assert.deepEqual(await Promise.all([connect(), connect()]), [true, true])
+  assert.equal(sent, 2)
+})

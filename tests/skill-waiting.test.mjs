@@ -241,3 +241,51 @@ test('已选中的自动权限只对授权后的完整应答、纠正对生效',
   assert.equal(row.autoEligible,false)
   assert.equal(f.state().quota.used,1)
 })
+
+test('技能分页保留原私聊的早期待审及生效项，停用后仍可翻页撤回', async t=>{
+  const f=fixture(t)
+  await f.corrections()
+  const first=f.state().items[0]
+  for (const action of ['draft','evaluate','activate']) f.act(action)
+  await f.corrections(3,direct,b)
+  const pending=f.state().items[0]
+  for (let i=0;i<100;i++) {
+    if ([25,55,85].includes(i)) f.tomorrow()
+    await f.corrections(3,short,'page-fixture-'+i)
+  }
+  f.restart()
+  const api=f.brain.skillEvolution
+  const front=api.overview(owner).state
+  assert.equal(front.items.length,100)
+  assert.deepEqual(front.pagination,{page:1,pages:2,total:102})
+  const tail=api.overview(owner,2).state
+  assert.deepEqual(tail.pagination,{page:2,pages:2,total:102})
+  assert.deepEqual(tail.items.map(x=>x.id),[pending.id,first.id])
+  assert.equal(new Set([...front.items,...tail.items].map(x=>x.id)).size,102)
+  assert.equal(tail.items[1].active,true)
+  assert.deepEqual(api.overview(owner,1_000_000).state.pagination,tail.pagination)
+  const command={action:'reject',id:pending.id,revision:pending.revision,confirmed:true}
+  for (const page of [0,-1,1.5,'2',null,Infinity]) {
+    assert.equal(api.overview(owner,page).reason,'invalid')
+    assert.equal(api.act(command,owner,page).reason,'invalid')
+  }
+  assert.equal(api.overview(null,2).reason,'forbidden')
+  const decision=api.act(command,owner,2)
+  assert.deepEqual(decision.state.items.map(x=>x.id),[first.id,pending.id])
+  assert.equal(decision.state.items[1].state,'rejected')
+  assert.equal(api.act(command,owner,2).reason,'stale')
+  assert.equal(decision.state.quota.used,front.quota.used)
+  f.brain.config.selfEvolutionEnabled=false
+  const disabled=api.overview(owner).state
+  assert.equal(disabled.items.length,100)
+  assert.deepEqual(disabled.pagination,{page:1,pages:2,total:101})
+  const [active]=api.overview(owner,2).state.items
+  assert.equal(active.id,first.id)
+  const undo=api.act({id:active.id,revision:active.revision,action:'rollback',confirmed:true},owner,2)
+  assert.equal(undo.ok,true)
+  assert.deepEqual(undo.state.pagination,{page:1,pages:1,total:100})
+  assert.equal(undo.state.items.length,100)
+  f.brain.config.selfEvolutionEnabled=true
+  assert.deepEqual(api.activeRules(a),[])
+  assert.ok(f.brain.audit.verify().ok)
+})

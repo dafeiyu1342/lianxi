@@ -10,8 +10,10 @@
 //
 // 密钥只从凭据库来（`secret:main`）：不进 config.json、不进状态帧、不进日志。
 
+import { createHash } from 'node:crypto'
 import { createChatProvider, isModelReady, normalizeModelConfig } from './chat.js'
 import { ProviderError, runProvider } from './providers.js'
+import { getMeta, setMeta } from './store.js'
 
 /** 接通时探针发的那句话（很短，省额度，也让它答得出来）。 */
 const PROBE_PROMPT = '在吗？回一个字就行。'
@@ -24,7 +26,7 @@ const PROBE_PROMPT = '在吗？回一个字就行。'
  * @param {Function} [input.fetchFn] - 测试注入的假网络
  * @param {object} [input.hostLlm] - 宿主的流式模型接口
  */
-export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLlm } = {}) {
+export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLlm, store, now = Date.now } = {}) {
   /** 最近一次接通的尝试：成功与否、原因、什么时候。 */
   let last = { ok: null, reason: null, at: null }
   // 只有原配置的探针成功后才能挂载，切换过程中停用旧通道。
@@ -64,6 +66,9 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
   function connected() { return current(active) }
 
   const RETRY_MS = 30_000
+  const AUTO_PROBE = 'model:auto-probe'
+  let lastAuto = null
+  let deferredUntil = null
 
   async function probeChannel(attempt, { signal, timeoutMs }) {
     const { config, key, controller } = attempt
@@ -73,7 +78,7 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
         : config.chatChannel === 'host' ? '未指定宿主渠道' : !key ? '没有密钥' : '端点不合法'
       const code = !config.chatModel ? 'missing_model' : config.chatChannel === 'host' ? 'unavailable'
         : !key ? 'missing_credential' : 'invalid_request'
-      last = { ok:false, reason, code, at:Date.now() }
+      last = { ok:false, reason, code, at:now() }
       return false
     }
     // 探针不占业务预算。旧配置、取消或迟到的探针都不能改变现行状态。
@@ -83,18 +88,31 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     } catch (error) {
       if (!pending.aborted && current(attempt)) {
         const code = error instanceof ProviderError ? (error.truncated ? 'truncated' : error.errorCode) : 'network'
-        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', code, at:Date.now() }
+        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', code, at:now() }
       }
       return false
     }
     if (pending.aborted || !current(attempt)) return false
     active = attempt
-    llm.useProvider((prompt, options = {}) => {
+    llm.useProvider(async (prompt, options = {}) => {
       if (!current(attempt)) throw new ProviderError({errorCode:'aborted'})
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
-      return p(prompt, { ...options, signal })
+      // 只暂停这条连接的自主消耗。保留用户发起的正常调用，让成功回执能恢复连接状态。
+      try {
+        const reply = await p(prompt, { ...options, signal })
+        if (last.code === 'auth' && !signal.aborted && active === attempt && current(attempt)) {
+          last = {ok:true, reason:null, at:now()}
+        }
+        return reply
+      } catch (error) {
+        if (error instanceof ProviderError && error.errorCode === 'auth' &&
+            !signal.aborted && active === attempt && current(attempt)) {
+          last = {ok:false, code:'auth', reason:error.message, at:now()}
+        }
+        throw error
+      }
     })
-    last = {ok:true, reason:null, at:Date.now()}
+    last = {ok:true, reason:null, at:now()}
     return true
   }
 
@@ -114,37 +132,68 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
 
   function disconnect() {
     const was = active !== null
+    deferredUntil = null
     probe?.controller.abort()
     active?.controller.abort()
     active = probe = null
     llm.useProvider(null)
-    last = {ok:null, reason:null, at:Date.now()}
+    last = {ok:null, reason:null, at:now(), released:was && last.ok === true}
     return was
   }
 
   async function ensureConnected(options = {}) {
     if (options.signal?.aborted) return false
     if (connected()) return true
+    if (options.startup) {
+      const config = getConfig()
+      if (!config?.chatAutoConnect || config.engineEnabled === false || config.workModeEnabled || !llm.checkBudget('daily')) return false
+    }
     if (probe?.promise && current(probe)) {
       const task = probe.promise
       const result = await runProvider(options, async () => ({ ok:await task }))
       return result.ok
     }
     if (!configured()) return false
-    if (last.ok === false && last.at !== null && Date.now() - last.at < RETRY_MS) return false
+    const at = now()
+    if (last.ok === false && last.at !== null && at >= last.at && at - last.at < RETRY_MS) return false
+    // 探针不占业务额度。只在本数据根记最近一次自动尝试，先记再发，超时或中止也退避。
+    const c = cfg()
+    const route = createHash('sha256').update(JSON.stringify([c.chatChannel, c.chatHostProvider, c.chatApiEndpoint, c.chatModel])).digest('hex')
+    const previous = store ? getMeta(store, AUTO_PROBE) : lastAuto
+    // 主人明确断开一次成功的连接后，仍允许本实例立即重连。取消未完成的探针不获豁免。
+    if (!last.released && previous?.startsWith(route + ':')) {
+      const sent = Number(previous.slice(route.length + 1))
+      if (at >= sent && at - sent < RETRY_MS) {
+        if (options.startup) deferredUntil = sent + RETRY_MS
+        return false
+      }
+    }
+    const mark = route + ':' + at
+    if (store) setMeta(store, AUTO_PROBE, mark)
+    else lastAuto = mark
     return connect(options)
+  }
+
+  // 快速重启不能继承“已连接”。由现有心跳补一次启动探测，不循环重连。
+  function resumeAutoConnect() {
+    if (deferredUntil === null) return
+    const wait = deferredUntil - now()
+    if (wait > 0 && wait <= RETRY_MS) return
+    deferredUntil = null
+    void ensureConnected({ startup:true }).catch(() => {})
   }
 
   /** 面板看的：配置够不够、真接上没有、为什么没接上。**不含密钥**。 */
   function status() {
     const c = cfg()
     const ready = configured()
-    const up = connected()
+    const up = connected() && last.code !== 'auth'
     return {
       // enabled：配置允许；connected：真调通过；provider：现在实际在用哪个
       enabled: c.modelEnabled,
       configured: ready,
       connected: up,
+      ...(active && last.code === 'auth' ? { autoPaused:true } : {}),
       provider: up ? 'model' : 'rules',
       endpoint: c.chatApiEndpoint || '（默认）',
       model: c.chatModel || null,
@@ -157,5 +206,7 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     }
   }
 
-  return { configured, connected, connect, disconnect, ensureConnected, status, get signal() { return active?.controller.signal } }
+  return { configured, connected, connect, disconnect, ensureConnected, resumeAutoConnect, status,
+    get autoPaused() { return active !== null && last.code === 'auth' },
+    get signal() { return active?.controller.signal } }
 }

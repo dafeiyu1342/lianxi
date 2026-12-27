@@ -494,3 +494,16 @@ test('所有新技能都要真正测试关联项，两个方向均能使过时�
     }
   }
 })
+
+test('同一连接已鉴权失败，后续自动技能复盘暂停，不能绕开授权改为本地采纳',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  const prompts=practice(f)
+  Object.defineProperty(f.brain.model,'autoPaused',{value:true})
+  await f.train('listen')
+  const row=await settle(f)
+  assert.equal(prompts.length,0)
+  assert.equal(row.modelReview.status,'held')
+  assert.equal(row.modelReview.reason,'not-connected')
+  assert.equal(row.active,false)
+  assert.equal(f.brain.llm.usage().buckets.muse.used,0)
+})

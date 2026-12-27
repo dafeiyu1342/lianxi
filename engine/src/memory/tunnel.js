@@ -21,6 +21,7 @@
 import { tokenize, similarity } from './tokens.js'
 import { copyTone, tonesOf } from './tone.js'
 import { dayKey } from '../core/day.js'
+import { partTexts } from '../core/watchdog.js'
 import {
   REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL, SKILL,
   regionFor, productRegion, cortexFor, growStability, initialStability,
@@ -247,11 +248,6 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     contacts.push([a, b])
     contactIndex = null
     return true
-  }
-  function dropContactsOf(id) {
-    const before = contacts.length
-    contacts = contacts.filter(([a, b]) => a !== id && b !== id)
-    if (contacts.length !== before) contactIndex = null
   }
   /** 贴成一片的这一团（含自己），按编号排；没贴着谁就只有自己。 */
   function group(id) {
@@ -779,6 +775,20 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     return _grow(from, to, Math.max(RULES.minScale, distance * 0.7), width, 'shortcut')
   }
 
+  // 仍让外部持有同一个隧道数组。按对象计数，等价于逐次移除首个匹配，保留幸存顺序。
+  function removeTunnels(batch) {
+    if (!batch.length) return
+    const counts = new Map()
+    for (const edge of batch) counts.set(edge, (counts.get(edge) || 0) + 1)
+    let next = 0
+    for (const edge of tunnels) {
+      const count = counts.get(edge)
+      if (count) counts.set(edge, count - 1)
+      else tunnels[next++] = edge
+    }
+    tunnels.length = next
+  }
+
   /**
    * 贴合（对齐 _strengthen 里的「贴合」）：隧道被用到又短又宽，两头就贴在了一起，隧道并成一次贴合。
    * 悲让贴合更容易（pull = 此刻的悲 0~1：阈值放宽）。试探的、沉睡的、还没长通的不算。
@@ -794,10 +804,16 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       if (reachOf(t, nowMs) < 1) continue
       if (t.length <= RULES.contactLength + 1.5 * p && t.width >= RULES.contactWidth - 2 * p) merged.push(t)
     }
-    for (const t of merged) {
-      const i = tunnels.indexOf(t)
-      if (i >= 0) tunnels.splice(i, 1)
-      addContact(t.a, t.b)
+    if (!merged.length) return 0
+    removeTunnels(merged)
+    // 本批只需判重，下一次查询时再重建完整的连通分量。
+    const keys = contactIdx().keys
+    for (const { a, b } of merged) {
+      const key = pairKey(a, b)
+      if (a === b || keys.has(key)) continue
+      keys.add(key)
+      contacts.push([a, b])
+      contactIndex = null
     }
     return merged.length
   }
@@ -809,6 +825,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
     // 节点：稳定度越高褪得越慢（杏仁核给要紧的事打的标记）；没有任何连接的褪得快；职责变了留在原处的那份褪得更快
     const linked = new Set()
+    let emptied
     for (const t of tunnels) if (!t.dormant) { linked.add(t.a); linked.add(t.b) }
     for (const [a, b] of contacts) { linked.add(a); linked.add(b) }
     for (const m of nodes) {
@@ -828,7 +845,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
           m.was = m.raw || m.text
           m.emptiedAt = at
           m.text = '（空壳）'
-          dropContactsOf(m.id)          // 内容没了就不再「贴着」谁（装进新东西时不带着旧的贴合）
+          if (!emptied) emptied = new Set()
+          emptied.add(m.id)
         } else {
           const stage = m.gistKeep < FADE_IMPRESSION ? 2 : m.keep < FADE_BLUR ? 1 : 0
           if (stage > (m.stage || 0)) {
@@ -838,6 +856,12 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
           }
         }
       }
+    }
+
+    if (emptied) {
+      const before = contacts.length
+      contacts = contacts.filter(([a, b]) => !emptied.has(a) && !emptied.has(b))
+      if (contacts.length !== before) contactIndex = null
     }
 
     // 隧道：用 _age 替换原来的简单闲置衰减
@@ -852,9 +876,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       const alive = _age(t, ageHours, at)
       if (!alive) toRemove.push(t)
     }
+    removeTunnels(toRemove)
     for (const t of toRemove) {
-      const idx = tunnels.indexOf(t)
-      if (idx >= 0) tunnels.splice(idx, 1)
       // 疤（对齐原版 scars）：长通过、又不是试探的隧道褪断了，两头之间留一条疤。
       // 以后再连上时照着疤找回一部分原来的强度（_grow），不是从零长一条全新的。
       if (t.settled && !t.tentative) {
@@ -1035,9 +1058,14 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     }
   }
 
-  /** 完整状态（崩溃恢复用）：节点、隧道、脑区发育、最近兴奋的先后。深拷贝，和运行中的对象不共享引用。 */
+  const snapshotFields = () => ({ nodes, tunnels, contacts, development: development.regions, firing, scars, detours })
+
+  /** 对外提供独立深拷贝。落盘直接按块转成文本，避免先把整张网编码、解码再编码。 */
   function state() {
-    return JSON.parse(JSON.stringify({ nodes, tunnels, contacts, development: development.regions, firing, scars, detours }))
+    return JSON.parse(JSON.stringify(snapshotFields()))
+  }
+  function snapshotTexts() {
+    return partTexts('tunnel', snapshotFields())
   }
 
   /** 恢复。坏数据不崩：缺字段的节点/隧道丢掉，天生的脑区补回来。 */
@@ -1106,7 +1134,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   return {
     // 公开接口（backward-compatible）
-    plant, recall, spread, fade, snapshot, summary, state, loadState, detachMemories,
+    plant, recall, spread, fade, snapshot, summary, state, snapshotTexts, loadState, detachMemories,
     affinity: affinityScore,
     transmit,
     edge: getTunnel,

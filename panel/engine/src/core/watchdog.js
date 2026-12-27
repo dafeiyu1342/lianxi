@@ -14,7 +14,7 @@
 //   - 恢复遇到增量：基底整份缺了/坏了就当这一份坏的，退到上一份（和原来「坏快照退上一份」同一条路）
 //   - 旧版本写的整份快照（没有 kind 字段，直接是各子系统状态）照样能读
 
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, unlinkSync, renameSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, unlinkSync, renameSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** 数组超过这么长就切块；块越小增量越省，但文件里的块越多。 */
@@ -22,6 +22,11 @@ export const CHUNK = 256
 
 /** 快照里不属于子系统的字段。 */
 const META_KEYS = new Set(['at'])
+const SNAPSHOT = /^snapshot-(\d{15})-(\d{4,})\.json$/
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const CORE = ['emotion', 'neurochem', 'clock', 'loop']
+// 浮现引用精神网，必须后加载。本子的旧版迁移可能写 SQLite，放到最后。
+const SYSTEMS = [...CORE, 'sleep', 'psyche', 'self', 'tunnel', 'consequence', 'voice', 'recaller', 'experience', 'notebook']
 
 /** 把一个子系统的状态拆成块：{ 块名: 值 }。大数组切开，其余留在主块里。 */
 export function splitParts(name, state) {
@@ -44,6 +49,11 @@ export function splitParts(name, state) {
   return parts
 }
 
+// 写盘时只把序列化文本交给增量比较和下一份基底，不保留数组和节点引用。
+export function partTexts(name, state) {
+  return Object.entries(splitParts(name, state)).map(([key, value]) => [key, JSON.stringify(value)])
+}
+
 /** splitParts 的逆：把块拼回子系统的状态。缺块 → 返回 undefined（这份快照不完整，不能用）。 */
 export function joinParts(name, parts) {
   const main = parts[name]
@@ -51,11 +61,11 @@ export function joinParts(name, parts) {
   if (main === null || typeof main !== 'object' || Array.isArray(main) || !main.__chunks) return main
   const { __chunks, ...state } = main
   for (const [k, n] of Object.entries(__chunks)) {
-    if (!Number.isInteger(n) || n < 0) return undefined
+    if (!Number.isSafeInteger(n) || n <= 0) return undefined
     const arr = []
     for (let i = 0; i < n; i++) {
       const c = parts[`${name}#${k}#${i}`]
-      if (!Array.isArray(c)) return undefined
+      if (!Array.isArray(c) || !c.length || c.length > CHUNK) return undefined
       arr.push(...c)
     }
     state[k] = arr
@@ -69,15 +79,16 @@ const systemOf = (partName) => partName.split('#')[0]
 export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery = 20, maxDeltaRatio = 0.5, keep = 10 } = {}) {
   let lastBeat = Date.now()
   let snapshotTimer = null
-  let seq = 0     // 同一毫秒内连拍也不会重名、不会乱序
+  // 只缓存保留窗口内由本写者发布的基底名，避免每分钟重读多份完整精神网。
+  const dependencies = new Map()
 
   // 当前整份的基准：块名 → 当时的 JSON 文本；以及它的文件名、之后写了几份增量
-  let base = null           // { file, hashes: Map, size }
+  let base = null           // { file, hashes: Map, stat }
   let sinceFull = 0
   let lastStats = null
 
   /** 此刻各子系统的状态（和旧版快照里的字段一一对应）。 */
-  function collect() {
+  function collect(write = false) {
     return {
       emotion: brain.emotion.state?.() ?? brain.emotion.snapshot(),
       neurochem: brain.neurochem.state?.() ?? brain.neurochem.snapshot(),
@@ -87,7 +98,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
       sleep: brain.sleep && brain.sleep.state ? brain.sleep.state() : null,
       psyche: brain.psyche && brain.psyche.state ? brain.psyche.state() : null,
       self: brain.self && brain.self.state ? brain.self.state() : null,
-      tunnel: brain.tunnel && brain.tunnel.state ? brain.tunnel.state() : null,
+      tunnel: write && brain.tunnel?.snapshotTexts ? brain.tunnel.snapshotTexts() : brain.tunnel?.state?.(),
       recaller: brain.recaller && brain.recaller.state ? brain.recaller.state() : null,
       consequence: brain.consequence && brain.consequence.state ? brain.consequence.state() : null,
       notebook: brain.notebook && brain.notebook.state ? brain.notebook.state() : null,
@@ -101,10 +112,14 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     // 时间戳要是整数：它决定文件名、文件名的字典序决定「哪份最新」。带小数的（注入的时钟、测试里）补零补不齐，会把最新一份排到最前面
     const raw = Date.now()
     const at = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0
-    const parts = {}
-    for (const [name, state] of Object.entries(collect())) Object.assign(parts, splitParts(name, state))
-    const texts = new Map(Object.entries(parts).map(([k, v]) => [k, JSON.stringify(v)]))
-    const baseUsable = base && existsSync(join(dir, base.file))
+    const texts = new Map()
+    for (const [name, state] of Object.entries(collect(true))) {
+      const entries = name === 'tunnel' && brain.tunnel?.snapshotTexts ? state : partTexts(name, state)
+      for (const [key, text] of entries) texts.set(key, text)
+    }
+    const current = base && lstatSync(join(dir, base.file), { throwIfNoEntry: false, bigint: true })
+    const baseUsable = current && current.ino === base.stat.ino && current.size === base.stat.size &&
+      current.ctimeNs === base.stat.ctimeNs
 
     // 各块的 JSON 文本已经有了：拼文件内容时直接用它们，不再把整份重新序列化一遍
     // （原来为了比较大小，不管最后写整份还是增量都先整份序列化一次：多一次大分配，进程内存还会因碎片涨到高水位）
@@ -112,7 +127,12 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     const head = (kind_, extra = '') => `{"v":2,"kind":"${kind_}"${extra},"at":${at},"parts":{`
     // 整份的大小不用真拼出来：各块文本长度 + 固定开销，足够比较
     let fullSize = head('full').length + 2
-    for (const [k, text] of texts) fullSize += JSON.stringify(k).length + 2 + text.length
+    let fullBytes = head('full').length + 1
+    for (const [k, text] of texts) {
+      const key = JSON.stringify(k)
+      fullSize += key.length + 2 + text.length
+      fullBytes += Buffer.byteLength(key) + 2 + Buffer.byteLength(text)
+    }
 
     let kind = 'full'
     let changed = texts.size
@@ -131,18 +151,45 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     if (payload === null) payload = `${head('full')}${join_([...texts.keys()])}}}`
 
     // 原子写：先写临时文件再改名。进程死在写到一半，留下的是 .tmp（恢复时不认），不是一份坏的快照
-    const name = `snapshot-${String(at).padStart(15, '0')}-${String(seq++).padStart(4, '0')}.json`
+    const entries = readdirSync(dir)
+    const files = entries.filter(f => SNAPSHOT.test(f)).sort()
+    // 文件名只表示发布先后，正文 at 仍是真实时间。跨重启、回拨和同毫秒连拍都要严格递增。
+    const last = SNAPSHOT.exec(files.at(-1))
+    let stamp = at, seq = 0
+    if (last && Number(last[1]) >= at) {
+      stamp = Number(last[1])
+      seq = Number(last[2]) + 1
+    }
+    let name
+    do {
+      if (seq > 9999) { stamp++; seq = 0 }
+      name = 'snapshot-' + String(stamp).padStart(15, '0') + '-' + String(seq++).padStart(4, '0') + '.json'
+    } while (entries.includes(name + '.tmp'))
     const file = join(dir, name)
-    writeFileSync(`${file}.tmp`, payload)
-    renameSync(`${file}.tmp`, file)
+    const tmp = file + '.tmp'
+    try {
+      writeFileSync(tmp, payload, { flag: 'wx', mode: 0o600 })
+      renameSync(tmp, file)
+    } catch (cause) {
+      if (cause.code !== 'EEXIST' && existsSync(tmp)) unlinkSync(tmp)
+      throw cause
+    }
+    dependencies.set(name, kind === 'delta' ? base.file : null)
     if (kind === 'full') {
-      base = { file: name, hashes: texts }
+      base = { file: name, hashes: texts, stat: lstatSync(file, { bigint: true }) }
       sinceFull = 0
     } else {
       sinceFull++
     }
-    lastStats = { kind, bytes: payload.length, fullBytes: fullSize, parts: texts.size, changed, file: name }
-    prune(dir, keep)
+    lastStats = { kind, bytes: Buffer.byteLength(payload), fullBytes, parts: texts.size, changed, file: name }
+    prune(dir, [...files, name], keep, dependencies)
+    // 独占写者成功发布后，才可收回上次被强制中止留下的旧临时文件。
+    for (const entry of entries) {
+      if (entry < name && entry.endsWith('.tmp') && SNAPSHOT.test(entry.slice(0, -4))) {
+        const leftover = join(dir, entry)
+        if (lstatSync(leftover, { throwIfNoEntry: false })?.isFile()) unlinkSync(leftover)
+      }
+    }
     return file
   }
 
@@ -175,25 +222,33 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   function materialize(dir, file) {
     let raw
     try { raw = JSON.parse(readFileSync(join(dir, file), 'utf8')) } catch { return null }
-    if (!raw || typeof raw !== 'object') return null
-    if (raw.kind === undefined && raw.parts === undefined) return raw        // 旧版：整份就是各子系统的状态
+    if (!record(raw) || !Number.isFinite(raw.at)) return null
+    if (raw.kind === undefined && raw.parts === undefined) {
+      // 早期只保存部分子系统，也有只保存焦点队列的快照。
+      return [...SYSTEMS, 'stage'].some(k => record(raw[k]) && Object.keys(raw[k]).length) ? raw : null
+    }
+    if (raw.v !== 2 || !record(raw.parts)) return null
     let parts
     if (raw.kind === 'full') {
       parts = raw.parts
     } else if (raw.kind === 'delta') {
-      if (typeof raw.base !== 'string' || raw.base.includes('/') || raw.base.includes('\\')) return null
+      if (typeof raw.base !== 'string' || !SNAPSHOT.test(raw.base) || !Array.isArray(raw.removed)) return null
       let b
       try { b = JSON.parse(readFileSync(join(dir, raw.base), 'utf8')) } catch { return null }
-      if (!b || b.kind !== 'full' || !b.parts || typeof b.parts !== 'object') return null
-      parts = { ...b.parts, ...(raw.parts || {}) }
-      for (const k of Array.isArray(raw.removed) ? raw.removed : []) delete parts[k]
+      if (b?.v !== 2 || b.kind !== 'full' || !record(b.parts)) return null
+      parts = { ...b.parts, ...raw.parts }
+      for (const k of raw.removed) {
+        if (typeof k !== 'string') return null
+        delete parts[k]
+      }
     } else {
       return null
     }
-    if (!parts || typeof parts !== 'object') return null
+    if (!CORE.every(k => record(parts[k]) && Object.keys(parts[k]).length)) return null
+    if (!record(parts.experience) && !record(parts.stage)) return null
     const out = { at: raw.at }
     for (const name of new Set(Object.keys(parts).map(systemOf))) {
-      if (META_KEYS.has(name)) continue
+      if (META_KEYS.has(name) || !SYSTEMS.includes(name) && name !== 'stage') continue
       const state = joinParts(name, parts)
       if (state === undefined) return null          // 块不全：这份不能用
       out[name] = state
@@ -201,36 +256,37 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     return out
   }
 
+  function apply(snap) {
+    for (const key of SYSTEMS) {
+      if (snap[key]) brain[key]?.loadState?.(snap[key])
+    }
+  }
+
   // 真正恢复：把快照写回各子系统。
   // 从最新的往旧的试：最新那份坏了（盘满、被截断、增量缺基底）就退到上一份，不让启动因为一份坏快照失败。
   function restore(dataRoot2 = dataRoot) {
     const dir = join(dataRoot2, 'snapshots')
     if (!existsSync(dir)) return { ok: false, reason: 'no_snapshots' }
-    const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort().reverse()
+    const files = readdirSync(dir).filter(f => SNAPSHOT.test(f)).sort().reverse()
     if (!files.length) return { ok: false, reason: 'no_snapshots' }
     let skipped = 0
+    let initial
     for (const file of files) {
       const snap = materialize(dir, file)
-      if (!snap) {
+      if (!snap || (snap.experience && brain.experience?.matchesReceipt?.(snap.experience) === false) ||
+          (snap.tunnel && (!Array.isArray(snap.tunnel.nodes) || !Array.isArray(snap.tunnel.tunnels)))) {
         skipped++
         continue
       }
-      // 写回各子系统（存在 loadState 才调用）
-      if (snap.emotion && brain.emotion.loadState) brain.emotion.loadState(snap.emotion)
-      if (snap.neurochem && brain.neurochem.loadState) brain.neurochem.loadState(snap.neurochem)
-      if (snap.clock && brain.clock.loadState) brain.clock.loadState(snap.clock)
-      if (snap.loop && brain.loop.loadState) brain.loop.loadState(snap.loop)
-      if (snap.sleep && brain.sleep && brain.sleep.loadState) brain.sleep.loadState(snap.sleep)
-      if (snap.psyche && brain.psyche && brain.psyche.loadState) brain.psyche.loadState(snap.psyche)
-      if (snap.self && brain.self && brain.self.loadState) brain.self.loadState(snap.self)
-      if (snap.tunnel && brain.tunnel && brain.tunnel.loadState) brain.tunnel.loadState(snap.tunnel)
-      if (snap.consequence && brain.consequence && brain.consequence.loadState) brain.consequence.loadState(snap.consequence)
-      if (snap.notebook && brain.notebook && brain.notebook.loadState) brain.notebook.loadState(snap.notebook)
-      if (snap.voice && brain.voice && brain.voice.loadState) brain.voice.loadState(snap.voice)
-      // 浮现状态（当下情境/抑制连接/话到嘴边/余温）引用精神网的节点，必须在精神网恢复之后
-      if (snap.recaller && brain.recaller && brain.recaller.loadState) brain.recaller.loadState(snap.recaller)
-      if (snap.experience) brain.experience?.loadState(snap.experience)
-      // 旧版只留下焦点和等待条数，不能把上一条焦点当新消息。
+      // 语法有效的文件也可能在某个子系统解码时出错。下一份旧快照未必含全部子系统。
+      initial ??= collect()
+      try {
+        apply(snap)
+      } catch {
+        apply(initial)
+        skipped++
+        continue
+      }
       const recovered = brain.recoverExperiences?.(snap) ?? 0
       return { ok: true, restoredAt: snap.at, file, skipped, recovered }
     }
@@ -251,14 +307,18 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
  * 只留最近 keep 份，外加这些快照还要用的基底整份（不然增量就成了没头的）。
  * 所以目录里最多 keep + 若干整份；整份只有每 fullEvery 份才会有一份，不会越攒越多。
  */
-function prune(dir, keep) {
-  const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
-  if (files.length <= keep) return
+function prune(dir, files, keep, dependencies) {
+  if (files.length <= keep && dependencies.size <= keep) return
   const kept = new Set(files.slice(-keep))
+  for (const name of dependencies.keys()) if (!kept.has(name)) dependencies.delete(name)
   for (const f of [...kept]) {
-    let raw
-    try { raw = JSON.parse(readFileSync(join(dir, f), 'utf8')) } catch { continue }
-    if (raw && raw.kind === 'delta' && typeof raw.base === 'string') kept.add(raw.base)
+    if (!dependencies.has(f)) {
+      let raw
+      try { raw = JSON.parse(readFileSync(join(dir, f), 'utf8')) } catch { continue }
+      dependencies.set(f, raw?.kind === 'delta' ? raw.base : null)
+    }
+    const base = dependencies.get(f)
+    if (typeof base === 'string') kept.add(base)
   }
   for (const f of files) if (!kept.has(f)) unlinkSync(join(dir, f))
 }

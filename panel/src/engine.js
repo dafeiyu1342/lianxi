@@ -554,7 +554,9 @@ export class EngineHost {
 
       // 若此前已在面板「保存并连接」过模型（chatAutoConnect=true）且配置齐备，启动后后台自动重连一次。
       if (this.brain?.config?.chatAutoConnect === true && this.brain?.model?.configured?.()) {
-        void this.brain.model.connect().catch(() => {})
+        const model = this.brain.model
+        if (model.ensureConnected) void model.ensureConnected({ startup:true }).catch(() => {})
+        else if (this.brain.config.engineEnabled !== false) void model.connect().catch(() => {})
       }
     } catch (cause) {
       this.stop() // boot 后若加载配置模块失败，仍需释放心跳与写锁。
@@ -643,6 +645,7 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()

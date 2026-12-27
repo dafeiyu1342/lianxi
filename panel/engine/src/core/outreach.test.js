@@ -753,3 +753,66 @@ test('主动发言：使用用户配置 modelMaxTokens，截断或超 400 字直
     }
   }
 })
+
+test('后台生成被新消息或睡眠打断，迟到或倒退的结果不能排队', async t => {
+  for (const mode of ['new', 'sleep', 'late', 'back']) {
+    let resolve, signal
+    const { brain, advance } = fixture(t)
+    const room = 'web:synthetic-outreach'
+    await receive(brain, room, '请提醒我喝水')
+    brain.model.connected = () => true
+    brain.llm.useProvider((_text, options) => new Promise(done => { resolve = done; signal = options.signal }))
+    brain.config.modelTimeoutMs = 1000
+    advance(MINUTE)
+    await brain.tickAll()
+    await waitFor(() => !!resolve, '未开始生成')
+    if (mode === 'new') await receive(brain, room, '我回来了')
+    if (mode === 'sleep') { brain.forceAsleep(); brain.wakeUp() }
+    if (mode === 'late') advance(1000)
+    if (mode === 'back') advance(-1)
+    const interrupted = signal.aborted
+    resolve('一份过期的主动稿')
+    await waitFor(() => brain.speakStatus(null, room)?.state !== 'generating', '未结束生成')
+    if (mode === 'new' || mode === 'sleep') assert.ok(interrupted, mode)
+    assert.equal(brain.pendingSpeak(), 0, mode)
+    assert.equal(brain.speakStatus(null, room).state, 'cancelled', mode)
+    assert.equal(brain.llm.usage().used, 1, mode)
+  }
+})
+
+test('主动额度为零时不生成失败回执或占用冷却', async t => {
+  const { brain, advance } = fixture(t)
+  const room = 'web:no-share'
+  await receive(brain, room, '请提醒我取书')
+  brain.model.connected = () => true
+  brain.config.bucketShares = { speak:0 }
+  advance(MINUTE)
+  await brain.tickAll()
+  assert.equal(brain.speakStatus(null, room), null)
+  assert.equal(brain.store.prepare("SELECT COUNT(*) AS n FROM meta WHERE key='outreach:attempt'").get().n, 0)
+  assert.equal(brain.llm.usage().used, 0)
+})
+
+test('鉴权失败后的同一提醒不继续生成或扣额', async t => {
+  let sends = 0
+  const { brain, advance } = fixture(t,{ connected:true, fetchFn:async () => {
+    if (++sends === 1) return response()
+    return Response.json({ error:{ code:'AUTH' } },{ status:401 })
+  } })
+  const room = 'web:quota'
+  await receive(brain, room, '请提醒我喝水')
+  await connect(brain)
+  advance(MINUTE)
+  await brain.tickAll()
+  await waitFor(() => brain.speakStatus(null, room)?.state === 'failed', '首次失败应留回执')
+  for (let i=0; i<4; i++) {
+    advance(31*MINUTE)
+    await brain.tickAll()
+    advance(1000)
+    await brain.tickAll()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(sends,2)
+  assert.equal(brain.llm.usage().buckets.speak.used,1)
+  assert.equal(brain.store.prepare('SELECT count(*) AS n FROM contact_delivery').get().n,1)
+})

@@ -215,3 +215,23 @@ test('Round 3：空内容且 length/max_output_tokens 截断保留 truncated 与
   const normalErr = await runProvider({ timeoutMs: 1000 }, async () => { throw new ProviderError({ errorCode: 'network', status: 500 }) })
   assert.deepEqual(normalErr, { ok: false, errorCode: 'network', status: 500 })
 })
+
+test('Round 16：choice.finish_reason 空串不遮蔽顶层 stop_reason；空文本 length 截断同样校验 usage.total_tokens', async () => {
+  for (const emptyFr of ['', '   ']) {
+    const r = await generateText({ ...input, fetchFn: async () => response({
+      stop_reason: 'max_tokens',
+      choices: [{ message: { content: '' }, finish_reason: emptyFr }],
+    }) })
+    assert.equal(r.ok, false)
+    assert.equal(r.errorCode, 'bad_response')
+    assert.equal(r.truncated, true, `finish_reason=${JSON.stringify(emptyFr)} 不得遮蔽 stop_reason`)
+    assert.equal(r.finishReason, 'max_tokens')
+  }
+  const badTotal = await generateText({ ...input, fetchFn: async () => response({
+    choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 99 },
+  }) })
+  assert.equal(badTotal.ok, false)
+  assert.equal(badTotal.errorCode, 'bad_response')
+  assert.equal(badTotal.truncated, undefined, '账单矛盾的空文本 length 响应不得标 truncated')
+})

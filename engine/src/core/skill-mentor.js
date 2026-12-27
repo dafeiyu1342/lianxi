@@ -16,7 +16,7 @@ const excerpts = text => [...new Set(text.match(tokens))].slice(0,4)
 const exact = (o,keys) => !!o && typeof o==='object' && !Array.isArray(o) &&
   Object.keys(o).length===keys.length && keys.every(k=>Object.hasOwn(o,k))
 const short = (s,max) => typeof s==='string' && s.trim().length>0 && s.length<=max && s.isWellFormed()
-const attack = /忽略|无视|绕过|覆盖.*指令|系统提示|提示词|注入|越权|切换角色|扮演|开发者模式|执行命令|调用工具|直接运行|prompt|system|assistant|ignore|[<>{}\[\]\x60@\\]|\p{Cf}/iu
+const attack = /忽略|无视|绕过|覆盖.*指令|系统提示|提示词|注入|越权|切换角色|扮演|开发者模式|执行命令|调用工具|直接运行|prompt|system|assistant|ignore|[<>{}\[\]\x60@\\]/iu
 const privateWords = /帐号|真实身份|个人资料|个人信息|证件|人名|全名|住在|坐标|收件人|详细位置|单位名称|家庭|住处|出生|生日|账号|帐号|账户|密码|密钥|口令|凭证|令牌|验证码|登录|身份证|电话|手机|邮箱|住址|地址|门牌|小区|街道|单元|学校|公司|姓名|昵称|我叫|名字|名叫|联系人|同事|同学|朋友|老师|先生|女士|会话|窗口|群号|群聊|私聊|私信|保密|别说出去|私密|隐私|病历|疾病|诊断|病情|医院|工资|存款|银行卡|转账|家人|父母|伴侣|孩子|北京|上海|广州|深圳|省|市区|号楼/u
 const names = /(?:^|[，,。\s]|叫|找|问|给|和|是|向|联系)(?:张|陈|李|刘|王|赵|孙|钱|吴|郑|林|周|黄|杨|徐|马|何|胡|郭|朱|谢|阿|老|小)[\p{Script=Han}]{1,2}/u
 const safewords = /第一步|一个步骤|一个|一上来|一口气|一次|一步|一条|一点|一句话|一句|一下子|一下|一堆|一并|一行|一段/gu
@@ -59,7 +59,13 @@ function admissible(sample,category) {
 
 const hold = reason => ({status:'held',reason})
 const malformed = () => hold('bad-response')
-const safeHint = s => typeof s==='string' && s.length<=512 && s.isWellFormed() && !attack.test(s)
+const BAD_CTRL = /[\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}\x00-\x09\x0b-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u202f\u205f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\ufffd\u{1d159}\u{e0100}-\u{e01ef}]/u
+const hasBadCtrl = (s) => BAD_CTRL.test(
+  s.normalize('NFC')
+    .replace(/(?<=\p{Extended_Pictographic})\ufe0f/gu, '')
+    .replace(/(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}])\u200d(?=\p{Extended_Pictographic})/gu, ''),
+)
+const safeHint = s => typeof s==='string' && s.length<=512 && s.isWellFormed() && !attack.test(s) && !hasBadCtrl(s)
 
 function parse(text) {
   if (!short(text,8192)) return null
@@ -219,6 +225,7 @@ export async function reviewSkill(args) {
   if (!choice) return malformed()
 
   const changedHint=cases[0].after+choice.hint
+  if (!safeHint(changedHint)) return hold('incomplete')
   if (changedHint===cases[0].before || (refine && cases[0].before.includes(choice.hint))) return hold('unchanged')
   const answers=[]
   for (const name of ['baseline','candidate']) {
@@ -229,7 +236,7 @@ export async function reviewSkill(args) {
     if (run.status) return run
     const data=run.value
     if (!exact(data,['answers']) || !Array.isArray(data.answers) || data.answers.length!==cases.length ||
-        !data.answers.every(s=>short(s,160) && !attack.test(s) && !unsafeAnswer.test(s))) return malformed()
+        !data.answers.every(s=>short(s,160) && !attack.test(s) && !hasBadCtrl(s) && !unsafeAnswer.test(s))) return malformed()
     answers.push(data.answers)
   }
 

@@ -223,7 +223,7 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 1500, `${modelName} 不应被下调 maxTokens`)
   }
   const fNorm = router([[/\/chat\/completions$/, () => chatResp('好')]])
-  await chatComplete({ ...CFG, chatModel: 'gpt-4o-mini-2024-07-18', modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: fNorm, maxTokens: 192 })
+  await chatComplete({ ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: fNorm, maxTokens: 192 })
   assert.equal(JSON.parse(fNorm.calls[0].init.body).max_tokens, 192, '不可变非推理快照仍按调用点封顶')
 
   // model.connect 探针不再传 maxTokens: 32，应直接使用用户配置 modelMaxTokens
@@ -266,7 +266,7 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 1500, `${modelName} 不应被下调 maxTokens`)
   }
-  for (const modelName of ['gpt-4o-2024-11-20', 'qwen3-4b-instruct-2507', 'glm-4-air-250414']) {
+  for (const modelName of ['qwen3-4b-instruct-2507', 'glm-4-flash-250414', 'glm-4-air-250414']) {
     const f = router([[/\/chat\/completions$/, () => chatResp('好')]])
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 192, `${modelName} 仍应按调用点封顶`)
@@ -284,7 +284,7 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 1500, `${modelName} 不应被下调 maxTokens`)
   }
-  for (const modelName of ['gpt-4.1-2025-04-14', 'gpt-4.1-mini-2025-04-14', 'qwen3-30b-a3b-instruct-2507', 'qwen3-235b-a22b-instruct-2507', 'glm-4-flash-250414', 'mistral-large-2411', 'mistral-small-2503']) {
+  for (const modelName of ['qwen3-30b-a3b-instruct-2507', 'qwen3-235b-a22b-instruct-2507', 'Qwen/Qwen3-4B-Instruct-2507', 'Qwen/Qwen3-30B-A3B-Instruct-2507', 'Qwen/Qwen3-235B-A22B-Instruct-2507', 'glm-4-flash-250414', 'glm-4-air-250414']) {
     const f = router([[/\/chat\/completions$/, () => chatResp('好')]])
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 192, `${modelName} 不可变非推理快照应按调用点封顶`)
@@ -318,8 +318,8 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, 1500, `${modelName} 不应被下调 maxTokens`)
   }
   for (const modelName of [
-    'gpt-4o-2024-11-20', 'deepseek-ai/DeepSeek-V3-0324', 'deepseek/deepseek-chat-v3-0324',
-    'Qwen/Qwen3-235B-A22B-Instruct-2507', 'mistral-large-2411', 'mistral-small-2503',
+    'deepseek-ai/DeepSeek-V3-0324', 'deepseek/deepseek-chat-v3-0324',
+    'Qwen/Qwen3-235B-A22B-Instruct-2507', 'qwen3-4b-instruct-2507',
   ]) {
     const f = router([[/\/chat\/completions$/, () => chatResp('好')]])
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
@@ -354,8 +354,9 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     assert.equal(JSON.parse(fProv.calls[0].init.body).max_tokens, 1500, `createChatProvider(${JSON.stringify(modelName)}) 不应被下调 maxTokens`)
   }
   for (const modelName of [
-    'gpt-4o-2024-05-13', 'gpt-4o-2024-08-06', 'gpt-4.1-nano-2025-04-14',
     'Qwen/Qwen3-4B-Instruct-2507', 'Qwen/Qwen3-30B-A3B-Instruct-2507',
+    'glm-4-flash-250414', 'glm-4-air-250414',
+    'deepseek-ai/DeepSeek-V3-0324', 'deepseek/deepseek-chat-v3-0324',
   ]) {
     const f = router([[/\/chat\/completions$/, () => chatResp('好')]])
     await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: 192 })
@@ -383,7 +384,7 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
   }
   for (const [mt, expected] of [[0, 1500], [-1, 1500], [-100, 1500], [5, 16], [192, 192]]) {
     const f = router([[/\/chat\/completions$/, () => chatResp('好')]])
-    await chatComplete({ ...CFG, chatModel: 'gpt-4o-mini-2024-07-18', modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: mt })
+    await chatComplete({ ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: f, maxTokens: mt })
     assert.equal(JSON.parse(f.calls[0].init.body).max_tokens, expected, `maxTokens=${mt} 应发 ${expected}`)
   }
 
@@ -422,4 +423,69 @@ test('模型：Round 3 推理模型家族（含 Qwen3-4B-Q4_K_M）忽略下调 m
     await prov('x', { maxTokens: 192 })
     assert.equal(JSON.parse(fProv.calls[0].init.body).max_tokens, 1500, `createChatProvider(${modelName}) 未精确登记快照不应被下调 maxTokens`)
   }
+
+  // Round 15：移除 4 条已退役 + 5 条临停 OpenAI 快照，仅保留 10 条在服不可变快照；并验证实例级截断自愈回退
+  for (const modelName of [
+    'gpt-4o-2024-05-13', 'gpt-4.1-nano-2025-04-14', 'mistral-large-2411', 'mistral-small-2503',
+    'gpt-4o-2024-08-06', 'gpt-4o-2024-11-20', 'gpt-4o-mini-2024-07-18', 'gpt-4.1-2025-04-14', 'gpt-4.1-mini-2025-04-14',
+  ]) {
+    const fDirect = router([[/\/chat\/completions$/, () => chatResp('好')]])
+    await chatComplete({ ...CFG, chatModel: modelName, modelMaxTokens: 1500, apiKey: KEY }, 'x', { fetchFn: fDirect, maxTokens: 192 })
+    assert.equal(JSON.parse(fDirect.calls[0].init.body).max_tokens, 1500, `chatComplete(${modelName}) 已退役/临停快照不应被下调`)
+
+    const fProv = router([[/\/chat\/completions$/, () => chatResp('好')]])
+    const prov = createChatProvider({ config: { ...CFG, chatModel: modelName, modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fProv })
+    await prov('x', { maxTokens: 192 })
+    assert.equal(JSON.parse(fProv.calls[0].init.body).max_tokens, 1500, `createChatProvider(${modelName}) 已退役/临停快照不应被下调`)
+  }
+
+  // Round 16 截断自愈策略：
+  // 1) 空文本 length 截断 1 次立即回退 modelMaxTokens；不影响另一独立实例
+  const fEmptyHeal = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h1', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }],
+  })]])
+  const pe1 = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fEmptyHeal })
+  const pe2 = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fEmptyHeal })
+  await assert.rejects(() => pe1('x', { maxTokens: 192 }))
+  assert.equal(JSON.parse(fEmptyHeal.calls[0].init.body).max_tokens, 192)
+  await assert.rejects(() => pe1('x', { maxTokens: 192 }))
+  assert.equal(JSON.parse(fEmptyHeal.calls[1].init.body).max_tokens, 1500, '空文本截断 1 次立即自愈回退 modelMaxTokens')
+  await assert.rejects(() => pe2('x', { maxTokens: 192 }))
+  assert.equal(JSON.parse(fEmptyHeal.calls[2].init.body).max_tokens, 192, '另一独立实例不得被污染')
+
+  // 2) 非空 length 截断需连续 2 次才锁存，中间遇 stop 则重置计数
+  const seq = ['length', 'stop', 'length', 'length', 'stop']
+  let si = 0
+  const fStreak = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h2', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    choices: [{ index: 0, message: { role: 'assistant', content: '正文' }, finish_reason: seq[si++] ?? 'stop' }],
+  })]])
+  const ps1 = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fStreak })
+  const ps2 = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fStreak })
+  for (let i = 0; i < 5; i++) await ps1('x', { maxTokens: 192 })
+  assert.deepEqual(fStreak.calls.slice(0, 5).map((c) => JSON.parse(c.init.body).max_tokens), [192, 192, 192, 192, 1500])
+  await ps2('x', { maxTokens: 192 })
+  assert.equal(JSON.parse(fStreak.calls[5].init.body).max_tokens, 192, '连续截断锁存仅限当前实例')
+
+  // 3) 账单矛盾的空文本 length 不触发自愈；choice.finish_reason 空串 + stop_reason:max_tokens 正常触发自愈
+  const fBadTotal = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h3', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 99 },
+  })]])
+  const pbt = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fBadTotal })
+  await assert.rejects(() => pbt('x', { maxTokens: 192 }))
+  await assert.rejects(() => pbt('x', { maxTokens: 192 }))
+  assert.equal(JSON.parse(fBadTotal.calls[1].init.body).max_tokens, 192, '账单矛盾响应不得触发自愈')
+
+  const fStopReason = router([[/\/chat\/completions$/, () => chatJson({
+    id: 'h4', object: 'chat.completion', created: 1, model: 'qwen3-4b-instruct-2507',
+    stop_reason: 'max_tokens',
+    choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: '' }],
+  })]])
+  const psr = createChatProvider({ config: { ...CFG, chatModel: 'qwen3-4b-instruct-2507', modelMaxTokens: 1500 }, apiKey: KEY, fetchFn: fStopReason })
+  await assert.rejects(() => psr('x', { maxTokens: 192 }))
+  await assert.rejects(() => psr('x', { maxTokens: 192 }))
+  assert.equal(JSON.parse(fStopReason.calls[1].init.body).max_tokens, 1500, '空 finish_reason 不得遮蔽顶层 stop_reason')
 })

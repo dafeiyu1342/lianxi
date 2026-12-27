@@ -118,6 +118,10 @@ const failedEnding = reason => typeof reason === 'string' &&
   /^(?:error|failed|failure|aborted|cancelled|canceled)$/i.test(reason.trim())
 
 function answer(text, input, output, reason, total) {
+  if (failedEnding(reason)) return failed('bad_response')
+  const usage = { input:tokens(input), output:tokens(output) }
+  if (total != null && (tokens(total) == null ||
+      (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
   const normalizedReason = typeof reason === 'string' ? reason.trim().toLowerCase() : reason
   if (typeof text !== 'string' || !text.trim()) {
     if (isLengthEnding(reason)) {
@@ -125,10 +129,6 @@ function answer(text, input, output, reason, total) {
     }
     return failed('bad_response')
   }
-  if (failedEnding(reason)) return failed('bad_response')
-  const usage = { input:tokens(input), output:tokens(output) }
-  if (total != null && (tokens(total) == null ||
-      (usage.input != null && usage.output != null && usage.input + usage.output !== total))) return failed('bad_response')
   return { ok:true, text:text.trim(), usage,
     finishReason: endings.has(normalizedReason) ? normalizedReason : null }
 }
@@ -183,7 +183,7 @@ export function generateText(options) {
     if (!res.data || typeof res.data !== 'object') return failed('bad_response')
     const { choices, usage, content, stop_reason, finish_reason } = res.data
     const choice = Array.isArray(choices) ? choices[0] : null
-    if (choice?.error != null || [stop_reason,finish_reason,res.data.status,choice?.status].some(failedEnding)) {
+    if (choice?.error != null || [choice?.finish_reason,stop_reason,finish_reason,res.data.status,choice?.status].some(failedEnding)) {
       return failed('bad_response')
     }
     // 同一份用量不能因字段顺序而出现两份互相矛盾的账单。
@@ -194,8 +194,9 @@ export function generateText(options) {
     const text = choice?.message?.content ?? choice?.text ??
       (Array.isArray(content) ? content.find(b => b?.type === 'text' || b?.type == null)?.text : null)
     if (echoedSecret(text, options) || checkFinalHeaders?.(text)) return failed('bad_response')
+    const pickReason = (...vals) => vals.find((v) => typeof v === 'string' && v.trim()) ?? null
     return answer(text, usage?.prompt_tokens ?? usage?.input_tokens, usage?.completion_tokens ?? usage?.output_tokens,
-      choice?.finish_reason ?? finish_reason ?? stop_reason, usage?.total_tokens)
+      pickReason(choice?.finish_reason, finish_reason, stop_reason), usage?.total_tokens)
   })
 }
 

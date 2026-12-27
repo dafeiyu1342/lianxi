@@ -354,4 +354,65 @@ test('Round 7：section 返回非函数对象时，卸载与回滚均不抛 Type
   assert.match(newTextFn({ session: { id: 'win-dual' } }), /HEAD TAIL/, '卸载新宿主后其回调恢复完整心境')
   assert.match(secDual.render('win-dual'), /HEAD TAIL/, '卸载新宿主后直接 render 恢复完整心境')
   await dOld()
+
+  // Round 15：反序（先新后旧）与双新宿主叠加（新 A + 新 B），卸载后者不误清 activeStaticMood
+  const secRev = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let revNewFn = null
+  let revOldFn = null
+  const dRevNew = secRev.register({ systemPrompt: { section: () => () => {}, context(spec) { revNewFn = spec.text; return () => {} }, refreshContext() {} } })
+  const dRevOld = secRev.register({ systemPrompt: { context(spec) { revOldFn = spec.text; return () => {} }, refreshContext() {} } })
+  secRev.note('win-rev', 'hi')
+  assert.match(revNewFn({ session: { id: 'win-rev' } }), /Mood\nHEAD$/)
+  assert.match(revOldFn({ session: { id: 'win-rev' } }), /HEAD TAIL/)
+  await dRevOld()
+  secRev.note('win-rev', 'hi2')
+  assert.match(secRev.render('win-rev'), /Mood\nHEAD$/, '卸载旧宿主后无参 render 仍须保持精简版')
+  await dRevNew()
+  secRev.note('win-rev', 'hi3')
+  assert.match(secRev.render('win-rev'), /HEAD TAIL/, '全部新宿主卸载后无参 render 恢复完整版')
+
+  const secTwo = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let newAFn = null
+  const dA = secTwo.register({ systemPrompt: { section: () => () => {}, context(spec) { newAFn = spec.text; return () => {} }, refreshContext() {} } })
+  const dB = secTwo.register({ systemPrompt: { section: () => () => {}, context() { return () => {} }, refreshContext() {} } })
+  await dB()
+  secTwo.note('win-two', 'hi')
+  assert.match(newAFn({ session: { id: 'win-two' } }), /Mood\nHEAD$/, '卸载新 B 后新 A 回调保持精简版')
+  assert.match(secTwo.render('win-two'), /Mood\nHEAD$/, '卸载新 B 后无参 render 仍须保持精简版')
+  await dA()
+  secTwo.note('win-two', 'hi2')
+  assert.match(secTwo.render('win-two'), /HEAD TAIL/, '新 A/B 均卸载后无参 render 恢复完整版')
+
+  // Round 16：新 A + 旧 B 并存，卸载旧 B 不得清空仍在服宿主 A 的活跃会话记录
+  const secKeep = createSection({
+    cognition: {
+      briefRules: 'rule',
+      moodRules: 'mood',
+      renderBrief: () => '',
+      renderMood: (opts) => (opts.includeTail === false ? 'HEAD' : 'HEAD TAIL'),
+    },
+  })
+  let keepAFn = null
+  const dKeepA = secKeep.register({ systemPrompt: { section: () => () => {}, context(spec) { keepAFn = spec.text; return () => {} }, refreshContext() {} } })
+  const dKeepB = secKeep.register({ systemPrompt: { context() { return () => {} }, refreshContext() {} } })
+  secKeep.note('win-keep', 'hi')
+  await dKeepB()
+  assert.match(keepAFn({ session: { id: 'win-keep' } }), /Mood\nHEAD$/, '卸载旧 B 后宿主 A 活跃会话仍须正常渲染')
+  assert.equal(secKeep.said.size, 1)
+  await dKeepA()
+  assert.equal(secKeep.said.size, 0, '最后一个宿主卸载后才清空 said')
 })

@@ -154,3 +154,26 @@ test('临发撤权或检查异常时剔除当前与旧参考，不回执、不�
     }
   }
 })
+
+test('冻结的旧混合快照保留同伴和工具位置，无新贡献时也不再携带旧正文',()=>{
+  const sections = Object.freeze([
+    Object.freeze({name:'lianxi:cognition',text:'OLD'}),
+    Object.freeze({name:'other',text:'KEEP'}),
+  ])
+  const end = Object.freeze({
+    role:'user', source:Object.freeze({kind:'runtime-context',form:'snapshot',sections}),
+    content:Object.freeze([Object.freeze({type:'text',
+      text:'<system-reminder>\nThe following information describes your current session:\n\nOLD\n\nKEEP\n</system-reminder>'})]),
+  })
+  const {signal} = new AbortController()
+  const messages = [question,end]
+  const first = project(signal,messages)
+  const tools = group('t')
+  const again = project(signal,[...messages,...tools])
+  assert.deepEqual(again,[...first,...tools])
+  assert.equal(again[1],first[1])
+  const empty = requestBrief('a',{signal}).project(messages)
+  assert.deepEqual(empty,first.slice(0,2))
+  assert.doesNotMatch(JSON.stringify(empty),/OLD/)
+  assert.match(JSON.stringify(messages),/OLD/)
+})

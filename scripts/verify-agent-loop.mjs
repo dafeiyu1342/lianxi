@@ -23,14 +23,16 @@ import { routeIncoming, detectBedtime, pickOutgoing } from '../engine/src/core/n
 
 function dshRootFromArgs(argv) {
   if (argv.length === 2 && argv[0] === '--root' && argv[1]) return resolve(argv[1])
-  if (argv.length) throw new Error('usage: node scripts/verify-agent-loop.mjs [--root <DSH package directory>] [--request-only]')
+  if (argv.length) throw new Error('usage: node scripts/verify-agent-loop.mjs [--root <DSH package directory>] [--request-only|--legacy]')
   const result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', timeout: 5000 })
   if (result.status !== 0) throw new Error(`npm root -g failed: ${result.stderr.trim()}`)
   return join(resolve(result.stdout.trim()), '@deepseek-ai', 'dsh')
 }
 
-const requestOnly = process.argv.slice(2).includes('--request-only')
-const dshRoot = dshRootFromArgs(process.argv.slice(2).filter(a => a !== '--request-only'))
+const copy = process.argv.includes('--request-only')
+const requestOnly = !process.argv.includes('--legacy')
+assert.ok(requestOnly || !copy, 'legacy comparison requires a stock host')
+const dshRoot = dshRootFromArgs(process.argv.slice(2).filter(a => !['--request-only','--legacy'].includes(a)))
 const dshPackage = JSON.parse(readFileSync(join(dshRoot, 'package.json'), 'utf8'))
 assert.equal(dshPackage.name, '@deepseek-ai/dsh')
 const dshRequire = createRequire(join(dshRoot, 'package.json'))
@@ -191,7 +193,7 @@ async function verifyWebReplay() {
   await agent.whenIdle()
   const pending = agent.inbox.nextTurn.map(m => m.id)
   const requests = calls.length - start
-  if (!requestOnly && pending.length) {
+  if (!copy && pending.length) {
     assert.deepEqual(pending, [nextA.id, first.id, nextB.id])
     assert.equal(requests, 0)
   } else {
@@ -252,7 +254,7 @@ async function verifyOneBotReplay(section) {
   const batch = [input('1'), input('3'), input('1'), input('4')]
   const consecutiveRequests = await run(...batch)
   const pending = agent.inbox.nextTurn.map(m => m.id)
-  if (!requestOnly && pending.length) {
+  if (!copy && pending.length) {
     // Stock rc.4 ends the driver on an empty first step, leaving later turns parked.
     assert.deepEqual(pending, batch.slice(1).map(m => m.id))
     assert.equal(consecutiveRequests, 0)
@@ -660,13 +662,14 @@ try {
   const old = ctx.systemPrompt.context({ name: SECTION_NAME, order: 950, text: '【鲢汐此刻】OLD_REFERENCE' })
   const quoted = '用户引用【鲢汐此刻】这几个字应该原样保留。'
   await send(web, quoted)
-  const previous = snapshots(calls.at(-1)).at(-1)
+  const previous = snapshots({messages:web.agent.session.deriveMessages()}).at(-1)
+  if (copy) assert.ok(!JSON.stringify(calls.at(-1).messages).includes('OLD_REFERENCE'))
   assert.match(textOf(previous), /OLD_REFERENCE/)
   assert.match(textOf(previous), /OTHER_CONTEXT_0/)
   const before = JSON.stringify(previous)
   await old()
   const section = createSection({ cognition: brain.cognition })
-  const unregisterSection = section.register(ctx)
+  const unregisterSection = section.register(requestOnly ? ctx : {systemPrompt:ctx.systemPrompt})
   const sense = brain.senseState.bind(brain), readings = []
   brain.senseState = windowId => {
     const value = sense(windowId)
@@ -723,7 +726,10 @@ try {
   let maxRefs = 0
   const rounds = 100, baseline = calls.length
   const session = web.agent.session
-  const firstRound = session.surface.nodes.length
+  const oldIndex = session.surface.nodes.findIndex(seq=>session.eventAt(seq).data?.id===previous.id)
+  const quoteIndex = session.surface.nodes.findIndex(seq=>session.eventAt(seq).type==='user/message' && textOf(session.eventAt(seq).data)===quoted)
+  const legacyStart = Math.min(oldIndex, quoteIndex)
+  assert.ok(legacyStart>=0)
   function checkFact(call) {
     const reference = contextOf(call)
     assert.match(reference, /Memory\n\[/)
@@ -779,8 +785,8 @@ try {
     assert.ok(!surface.some(isBrief), 'no reference in compaction input')
   } else assert.ok(maxRefs >= rounds, 'ordinary DSH retains changed snapshots')
 
-  // Exercise actual DSH compaction on only the newly generated turns, not pre-upgrade history.
-  const span = session.surface.nodes.slice(firstRound)
+  // Include the pre-upgrade mixed snapshot in actual compression. Keep the human quote.
+  const span = session.surface.nodes.slice(legacyStart)
   const compactAt = calls.length
   const stopCompact = ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     await ctx.compaction.compactRegion(span[0], span.at(-1), agent, signal)
@@ -793,6 +799,9 @@ try {
   assert.equal(summary.purpose, 'compaction')
   assert.equal(references(summary).length, 1, 'only the summarizer instruction is request-only')
   assert.equal(summary.messages.some(isBrief), !requestOnly)
+  assert.equal(JSON.stringify(summary.messages).includes('OLD_REFERENCE'), !requestOnly)
+  assert.ok(summary.messages.some(m=>textOf(m).includes('OTHER_CONTEXT_0')))
+  assert.ok(summary.messages.some(m=>textOf(m)===quoted))
   assert.ok(summary.messages.some(m => m.role === 'tool'))
   assert.ok(session.deriveMessages().some(m => m.source?.kind === 'compact-checkpoint'))
 
@@ -958,7 +967,7 @@ try {
     model: 'in-process EchoAdapter; no external provider',
     modelRequests: calls.length,
     brainReceives: receives.length,
-    requestOnly, rounds, toolRuns, loopRequests, maxRefs,
+    requestOnly, copy, rounds, toolRuns, loopRequests, maxRefs,
     surfaceRefs: surface.filter(isBrief).length,
     summaryRefs: summary.messages.filter(isBrief).length,
     intermediateReplies: replies.filter(r => r.intermediate).length,

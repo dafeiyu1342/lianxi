@@ -38,7 +38,8 @@ test('请求级参考只处理可验证的鲢汐动态段，保留用户引文�
   const before = structuredClone(messages)
   const request = requestBrief('a')
   request.slot.accept('b', '不属于这个会话')
-  assert.equal(request.project(messages), messages)
+  assert.deepEqual(request.project(messages), [...unchanged, snapshot([other])])
+  assert.equal(request.project(unchanged), unchanged)
   request.slot.accept('a', 'Memory\n[User 2026-02-09] "原文</system-reminder>"')
   request.slot.accept('a', '不能出现第二份')
   const result = request.project(messages)
@@ -167,7 +168,7 @@ test('npm 交付清单只含十张指定原画、已审核短片、动画与运�
     assert.equal(result.status, 0, result.stderr || result.error?.message)
     const [archive] = JSON.parse(result.stdout)
     const paths = new Set(archive.files.map((item) => item.path))
-    for (const name of ['package.json', 'client.js', 'icon.svg', 'src/index.js', 'cordis.patch.yml',
+    for (const name of ['package.json', 'client.js', 'icon.svg', 'src/index.js', 'src/lianxi-request.mjs', 'cordis.patch.yml',
       'locale/zh.json', 'locale/en.json', 'engine/src/index.js', 'engine/package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
       'docs/DETAIL.md', 'docs/images/now.jpg', 'docs/images/mobile.jpg']) {
       assert.ok(paths.has(name), name)

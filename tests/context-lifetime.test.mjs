@@ -234,7 +234,7 @@ test('Mood 静态规则注册到 lianxi:cognition-rules 后动态端传 includeT
 
 test('单次参考在发出前复查同轮授权，撤权、换轮和卸载后不计交付', async () => {
   const {preparing,requestBrief}=await import('../integrations/dsh/lianxi-request.mjs')
-  for (const mode of ['ok','withdraw','abort','replace','dispose','profile','temporary','changed','disabled']) {
+  for (const mode of ['ok','withdraw','abort','replace','dispose','disposing','profile','temporary','changed','disabled']) {
     let grant='SYN', delivered=0, dynamic
     const life=new AbortController(), step=new AbortController()
     const config={engineEnabled:true,selfEvolutionEnabled:true}
@@ -246,7 +246,8 @@ test('单次参考在发出前复查同轮授权，撤权、换轮和卸载后�
       offer?.(()=>delivered++)
       return 'cue'
     }})
-    const stop=sec.register({systemPrompt:{context(def){dynamic=def.text;return ()=>{}},refreshContext(){}}})
+    const fiber = {uid:0}
+    const stop=sec.register({fiber,systemPrompt:{context(def){dynamic=def.text;return ()=>{}},refreshContext(){}}})
     const ctx={session:'a',signal:step.signal}
     dynamic({...ctx,lianxiRequest:preparing})
     await sec.prime('a','fixture','a1',step.signal,life.signal)
@@ -256,6 +257,7 @@ test('单次参考在发出前复查同轮授权，撤权、换轮和卸载后�
     if (mode==='replace') sec.note('a','fixture','a2')
     if (mode==='abort' || mode==='temporary') life.abort()
     if (mode==='dispose') await stop()
+    if (mode==='disposing') fiber.uid=null
     if (mode==='profile' || mode==='withdraw') grant=''
     if (mode==='changed') grant='OTHER'
     if (mode==='disabled') config.engineEnabled=false
@@ -266,4 +268,39 @@ test('单次参考在发出前复查同轮授权，撤权、换轮和卸载后�
     assert.equal(delivered,mode==='ok'?1:0,mode)
     if (mode!=='dispose') await stop()
   }
+})
+
+test('档案和查档不可沿用同窗另一个回合的准备信号',async()=>{
+  const {preparing,requestBrief}=await import('../panel/src/lianxi-request.mjs')
+  for(const profile of [false,true]){
+    let render
+    const live=new AbortController(),first=new AbortController(),later=new AbortController()
+    const section=createSection({cognition:{
+      prime:async()=>{},renderBrief:()=> 'ARCHIVE',isProfileRequest:()=>profile,isArchiveRequest:()=>true,
+    },profileHint:()=> 'PROFILE'})
+    const dispose=section.register({systemPrompt:{context(def){render=def.text;return ()=>{}},refreshContext(){}}})
+    render({session:'a',signal:first.signal,lianxiRequest:preparing})
+    await section.prime('a','查档','event',first.signal,live.signal)
+    for (const {signal} of [first,later]) {
+      render({session:'a',signal,lianxiRequest:preparing})
+      const brief=requestBrief('a',{signal})
+      render({session:'a',signal,lianxiRequest:brief.slot})
+      assert.equal(brief.project([]).length,signal===first.signal?1:0)
+    }
+    await dispose()
+  }
+})
+
+test('不接管未知请求实现，也不把临时参考退回持久快照',async()=>{
+  let dynamic
+  const agent={session:{id:'a'},buildRequest(){throw Error('未调用')}}
+  const original=agent.buildRequest
+  const sec=createSection({cognition:{prime:async()=>{},renderBrief:()=> 'PRIVATE'}})
+  const dispose=sec.register({agents:{list:()=>[agent]},on:()=>()=>{},
+    systemPrompt:{context(def){dynamic=def.text;return ()=>{}},refreshContext(){}}})
+  sec.note('a','fixture','event')
+  assert.equal(dynamic({session:agent.session,agent,signal:new AbortController().signal}),'')
+  assert.equal(agent.buildRequest,original)
+  await dispose()
+  assert.equal(agent.buildRequest,original)
 })

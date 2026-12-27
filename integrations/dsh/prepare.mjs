@@ -6,23 +6,33 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
 const version = '0.3.0-rc.4'
-const moduleName = '@deepseek-ai/dsh-agent-loop'
 const sha = value => createHash('sha256').update(value).digest('hex')
 const digest = '0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0'
+const compactionDigest = 'c140eb3624e511c3bae341312a90047511db31628e18a1a33ec428e7fa881e7c'
 const helper = 'lianxi-request.mjs'
 
 function check(root) {
   const manifest = join(root, 'package.json')
   const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
-  const runtime = join(root, 'node_modules', moduleName)
-  const loop = JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8'))
-  const file = join(runtime, 'lib', 'index.js')
-  if (pkg.name !== '@deepseek-ai/dsh' || loop.name !== moduleName ||
-      pkg.version !== version || loop.version !== version || realpathSync(file) !== file ||
-      createRequire(manifest).resolve(moduleName) !== file) throw Error('不支持的 DSH 版本或依赖布局')
-  const code = readFileSync(file, 'utf8')
-  if (sha(code) !== digest) throw Error('AgentLoop 内容与受测版本不符')
-  return { file, code }
+  if (pkg.name !== '@deepseek-ai/dsh' || pkg.version !== version || realpathSync(manifest) !== manifest) {
+    throw Error('不支持的 DSH 版本或依赖布局')
+  }
+  const require = createRequire(manifest)
+  function entry(moduleName, expected) {
+    const runtime = join(root, 'node_modules', moduleName)
+    const metadata = join(runtime, 'package.json')
+    const mod = JSON.parse(readFileSync(metadata, 'utf8'))
+    const file = join(runtime, 'lib', 'index.js')
+    if (mod.name !== moduleName || mod.version !== version || realpathSync(metadata) !== metadata ||
+        realpathSync(file) !== file || require.resolve(moduleName) !== file) throw Error('不支持的 DSH 版本或依赖布局 ' + moduleName)
+    const code = readFileSync(file)
+    if (sha(code) !== expected) throw Error(moduleName + ' 内容与受测版本不符')
+    return { file, code: code.toString('utf8') }
+  }
+  return {
+    loop: entry('@deepseek-ai/dsh-agent-loop', digest),
+    compact: entry('@deepseek-ai/dsh-compaction-basic', compactionDigest),
+  }
 }
 
 function patched(code) {
@@ -44,6 +54,15 @@ function patched(code) {
   return 'import { preparing, requestBrief } from "./' + helper + '";\n' + code
 }
 
+// 自动、手动和失败重试都经这里取摘要输入。只改临时数组，不碰原事件或区间边界。
+function patchedCompaction(code) {
+  const region = 'shadowedSeqs.map((seq) => session.deriveEventMessage(session.eventAt(seq))).filter((message) => message !== null)'
+  const anchor = 'const regionMessages = ' + region + ';'
+  if (code.split(anchor).length !== 2) throw Error('CompactionBasic 锚点缺失或重复')
+  return 'import { withoutPrevious } from "../../dsh-agent-loop/lib/' + helper + '";\n' +
+    code.replace(anchor, 'const regionMessages = withoutPrevious(' + region + ');')
+}
+
 const [input, output] = process.argv.slice(2)
 if (process.argv.length !== 4 || !input || !output) {
   throw Error('用法 node integrations/dsh/prepare.mjs <已安装的 DSH 目录> <尚不存在的副本目录>')
@@ -55,8 +74,9 @@ for (const dir of [source, project]) {
   if (destination === dir || destination.startsWith(dir + sep)) throw Error('目标须在源安装和仓库之外')
 }
 const original = check(source)
-const next = patched(original.code)
-const extra = readFileSync(new URL(helper, import.meta.url))
+const next = patched(original.loop.code)
+const compact = patchedCompaction(original.compact.code)
+const extra = readFileSync(new URL('../../panel/src/' + helper, import.meta.url))
 // 独占新目录，绝不对已有目录执行覆盖、清空、安装或卸载。
 mkdirSync(destination, { mode: 0o700 })
 for (const entry of readdirSync(source)) {
@@ -65,8 +85,13 @@ for (const entry of readdirSync(source)) {
   })
 }
 const copy = check(destination)
-writeFileSync(join(dirname(copy.file), helper), extra, { flag: 'wx' })
-writeFileSync(copy.file, next)
-if (sha(readFileSync(copy.file)) !== sha(next)) throw Error('副本校验失败')
+const helperFile = join(dirname(copy.loop.file), helper)
+writeFileSync(helperFile, extra, { flag: 'wx' })
+writeFileSync(copy.loop.file, next)
+writeFileSync(copy.compact.file, compact)
+for (const [file, content] of [[helperFile, extra], [copy.loop.file, next], [copy.compact.file, compact]]) {
+  if (sha(readFileSync(file)) !== sha(content)) throw Error('副本校验失败')
+}
 check(source)
-console.log(JSON.stringify({ copy: destination, version, original: digest, patched: sha(next), helper: sha(extra) }))
+console.log(JSON.stringify({ copy: destination, version, original: digest, patched: sha(next), helper: sha(extra),
+  compaction: { original: compactionDigest, patched: sha(compact) } }))

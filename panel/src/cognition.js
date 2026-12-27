@@ -1,6 +1,7 @@
 // src/cognition.js
 // 静态使用规则只注册一次。动态参考由宿主在 agent/pre-step 之后同步读取。
-// 支持请求级扩展时正文仅交给本次请求。普通宿主保留受限的上下文快照。
+// 已验证的原版宿主和独立副本只向当前请求提供动态参考。
+import { isolateRequests } from './request-isolation.js'
 
 /** 这一段在提示词里的位置：排在人格之后、其余段落之前（persona 的 order 小于 100）。 */
 export const SECTION_ORDER = 950
@@ -56,7 +57,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       }
       const input=said.get(sid)
       // 临时参考仍有 30 秒时限，不能像普通工具续步一样延长。
-      if (input.archive && lifetime instanceof AbortSignal) input.lifetime=lifetime
+      if (input.archive) {
+        if (signal instanceof AbortSignal) input.frame = signal
+        if (lifetime instanceof AbortSignal) input.lifetime = lifetime
+      }
       if (input.profile) {
         cognition.forgetEvidence?.(sid)
         return
@@ -80,7 +84,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     try {
       const currentEntry = said.get(windowId)
       const { message = '', excludeId, archive, profile } = currentEntry ?? {}
-      if (archive && !canUseArchive(windowId, signal)) return ''
+      if (archive && (!canUseArchive(windowId, signal) || (currentEntry.frame && currentEntry.frame !== frame))) return ''
       if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
@@ -147,8 +151,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       const idx = activeRegistrations.indexOf(regEntry)
       if (idx !== -1) activeRegistrations.splice(idx, 1)
     }
-    let hint
+    let hint, isolation
     try {
+      if (method === 'context') isolation = isolateRequests(ctx, logger)
       // DSH 只发送非空段。读取实时配置，关闭时不输出文字，开关不必重建宿主。
       if (brief && hasSection && typeof config?.perspectiveHintEnabled==='boolean') {
         hint=service.section({
@@ -164,8 +169,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         order: SECTION_ORDER,
         interpolate: false,
         text(context) {
+          if (ctx.fiber?.uid === null) return ''
           const sid = sessionIdOf(context)
-          const slot = brief && method === 'context' && context?.lianxiRequest
+          const slot = method === 'context' ? context?.lianxiRequest ?? isolation?.slot(context ?? {}) : undefined
+          if (slot === false) return ''
           // 预检阶段不能把记忆交给候选快照。只有通过宿主准入后才提供当前值。
           if (slot?.version === 1 && slot.phase === 'prepare') {
             if (sid && context.signal && typeof context.signal === 'object') transientTurns.set(context.signal, sid)
@@ -181,12 +188,12 @@ export function createSection({ cognition = null, logger = null, config, skillHi
             try {
               if (text && slot.revalidate === true) {
                 // 其他贡献者或同批追加事件可以在刷新后结束本轮。只准发出同一份仍有效的参考。
-                const current = () => entry && said.get(sid) === entry && activeRegistrations.includes(regEntry)
+                const current = () => entry && ctx.fiber?.uid !== null && said.get(sid) === entry && activeRegistrations.includes(regEntry)
                   && !frame?.aborted && !entry.turnSignal?.aborted && !entry.lifetime?.aborted
                   && (!entry.frame || entry.frame === frame) && config?.engineEnabled !== false
                 slot.accept(sid, text, delivered, signal => {
-                  if ((signal && frame && signal !== frame) || !current()) return false
-                  if (render(sid, frame, () => {}, frame, myStaticMood) === value && current()) return true
+                  if ((!signal || !frame || signal === frame) && current()
+                      && render(sid, frame, () => {}, frame, myStaticMood) === value && current()) return true
                   if (said.get(sid) === entry) cognition.forgetEvidence?.(sid)
                   return false
                 })
@@ -207,7 +214,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         if (!activeRegistrations.includes(regEntry)) return
         dropReg()
         said.clear()
-        try { if (typeof dispose === 'function') await dispose() } finally {
+        try {
+          await Promise.all([isolation?.dispose(), typeof dispose === 'function' ? dispose() : undefined])
+        } finally {
           try { if (typeof hint === 'function') await hint() } finally {
             if (typeof fixed === 'function') await fixed()
           }
@@ -215,6 +224,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       }
     } catch (error) {
       dropReg()
+      isolation?.dispose()
       try {
         if (typeof hint === 'function') Promise.resolve(hint()).catch(() => {})
       } catch {} finally {
@@ -226,7 +236,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     }
   }
 
-  // 原版宿主只把已准入的快照写进当前会话。按来源和完整文本核对，不能凭用户引用确认。
+  // 旧宿主只把已准入的快照写进当前会话。按来源和完整文本核对，不能凭用户引用确认。
   function admitted(sessionId,source) {
     if (source?.kind!=='runtime-context'||source.form!=='snapshot'||!Array.isArray(source.sections)) return
     const turn=said.get(sessionId)

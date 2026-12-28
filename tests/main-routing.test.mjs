@@ -325,3 +325,14 @@ test('旧库三个辅助服务仅按各自可确认的原地址迁移，重启�
     }
   }
 })
+
+test('运行中只写原始密钥不能代替所有者配对，确认后才能连通',async t=>{
+  const {h,calls}=await fixture(t)
+  setSecret(h.brain.store,'main',token,{dataRoot:h.dataRoot})
+  assert.deepEqual(h.namedSecretState('main'),{...none,mismatch:true})
+  assert.equal((await h.connectModel()).ok,false)
+  assert.equal(calls.length,0)
+  h.writeNamedSecret('main',token)
+  assert.equal((await h.connectModel()).ok,true)
+  assert.equal(calls[0].headers.get('authorization'),'Bearer '+token)
+})

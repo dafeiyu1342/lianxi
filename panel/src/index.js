@@ -1040,7 +1040,10 @@ export async function apply(ctx, config) {
         }
         const conn = await engine.connectModel()
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
-        if (configRevision !== engine.configRevision) return sendJson(res,409,{ok:false,saved:true,configRevision,reason:'stale'})
+        if (configRevision !== engine.configRevision) return sendJson(res,409,{
+          ok:false, saved:true, configRevision, reason:'stale', connected:conn.connected,
+          ...(!conn.connected && {errorCode:'aborted'}),
+        })
         if (conn.ok !== true) return sendJson(res, 200, {
           configRevision,
           ok:false, saved:true, connected:false, reason:'connect-failed', errorCode:modelFailureCode(conn),

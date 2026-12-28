@@ -5,7 +5,6 @@ import { mkdtempSync,rmSync,writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from '../engine/src/core/brain.js'
-import { setSecret } from '../engine/src/core/credentials.js'
 import { apply } from '../panel/src/index.js'
 import { createSection } from '../panel/src/cognition.js'
 import { invokeJson,TEST_OWNER } from '../panel/test/mock-http.mjs'
@@ -61,7 +60,7 @@ test('走神心跳用一次现有模型额度写署名随笔，关掉授权时�
     return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
   }})
   t.after(()=>{brain.studio.close();brain.store.close()})
-  setSecret(brain.store,'main',randomUUID())
+  brain.saveSecret('main',randomUUID())
   assert.ok(await brain.model.connect())
   brain.notebook.write('旧页不出站')
   brain.loop.tick=()=>({state:'awake',reason:'urge',action:{type:'muse'}})
@@ -139,7 +138,7 @@ test('消息还在判读时打断随笔，不能抢写或重发模型请求',asy
     return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
   }})
   t.after(()=>{brain.studio.close();brain.store.close()})
-  setSecret(brain.store,'main',randomUUID())
+  brain.saveSecret('main',randomUUID())
   assert.ok(await brain.model.connect())
   brain.loop.tick=()=>({state:'awake',reason:'urge',action:{type:'muse'}})
   now+=25*60000

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appraiseText } from './appraise.js'
+import { appraiseText, contextualPraise } from './appraise.js'
+import { parseJudgeReply } from './judge.js'
 import { evaluateExperience } from './experience.js'
 import { createPsyche } from './psyche.js'
 
@@ -78,6 +79,21 @@ test('转述之后的本人感受、本人自述和转折后自述仍保留', ()
   const apology = appraiseText('同事来找我，我说对不起')
   assert.ok(apology.feelings.感激 > 0)
   assert.equal(apology.about, '收到道歉')
+})
+
+test('对第三人说的“你”不指鲢汐，保留本人的感受和随后直接对她说的话',()=>{
+  const raw=JSON.stringify({feelings:{怒:.5},nuances:['火大']})
+  for (const text of ['我对同事说，你真笨。','我跟她说，我爱你。','我告诉他，你做得很好',
+    '我告诉朋友，你弄错了。','我跟她说，我心里很喜欢你。','我对同学说：“谢谢，你真棒。”']) {
+    assert.equal(appraiseText(text).signals,undefined,text)
+    assert.equal(parseJudgeReply(raw,text),null,text)
+    assert.notEqual(contextualPraise(text,[{who:'我',text:'我已经安排好了'}],null)?.feedback,'praise',text)
+  }
+  assert.deepEqual(appraiseText('我对同事说： “你真笨，我很难过。”').signals,['sad'])
+  assert.deepEqual(appraiseText('我告诉他，你真笨。但我对你说，你真棒。').signals,['praise'])
+  assert.deepEqual(appraiseText('我跟她说，我爱你。我对你说，你真笨。').signals,['insult'])
+  assert.deepEqual(appraiseText('我对你说，我爱你。').signals,['affection'])
+  assert.deepEqual(appraiseText('我对你说，“我爱你”。').signals,['affection'])
 })
 
 test('否认和转述只排除对应的感受，保留转折、本人后续表态和混合感受',()=>{

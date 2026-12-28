@@ -77,15 +77,16 @@ export function isQuotedReport(text) {
 
 function reportedRanges(text) {
   const ranges = []
+  const addressedQuotes = new Set()
   for (const m of text.matchAll(/`{3}[\s\S]*?`{3}|`[^`\n]+`|^[ \t]*>[^\n]*/gmu)) ranges.push([m.index,m.index+m[0].length])
   let clauseStart = -1, clauseEnd = -1
-  const addUntilClauseEnd = (from) => {
+  const addUntilClauseEnd = (from, addressed=false) => {
     // 同一分句中的连续转述只需扫描一次，不拼入后面的本人表态。
     if (from>=clauseStart && from<=clauseEnd) return
     clauseStart = from
     const end = text.slice(from).search(/[，,。！？!?；;\n]|(?:可是|但(?:是)?|而|可)我/u)
     clauseEnd = end < 0 ? text.length : from + end
-    ranges.push([from,clauseEnd])
+    ranges.push([from,clauseEnd,addressed])
   }
 
   for (const m of text.matchAll(/(?:翻译|改写|转述|复述|朗读|翻成|概括)(?:以下|这段|下面的)?(?:文字|文本|句子|内容|原话)?[：:]/gu)) addUntilClauseEnd(m.index+m[0].length)
@@ -100,8 +101,16 @@ function reportedRanges(text) {
     const start = reporter.index + reporter[0].length
     const tail = text.slice(start, Math.min(text.length, start + 12))
     const verb = REPORT_VERB.exec(tail)
-    // “我跟她说”和“她跟我说”的说话人相反。
-    if (verb && /我(?:刚刚?|刚才|之前)?(?:对|向|跟)$/u.test(text.slice(Math.max(0,reporter.index-6),reporter.index))) continue
+    // “我跟她说”只换了收话人。我的感受仍是我的，对她的表态却不是对鲢汐的。
+    const prefix=text.slice(Math.max(0,reporter.index-6),reporter.index)
+    const told=/我(?:刚刚?|刚才|之前)?告诉了?$/u.test(prefix)
+    if (told || (verb && /我(?:刚刚?|刚才|之前)?(?:对|向|跟)$/u.test(prefix))) {
+      const header=told ? 0 : verb[0].length
+      const from=start+header+/^[ \t　]*[，,：:]?[ \t　]*/u.exec(tail.slice(header))[0].length
+      addUntilClauseEnd(from,true)
+      addressedQuotes.add(from)
+      continue
+    }
     if (/^(?:刚才|之前)?(?:夸|称赞|表扬)/u.test(tail)) addUntilClauseEnd(start)
     else if (verb) addUntilClauseEnd(start + verb.index + verb[0].length)
   }
@@ -119,8 +128,9 @@ function reportedRanges(text) {
       const attributed = /(?:他|她|他们|她们|你|用户|对方|朋友|同事|同学|老板|家人|对象|妈妈?|爸爸?|老师|妹妹|姐姐|哥哥|弟弟|有人).{0,9}(?:说过?|写道|表示|觉得|提到|告诉我|问我|转告你|发来.{0,5})[：:，,\s]*$/u.test(before)
       const cited = /(?:原话|台词|引用|转述|复述|示例|例句|举例|翻译|文案|提示|日志|报错|显示|模板|按钮|写着|写道|发来|留言|转发|摘录|解释|替换|改成|改为|设为|设置为|断行|排版|换行|字号|选项|默认表情)/u.test(before+after)
         || /(?:这句话|这个词|是什么意思|怎么说|怎么翻|是玩笑|是说笑|开个玩笑|别当真)/u.test(after)
-      const own=/(?:^|[，。！？])我(?:刚刚?|刚才|之前)?(?:对|向|跟)你说[：:\s]*$/u.test(before)
-      if ((!own && attributed) || cited || /(?:没有|没|不是|并非)说[：:\s]*$/u.test(before)) ranges.push([from,to+close.length])
+      const own=/(?:^|[，。！？])我(?:刚刚?|刚才|之前)?(?:对|向|跟)你说[，,：:\s]*$/u.test(before)
+      if (addressedQuotes.has(from) && !cited) ranges.push([from,to+close.length,true])
+      else if ((!own && attributed) || cited || /(?:没有|没|不是|并非)说[：:\s]*$/u.test(before)) ranges.push([from,to+close.length])
       cursor = to + close.length
     }
   }
@@ -433,7 +443,7 @@ export function contextualPraise(text, context, judged) {
     if (plain.corrected || plain.nuances.length || Object.keys(plain.feelings).length || Object.keys(plain.userFeels).length) return null
     return { ...plain, feedback:'reported' }
   }
-  if (!directPraise(text, judged)) return null
+  if (!directPraise(withoutReports(text), judged)) return null
   const last = context?.at(-1)
   const prior = context?.at(-2)
   const request = prior?.who === '对方' ? prior.text : ''
@@ -509,7 +519,9 @@ export function appraiseText(text) {
   const feelings = {}
   const userFeels = {}
   const taken = new Uint8Array(raw.length)
-  for (const [start,end] of reported) taken.fill(1,start,end)
+  // 3 为对第三人说的话，1 为引用，2 为已处理的词。引用优先。
+  for (const [start,end,addressed] of reported) if (addressed) taken.fill(3,start,end)
+  for (const [start,end,addressed] of reported) if (!addressed) taken.fill(1,start,end)
   let corrected = false
   const hits = []              // 有效触发（用来取 about）
   const whys = []
@@ -522,6 +534,7 @@ export function appraiseText(text) {
       const to = from + m[0].length
       if (taken.subarray(from,to).includes(2)) continue
       if (taken[from]===1 || taken[to-1]===1 ||
+          (taken[from]===3 && (!rule.subject || rule.id==='appeal')) ||
           mention(rule.id,m[0],raw.slice(Math.max(0,from-30),from),raw.slice(to,to+30)) ||
           (joke && ['insult','jealous','possessive','reproach'].includes(rule.id)) ||
           (selfCorrection && rule.id==='wrong' && !m[0].startsWith('你')) ||

@@ -336,3 +336,38 @@ test('运行中只写原始密钥不能代替所有者配对，确认后才能�
   assert.equal((await h.connectModel()).ok,true)
   assert.equal(calls[0].headers.get('authorization'),'Bearer '+token)
 })
+
+test('密钥写入被静默忽略时不把旧值与新服务配对，原连接和配置保持有效',async t=>{
+  const {h,calls}=await fixture(t,{},token)
+  const {store,model}=h.brain
+  assert.ok((await h.connectModel()).ok)
+  const signal=model.signal
+  store.exec("CREATE TRIGGER skip_key BEFORE INSERT ON meta WHEN NEW.key='secret:main' BEGIN SELECT RAISE(IGNORE); END")
+  assert.throws(()=>h.saveConfig({chatApiEndpoint:b},{actor:'owner',apiKey:second}),/write-secret-failed/)
+  assert.equal(model.connected(),true)
+  assert.equal(signal.aborted,false)
+  assert.equal(h.brain.mainKeyFor(b),null)
+  assert.equal(h.brain.mainKeyFor(a),token)
+  assert.equal(h.brain.config.chatApiEndpoint,a)
+  assert.equal(h.configRevision,0)
+  assert.equal(calls.length,1)
+})
+
+test('未能登记旧密钥来源时停止启动，空地址的首次配对也要核实落库',async t=>{
+  const {ensureSecretOrigin}=await import('../engine/src/core/secret-origin.js')
+  const {h}=await fixture(t,{embedApiEndpoint:''})
+  const {store}=h.brain
+  setSecret(store,'search',token,{dataRoot:h.dataRoot})
+  store.exec("CREATE TRIGGER skip_legacy BEFORE INSERT ON meta WHEN NEW.key='secret-origin:search' BEGIN SELECT RAISE(IGNORE); END")
+  assert.throws(()=>ensureSecretOrigin(store,'search',null),/secret-save-failed/)
+  assert.equal(getMeta(store,'secret-origin:search'),null)
+  store.exec('DROP TRIGGER skip_legacy')
+  ensureSecretOrigin(store,'search',null)
+  assert.equal(getMeta(store,'secret-origin:search'),'')
+  h.writeNamedSecret('embed',second)
+  store.exec("CREATE TRIGGER skip_pending BEFORE UPDATE ON meta WHEN NEW.key='secret-origin:embed' BEGIN SELECT RAISE(IGNORE); END")
+  assert.throws(()=>h.saveConfig({embedApiEndpoint:b},{actor:'owner'}),/config-save-failed/)
+  assert.equal(h.brain.config.embedApiEndpoint,'')
+  assert.equal(getMeta(store,'secret-origin:embed'),'pending')
+  assert.equal(h.brain.secretFor('embed',b),null)
+})

@@ -11,7 +11,7 @@
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
-  <a href="docs/design/PREVIEW-1.5.0-4.md">本版验收</a> ·
+  <a href="docs/design/PREVIEW-1.5.0-5.md">本版验收</a> ·
   <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -22,15 +22,15 @@
 
 ## 这次更新了什么
 
-**适配 DSH 0.4。** 宿主增减模型渠道时，设置页会更新，不用关掉重开。原生工具和程序化工具都能识别搜索词与结果数量。群聊里只开放鲢汐搜索。想先试用时，可在[空白配置里启动原版宿主](docs/INSTALL.md#用独立-web-配置试装)，无需复制整套 DSH。
+**分清谁在说，话是对谁说的。** “同事说，你真笨”是转述。“我对朋友说，我也很伤心”表达了自己的感受。你先想让她听，后来又问“下一步怎么办”，鲢汐会跟着你这次的要求调整回应。
 
-**换模型服务前，先核对地址。** 对话、云端嵌入、画图和搜索的密钥各自认原服务。更换服务后不会自动沿用上一家的密钥。多开页面时，晚到的连接结果也不会把刚调好的预算改回去。
+**两处同时改预算，先核对再保存。** 上限按回车或离开输入框保存一次。份额可以一起调整，点「保存份额」才提交。遇到冲突时保留输入，显示另一页已保存的值。
 
-**技能从明确的纠正里学。** “同事说，测试已经通过了”和“我确认测试通过”含义不同。鲢汐会先核对是谁在下结论，再决定这次纠正是否计入学习。点开「技能 → 收集中」，可以翻到较早的学习进度。
+**复盘排队，聊天照常。** 多个私聊的技能复盘按整轮执行，各自核对来源和授权。新消息会打断原私聊的复盘，同一条已收消息的重复投递不会。关闭自动写随笔，也不会中断你刚请鲢汐写的那一篇。
 
-**模型复盘开始前先看余额。** 只有授权了复盘，才会使用对话模型。日常和走神额度各剩至少 4 次才开始，执行一步扣一次。额度不够时，草案留在「待审核」。
+沿用 DSH 0.4 的渠道刷新、原生与程序化工具支持。可在[空白配置里试装](docs/INSTALL.md#用独立-web-配置试装)，不必复制整套 DSH。
 
-[查看本版验证范围与限制](docs/design/PREVIEW-1.5.0-4.md) · [上一版的请求隔离与陪伴校准](docs/design/PREVIEW-1.5.0-3.md) · [历史版本与分支](docs/design/BRANCH-STATUS.md)
+[本版验收与限制](docs/design/PREVIEW-1.5.0-5.md) · [上版 DSH 适配与凭据说明](docs/design/PREVIEW-1.5.0-4.md) · [历史版本与分支](docs/design/BRANCH-STATUS.md)
 
 ## 调整模型和预算
 
@@ -162,7 +162,7 @@
 
 使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 下载并解压[本预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-reliable-learning.zip)。旧版可下载 [1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 下载并解压[本预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-companion-polish.zip)。旧版可下载 [1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/3c632ebcee0128a24f4bca7ddd7f5cdb6ab21e67.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 

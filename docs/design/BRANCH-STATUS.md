@@ -2,7 +2,7 @@
 
 ## 如何选版本
 
-本次候选在 [feat/lianxi-reliable-learning](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-reliable-learning)，基于 [v1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
+本次候选在 [feat/lianxi-companion-polish](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-companion-polish)，基于 [1.5.0-preview.4 的固定提交](https://github.com/dafeiyu1342/lianxi/tree/3c632ebcee0128a24f4bca7ddd7f5cdb6ab21e67)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
 
 下表按固定标签列出可复现的源码。每次验证都由对应历史版本创建临时数据，再由候选代码读回。覆盖早期单体快照、新版整份与增量快照、正常停机，以及支持事件回执的版本在最后一份快照之后的提交。
 
@@ -21,6 +21,10 @@
 | [v0.2.0](https://github.com/dafeiyu1342/lianxi/tree/v0.2.0) | [`ee166fed`](https://github.com/dafeiyu1342/lianxi/commit/ee166fed393d77a50b1f8974a22a57a5d58bd324) | 1 | 3 |
 
 **要精确恢复 preview.9 请使用标签。** 同名远端分支 `1.4.0-preview.9` 与标签 `v1.4.0-preview.9` 指向不同提交。分支少四个提交。要恢复 preview.8，请选 `v1.4.0-preview.8`。代码历史不包含个人数据库、凭据或插件运行时产生的文件。回退需配合[升级前留存的同一份数据](../INSTALL.md#6-升级备份回滚)。
+
+## 2026-12-28 preview.5 开始前
+
+`main` 仍指向 `0e8cba7e`。新增的 [preview.4 功能分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-reliable-learning) 指向 `3c632ebc`。原有 23 个分支和 11 个标签的提交均在本次开发起点的历史中。
 
 ## 2026-12-28 preview.4 开始前
 

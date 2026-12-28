@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版源码见[预览分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-reliable-learning)。已发布的 [preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-4.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版源码见[预览分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-companion-polish)。可按固定提交取回 [preview.4](https://github.com/dafeiyu1342/lianxi/tree/3c632ebcee0128a24f4bca7ddd7f5cdb6ab21e67)。已发布的 [preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-5.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch feat/lianxi-reliable-learning --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch feat/lianxi-companion-polish --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -65,7 +65,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 - **对话模型**先选渠道，再选模型。使用宿主渠道时，直接点「保存并连接」并确认显示「已接通」。只看见模型列表或保存提示无法确认接通。[查看失败原因及处理办法](design/PROVIDERS.md#模型连接与排查)。选择自定义渠道时核对地址、密钥和请求头。同一服务的不同路径可以继续使用已配对的密钥。换到其他服务时，核对地址并重新输入密钥。测试调用和保存连接都可能收费。
 - **升级后提示密钥不匹配**时，先核对地址。旧配置缺失、损坏或只留有宿主渠道历史时，鲢汐会保留原密钥，等你确认服务后重新填写。主对话、嵌入、画图、搜索分别管理。每项只保存一把，重新填写会替换该项旧值。更换前请在自己的密码管理器中保留备份。
 - **宿主渠道变化**时，打开的模型页只刷新本机清单，不自动改选其他服务。已撤下的渠道保留输入框中的草稿，暂时不能获取列表、测试或连接。恢复渠道后再点「获取列表」。预算页不会因渠道变更自行查询服务商。
-- **调用预算**可调整每日上限和睡眠独立预算。展开「每日额度分配」调整四项份额。技能进化的独立限额仍在「技能」中。
+- **调用预算**可调整每日上限和睡眠独立预算。上限按回车或离开输入框保存。展开「每日额度分配」调整四项份额，合计不超过 1 后点「保存份额」。遇到其他窗口同时修改时，核对输入和现值后决定要保留哪一份。技能进化的独立限额仍在「技能」中。
 - **权限与审计**位于「记忆与维护」分组，写闸也在这里。
 
 ### 选择缓存行为
@@ -81,8 +81,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.4.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.4.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.5.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.5.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -170,7 +170,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 点顶部「技能」即可查看进度、待审核、使用中和历史。开启持续进化，保留审批裁决和审计链后才会整理新纠正。在「授权与每日限额」里可以分别打开自主采纳和模型复盘，默认都关闭。每天默认共用 30 次，整理、起草、回测和采纳各扣 1 次。可调 0–300，设 0 暂停推进。查看、拒绝和撤回不扣次数。
 
-「用于原私聊」是手动启用入口，「仅导出文件」只保存草稿。开启自主采纳后，通过本地回测与关联复核的规则才可在原私聊自动生效。若另行授权模型复盘，还要通过盲评。首次模型请求只带必要的脱敏方法词和合成任务，日常与走神额度都至少剩 4 次才开始。执行一步计一次，若中途余量不足则停在草案阶段。可在「技能」翻页核对或撤回。详见[技能进化](design/SKILL-EVOLUTION.md)。
+「用于原私聊」是手动启用入口，「仅导出文件」只保存草稿。开启自主采纳后，通过本地回测与关联复核的规则才可在原私聊自动生效。若另行授权模型复盘，还要通过盲评。首次模型请求只带必要的脱敏方法词和合成任务，日常与走神额度都至少剩 4 次才开始。执行一步计一次，若中途余量不足则停在草案阶段。多个原私聊会按整轮排队。换连接或收到新的原窗消息时不会继续原任务。可在「技能」翻页核对或撤回。详见[技能进化](design/SKILL-EVOLUTION.md)。
 
 ### 可选的宿主验证
 
@@ -184,7 +184,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 在「设置 → 工具与服务 → 本子与画图」允许鲢汐记事。保存并连接对话模型后，从「此刻 → 记忆 → 本子」请她写一篇。主人不提供正文，署名随笔可读、置顶、标星、导出和删除。没有模型时不会生成替代文本。
 
-「空闲时自己写随笔」默认关闭。开启后还需要内循环运行，启动满 20 分钟且空闲至少 18 分钟，才可能在走神时调用模型。每 24 小时最多发起一次自动写作任务。手动和自动写作遇到明确截断时，若剩余预算和时间允许，最多再试一次。每次请求均计入日常与走神额度。聊天进入判读、休息或撤销授权时丢弃未完成的稿件，已发出的请求仍可能产生费用。技能次数与模型费用分开计算。
+「空闲时自己写随笔」默认关闭。开启后还需要内循环运行，启动满 20 分钟且空闲至少 18 分钟，才可能在走神时调用模型。每 24 小时最多发起一次自动写作任务。手动和自动写作遇到明确截断时，若剩余预算和时间允许，最多再试一次。每次请求均计入日常与走神额度。关闭自动写作或走神只打断自动随笔。聊天进入判读、休息或撤销整个创作权限时丢弃未完成的稿件，已发出的请求仍可能产生费用。技能次数与模型费用分开计算。
 
 - **创作权限**　支持原生工具的宿主可在当前私聊启用 `lianxi_jot`。每轮最多新增一条想法和一份画稿。关闭「允许鲢汐写本子和画稿」会撤掉工具。模型不能从此工具浏览、改写、删除，也无法提交绘制。
 - **画图**　选择协议。OpenAI 兼容服务会使用 `/images/generations`，通义万相使用异步提交与轮询。模型和画图密钥需单独填写，通义端点可留空。服务标签 `imageProvider` 不改变协议。服务支持的尺寸、模型和计费方式由服务商决定。
@@ -206,7 +206,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 1. 停止宿主和自动重启，确认没有进程占用写锁。分别保存原版程序、**完整数据目录**和同级的 `<dataRoot>.backup`（若有）。保留数据库及其日志、配置、快照、画作和隐藏文件（包括已有的 `.credentials.key`）。若使用 `LIANXI_ENCRYPTION_KEY` 或 `LIANXI_AUDIT_SECRET`，请单独保管原值，恢复时使用原凭据环境。
 2. 优先在目录副本上试升级。首次打开 v1 至 v8 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 9。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案。v8 增加技能版本及使用记录，保留旧审批和额度。v9 建立空的档案表，保留原来的五层记忆，不在升级时读取聊天正文建档。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
-4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2、1.5.0-preview.3 和 1.5.0-preview.4 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
+4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2、1.5.0-preview.3、1.5.0-preview.4 和 1.5.0-preview.5 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
 
 新版本会在同目录创建私有临时文件、硬链接和恢复标记，请使用支持这些操作和原子重命名的本地文件系统。配置保存中断后，启动时先核对文件与审计结果。未提交的修改恢复原值，已提交的保留新值。若出现 `config-recovery-failed`，保留 `.config.pending`、`.config-*.tmp`、正式配置和数据库，先核对外部改动与配套备份。不要强删标记或用默认配置覆盖现场。
 

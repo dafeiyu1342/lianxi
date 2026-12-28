@@ -77,13 +77,50 @@ test('其他窗口的批评不能改变当前工具续步，也不能污染刚�
 
 test('明确转述、操作按钮和查询结果，不能被模型强行判作冲突',()=>{
   const raw=JSON.stringify({feelings:{怒:.8},userFeels:{怒:.7},corrected:true,nuances:['火大']})
-  for(const input of ['请把“你真笨”翻译成英文。','帮我把页面滚到最上面。','测试通过了吗？','她说：“我正生气，你别理我。”'])
+  for(const input of ['请把“你真笨”翻译成英文。','帮我把页面滚到最上面。','测试通过了吗？','她说：“我正生气，你别理我。”',
+    '同事说，你真笨。','她跟我说，我心里很难过。'])
     assert.equal(parseJudgeReply(raw,input),null,input)
   assert.ok(parseJudgeReply(raw,'你这次确实弄错了。')?.corrected)
 })
 
 test('转述或技术说明后仍有本人表达，保留模型听出的隐晦感受',()=>{
   const raw=JSON.stringify({feelings:{忧:.18},userFeels:{悲:.46}})
-  for(const input of ['她说：“我很开心。”而我整天闷闷不乐。','把“谢谢”按钮改小一点。我心里堵得慌。','没为测试生气。我心里特别不是滋味。'])
+  for(const input of ['她说：“我很开心。”而我整天闷闷不乐。','把“谢谢”按钮改小一点。我心里堵得慌。','没为测试生气。我心里特别不是滋味。',
+    '她说，我心里很开心。但是我自己很不是滋味。'])
     assert.equal(parseJudgeReply(raw,input)?.userFeels.悲,.46,input)
+})
+
+test('转述的辱骂不留下余怒，当面的批评仍有界限',async t=>{
+  const {brain,send}=fixture(t)
+  assert.equal(await send('同事说，你真笨。'),'')
+  brain.endTurn('a')
+  assert.equal(await send('嗯。'),'')
+  assert.equal(brain.experience.view('a').lingering?.kind,undefined)
+  brain.endTurn('a')
+  assert.match(await send('你真笨。'),/怒|生气|界限/)
+})
+
+test('同窗倾诉、求助、再倾诉按当次要求回应，连续重复才承接上次进度',async t=>{
+  const {brain,send,mood}=fixture(t)
+  for (const [text,seek,repeat] of [
+    ['我很难过，先听我说完，别告诉我该怎么办。',false,0],
+    ['我很难过，别教我怎么做。',false,1],
+    ['我很难过，不用安慰我，告诉我下一步怎么办。',true,0],
+    ['我很难过，先听我说完，不要急着分析。我该怎么办？',true,1],
+    ['我很难过，我该怎么办？算了，先听我说完。',false,0],
+    ['我很难过，我只是想让你听，不是在问你怎么办。',false,1],
+    ['我很难过，朋友问我，下一步怎么办？',false,2],
+    ['我很难过，我只想知道下一步怎么做。',true,0],
+    ['我很难过，先听我说，等我说完再给我建议。',false,0],
+    ['我很难过，先听我说完，再告诉我下一步怎么做。',true,0],
+  ]) {
+    const prompt=await send(text)
+    const cue=brain.moodState('a').companion
+    assert.deepEqual([cue.seek,cue.repeat],[seek,repeat],text)
+    assert.match(prompt,seek?/问题|下一步/:/听|陪|空间/,text)
+    assert.equal(mood('a'),prompt)
+    brain.endTurn('a')
+  }
+  await send('我很难过，呼吸困难，先听我说完。')
+  assert.equal(brain.moodState('a').companion,undefined)
 })

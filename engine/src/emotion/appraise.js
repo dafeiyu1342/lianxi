@@ -60,7 +60,7 @@ const CAP = 0.4
 
 // 只排除明确属于他人或被引用的内容，转折后用户自己的感受仍参与判断。
 const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他们|她们|他|她|别人|有人|朋友|同事|同学|老板|用户|对方|老师|同桌|家人|妹妹|哥哥|姐姐|弟弟)/gu
-const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经|在群里|发消息)*(?:让我转告你|转告你|告诉我|提到|表示|说过|说|觉得|写道|问我)/u
+const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经|在群里|发消息)*(?:让我转告你|转告你|告诉我|提到|表示|(?:(?:跟|对|向)我)?说过?|觉得|写道|问我)(?:[ \t　]*[，,：:])?/u
 const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
 
 // 仅认可引号外、末句明确声明的转述。仍需调用方确认是否夹有个人感受或纠正。
@@ -100,6 +100,8 @@ function reportedRanges(text) {
     const start = reporter.index + reporter[0].length
     const tail = text.slice(start, Math.min(text.length, start + 12))
     const verb = REPORT_VERB.exec(tail)
+    // “我跟她说”和“她跟我说”的说话人相反。
+    if (verb && /我(?:刚刚?|刚才|之前)?(?:对|向|跟)$/u.test(text.slice(Math.max(0,reporter.index-6),reporter.index))) continue
     if (/^(?:刚才|之前)?(?:夸|称赞|表扬)/u.test(tail)) addUntilClauseEnd(start)
     else if (verb) addUntilClauseEnd(start + verb.index + verb[0].length)
   }
@@ -125,9 +127,19 @@ function reportedRanges(text) {
   return ranges
 }
 
+// 保留分句边界，避免把转述中的第一人称或问题当成本人的新表态。
+export function withoutReports(text) {
+  const ranges=reportedRanges(text)
+  if (!ranges.length) return text
+  const own=text.split('')
+  for (const [from,to] of ranges) own.fill('。',from,to)
+  return own.join('')
+}
+
 function isNegated(text, start) {
   // 只在当前分句识别否定，允许中间带“说”“承认”等动词。
   const before = text.slice(Math.max(0, start - 12), start).split(/[，。！？!?；;\n]/u).at(-1)
+  if (/(?:没(?:有)?|不是|并非)(?:说|讲)?(?:我(?:自己)?(?:很|有点|在)?|在)$/u.test(before)) return true
   if (/(?:并不|不再|没有|谈不上|未曾|并非|没|不)(?:感到|觉得|有多|那么|任何|这么|真的|特别|很|再){0,3}(?:因此而?|(?:因?为)[^，,。]{1,9})?$/u.test(before)) return true
   return /(?:不|没|没有|并不|未|从不|绝不)(?:是|太|怎么|那么|很|特别|有点|再|至于|说|讲|表达|表示|承认|觉得|认为|算|算是|要|会|想)*$|(?<![特分告离区辞])别(?:太|再|那么)?$/u.test(before)
 }
@@ -439,7 +451,7 @@ export function contextualPraise(text, context, judged) {
 
 // 只在明确改口或说明当前状态时让较早的表述让路。并列感受仍可共存。
 function presentSpeech(text) {
-  const change=/(?:前天|昨天|上周|前几天|上一句|上一条|原先|本来|刚才|刚刚|先前|之前|以前|起初|一开始|方才|刚刚?还)[^。！？!?\n]{0,64}?[，,。；;]\s*(?:但|可是|可|不过|而)?(?:我)?(?:现在|如今|这会儿|此刻|眼下|其实|只是|应该是|已经|好多了)/u.exec(text)
+  const change=/(?:前天|昨天|上周|前几天|上一句|上一条|原先|本来|刚才|刚刚|先前|之前|以前|起初|一开始|方才|刚刚?还)[^。！？!?\n]{0,64}?[，,。；;]\s*(?:但是?|可是|可|不过|而)?(?:我)?(?:现在|如今|这会儿|此刻|眼下|其实|只是|应该是|已经|好多了)/u.exec(text)
   if (!change) return text
   const first=change[0].split(/[，,。；;]/u)[0]
   if (!/难过|生气|崩溃|开心|担心|紧张|害怕|伤心|焦虑|恐惧|失落|不安|委屈|愤怒|说反|口误|好累/u.test(first)) return text
@@ -453,7 +465,8 @@ function mention(id,word,left,right) {
   if (['jealous','possessive','affection','appeal','insult','praise','thanks','comfort','apology'].includes(id) &&
       /^(?:效果|开关|按钮|标签|动效|表情包|模式|图标|设置|模板|文案|这[个两三四]字|这个词)/u.test(post)) return true
   if (/(?:如果|假如|假设|要是|只要|除非|倘若|万一|比如)[^，,。]{0,16}$/u.test(pre)) return true
-  if (/(?:你|他|她|同事|朋友|同学|老师|妹妹|姐姐|哥哥|弟弟|我[爸妈哥姐弟妹])(?:刚才|现在|最近|真的?|好|非常|很|挺|也|有点|太|特别|因为[^我你他她]{1,7}){0,5}$/u.test(pre)
+  if (!pre.includes('我') && /^的(?:人)?(?:(?:并)?不是我|是(?:他|她|别人|(?:我的?)?(?:朋友|同事|同学)))$/u.test(post)) return true
+  if (/(?:你|他|她|同事|朋友|同学|老师|妹妹|姐姐|哥哥|弟弟|我[爸妈哥姐弟妹])(?:刚才|现在|最近|真的?|好|非常|很|挺|也|在|有点|太|特别|因为[^我你他她]{1,7}){0,5}$/u.test(pre)
       && !/我(?:替|为)/u.test(pre) && !['wrong','reproach','jealous','possessive'].includes(id)) return true
   if (/^(?:吗|了?吗|过吗|了没有|了没|了吗|呢|了嘛|了么)/u.test(post) &&
       /^(?:goodnews|praise|jealous|possessive|affection)$/u.test(id)) return true

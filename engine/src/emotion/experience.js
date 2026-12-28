@@ -5,8 +5,21 @@
 // 产出简短自然、不含原文与个人信息的 expression（表达倾向）和 reason（变化原因）。
 
 import { EMOTIONS, NATURE, PENT, resolveImpulse } from './emotion.js'
-import { appraiseText, normalizeJudged, normalizeNuances } from './appraise.js'
+import { appraiseText, normalizeJudged, normalizeNuances, withoutReports } from './appraise.js'
 import { CONTAGION, HABIT } from './psyche.js'
+
+// 只看本人最后明确的要求。“不用安慰”不妨碍后面求助，“别告诉我怎么办”也不是提问。
+const HELP = /怎么办|怎么做|下一步|给我.{0,4}建议|帮我想|怎么处理/u
+function seeksHelp(text) {
+  if (!HELP.test(text)) return false
+  let seek=false
+  for (const part of withoutReports(text).split(/[，,。！？!?；;\n]+|但是?|可是|不过|然后/u)) {
+    if (/(?:别|不要|不需要|不用|不必|不想|不是|没在)(?:你|再|先|在|急着|跟我|给我|来){0,3}(?:问|教|说|讲|告诉|给|提|建议|分析|帮我想|怎么|下一步)|等我(?:把话)?说完(?:以后|后)?再/u.test(part)) seek=false
+    else if (HELP.test(part)) seek=true
+    else if (/(?:先|只想|只要|就)(?:让)?你?听|只想说说|算了/u.test(part)) seek=false
+  }
+  return seek
+}
 
 // 同窗连续倾诉可能换措辞。只保留受控类别、时间和强度，当前新情况仍按第一轮处理。
 export function companionCue(text, reading, judged, userFeels, previous, at) {
@@ -21,8 +34,7 @@ export function companionCue(text, reading, judged, userFeels, previous, at) {
   const empathy=firstPerson || (distressed && !has('apology','comfort','affection') &&
     !judged.nuances?.some(x=>['jealous','possessive','furious','sulking'].includes(x)))
   const feeling=empathy || (support && !has('affection'))
-  const seek=feeling && /怎么办|怎么做|下一步|给我.{0,4}建议|帮我想|怎么处理/u.test(text) &&
-    !/不要|不需要|不用|别给|只想|只要你听/u.test(text)
+  const seek=feeling && seeksHelp(text)
   const pace=/快点|赶时间|急用|来不及|抓紧|好慢/u.test(text)
   const kind=feeling
     ? !empathy ? 'company' : incoming.喜 ? 'mixed' : pace ? 'pace' : has('worry','fear') && !has('sad') ? 'worry' : 'listen'
@@ -30,7 +42,7 @@ export function companionCue(text, reading, judged, userFeels, previous, at) {
   if (!kind) return
   const strength=Math.max(0,...Object.values(incoming),...Object.values(cleanDims(judged.feelings,NATURE)))
   const gap=previous ? at-previous.at : -1
-  const same=previous?.kind===kind && gap>=0 && gap<3*60000 &&
+  const same=previous?.kind===kind && previous.seek===seek && gap>=0 && gap<3*60000 &&
     strength<=previous.strength*1.5 && !/出了新情况|另一件事|刚刚发生|突然|还有件事/u.test(text)
   const repeat=same ? previous.repeat+1 : 0
   return {kind,at,repeat,strength:same?Math.max(strength,previous.strength):strength,feeling,seek,scale:1/(1+HABIT.burstWeight*Math.min(12,repeat))}

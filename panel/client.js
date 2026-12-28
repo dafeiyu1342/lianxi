@@ -1552,6 +1552,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.retryTitle': '确认重新请求模型复盘？',
       'settings.skills.retryHint': '会再次向已连接的模型提交授权后的必要脱敏片段，可能产生费用。',
       'settings.skills.reason.not-connected': '对话模型未连接。',
+      'settings.skills.reason.busy': '另一项技能正在复盘，请稍后重试。本次未扣次数。',
       'settings.skills.reason.budget': '复盘需要日常和走神额度各剩至少 4 次。额度恢复后可重试。',
       'settings.skills.reason.incomplete': '复盘资料不完整。',
       'settings.skills.reason.cancelled': '本次复盘已取消。',
@@ -2692,6 +2693,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.retryTitle': 'Request another model review?',
       'settings.skills.retryHint': 'This will resend the authorized redacted excerpts to the connected model. Fees may apply.',
       'settings.skills.reason.not-connected': 'The chat model is disconnected.',
+      'settings.skills.reason.busy': 'Another skill review is in progress. Retry later. This attempt did not use your allowance.',
       'settings.skills.reason.budget': 'Review needs 4 available calls in both the daily and muse budgets. Retry when both recover.',
       'settings.skills.reason.incomplete': 'Review material is incomplete.',
       'settings.skills.reason.cancelled': 'Review cancelled.',
@@ -8823,7 +8825,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const SKILL_TYPES = ['concise-reply','answer-first','listen-first','one-step','verify-first','confirm-scope']
-    const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','incomplete','cancelled','withdrawn','privacy','bad-response',
+    const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','busy','incomplete','cancelled','withdrawn','privacy','bad-response',
       'regression','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
       'limit','inactive','model','stale','integrity','forbidden','unsupported'])
     const skillGroup = row => ['candidate','drafted','evaluated'].includes(row.state) ? 'pending'

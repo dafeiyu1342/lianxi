@@ -152,7 +152,7 @@ const practice=(f,score=true)=>{
 }
 async function settle(f) {
   for(let n=0;n<20;n++) {
-    if (f.state().items[0].modelReview?.status!=='running') return f.state().items[0]
+    if (!['pending','running'].includes(f.state().items[0].modelReview?.status)) return f.state().items[0]
     await new Promise(resolve=>setImmediate(resolve))
   }
   assert.fail('review timeout')
@@ -652,4 +652,132 @@ test('已授权的实际范围与转述不积累技能，真实扩大仍仅在�
   assert.deepEqual(f.api().activeRules(b),[])
   assert.equal(f.state().quota.used,4)
   assert.ok(f.brain.audit.verify().ok)
+})
+
+// 第一个评审已计账，暂扣成功回执，让第二个窗口在可重复的位置进入。
+function holdFirstReview(t,f){
+  const calls=practice(f)
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+  const {llm}=f.brain,call=llm.call
+  let first=true
+  llm.call=async(prompt,options)=>{
+    const response=await call(prompt,options)
+    if(first && prompt.startsWith('[skill-review]')){
+      first=false
+      entered.resolve(options.signal)
+      await reply.promise
+    }
+    return response
+  }
+  t.after(()=>reply.resolve())
+  return {calls,started:entered.promise,release:reply.resolve}
+}
+
+test('两个原私聊同时进入复盘，余额只够一份时不互相消耗半轮',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true,dailyLimit:5,bucketShares:{muse:1,speak:0,feel:0,sleep:0}})
+  const pending=holdFirstReview(t,f)
+  await f.train('listen')
+  const signal=await pending.started
+  const first=f.state().items[0].id
+  await f.train('listen',3,b)
+  await new Promise(resolve=>setImmediate(resolve))
+  const before=f.state().items.find(row=>row.id!==first)
+  const issued=pending.calls.length
+  pending.release()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(signal.aborted,false)
+  assert.equal(issued,1)
+  assert.equal(before.modelReview.status,'pending')
+  const state=f.state()
+  assert.equal(state.items.find(row=>row.id===first).active,true)
+  const other=state.items.find(row=>row.id!==first)
+  assert.equal(other.modelReview.reason,'budget')
+  assert.equal(other.active,false)
+  assert.equal(f.act('retry',other).reason,'budget')
+  assert.equal(f.state().quota.used,7)
+  assert.equal(pending.calls.length,4)
+  assert.equal(f.brain.llm.usage().gates.daily.remaining,1)
+  assert.deepEqual(f.api().activeRules(b),[])
+})
+
+test('原会话同编号已收消息重投不打断复盘，新输入仍终止后续请求',async t=>{
+  for(const duplicate of [true,false]){
+    const f=fixture(t,{skillModelReviewEnabled:true})
+    const id=randomUUID()
+    await f.send('你好',a,{eventId:id})
+    f.brain.endTurn(a)
+    const pending=holdFirstReview(t,f)
+    await f.train('listen')
+    const signal=await pending.started
+    const result=await f.send('你好',a,{eventId:duplicate?id:randomUUID()})
+    assert.equal(!!result.duplicate,duplicate)
+    pending.release()
+    const item=await settle(f)
+    assert.equal(signal.aborted,!duplicate)
+    assert.equal(item.active,duplicate)
+    assert.equal(pending.calls.length,duplicate?4:1)
+    assert.equal(f.brain.llm.usage().buckets.muse.used,duplicate?4:1)
+  }
+})
+
+test('队列等待期间收到本人新话或撤回授权，不发迟来的复盘请求',async t=>{
+  for(const revoked of [true,false]){
+    const f=fixture(t,{skillModelReviewEnabled:true})
+    const pending=holdFirstReview(t,f)
+    await f.train('listen')
+    await pending.started
+    const first=f.state().items[0].id
+    await f.train('listen',3,b)
+    if(revoked){
+      f.brain.config.skillModelReviewEnabled=false
+      f.brain.resetSkillReview()
+    }else await f.send('先听我说',b)
+    pending.release()
+    await new Promise(resolve=>setImmediate(resolve))
+    const state=f.state()
+    const other=state.items.find(row=>row.id!==first)
+    assert.equal(other.modelReview.status,'held')
+    assert.equal(other.active,false)
+    assert.equal(state.items.find(row=>row.id===first).active,!revoked)
+    assert.equal(pending.calls.length,revoked?1:4)
+  }
+})
+
+test('手动重试遇到在途复盘不会花掉技能次数，前一项结束后才能明确重试',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  practice(f,false)
+  await f.train('listen')
+  const held=await settle(f)
+  assert.equal(held.canRetry,true)
+  const pending=holdFirstReview(t,f)
+  await f.train('listen',3,b)
+  await pending.started
+  const {used}=f.state().quota
+  const attempt=f.act('retry',held)
+  pending.release()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(attempt.reason,'busy')
+  assert.equal(f.state().quota.used,used+1,'仅另一私聊采纳消耗 1 次')
+  assert.equal(pending.calls.length,4)
+  assert.equal(f.act('retry',held).ok,true)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.state().items.find(row=>row.id===held.id).modelReview.status,'passed')
+  assert.equal(pending.calls.length,8)
+})
+
+test('排队后的复盘不能继承另一条新模型连接',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  let channel=new AbortController()
+  Object.defineProperty(f.brain.model,'signal',{get:()=>channel.signal})
+  const pending=holdFirstReview(t,f)
+  await f.train('listen')
+  await pending.started
+  await f.train('listen',3,b)
+  channel.abort()
+  channel=new AbortController()
+  pending.release()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(pending.calls.length,1)
+  assert.equal(f.state().items.every(row=>row.modelReview.status==='held' && !row.active),true)
+  assert.equal(f.state().quota.used,6)
 })

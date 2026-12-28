@@ -920,7 +920,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
     const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
-      ((!writer.writing && !generating) || !experience.seen(eventKey(input.windowId,input.eventId)))
+      ((!writer.writing && !generating && !skills.reviewing) || !experience.seen(eventKey(input.windowId,input.eventId)))
     if (incoming) {
       queuedInputs++
       interruptSpeak()

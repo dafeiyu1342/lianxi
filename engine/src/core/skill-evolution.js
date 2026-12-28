@@ -11,6 +11,7 @@ import {containsCredential} from '../memory/archive.js'
 import {draftFile} from './skill-store.js'
 import {getMeta,setMeta} from './store.js'
 import {dateIn} from './tz.js'
+import {createSerial} from './serial.js'
 
 const states = {draft:'drafted', evaluate:'evaluated', retry:'evaluated', approve:'approved', activate:'approved', reject:'rejected', rollback:'rolled_back'}
 const transitions = {candidate:['draft','reject'],drafted:['evaluate','reject'],evaluated:['approve','activate','reject','retry'],
@@ -39,6 +40,8 @@ function valid(body) {
 
 export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,model,llm,canRead}) {
   const pending=new Map(), excerpts=new Map(), jobs=new Map()
+  // 复盘共用一份日常与走神余额，串行执行整轮，不占用收件和心跳的写入队列。
+  const reviews=createSerial()
   let epoch=0, sequence=0
   const enabled=()=>config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
   const collect=()=>enabled() && config.engineEnabled!==false && !config.workModeEnabled
@@ -413,7 +416,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const online=healthy && collect()
     const active=state==='approved' && latest && online && valid && authorized(row) && passed(row)
     const pendingReview=state==='evaluated' && policy?.model?.status==='pending'
-    const modelReview=pendingReview ? (jobs.has(id)?{status:'running'}:{status:'held',reason:'cancelled'}) : policy?.model
+    const job=jobs.get(id)
+    const modelReview=pendingReview
+      ? (job ? {status:job.running?'running':'pending'} : {status:'held',reason:'cancelled'}) : policy?.model
     const relatedChanged=online && (isPending(state) || (state==='approved' && !active)) &&
       (parentChanged(row) || (row.current_score!==null && changed(row)))
     const blocker=!latest?'superseded':!valid?'withdrawn':!online?'paused':relatedChanged?'related-changed'
@@ -545,7 +550,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if (activating && !limit()) throw Error('limit')
       if (action==='retry') {
         if (!view(row).canRetry) throw Error('bad-state')
-        if (row.policy.review==='waiting' && config.skillModelReviewEnabled && !llm.checkBudget('daily','muse',REVIEW_CALLS)) throw Error('budget')
+        if (row.policy.review==='waiting' && config.skillModelReviewEnabled) {
+          if (Array.from(jobs.values()).some(job=>job.started)) throw Error('busy')
+          if (!llm.checkBudget('daily','muse',REVIEW_CALLS)) throw Error('budget')
+        }
       }
       const charge=free(action)||activating?null:ticket()
       if (action==='draft') {
@@ -571,7 +579,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       }
       store.exec('RELEASE skill_review')
       sequence++
-      if (free(action)) jobs.get(id)?.controller.abort()
+      if (free(action) && jobs.has(id)) cancel(jobs.get(id))
       return {ok:true,row}
     } catch (error) {
       try { store.exec('ROLLBACK TO skill_review; RELEASE skill_review') }
@@ -594,32 +602,42 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     jobs.clear()
   }
   const checkJob=job=>{
-    if (job.controller.signal.aborted || job.epoch!==epoch || !collect() || !config.skillModelReviewEnabled ||
+    if (job.controller.signal.aborted || job.epoch!==epoch || job.connection!==model?.signal || job.connection?.aborted ||
+        !collect() || !config.skillModelReviewEnabled ||
         store.isOpen===false || (job.auto && (!automatic() || model?.autoPaused)) || !limit()) return 'changed'
     const row=checked(get(job.id))
     if (row.seal!==job.seal || !audit.verify().ok || changed(row)) return 'changed'
     const refs=refsOf(row)
     return sourcesValid(row,refs) && samplesFor(row,refs)!==null ? true : 'withdrawn'
   }
+  function cancel(job) {
+    jobs.delete(job.id)
+    job.controller.abort()
+    sequence++
+  }
   function interrupt(windowId) {
     for (const job of jobs.values()) {
-      if (job.scope===sessionKey(windowId) && job.started) job.controller.abort()
+      if (job.scope===sessionKey(windowId) && job.started) cancel(job)
     }
   }
   function registerReview(row,auto) {
     if (row.state!=='evaluated'||row.policy?.model?.status!=='pending') return
-    const job={id:row.id,seal:row.seal,epoch,scope:row.owner_hash,auto,controller:new AbortController()}
+    const job={id:row.id,seal:row.seal,epoch,scope:row.owner_hash,auto,controller:new AbortController(),connection:model?.signal}
     jobs.set(row.id,job)
-    if (!auto) void runReview(job)
+    if (!auto) void schedule(job)
+  }
+  function schedule(job) {
+    job.started=true
+    return reviews.run(()=>runReview(job))
   }
   async function runReview(job) {
-    if (job.started) return
-    job.started=true
     const {id,controller,scope,auto}=job
     try {
-      const row=checked(get(id))
       const valid=()=>checkJob(job)
       if (valid()!==true) return
+      job.running=true
+      sequence++
+      const row=checked(get(id))
       const run=checkedRun(row)
       const refine=refining(row,run)
       const changedCase=refine?run.checks[0]:run.checks.find(c=>!c.current && c.draft)
@@ -649,15 +667,18 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       }
       if (auto && answer.status==='passed') change({id,revision:latest.revision,action:'approve'},'engine',scope)
     } catch (error) { report(error) }
-    finally { if (jobs.get(id)===job) jobs.delete(id); sequence++ }
+    finally {
+      if (jobs.get(id)===job) { jobs.delete(id); sequence++ }
+    }
   }
   async function finish(windowId,completed) {
-    const scope=sessionKey(windowId)
+    const scope=sessionKey(windowId), accepted=[]
     for (const job of jobs.values()) {
       if (job.scope!==scope || !job.auto || job.started) continue
-      if (completed) await runReview(job)
-      else { job.controller.abort(); jobs.delete(job.id) }
+      if (completed) accepted.push(schedule(job))
+      else cancel(job)
     }
+    await Promise.all(accepted)
   }
 
   // 只在原窗有新输入时推进。恢复受额度限制的候选不会重发模型任务。
@@ -708,9 +729,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     for (const [id,entry] of excerpts) {
       if (!ids.has(entry.previous) && !ids.has(entry.feedback)) continue
       excerpts.delete(id)
-      for (const job of jobs.values()) if (job.scope===entry.scope) job.controller.abort()
+      for (const job of jobs.values()) if (job.scope===entry.scope) cancel(job)
     }
   }
-  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get epoch(){return epoch},
+  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get reviewing(){return jobs.size>0},get epoch(){return epoch},
     api:{overview,act,activeRules,get sequence(){return sequence}}}
 }

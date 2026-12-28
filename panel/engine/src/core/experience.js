@@ -1,6 +1,6 @@
 // 接收回执与可见范围。回执不保存对话内容，事件不经任何待处理队列。
 import { createHash } from 'node:crypto'
-import { getMeta, setMeta } from './store.js'
+import { getMeta, iterateRows, setMeta } from './store.js'
 import { dayKey } from './day.js'
 import { createRelationships } from './relationship.js'
 
@@ -89,7 +89,7 @@ function rebuildContacts(store, timezone = null) {
     WHERE layer='contextual' AND session IS NOT NULL AND session != ''
     AND substr(content, 1, length(session) + 3) = '[' || session || '] '
     AND id NOT IN (SELECT memory_id FROM experiences WHERE memory_id IS NOT NULL)`)
-  for (const row of rows.iterate()) {
+  for (const row of iterateRows(rows)) {
     let tags
     try { tags = JSON.parse(row.tags) } catch { continue }
     if (!isContactSpeech(tags) || !Number.isFinite(new Date(row.created_at).getTime())) continue

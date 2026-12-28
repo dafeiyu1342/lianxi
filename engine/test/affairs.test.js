@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
+import { spawnSync } from 'node:child_process'
 import { createBrain } from '../src/core/brain.js'
 import { createMemory } from '../src/memory/memory.js'
 import { SCHEMA_SQL } from '../src/memory/schema.js'
@@ -365,6 +366,32 @@ test('接收、睡眠、定向取证、重启与撤回均遵守原窗和状态�
   brain.memory.silence(confirmation.memoryId)
   assert.equal(state(),'open')
   assert.match(await read('我还有哪些没办的事？'),/待办.*去杭州的车票/u)
+})
+
+test('旧库回填在逐行读取之间发生垃圾回收也能完成，不丢项或重复登记',()=>{
+  const code=`
+    import assert from 'node:assert/strict'
+    import { DatabaseSync } from 'node:sqlite'
+    import { createMemory } from './memory/memory.js'
+    import { SCHEMA_SQL } from './memory/schema.js'
+    const db=new DatabaseSync(':memory:')
+    db.exec(SCHEMA_SQL)
+    const seed=db.prepare("INSERT INTO nodes(id,layer,content,session,tags,created_at,updated_at) VALUES(?,'contextual',?,'A',?,?,?)")
+    const at=Date.UTC(2026,2,1)
+    for(const [i,city] of ['杭州','北京','厦门'].entries()){
+      seed.run(String(i),'[A] 明天要买去'+city+'的车票',JSON.stringify(['origin:user']),at+i,at+i)
+    }
+    let collections=0
+    const memory=createMemory(db,{now(){collections++;global.gc();return at+10}})
+    assert.ok(collections>=3)
+    assert.equal(memory.affairs.counts().open,3)
+    assert.equal(createMemory(db,{now:()=>at+10}).affairs.counts().open,3)
+    assert.equal(memory.count(),3)
+    db.close()
+  `
+  const child=spawnSync(process.execPath,['--expose-gc','--input-type=module','-e',code],
+    {cwd:new URL('../src/',import.meta.url),encoding:'utf8',timeout:15000})
+  assert.equal(child.status,0,child.stderr)
 })
 
 test('事项表建表不依赖 nodes，只存证据索引，一次性回填不重放旧确认、不新增消息', t => {

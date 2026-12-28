@@ -4,6 +4,7 @@
 // 提供：add / read / get / update / silence（沉寂≠删除）/ reactivate
 // 能被单实例大脑直接调用（不依赖灵枢插件运行时）。
 
+import { iterateRows } from '../core/store.js'
 import { LAYERS, SCHEMA_SQL } from './schema.js'
 import { canIndexArchive, createColdStore, ensureArchiveSchema, MEMORY_TIERS, sourcesOf } from './archive.js'
 import { createAffairs } from './affairs.js'
@@ -305,7 +306,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
     const values = layers.map(() => '?').join(',')
     const query = 'SELECT * FROM nodes WHERE layer IN (' + values + ') AND ' + visibleHot
     if (id !== undefined) return db.prepare(query + ' AND id=?').get(...layers,id)
-    return db.prepare(query + ' ORDER BY protected DESC, created_at DESC, rowid DESC').iterate(...layers)
+    return iterateRows(db.prepare(query + ' ORDER BY protected DESC, created_at DESC, rowid DESC'), ...layers)
   }
   function bodyOf(m) {
     const prefix = m.session ? '[' + m.session + '] ' : ''

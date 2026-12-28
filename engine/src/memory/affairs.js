@@ -1,4 +1,5 @@
 // 事项只是原记录的索引。所有状态变化都须能回查同一私聊的证据，不保存第二份正文。
+import { iterateRows } from '../core/store.js'
 import { randomUUID } from 'node:crypto'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
@@ -217,7 +218,7 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
   if (!db.prepare('SELECT 1 FROM meta WHERE key=?').get(BACKFILL)) {
     db.exec('SAVEPOINT affairs_backfill')
     try {
-      for (const row of db.prepare('SELECT n.* FROM nodes n WHERE ' + live).iterate()) insert(read(row))
+      for (const row of iterateRows(db.prepare('SELECT n.* FROM nodes n WHERE ' + live))) insert(read(row))
       db.prepare("INSERT INTO meta(key,value) VALUES (?, '1')").run(BACKFILL)
       db.exec('RELEASE affairs_backfill')
     } catch (err) {

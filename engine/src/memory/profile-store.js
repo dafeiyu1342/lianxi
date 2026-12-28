@@ -1,6 +1,6 @@
 // 档案只保存主人录入的字段、来源指针和审核状态。原话及反思在使用时回原层取证。
 import { createHmac } from 'node:crypto'
-import { getMeta,setMeta } from '../core/store.js'
+import { getMeta,iterateRows,setMeta } from '../core/store.js'
 import { getOrCreateAuditSecret } from '../core/credentials.js'
 
 export function ensureProfileSchema(db) {
@@ -19,7 +19,7 @@ const digest=(secret,parts)=>createHmac('sha256',secret).update(JSON.stringify(p
 const stamp=(secret,id,scope,kind,payload)=>digest(secret,['profile-entry',id,scope,kind,payload])
 
 export function validProfileEntries(db,secret) {
-  for (const {id,scope,kind,payload,seal} of db.prepare('SELECT id,scope,kind,payload,seal FROM profile_entries').iterate()) {
+  for (const {id,scope,kind,payload,seal} of iterateRows(db.prepare('SELECT id,scope,kind,payload,seal FROM profile_entries'))) {
     if (stamp(secret,id,scope,kind,payload)!==seal) return false
   }
   return true

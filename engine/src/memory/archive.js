@@ -1,4 +1,5 @@
 // 五层按使用目的划分。写入审核仍按 schema.js 中的 tier，身份锚点和自我反思不互相授权。
+import { iterateRows } from '../core/store.js'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
 import { cutWords, withoutCounters } from './tokens.js'
@@ -124,7 +125,7 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
   // 旧版摘记已有 source-id。仅一次回填关联，不猜测其他旧行的归属。
   if (!db.prepare("SELECT 1 FROM meta WHERE key='memory_source_index_v4'").get()) {
     transaction(() => {
-      for (const row of db.prepare("SELECT id,tags FROM nodes WHERE tags LIKE '%source-id:%' OR tags LIKE '%derived-from:%'").iterate()) {
+      for (const row of iterateRows(db.prepare("SELECT id,tags FROM nodes WHERE tags LIKE '%source-id:%' OR tags LIKE '%derived-from:%'"))) {
         track(row.id, hydrate(row).tags)
       }
       db.exec("INSERT INTO meta(key,value) VALUES ('memory_source_index_v4','1')")

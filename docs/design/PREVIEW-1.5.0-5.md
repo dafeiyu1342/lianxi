@@ -45,6 +45,12 @@
 
 绘图服务已结束但本地回执写入临时失败时，任务查询和画稿显示保持一致。恢复后只补登记本地结果。若关闭时仍无法写盘，重启后显示结果未知，旧批准不能再次使用。遇到未知状态请先核对服务商记录。测试采用模拟回执，没有发出真实绘图请求。
 
+## Node 22.13 的 SQLite 回填
+
+首轮全量复验时，Node 22.13.0 在引擎第二遍回填旧库事项时出现一次 `statement has been finalized`。仅用三条合成记录，在逐行读取期间主动触发垃圾回收，能稳定复现第一条后中断。Node 项目有[同类迭代器问题记录](https://github.com/nodejs/node/issues/57493)。
+
+修复让查询语句的生命周期覆盖游标读取，仍逐行处理。覆盖事项回填、归档关系、档案检查、热层列表和历史来往计数 5 处。在 Node 22.13.0 和 24.24.0 上，3 条合成事项都能完整登记。两版各预热 3,000 次，再完成 40 次强制回收下的局部和动态查询以及 32 次退出后的后续查询。释放后检查的 65 个弱引用全部消失。
+
 ## 可重复检查
 
 ```bash
@@ -53,6 +59,7 @@ node scripts/check-engine.mjs
 node --test tests/skill-cycle.test.mjs tests/companion-calibration.test.mjs engine/src/emotion/attribution.test.js
 node --test panel/test/probe-cancel.mjs panel/test/client-lifecycle.mjs engine/src/core/llm.test.js
 node --test tests/authorship.test.mjs engine/test/studio.test.js
+node --test --test-name-pattern='逐行读取之间' engine/test/affairs.test.js
 npm test
 ```
 

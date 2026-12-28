@@ -26,6 +26,15 @@ CREATE TABLE IF NOT EXISTS events (
 
 const storeRoots = new WeakMap()
 
+// Node 22.13 的 SQLite 迭代器可能比查询语句活得久（nodejs/node#57493）。
+// 只在游标仍可达时保留语句，提前退出或读完后不缓存查询结果。
+const cursorStatements = new WeakMap()
+export function iterateRows(statement, ...args) {
+  const cursor = statement.iterate(...args)
+  cursorStatements.set(cursor, statement)
+  return cursor
+}
+
 // 恢复命令先移开原目录。两次改名之间中断时，不得让自动重启在原处创建空库。
 export function prepareDataRoot(dataRoot) {
   const root=resolve(dataRoot)

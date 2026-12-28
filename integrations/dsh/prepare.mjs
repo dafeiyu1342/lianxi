@@ -39,7 +39,7 @@ function check(root) {
     return { file, code: code.toString('utf8') }
   }
   return {
-    version, digest, compactionDigest,
+    version, digest, compactionDigest, pkg,
     loop: entry('@deepseek-ai/dsh-agent-loop', digest),
     compact: entry('@deepseek-ai/dsh-compaction-basic', compactionDigest),
   }
@@ -76,7 +76,22 @@ function patchedCompaction(code, version) {
 
 const [input, output] = process.argv.slice(2)
 if (process.argv.length !== 4 || !input || !output) {
-  throw Error('用法 node integrations/dsh/prepare.mjs <已安装的 DSH 目录> <尚不存在的副本目录>')
+  throw Error('用法 node integrations/dsh/prepare.mjs --verify-host <DSH 目录> 或 <DSH 目录> <新副本目录>')
+}
+// 只有要启动 CLI 的试装才检查宿主的 Node 版本。独立引擎与离线生成副本不受影响。
+if (input === '--verify-host') {
+  const host = realpathSync(output)
+  const { version, pkg } = check(host)
+  const bin = join(host, 'lib/bin.js')
+  if (pkg.bin?.dsh !== 'lib/bin.js' || realpathSync(bin) !== bin || typeof pkg.engines?.node !== 'string') {
+    throw Error('DSH 启动入口或运行时声明不完整')
+  }
+  const require = createRequire(join(host, 'package.json'))
+  if (!require('semver').satisfies(process.version, pkg.engines.node)) {
+    throw Error('请先升级 Node.js。DSH ' + version + ' 要求 ' + pkg.engines.node + '，当前为 ' + process.version)
+  }
+  console.log('已核对 DSH ' + version + '、请求入口和压缩器，Node.js ' + process.version)
+  process.exit(0)
 }
 const source = realpathSync(input)
 const destination = join(realpathSync(dirname(resolve(output))), basename(resolve(output)))

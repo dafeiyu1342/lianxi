@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 
 const root = join(import.meta.dirname, '..')
 const script = join(root, 'integrations/dsh/prepare.mjs')
@@ -109,4 +110,36 @@ test('独立副本同时校验 AgentLoop 和压缩器，两个请求边界共用
   assert.equal(hash(entry(copy, compact)), info.compaction.patched)
   assert.equal(hash(entry(source, loop)), original)
   assert.equal(hash(entry(source, compact)), originalCompact)
+})
+
+test('原版试装在创建临时目录之前拒绝未知宿主和错误参数', {skip:process.platform==='win32'}, t=>{
+  const {source,copy}=workspace(t)
+  mkdirSync(source)
+  writeFileSync(join(source,'package.json'),'{"name":"@deepseek-ai/dsh","version":"other"}')
+  const bundle=copy+'.tgz'
+  writeFileSync(bundle,'invalid')
+  const preview=join(root,'integrations/dsh/preview.sh')
+  const call=(...args)=>spawnSync('bash',[preview,...args],{encoding:'utf8',env:{...process.env,TMPDIR:source}})
+  const failed=call('--stock','--check',bundle,source)
+  assert.notEqual(failed.status,0)
+  assert.match(failed.stderr,/不支持的 DSH 版本或依赖布局/)
+  assert.doesNotMatch(failed.stdout,/本次预览目录/)
+  assert.equal(call('--stock','--unknown',bundle,source).status,2)
+})
+
+test('原版试装先核对真实 DSH 和运行时，校验不会安装或改动宿主', t=>{
+  if (!existsSync(join(installed,'package.json'))) return t.skip('未指定完整 DSH')
+  const before=[loop,compact].map(name=>hash(entry(installed,name)))
+  const check=prepare('--verify-host',installed)
+  const manifest=join(installed,'package.json')
+  const pkg=JSON.parse(readFileSync(manifest,'utf8'))
+  if(!createRequire(manifest)('semver').satisfies(process.version,pkg.engines.node)){
+    assert.notEqual(check.status,0)
+    assert.match(check.stderr,/请先升级 Node.js/)
+  } else {
+    assert.equal(check.status,0,check.stderr)
+    assert.ok(check.stdout.includes(pkg.version))
+    assert.ok(check.stdout.includes(process.version))
+  }
+  assert.deepEqual([loop,compact].map(name=>hash(entry(installed,name))),before)
 })

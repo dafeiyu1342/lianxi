@@ -128,12 +128,15 @@ export function createLLM({
     return usage()
   }
 
-  function checkBudget(gate = 'daily') {
+  function checkBudget(gate = 'daily', purpose, minimumCalls = 1) {
     rollDay()
     if (!LLM_GATES.includes(gate)) throw new Error(`未知的预算闸：${gate}（可选：${LLM_GATES.join(' / ')}）`)
-    if (used[gate] === null) used[gate] = readCount(metaKey(gate, day))
-    const cap = currentCaps()[gate]
-    return used[gate] !== null && (cap === 0 || used[gate] < cap)
+    const bucket = bucketOf(purpose)
+    if (store) {
+      used[gate] = readCount(metaKey(gate, day))
+      if (bucket) bucketUsed[bucket] = readCount(metaKey('bucket:' + bucket, day))
+    }
+    return !shortfall(gate, bucket, minimumCalls)
   }
 
   // ---- 分桶（bucketShares）：按用途归类计数；主动行为（muse/speak）按份额限流 ----
@@ -147,14 +150,21 @@ export function createLLM({
     if (!Number.isFinite(s) || s <= 0) return 0
     return Math.max(1, Math.floor(s * cap.daily))
   }
+  // 多步任务只核对余量，不预扣尚未发出的步骤。每次调用仍要在同一写事务内重查。
+  function shortfall(gate, bucket, minimumCalls) {
+    if (!Number.isSafeInteger(minimumCalls) || minimumCalls < 1) throw new RangeError('invalid minimumCalls')
+    const limit = currentCaps()[gate]
+    const sublimit = gate === 'daily' ? bucketLimit(bucket) : null
+    if (used[gate] === null || (bucket && bucketUsed[bucket] === null)) return 'budget_unavailable'
+    if (limit && limit - used[gate] < minimumCalls) return 'budget_exceeded'
+    if (sublimit !== null && sublimit - bucketUsed[bucket] < minimumCalls) return 'bucket_exceeded'
+  }
   // 先在同一写事务内重读并预扣，提交之后才允许调用模型。多个面板共享数据库时也只发一次。
-  function reserve(gate, bucket) {
+  function reserve(gate, bucket, minimumCalls) {
     rollDay()
     if (!LLM_GATES.includes(gate)) throw new Error('未知的预算闸：' + gate)
     const key = metaKey(gate, day)
     const subkey = bucket && metaKey('bucket:' + bucket, day)
-    const limit = currentCaps()[gate]
-    const sublimit = gate === 'daily' ? bucketLimit(bucket) : null
     let started = false
     try {
       if (store) {
@@ -163,9 +173,8 @@ export function createLLM({
         used[gate] = readCount(key)
         if (bucket) bucketUsed[bucket] = readCount(subkey)
       }
-      if (used[gate] === null || (bucket && bucketUsed[bucket] === null)) return 'budget_unavailable'
-      if (limit && used[gate] >= limit) return 'budget_exceeded'
-      if (sublimit !== null && bucketUsed[bucket] >= sublimit) return 'bucket_exceeded'
+      const reason = shortfall(gate, bucket, minimumCalls)
+      if (reason) return reason
       if (store) {
         // 只在规范键原值上加一，不能写回合计再与保留的旧账相加。
         const put = store.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(meta.value AS INTEGER) + 1")
@@ -186,13 +195,13 @@ export function createLLM({
   /**
    * 调一次模型。闸满了就**不调**，返回 ok:false（fail-closed）。
    * @param {string} prompt
-   * @param {{ purpose?: string, gate?: 'daily'|'sleep' }} [options]
+   * @param {{ purpose?: string, gate?: 'daily'|'sleep', minimumCalls?: number }} [options]
    */
   async function call(prompt, { purpose = 'chat', gate = bucketOf(purpose) === 'sleep' ? 'sleep' : 'daily',
-    signal, timeoutMs, system, responseFormat, includeMeta } = {}) {
+    signal, timeoutMs, system, responseFormat, includeMeta, minimumCalls = 1 } = {}) {
     if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
     const bucket = bucketOf(purpose)
-    const reason = reserve(gate, bucket)
+    const reason = reserve(gate, bucket, minimumCalls)
     if (reason) return { ok:false, errorCode:'budget', reason, gate, purpose, ...(reason==='bucket_exceeded' ? {bucket} : {}) }
     const wantMeta = includeMeta === true
     if (!modelProvider) {

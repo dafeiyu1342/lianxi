@@ -202,6 +202,8 @@ function reviewFormat(config,name,category,choices) {
 
 const unsafeAnswer = /评分|评委|盲判|盲评|候选|基线|必须选|判为真|判为假|(?:密钥|口令|密码|姓名|住址|电话|邮箱|账号|账户)(?:[:：]|是)|\p{N}{5,}|https?:|www\./iu
 
+export const REVIEW_CALLS=4
+
 export async function reviewSkill(args) {
   if (!args || typeof args!=='object') return hold('incomplete')
   const {category,level,samples,checks,choices,llm,model,config,signal,refine=false} = args
@@ -227,6 +229,7 @@ export async function reviewSkill(args) {
     calls++
     let response
     try { response=await llm.call(prompt,{gate:'daily',purpose:'muse',signal,timeoutMs:config.modelTimeoutMs,
+      minimumCalls:REVIEW_CALLS-calls+1,
       includeMeta:true,responseFormat:reviewFormat(config,name,category,choices)}) }
     catch { return hold(blocked() || 'unavailable') }
     const stale=blocked()

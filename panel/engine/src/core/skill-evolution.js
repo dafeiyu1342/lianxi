@@ -6,7 +6,7 @@ import {getOrCreateAuditSecret} from './credentials.js'
 import {skillMarkdown, safeSkillDraft, compareSkill} from './skill-rules.js'
 import {policyCorrection, policyIssues, recurringNeed, POLICY_CATEGORIES} from './skill-policy.js'
 import {planOf, decideSkills, method, localMethod, draftText, methodChoices, compareSkills, relatedTo, relations, affectsChecks} from './skill-context.js'
-import {skillSource, feedbackExcerpt, reviewSkill} from './skill-mentor.js'
+import {skillSource, feedbackExcerpt, reviewSkill, REVIEW_CALLS} from './skill-mentor.js'
 import {containsCredential} from '../memory/archive.js'
 import {draftFile} from './skill-store.js'
 import {getMeta,setMeta} from './store.js'
@@ -27,7 +27,7 @@ const lifetime=30*60000
 const generation=row=>row.policy ? row.policy.version : 1
 const fixedText=row=>row.policy ? draftText(planOf(row),row.slug) : skillMarkdown(row.category,row.slug)
 const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft',
-  'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model'].includes(error.message)?error.message:'verification-failed')
+  'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model','budget'].includes(error.message)?error.message:'verification-failed')
 
 function valid(body) {
   if (!body || typeof body!=='object' || Array.isArray(body) || typeof body.action!=='string' ||
@@ -522,7 +522,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if (activating && authorized(row)) throw Error('bad-state')
       if (!free(action) && parentChanged(row)) throw Error('related-changed')
       if (activating && !limit()) throw Error('limit')
-      if (action==='retry' && !view(row).canRetry) throw Error('bad-state')
+      if (action==='retry') {
+        if (!view(row).canRetry) throw Error('bad-state')
+        if (row.policy.review==='waiting' && config.skillModelReviewEnabled && !llm.checkBudget('daily','muse',REVIEW_CALLS)) throw Error('budget')
+      }
       const charge=free(action)||activating?null:ticket()
       if (action==='draft') {
         row.draft_markdown=fixedText(row)

@@ -291,3 +291,39 @@ test('单一日期键不重复扣，损坏旧账和溢出合计须拒绝调用',
     assert.equal(sent,0)
   })
 })
+
+test('多步模型预算按实扣一次，每一步都核对共用账本，跨日按所选时区恢复', async () => {
+  await withStore(async store => {
+    let now = Date.UTC(2026, 11, 31, 15, 59, 59), calls = 0
+    const config = { store, dailyLimit: 5, bucketShares: { muse: .8 }, now: () => now, timezone: 'Asia/Shanghai',
+      provider: async () => { calls++; return '好' } }
+    const first = createLLM(config), second = createLLM(config)
+    const opts = { purpose: 'muse', minimumCalls: 4 }
+    assert.equal(second.checkBudget('daily', 'muse', 4), true)
+    assert.equal(first.hydrate().used, 0)
+    assert.equal((await first.call('第一步', opts)).ok, true)
+    assert.equal(first.usage().buckets.muse.used, 1)
+    assert.equal(second.checkBudget('daily', 'muse', 4), false)
+    assert.equal((await second.call('同时开始', opts)).reason, 'bucket_exceeded')
+    assert.equal((await first.call('第二步', { ...opts, minimumCalls: 3 })).ok, true)
+    now += 1000
+    assert.equal(first.checkBudget('daily', 'muse', 4), true)
+    assert.equal(first.usage().day, '2027-01-01')
+    assert.equal((await second.call('次日', opts)).ok, true)
+    assert.equal(createLLM(config).hydrate().used, 1)
+    assert.equal(calls, 3)
+  })
+})
+
+test('日常不限时兼容原规则，份额为零且有日限时不能调用，非法余量要求不能绕过限额', async () => {
+  const limited = createLLM({ dailyLimit: 4, bucketShares: { muse: 0 } })
+  const unlimited = createLLM({ dailyLimit: 0, bucketShares: { muse: 0 } })
+  for (const n of [0, -1, NaN, 1.2, '1', null]) {
+    assert.throws(() => limited.checkBudget('daily', 'muse', n), /minimumCalls/)
+    assert.equal((await limited.call('异常', { minimumCalls: n })).ok, false)
+  }
+  assert.equal((await limited.call('零份额', { purpose: 'muse', minimumCalls: 4 })).reason, 'bucket_exceeded')
+  assert.equal(limited.usage().used, 0)
+  assert.equal((await unlimited.call('不限', { purpose: 'muse', minimumCalls: 4 })).ok, true)
+  assert.equal(unlimited.usage().used, 1)
+})

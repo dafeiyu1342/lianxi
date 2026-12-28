@@ -507,3 +507,50 @@ test('同一连接已鉴权失败，后续自动技能复盘暂停，不能绕�
   assert.equal(row.active,false)
   assert.equal(f.brain.llm.usage().buckets.muse.used,0)
 })
+
+test('只够部分模型复盘时，保留草案而不发请求，额度恢复后可明确重试',async t=>{
+  for(const [daily,muse] of [[3,1],[10,.3]]) {
+    const f=fixture(t,{skillModelReviewEnabled:true,dailyLimit:daily,bucketShares:{muse,speak:0,feel:0,sleep:0}})
+    const calls=practice(f)
+    await f.train('listen')
+    const held=await settle(f)
+    assert.equal(held.modelReview.reason,'budget')
+    assert.equal(held.active,false)
+    assert.equal(calls.length,0)
+    assert.equal(f.brain.llm.usage().gates.daily.used,0)
+    const before=f.state().quota.used
+    assert.equal(f.act('retry',held).reason,'budget')
+    assert.equal(f.state().quota.used,before)
+    assert.equal(calls.length,0)
+    f.brain.config.dailyLimit=4
+    f.brain.config.bucketShares={muse:1,speak:0,feel:0,sleep:0}
+    assert.equal(f.act('retry',held).ok,true)
+    const fresh=await settle(f)
+    assert.equal(fresh.modelReview.status,'passed')
+    assert.equal(fresh.active,false)
+    assert.equal(calls.length,4)
+    assert.equal(f.brain.llm.usage().buckets.muse.used,4)
+  }
+})
+
+test('复盘期间额度被其他任务消耗，未发的剩余步骤全部停住',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true,dailyLimit:4,bucketShares:{muse:1,feel:0,sleep:0,speak:0}})
+  f.brain.model.connected=()=>true
+  const prompts=[]
+  f.brain.llm.useProvider(async prompt=>{
+    if(prompt==='另一个任务')return '已完成'
+    prompts.push(prompt)
+    if(prompt.startsWith('[skill-review]')){
+      const data=JSON.parse(prompt.split('\n').at(-1))
+      assert.equal((await f.brain.llm.call('另一个任务',{purpose:'judge'})).ok,true)
+      return JSON.stringify({scope:data.category,choice:data.choices[0].id,evidence:[1,2,3]})
+    }
+    return '不应生成'
+  })
+  await f.train('listen')
+  const held=await settle(f)
+  assert.equal(prompts.length,1)
+  assert.equal(held.modelReview.reason,'budget')
+  assert.equal(f.brain.llm.usage().used,2)
+  assert.equal(f.brain.llm.usage().buckets.muse.used,1)
+})

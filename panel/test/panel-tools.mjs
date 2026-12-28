@@ -343,6 +343,10 @@ await settle(40)
 const html = MiniReact.renderToMarkup(SettingsBody, { t })
 check('非法端点：面板显示原因', html.includes('data-lianxi-notice="error"') && html.includes('端点必须是 http(s)://'), html.match(/data-lianxi-notice[^<]{0,120}/)?.[0])
 check('非法端点：引擎里没变', (await call('/api/lianxi/config')).body.config.imageApiEndpoint === 'https://api.example.com/v1')
+tree = await settingsTree()
+check('地址未保存时不显示原密钥，也不允许单独保存', !html.includes('sk-********ef') &&
+  findNode(group(tree,'secret-image'), n=>n.props?.['data-lianxi-secret-submit']).props.disabled)
+textInput(group(tree,'image'),'API 地址').props.onChange({target:{value:'https://api.example.com/v1'}})
 
 // 开关、下拉
 tree = await settingsTree()
@@ -523,6 +527,7 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
       .props.onChange({target:{value:chA.endpoint}})
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     check('直接修改地址也清空密钥草稿', modelInput('model-key-input').props.value === '')
+    check('切换到其他来源时不保留旧渠道的请求头', !findNode(group(tModel,'model'), n=>n.props?.['data-lianxi-header-key']===0))
     // 清理测试渠道 A/B，通过删除按钮重置回 custom
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-channel-delete'] === true).props.onClick()
     await settle(40)
@@ -533,9 +538,10 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
 
   // 回归 3：本地假网关端到端测试（/model-models、/model-test、/model-connect + 自定义请求头透传 + 未填草稿密钥回落已存 main 密钥）
   const receivedHeaders = []
+  const gatewayKey = 'main-FROM-PANEL-local-gateway-op'
   const gateway = createServer((req, res) => {
     receivedHeaders.push({ url: req.url, auth: req.headers['authorization'], custom: req.headers['x-gateway-token'] })
-    const authOk = req.headers['authorization'] === 'Bearer main-FROM-PANEL-abcdefghijklmnop'
+    const authOk = req.headers['authorization'] === 'Bearer '+gatewayKey
     const hdrOk = req.headers['x-gateway-token'] === 'gw-pass-999'
     if (!authOk || !hdrOk) {
       res.writeHead(401, { 'content-type': 'application/json' })
@@ -560,9 +566,25 @@ check('主密钥：页面里没有明文', !mainHtml.includes('FROM-PANEL'))
   const gwBase = `http://127.0.0.1:${gwPort}/v1`
 
   try {
-    // 在 UI 上填入自定义请求地址 gwBase，添加自定义请求头 X-Gateway-Token: gw-pass-999（不填草稿密钥，验证回落已保存的 main 密钥）
+    // 已保存的主密钥仍属于默认服务。改用本机网关前后均不可用，先提交目标再单独保存对应密钥。
+    const previous = (await call('/api/lianxi/config')).body
+    check('原服务确有主密钥，网关地址与其不同', previous.secret?.configured === true && !previous.config.chatApiEndpoint)
+    const foreign = await post('/api/lianxi/model-models',{channel:'custom',endpoint:gwBase,headers:{'X-Gateway-Token':'gw-pass-999'}})
+    check('试查其他来源的模型清单，网关收不到原服务凭据', !foreign.body.ok && receivedHeaders.every(row=>!row.auth))
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     textInput(group(tModel, 'model'), '自定义请求地址（API 地址）').props.onChange({ target: { value: gwBase } })
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    textInput(group(tModel, 'model'), '自定义请求地址（API 地址）').props.onBlur()
+    await settle(40)
+    const changed = (await call('/api/lianxi/config')).body
+    check('改址后旧密钥仍未配对，只有失配提示',
+      changed.config.chatApiEndpoint === gwBase && changed.secret?.mismatch === true &&
+      !changed.secret.configured && changed.secret.masked === null)
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    findNode(group(tModel,'model'), n=>n.props?.['data-lianxi-model-key-input']).props.onChange({target:{value:gatewayKey}})
+    tModel = MiniReact.renderToTree(SettingsBody, { t })
+    await awaitUiAction(findNode(group(tModel,'model'), n=>n.props?.['data-lianxi-secret-submit']), '为已保存地址配置网关密钥')
+    await settle()
     tModel = MiniReact.renderToTree(SettingsBody, { t })
     findNode(group(tModel, 'model'), (n) => n.props?.['data-lianxi-header-add'] === true).props.onClick()
     tModel = MiniReact.renderToTree(SettingsBody, { t })
@@ -737,16 +759,24 @@ check('状态页语义嵌入卡片同时渲染本地通道与云端通道',
   const embedUrl = `http://127.0.0.1:${embedPort}/v1`
   try {
     await post('/api/lianxi/config', { patch: { embedApiEndpoint: embedUrl, embedModel: 'test-embed-1024', embedDimensions: 1024 } })
+    const embedCfg = (await call('/api/lianxi/config')).body
+    await post('/api/lianxi/embed-test', {})
+    check('原嵌入密钥已在首个服务配对，不会随地址迁移',
+      embedCfg.secrets.embed?.mismatch === true && !embedCfg.secrets.embed.configured && !seenEmbedAuth)
+    const localKey = 'fixture-embed-panel-local-only'
+    const rebound = await post('/api/lianxi/secret', {name:'embed',value:localKey,endpoint:embedUrl,
+      configRevision:embedCfg.configRevision})
+    check('为当前嵌入地址单独保存密钥',rebound.body.ok && rebound.body.secret?.configured)
     const okRes = await post('/api/lianxi/embed-test', {})
     check('POST /embed-test 成功返回 1024 维且携带已存 embed 密钥',
       okRes.status === 200 && okRes.body.ok === true && okRes.body.dim === 1024
-      && seenEmbedAuth === 'Bearer sk-embed-PANEL-1234567890abcdef', JSON.stringify(okRes.body))
+      && seenEmbedAuth === 'Bearer '+localKey, JSON.stringify(okRes.body))
     failEmbed = true
     const errRes = await post('/api/lianxi/embed-test', {})
     check('POST /embed-test 上游失败只返回固定短码且不泄露上游详情或密钥',
       errRes.status === 200 && errRes.body.ok === false && errRes.body.reason === 'embed-test-failed'
       && !JSON.stringify(errRes.body).includes('UPSTREAM-EMBED-SECRET-ERR')
-      && !JSON.stringify(errRes.body).includes('sk-embed-PANEL'))
+      && !JSON.stringify(errRes.body).includes(localKey) && !JSON.stringify(errRes.body).includes('sk-embed-PANEL'))
     check('POST /embed-test 拒绝非 http 端点',
       (await post('/api/lianxi/embed-test', { endpoint: 'ftp://bad.example' })).status === 400)
   } finally {

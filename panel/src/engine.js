@@ -480,7 +480,6 @@ export class EngineHost {
     /** @type {any} 神经路由模块（引擎的 nerve-route.js）；没有就 null（旧引擎）。 */
     this.nerveRoute = null
     /** @type {any} 凭据模块（引擎的 credentials.js）。 */
-    this.credentialsModule = null
     /** @type {Error | null} 加载或运行失败的原因。 */
     this.error = null
     /** @type {NodeJS.Timeout | null} */
@@ -534,14 +533,6 @@ export class EngineHost {
       catch (error) {
         if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(new URL(configUrl))) throw error
         this.configModule = null
-      }
-
-      // 凭据模块：用于在面板点击「获取模型 / 测试调用」而未重填密钥时，从凭据库读取已存的 main 密钥（绝不回传给前端）。
-      try {
-        const credUrl = pathToFileURL(join(this.engineRoot, 'src/core/credentials.js')).href
-        this.credentialsModule = await import(credUrl)
-      } catch {
-        this.credentialsModule = null
       }
 
       // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
@@ -609,8 +600,10 @@ export class EngineHost {
    * @returns {any} 合并后的完整配置。
    */
   saveConfig(patch, options = {}) {
+    let savingKey = false
     try {
-      const { actor = 'authenticated' } = options
+      const { actor = 'authenticated', apiKey } = options
+      if (apiKey !== undefined && (actor !== 'owner' || typeof apiKey !== 'string')) throw new Error('config')
       if (!['owner', 'authenticated'].includes(actor) || !patch || typeof patch !== 'object' ||
           Array.isArray(patch) || Object.hasOwn(patch, 'privateSessionGroups')) throw new Error('config')
       const { config: live, store, model } = this.brain
@@ -620,7 +613,7 @@ export class EngineHost {
       if (typeof commit !== 'function' || typeof this.configModule.recoverConfig !== 'function') throw new Error('config')
       const root = this.dataRoot || this.configModule?.defaultDataRoot?.()
       const original = { ...live }
-      let committed = false
+      let committed = false, keyChanged = false, releaseModel
       commit(patch, root, (current, next, publish) => {
         // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
         store.exec('BEGIN IMMEDIATE')
@@ -632,10 +625,19 @@ export class EngineHost {
           }
           if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
             .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
+          if (actor === 'owner') this.brain.bindPendingSecrets?.(next,patch)
+          if (apiKey?.trim() && next.chatChannel !== 'host') {
+            savingKey = true
+            this.brain.saveSecret('main',apiKey,{endpoint:next.chatApiEndpoint,deferDisconnect:true,encrypt:next.encryptionEnabled===true})
+            savingKey = false
+            keyChanged = true
+          }
           publish(receipt)
           changed = true
           replaceConfig(live, next)
-          if (MODEL_SETTINGS.some(k => Object.hasOwn(patch, k))) model?.disconnect?.()
+          if (keyChanged || MODEL_SETTINGS.some(k => Object.hasOwn(patch, k))) {
+            releaseModel = model?.disconnect?.({defer:true})
+          }
           store.exec('COMMIT')
           committed = true
         } catch (error) {
@@ -645,6 +647,7 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      if (typeof releaseModel === 'function') releaseModel()
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
@@ -655,7 +658,7 @@ export class EngineHost {
       this.configRevision++
       return publicConfig(live)
     } catch {
-      throw new Error('config-save-failed')
+      throw new Error(savingKey ? 'write-secret-failed' : 'config-save-failed')
     }
   }
 
@@ -664,26 +667,9 @@ export class EngineHost {
    * @param {string} [name='main']
    * @returns {string | null}
    */
-  readNamedSecret(name = 'main') {
-    if (this.brain === null || !this.brain.store) return null
-    try {
-      const val = this.credentialsModule?.getSecret?.(this.brain.store, name)
-      return typeof val === 'string' && val.length > 0 ? val : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * 当自定义请求头自带鉴权或使用本地免密网关时，
-   * 若 secret:main 尚未配置，则写入占位标记以满足引擎 isModelReady 对非空密钥的检查。
-   */
-  ensurePlaceholderMainSecret() {
-    if (this.brain === null) return
-    const cur = this.readNamedSecret('main')
-    if (!cur) {
-      this.writeNamedSecret('main', NO_KEY_PLACEHOLDER)
-    }
+  readNamedSecret(name = 'main', endpoint) {
+    if (!this.brain?.secretFor) return null
+    return this.brain.secretFor(name,endpoint)
   }
 
   /**
@@ -732,8 +718,7 @@ export class EngineHost {
   async fetchModelsFromEndpoint({ channel = 'custom', hostProvider = '', endpoint = '', apiKey = '', headers = {}, timeoutMs = 15000, signal } = {}) {
     const { listModels, providerReason } = await protocols()
     const host = channel === 'host'
-    const saved = host ? null : this.readNamedSecret('main')
-    const key = apiKey.trim() || (saved === NO_KEY_PLACEHOLDER ? null : saved)
+    const key = host ? null : apiKey.trim() || this.readNamedSecret('main',endpoint)
     const result = await listModels({
       provider:host ? 'host' : 'openai-compatible', hostProvider, hostLlm:this.hostLlm,
       endpoint:normalizeEndpointBase(endpoint), timeoutMs, signal, fetchFn:this.fetchFn || globalThis.fetch,
@@ -770,7 +755,7 @@ export class EngineHost {
     }
 
     // 推理可能先消耗输出额度。测试和实际连接沿用同一组上下限和默认值。
-    const { normalizeModelConfig } = await import('../engine/src/core/chat.js')
+    const { normalizeModelConfig, permitsChatWithoutKey } = await import('../engine/src/core/chat.js')
     const { modelMaxTokens } = normalizeModelConfig({ modelMaxTokens:maxTokens ?? this.brain?.config?.modelMaxTokens })
     if (channel === 'host') {
       const r = await this.callHostLlm({
@@ -790,15 +775,9 @@ export class EngineHost {
       return { ok: false, errorCode:'invalid_request', reason: '端点必须是 http(s):// 开头、不含空白的地址', latencyMs: 0 }
     }
     const base = normalizeEndpointBase(rawEp)
-    const savedKey = this.readNamedSecret('main')
-    const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
-      ? apiKey.trim()
-      : (savedKey && savedKey !== NO_KEY_PLACEHOLDER ? savedKey : '')
-
+    const effectiveKey = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : this.readNamedSecret('main',rawEp)
     const customHdrs = normalizeCustomHeaders(headers)
-    const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
-    const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
-    if (!effectiveKey && !hasCustomAuth && !isLocalEndpoint) {
+    if (!effectiveKey && !permitsChatWithoutKey(base,customHdrs)) {
       return { ok: false, errorCode:'missing_credential', reason: '未填写 API 密钥（也可在自定义请求头中配置鉴权头）', latencyMs: 0 }
     }
 
@@ -843,7 +822,7 @@ export class EngineHost {
     if (Number.isNaN(validDim)) {
       return { ok: false, reason: '向量维度必须是 64~4096 的整数或留空', latencyMs: 0 }
     }
-    const savedKey = this.readNamedSecret('embed')
+    const savedKey = this.readNamedSecret('embed',rawEp)
     const effectiveKey = typeof apiKey === 'string' && apiKey.trim().length > 0
       ? apiKey.trim()
       : (savedKey || '')
@@ -867,14 +846,6 @@ export class EngineHost {
   async connectModel() {
     if (this.brain === null) throw new Error('引擎未加载')
     const t0 = Date.now()
-    const cfg = this.brain.config || {}
-    const customHdrs = normalizeCustomHeaders(cfg.chatHeaders)
-    const hasCustomAuth = Object.keys(customHdrs).some((k) => ['authorization', 'x-api-key', 'api-key'].includes(k.toLowerCase()))
-    const base = normalizeEndpointBase(cfg.chatApiEndpoint)
-    const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(base)
-    if (cfg.chatChannel !== 'host' && (hasCustomAuth || isLocalEndpoint)) {
-      this.ensurePlaceholderMainSecret()
-    }
     const connected = (await this.brain.model?.connect?.()) === true
     const latencyMs = Math.max(1, Date.now() - t0)
     const modelStatus = this.brain.model?.status?.() ?? null
@@ -930,10 +901,10 @@ export class EngineHost {
    * @param {string} value - 明文。
    * @returns {{ configured: boolean, masked: string | null }}
    */
-  writeNamedSecret(name, value) {
+  writeNamedSecret(name, value, options) {
     if (this.brain === null) throw new Error('引擎未加载')
-    const state=this.brain.saveSecret(name, value)
-    if (name==='image') this.configRevision++
+    const state=this.brain.saveSecret(name, value, options)
+    this.configRevision++
     return state
   }
 

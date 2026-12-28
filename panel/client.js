@@ -1604,6 +1604,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.secret.placeholder': '粘贴密钥',
       'settings.secret.submit': '保存',
       'settings.secret.saved': '密钥已保存。',
+      'settings.secret.stale': '设置已变化，请核对当前目标后再试。',
+      'settings.secret.mismatch': '原密钥与当前地址无法匹配，请核对地址后重新填写。',
+      'settings.model.busy': '相同请求仍在处理中，请稍候。',
+      'settings.secret.bind': '请用「保存并连接」将密钥与新地址一起保存。',
       'status.notebook.title': '本子',
       'status.notebook.none': '（还没写过）',
       'status.notebook.privateCount': '有 {n} 篇；正文不通过状态流展示。',
@@ -2720,6 +2724,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.secret.placeholder': 'Paste the key',
       'settings.secret.submit': 'Save',
       'settings.secret.saved': 'Key saved.',
+      'settings.secret.stale': 'Settings changed. Review the current target and try again.',
+      'settings.secret.mismatch': 'The saved key could not be matched to this address. Check the address and enter the key again.',
+      'settings.model.busy': 'An identical request is still in progress. Please wait.',
+      'settings.secret.bind': 'Use Save & connect to save this key with the new address.',
       'status.notebook.title': 'Notebook',
       'status.notebook.none': '(nothing written yet)',
       'status.notebook.privateCount': '{n} entries; text is not included in the status stream.',
@@ -7538,6 +7546,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
+    // 读取回执必须匹配开始时的配置。写入可能先收到本次操作产生的新版本推送。
+    const revisionOf = revision => Number.isSafeInteger(revision) ? { configRevision:revision } : {}
+    function staleReceipt(ref, started, result, write = false) {
+      const id = result?.configRevision
+      if (result?.reason === 'stale') return true
+      if (!Number.isSafeInteger(id)) return ref.current !== started
+      if (!write) return ref.current !== started || (started !== null && id !== started)
+      return id < started || (ref.current !== started && ref.current !== id)
+    }
+    function sameService(a,b) {
+      if (a === b) return true
+      try {
+        const left = new URL(a), right = new URL(b)
+        return /^https?:$/.test(left.protocol) && left.origin === right.origin
+      } catch { return false }
+    }
+
     /** 把 headers 对象转换成可编辑行数组 [{ key, value }]。 */
     function headersToRows(headersObj) {
       if (!headersObj || typeof headersObj !== 'object' || Array.isArray(headersObj)) return []
@@ -7586,7 +7611,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     /**
      * 模型 API 接口设置工作台（规格 2.5 / 2.6 + 自定义渠道 + 自定义请求地址 + 自定义请求头 + 获取模型 + 已有模型选择 + 测试调用再保存连接）。
      */
-    function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onAttempt, onSecretSaved, onConnected }) {
+    function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onAttempt, onSecretSaved, onConnected, revision, onStale }) {
       const [providers, setProviders] = useState(null)
       const [channelSelect, setChannelSelect] = useState(() => {
         if (config.chatChannel === 'host' && config.chatHostProvider) return 'host:' + config.chatHostProvider
@@ -7629,6 +7654,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 失败只展示已知短码的译文，旧接口的 reason 也须经过同一白名单。
       const failureHint = result => {
+        if (result?.reason === 'busy') return t('settings.model.busy')
         const code = result?.errorCode ?? result?.reason
         if (code === 'aborted' && result.dispatch === 'not-started') return t('settings.model.error.notStarted')
         if (code === 'aborted' && result.dispatch === 'unconfirmed') return t('settings.model.error.unconfirmed')
@@ -7641,12 +7667,34 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setSecretResult(null)
       }
 
+      const clearTest = () => {
+        setTestResult(null)
+        setTestPassed(false)
+      }
+      const clearTarget = () => {
+        clearKeyDraft()
+        clearTest()
+        setBatchText('')
+        setShowBatchPaste(false)
+        editingHeadersRef.current = false
+        setHeaderRows([])
+        setDiscoveredModels([])
+        setFetchNotice(null)
+      }
+      const savedEndpoint = String(config.chatApiEndpoint || '').trim()
+      const commitEndpoint = () => {
+        const next = endpointDraft.trim()
+        if (channelDraftRef.current || next === savedEndpoint) return
+        apply({ chatApiEndpoint:next, ...(!sameService(next,savedEndpoint) && { chatHeaders:{}, chatDiscoveredModels:[] }) })
+      }
+
       useEffect(() => {
         const nextEp = String(config.chatApiEndpoint || '')
         if (nextEp === lastSyncedEndpointRef.current) return
         lastSyncedEndpointRef.current = nextEp
         if (channelDraftRef.current) return
-        clearKeyDraft()
+        if (!sameService(nextEp,endpointDraft.trim())) clearTarget()
+        else { clearKeyDraft(); clearTest() }
         setEndpointDraft(nextEp)
       }, [config.chatApiEndpoint])
 
@@ -7655,6 +7703,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (nextMod === lastSyncedModelRef.current) return
         lastSyncedModelRef.current = nextMod
         if (channelDraftRef.current) return
+        clearTest()
         setModelDraft(nextMod)
       }, [config.chatModel])
 
@@ -7663,7 +7712,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (nextChKey === lastSyncedChannelRef.current) return
         lastSyncedChannelRef.current = nextChKey
         if (channelDraftRef.current) return
-        clearKeyDraft()
+        clearTarget()
+        if (config.chatChannel !== 'host') {
+          setHeaderRows(headersToRows(config.chatHeaders))
+          setDiscoveredModels(Array.isArray(config.chatDiscoveredModels) ? config.chatDiscoveredModels : [])
+        }
         if (config.chatChannel === 'host' && config.chatHostProvider) {
           setChannelSelect('host:' + config.chatHostProvider)
           setHostProvider(String(config.chatHostProvider))
@@ -7681,13 +7734,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const incomingJson = JSON.stringify(incomingObj)
         if (incomingJson === lastSyncedHeadersRef.current) return
         lastSyncedHeadersRef.current = incomingJson
-        if (editingHeadersRef.current || channelDraftRef.current) return
+        if (editingHeadersRef.current || channelDraftRef.current || config.chatChannel === 'host') return
+        clearTest()
         setHeaderRows(headersToRows(config.chatHeaders))
       }, [config.chatHeaders])
 
       const commitHeaders = (nextRows) => {
         editingHeadersRef.current = false
-        if (channelDraftRef.current) return
+        if (channelDraftRef.current || endpointDraft.trim() !== savedEndpoint) return
         const nextObj = rowsToHeaders(nextRows)
         const nextJson = JSON.stringify(nextObj)
         lastSyncedHeadersRef.current = nextJson
@@ -7697,19 +7751,26 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       }
 
+      const displayedRevision = revision.current
       const handleSaveMainSecret = async () => {
         const raw = apiKeyDraft.trim()
-        if (raw.length === 0) return
+        if (busy || !sameTarget || raw.length === 0) return
+        const started = displayedRevision
+        if (started !== revision.current) return onStale()
         setSecretBusy(true)
         setSecretResult(null)
-        const answer = await postJson('/secret', { value: raw })
+        const answer = await postJson('/secret', { name:'main', value:raw, endpoint:savedEndpoint, ...revisionOf(started) })
         if (!mounted.current) return
         setSecretBusy(false)
+        if (staleReceipt(revision,started,answer,true)) {
+          clearKeyDraft()
+          return onStale()
+        }
         if (answer?.ok === true) {
           setApiKeyDraft('')
           setSecretResult({ kind: 'ok', text: t('settings.secret.saved') })
           if (typeof onSecretSaved === 'function' && answer.secret !== undefined) {
-            onSecretSaved(answer.secret)
+            onSecretSaved('main',answer.secret,answer.configRevision)
           }
         } else {
           setSecretResult({ kind: 'error', text: t('settings.model.keyFail') })
@@ -7728,10 +7789,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         typeof m === 'string' ? { id: m, name: m } : { id: String(m?.id || ''), name: String(m?.name || m?.id || '') }
       )).filter((m) => m.id)
 
-      const keyConfigured = secret !== null && secret !== undefined && secret.configured === true
-      const isOnline = modelStatus?.connected === true
       const busy = pending || testingCall || connectingCall || fetchingModels || secretBusy
       const isHostMode = channelSelect.startsWith('host:')
+      const sameTarget = isHostMode ? config.chatChannel === 'host' && hostProvider === config.chatHostProvider
+        : config.chatChannel !== 'host' && endpointDraft.trim() === savedEndpoint
+      const keyConfigured = sameTarget && secret?.configured === true
+      const isOnline = sameTarget && modelStatus?.connected === true && modelDraft.trim() === config.chatModel
       const requestChannel = isHostMode
         ? { channel:'host', hostProvider, apiKey:'', headers:{} }
         : { channel:'custom', endpoint:endpointDraft.trim(), apiKey:apiKeyDraft.trim(), headers:rowsToHeaders(headerRows) }
@@ -7740,15 +7803,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       // 切换渠道（自定义渠道 / 已保存自定义渠道 / DSH 宿主已有渠道）：只修改本地草稿，不污染服务端基线
       const handleChannelChange = (val) => {
         channelDraftRef.current = true
-        clearKeyDraft()
-        setBatchText('')
-        setShowBatchPaste(false)
+        clearTarget()
         setChannelSelect(val)
-        setTestPassed(false)
-        setTestResult(null)
-        setFetchNotice(null)
         if (val === 'custom') {
-          setDiscoveredModels([])
+          const saved = config.chatChannel === 'custom'
+          setEndpointDraft(saved ? savedEndpoint : '')
+          if (saved) {
+            setHeaderRows(headersToRows(config.chatHeaders))
+            setDiscoveredModels(Array.isArray(config.chatDiscoveredModels) ? config.chatDiscoveredModels : [])
+          }
           setHostProvider('')
           setChannelName('')
           return
@@ -7849,11 +7912,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 从当前填写的接口地址 + 密钥 + 自定义请求头实时获取模型列表
       const handleFetchModels = async () => {
+        if (busy) return
         onAttempt?.()
         setFetchingModels(true)
         setFetchNotice(null)
-        const r = await postJson('/model-models', requestChannel)
+        const started = displayedRevision
+        const r = await postJson('/model-models', { ...requestChannel,...revisionOf(started) })
+        if (!mounted.current) return
         setFetchingModels(false)
+        if (staleReceipt(revision,started,r)) return onStale()
         if (r?.ok === true && Array.isArray(r.models)) {
           setDiscoveredModels(r.models)
           if (!isHostMode && r.endpoint && /^https?:\/\//i.test(r.endpoint) && !endpointDraft.trim()) {
@@ -7871,17 +7938,25 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 真实测试调用一次模型
       const handleTestCall = async () => {
+        if (busy) return
         onAttempt?.()
         setTestingCall(true)
         setTestResult(null)
+        const started = displayedRevision
         const r = await postJson('/model-test', {
+          ...revisionOf(started),
           ...requestChannel,
           model: modelDraft.trim(),
           timeoutMs: config.modelTimeoutMs ?? 30000,
           ...(config.modelMaxTokens != null && { maxTokens: config.modelMaxTokens }),
           temperature: config.modelTemperature ?? null,
         })
+        if (!mounted.current) return
         setTestingCall(false)
+        if (staleReceipt(revision,started,r)) {
+          clearTest()
+          return onStale()
+        }
         if (r?.ok === true) {
           setTestPassed(true)
           setTestResult({
@@ -7900,6 +7975,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 测试并保存连接（真正写配置 + 写密钥 + 触发引擎 connectModel）
       const handleSaveAndConnect = async () => {
+        if (busy) return
+        if (displayedRevision !== revision.current) return onStale()
         onAttempt?.()
         setConnectingCall(true)
         setTestResult(null)
@@ -7927,13 +8004,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ...(!isHostMode && { chatApiEndpoint: cleanEp, chatHeaders: cleanHeaders, chatChannels: nextChannels }),
           chatDiscoveredModels: normalizedDiscovered.slice(0, 200),
         }
+        const started = displayedRevision
         const r = await postJson('/model-connect', {
+          ...revisionOf(started),
           apiKey: requestChannel.apiKey,
           patch,
         })
         if (!mounted.current) return
         setConnectingCall(false)
-        if (r?.config !== undefined) {
+        if (staleReceipt(revision,started,r,true)) {
+          clearTest()
+          return onStale()
+        }
+        if (r?.config !== undefined || r?.saved === true) {
           channelDraftRef.current = false
           editingHeadersRef.current = false
           if (!isHostMode) {
@@ -7943,10 +8026,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           lastSyncedChannelRef.current = `${patch.chatChannel || ''}|${patch.chatHostProvider || ''}|${cleanName}`
           lastSyncedModelRef.current = cleanModel
           if (typeof onConnected === 'function') {
-            onConnected(r.config, r.secret, r.model)
+            onConnected(r.config, r.secret, r.connected ? r.model : {connected:false}, r.configRevision)
           }
         }
-        if (!isHostMode && apiKeyDraft.trim().length > 0 && r?.secret?.configured) {
+        if (!isHostMode && apiKeyDraft.trim().length > 0 && (r?.secret?.configured || r?.saved === true)) {
           setApiKeyDraft('')
         }
         if (r?.ok === true && r.connected === true) {
@@ -7965,7 +8048,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
 
       const totalModelOptions = normalizedDiscovered.length + hostFlat.length
-      const currentModel = modelStatus?.model || config.chatModel
+      const currentModel = sameTarget ? modelStatus?.model || config.chatModel : modelDraft.trim()
       const headerCount = new Set(Object.keys(rowsToHeaders(headerRows)).map(key => key.toLowerCase())).size
 
       return h('section', { className: 'lx-section lx-model-panel', 'data-lianxi-group': 'model' },
@@ -7974,7 +8057,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h(SwitchRow, {
             label: t('settings.model.enabled'),
             checked: config.modelEnabled === true,
-            disabled: pending,
+            disabled: busy,
             onChange: (next) => toggle('modelEnabled', next),
           }),
         ),
@@ -7992,7 +8075,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
           currentModel && h('bdi', { className: 'lx-model-name' }, currentModel),
         ),
-        !isOnline && (modelStatus?.autoPaused === true || modelStatus?.lastError) && h('p', {
+        sameTarget && !isOnline && (modelStatus?.autoPaused === true || modelStatus?.lastError) && h('p', {
           className: 'lx-notice lx-model-error', role: 'alert', 'data-lianxi-notice': 'error',
         }, modelStatus.autoPaused === true ? t('settings.model.autoPaused')
           : t('settings.model.lastError', { reason: failureHint({ reason: modelStatus.lastError }) })),
@@ -8031,20 +8114,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             spellCheck: false,
             'aria-label': t('settings.model.endpoint'),
             onChange: (e) => {
-              if (e.target.value.trim() !== endpointDraft.trim()) clearKeyDraft()
+              const next = e.target.value.trim()
+              if (!sameService(next,endpointDraft.trim())) clearTarget()
+              else if (next !== endpointDraft.trim()) { clearKeyDraft(); clearTest() }
               setEndpointDraft(e.target.value)
-              setTestPassed(false)
             },
-            onBlur: () => {
-              const next = endpointDraft.trim()
-              if (!channelDraftRef.current && next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
-            },
-            onKeyDown: (e) => {
-              if (e.key === 'Enter') {
-                const next = endpointDraft.trim()
-                if (!channelDraftRef.current && next !== String(config.chatApiEndpoint || '')) apply({ chatApiEndpoint: next })
-              }
-            },
+            onBlur: commitEndpoint,
+            onKeyDown: (e) => { if (e.key === 'Enter') commitEndpoint() },
           }),
         ),
         h('p', { className: 'lx-sub lx-model-note' }, t(isHostMode ? 'settings.model.hostHint' : 'settings.model.hint')),
@@ -8075,17 +8151,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               'data-lianxi-model-key-input': true,
               onChange: (e) => {
                 setApiKeyDraft(e.target.value)
-                setTestPassed(false)
+                clearTest()
               },
             }),
             h('button', {
               type: 'button',
               className: 'lx-button',
-              disabled: busy || apiKeyDraft.trim().length === 0,
+              disabled: busy || !sameTarget || apiKeyDraft.trim().length === 0,
               'data-lianxi-secret-submit': true,
               onClick: handleSaveMainSecret,
             }, t('settings.secret.submit')),
           ),
+          !sameTarget && h('p',{className:'lx-row-hint'},t('settings.secret.bind')),
+          sameTarget && secret?.mismatch && h('p',{className:'lx-row-hint'},t('settings.secret.mismatch')),
           secretResult !== null && h('p', {
             className: 'lx-notice',
             role: secretResult.kind === 'error' ? 'alert' : 'status',
@@ -8104,7 +8182,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onChange: (event) => {
                 const rawVal = String(event.target.value)
                 if (!rawVal) return
-                setTestPassed(false)
+                clearTest()
                 setTestResult(null)
                 if (rawVal.startsWith('fetched:')) {
                   const idx = Number(rawVal.slice(8))
@@ -8170,7 +8248,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             onChange: (e) => {
               setModelDraft(e.target.value)
               setTestResult(null)
-              setTestPassed(false)
+              clearTest()
             },
             onBlur: () => {
               const next = modelDraft.trim()
@@ -8225,7 +8303,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               className: 'lx-text',
               value: channelName,
               placeholder: t('settings.model.channel.namePlaceholder'),
-              disabled: pending,
+              disabled: busy,
               'aria-label': t('settings.model.channel.name'),
               'data-lianxi-channel-name': true,
               onChange: (e) => setChannelName(e.target.value),
@@ -8240,14 +8318,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button',
               className: 'lx-button lx-btn-xs',
-              disabled: pending,
+              disabled: busy,
               'data-lianxi-channel-add': true,
               onClick: handleAddCustomChannel,
             }, t('settings.model.channel.add')),
             activeSavedId !== null && h('button', {
               type: 'button',
               className: 'lx-button-danger lx-btn-xs',
-              disabled: pending,
+              disabled: busy,
               'data-lianxi-channel-delete': true,
               onClick: handleRemoveCustomChannel,
             }, t('settings.model.channel.remove')),
@@ -8266,7 +8344,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: config.modelTimeoutMs ?? 60000,
               min: 1000,
               max: 600000,
-              disabled: pending,
+              disabled: busy,
               onCommit: (next) => apply({ modelTimeoutMs: next }),
             }),
             h(NumberRow, {
@@ -8274,7 +8352,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: config.modelMaxTokens ?? 800,
               min: 16,
               max: 32000,
-              disabled: pending,
+              disabled: busy,
               onCommit: (next) => apply({ modelMaxTokens: next }),
             }),
             h(NumberRow, {
@@ -8285,7 +8363,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               float: true,
               step: 0.1,
               nullable: true,
-              disabled: pending,
+              disabled: busy,
               onCommit: (next) => apply({ modelTemperature: next }),
             }),
 
@@ -8297,17 +8375,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   h('button', {
                     type: 'button',
                     className: 'lx-button lx-btn-xs',
-                    'data-lianxi-header-batch-toggle': true,
+                    disabled: busy, 'data-lianxi-header-batch-toggle': true,
                     onClick: () => setShowBatchPaste(!showBatchPaste),
                   }, t('settings.model.headers.batch')),
                   h('button', {
                     type: 'button',
                     className: 'lx-button lx-btn-xs',
-                    'data-lianxi-header-add': true,
+                    disabled: busy, 'data-lianxi-header-add': true,
                     onClick: () => {
                       editingHeadersRef.current = true
                       setHeaderRows([...headerRows, { key: '', value: '' }])
-                      setTestPassed(false)
+                      clearTest()
                     },
                   }, t('settings.model.headers.add')),
                 ),
@@ -8318,14 +8396,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   value: batchText,
                   placeholder: t('settings.model.headers.batchHint'),
                   'aria-label': t('settings.model.headers.batch'),
-                  'data-lianxi-header-batch-input': true,
+                  disabled: busy, 'data-lianxi-header-batch-input': true,
                   onChange: (e) => setBatchText(e.target.value),
                 }),
                 h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
                   h('button', {
                     type: 'button',
                     className: 'lx-button lx-btn-xs',
-                    'data-lianxi-header-batch-apply': true,
+                    disabled: busy, 'data-lianxi-header-batch-apply': true,
                     onClick: () => {
                       const parsed = parseBatchHeadersText(batchText)
                       if (parsed.length > 0) {
@@ -8333,7 +8411,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                         setHeaderRows(mergedRows)
                         setBatchText('')
                         setShowBatchPaste(false)
-                        setTestPassed(false)
+                        clearTest()
                         commitHeaders(mergedRows)
                       }
                     },
@@ -8349,12 +8427,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                     value: row.key,
                     placeholder: t('settings.model.headers.keyPlaceholder'),
                     'aria-label': t('settings.model.headers.keyPlaceholder'),
-                    'data-lianxi-header-key': idx,
+                    disabled: busy, 'data-lianxi-header-key': idx,
                     onChange: (e) => {
                       editingHeadersRef.current = true
                       const next = headerRows.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r))
                       setHeaderRows(next)
-                      setTestPassed(false)
+                      clearTest()
                     },
                     onBlur: () => commitHeaders(headerRows),
                   }),
@@ -8364,24 +8442,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                     value: row.value,
                     placeholder: t('settings.model.headers.valPlaceholder'),
                     'aria-label': t('settings.model.headers.valPlaceholder'),
-                    'data-lianxi-header-val': idx,
+                    disabled: busy, 'data-lianxi-header-val': idx,
                     onChange: (e) => {
                       editingHeadersRef.current = true
                       const next = headerRows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
                       setHeaderRows(next)
-                      setTestPassed(false)
+                      clearTest()
                     },
                     onBlur: () => commitHeaders(headerRows),
                   }),
                   h('button', {
                     type: 'button',
                     className: 'lx-button-danger lx-btn-xs',
-                    'data-lianxi-header-del': idx,
+                    disabled: busy, 'data-lianxi-header-del': idx,
                     'aria-label': t('settings.model.headers.remove', { n: idx + 1 }),
                     onClick: () => {
                       const next = headerRows.filter((_, i) => i !== idx)
                       setHeaderRows(next)
-                      setTestPassed(false)
+                      clearTest()
                       commitHeaders(next)
                     },
                   }, '×'),
@@ -8409,10 +8487,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
-    function TextRow({ label, value, placeholder, disabled, onCommit }) {
+    function TextRow({ label, value, placeholder, disabled, onCommit, onEditing }) {
       const [draft, setDraft] = useState(String(value === undefined || value === null ? '' : value))
       useEffect(() => {
         setDraft(String(value === undefined || value === null ? '' : value))
+        onEditing?.(false)
       }, [value])
       const commit = useCallback(() => {
         const next = draft.trim()
@@ -8429,7 +8508,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           autoComplete: 'off',
           spellCheck: false,
           'aria-label': label,
-          onChange: (event) => setDraft(event.target.value),
+          onChange: (event) => {
+            setDraft(event.target.value)
+            onEditing?.(event.target.value.trim() !== String(value ?? ''))
+          },
           onBlur: commit,
           onKeyDown: (event) => {
             if (event.key === 'Enter') commit()
@@ -9040,24 +9122,37 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return native ? content : h('div', { className:'lx-dialog-backdrop', role:'presentation' }, content)
     }
 
-    function EmbedTestRow({ config, t, disabled }) {
+    function EmbedTestRow({ config, t, disabled, revision, onStale }) {
       const [testing, setTesting] = useState(false)
       const [result, setResult] = useState(null)
-      const runTest = useCallback(async () => {
+      const request = useRef(null)
+      useEffect(() => {
+        setResult(null)
+        setTesting(false)
+        return () => { request.current = null }
+      },[config.embedApiEndpoint,config.embedModel,config.embedDimensions])
+      const runTest = async () => {
+        if (disabled || testing) return
+        const token = {}, started = revision.current
+        request.current = token
         setTesting(true)
         setResult(null)
         const answer = await postJson('/embed-test', {
+          ...revisionOf(started),
           endpoint: config.embedApiEndpoint ?? '',
           model: config.embedModel ?? '',
           dimensions: config.embedDimensions ?? null,
         })
+        if (request.current !== token) return
+        request.current = null
         setTesting(false)
+        if (staleReceipt(revision,started,answer)) return onStale()
         if (answer.ok === true) {
           setResult({ kind: 'ok', text: t('settings.embed.testOk', { ms: answer.latencyMs ?? 0, dim: answer.dim ?? '?' }) })
         } else {
-          setResult({ kind: 'error', text: t('settings.embed.testFail') })
+          setResult({ kind: 'error', text: t(answer.reason === 'busy' ? 'settings.model.busy' : 'settings.embed.testFail') })
         }
-      }, [config.embedApiEndpoint, config.embedModel, config.embedDimensions, t])
+      }
       return h('div', { className: 'lx-row' },
         h('button', {
           type: 'button',
@@ -9073,27 +9168,42 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
-    function SecretBlock({ secret, t, name, label, onSaved }) {
+    function SecretBlock({ secret, t, name, label, onSaved, endpoint, imageProtocol, revision, onStale, editing, pending }) {
       const [value, setValue] = useState('')
       const [busy, setBusy] = useState(false)
       const [result, setResult] = useState(null)
       const configured = secret !== null && secret !== undefined && secret.configured === true
 
-      const submit = useCallback(async () => {
-        if (value.trim().length === 0) return
+      const target = useRef(0)
+      useEffect(() => {
+        setValue('')
+        setResult(null)
+        setBusy(false)
+        return () => { target.current++ }
+      },[endpoint,imageProtocol,editing])
+      const started = revision.current
+      const submit = async () => {
+        if (busy || pending || editing || value.trim().length === 0) return
+        const ready = target.current
+        if (started !== revision.current) return onStale()
         setBusy(true)
         setResult(null)
-        const answer = await postJson('/secret', name === undefined ? { value } : { name, value })
+        const answer = await postJson('/secret', { name,value,endpoint,imageProtocol,...revisionOf(started) })
+        if (ready !== target.current) return
         setBusy(false)
+        if (staleReceipt(revision,started,answer,true)) {
+          setValue('')
+          return onStale()
+        }
         if (answer.ok === true) {
           setValue('')
           setResult({ kind: 'ok', text: t('settings.secret.saved') })
           // 保存成功：把新的「已配置 + 掩码」交回上层，徽标立刻跟着变（不用刷新）
-          if (typeof onSaved === 'function' && answer.secret !== undefined) onSaved(name === undefined ? 'main' : name, answer.secret)
+          if (typeof onSaved === 'function' && answer.secret !== undefined) onSaved(name,answer.secret,answer.configRevision)
         } else {
           setResult({ kind: 'error', text: answer.message || answer.reason || 'unknown' })
         }
-      }, [value, t, name, onSaved])
+      }
 
       return h('div', { className: 'lx-channel-bar', 'data-lianxi-group': name === undefined ? 'secret' : 'secret-' + name },
         h('div', { className: 'lx-channel-top' },
@@ -9120,11 +9230,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button', {
             type: 'button',
             className: 'lx-button',
-            disabled: busy || value.trim().length === 0,
+            disabled: pending || editing || busy || value.trim().length === 0,
             'data-lianxi-secret-submit': true,
             onClick: submit,
           }, t('settings.secret.submit')),
         ),
+        secret?.mismatch && h('p',{className:'lx-row-hint'},t('settings.secret.mismatch')),
         result !== null && h('p', {
           className: 'lx-notice',
           'data-lianxi-notice': result.kind,
@@ -9167,6 +9278,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }))
     }
 
+    const services = ['main','embed','image','search']
+    function savedTarget(config,name) {
+      const address = config?.[(name === 'main' ? 'chat' : name) + 'ApiEndpoint']
+      return name === 'image' ? JSON.stringify([address,config?.imageProtocol]) : address
+    }
+
     function SettingsBody({ t, skillsOnly=false, onSkills }) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
@@ -9182,6 +9299,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const moodTheme = portrait.theme
       const [settingsSearch, setSettingsSearch] = useState('')
       const configRevisionRef = useRef(null)
+      // 状态推送只有版本号和公开项，不能拿它替尚未读取的服务地址签收密钥。
+      const [checkedRevision,setCheckedRevision] = useState(null)
+      const boundKeys = useRef({})
+      const [editingTargets,setEditingTargets] = useState({})
       const configLoad = useRef(0)
       const configRequest = useRef(null)
       const checkingReset = useRef(null)
@@ -9211,6 +9332,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           if (Number.isSafeInteger(result.configRevision)) configRevisionRef.current = result.configRevision
           setConfig(result.config === undefined ? null : result.config)
+          setCheckedRevision(result.configRevision)
+          for (const name of services) boundKeys.current[name] = savedTarget(result.config,name)
           setSecret(result.secret === undefined ? null : result.secret)
           setSecrets(result.secrets === undefined || result.secrets === null ? {} : result.secrets)
           if (!result.secret) {
@@ -9245,6 +9368,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (roleChanged && !ownerFrame) {
             setNotice(null)
             setDailyUsed(null)
+            boundKeys.current = {}
+            setEditingTargets({})
             setModelStatus(null)
             setSecret(null)
             setSecrets({})
@@ -9315,6 +9440,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           if (Number.isSafeInteger(result.configRevision)) configRevisionRef.current = result.configRevision
           setConfig(result.config === undefined ? null : result.config)
+          setCheckedRevision(result.configRevision)
+          if (services.some(name => boundKeys.current[name] !== savedTarget(result.config,name))) load()
           if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })
         } else if (!inline) {
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
@@ -9332,11 +9459,29 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         apply({ [key]: next })
       }, [apply])
 
-      // 密钥保存成功：上层的「已配置 / 掩码」立刻更新
-      const secretSaved = useCallback((name, state) => {
+      // 徽标必须来自同一地址及协议的配置读取，切换目标时不沿用旧掩码。
+      const onStale = useCallback(() => {
+        setNotice({ kind:'error', text:t('settings.secret.stale') })
+        load()
+      },[t,load])
+      const secretSaved = useCallback((name, state, revision) => {
         if (name === 'main') setSecret(state)
-        setSecrets((previous) => ({ ...previous, [name]: state }))
-      }, [])
+        setSecrets(previous => ({ ...previous, [name]:state }))
+        if (Number.isSafeInteger(revision) && revision !== configRevisionRef.current) {
+          configRevisionRef.current = revision
+          load()
+        }
+      },[load])
+      const targetPending = pending || (Number.isSafeInteger(checkedRevision) && checkedRevision !== configRevisionRef.current)
+      const editTarget = name => editing => setEditingTargets(previous =>
+        !!previous[name] === editing ? previous : { ...previous,[name]:editing })
+      const keyFor = name => !editingTargets[name] && boundKeys.current[name] === savedTarget(config,name)
+        ? (name === 'main' ? secret : secrets[name]) : null
+      const secretProps = name => ({
+        t,name,pending:targetPending,onStale,revision:configRevisionRef,onSaved:secretSaved,
+        editing:!!editingTargets[name],secret:keyFor(name),endpoint:config[name+'ApiEndpoint'] || '',
+        ...(name === 'image' && {imageProtocol:config.imageProtocol}),
+      })
 
       const confirmYes = useCallback(() => {
         if (confirming === null) return
@@ -9522,6 +9667,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           className: 'lx-notice', hidden: notice === null, role: 'status',
           'data-lianxi-notice': notice?.kind,
         }, notice?.text),
+        !pending && targetPending && notice?.kind === 'error' && h('button',{
+          type:'button',className:'lx-light-act',onClick:()=>load(),
+        },t('overview.retryLoad')),
 
         // ─── 设置子屏 01：核心·节律（功能开关 + 时段 + 预算） ───
         h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'core', hidden: subTab !== 'core' },
@@ -9715,16 +9863,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('div',{ hidden: current.id !== 'model' },h(ModelApiSection, {
             t,
             config,
-            secret,
+            secret: keyFor('main'),
+            revision: configRevisionRef,
+            onStale,
             modelStatus,
-            pending,
+            pending:targetPending,
             toggle,
             apply,
-            onAttempt: () => setNotice(previous => previous?.kind === 'ok' ? null : previous),
-            onSecretSaved: (state) => secretSaved('main', state),
-            onConnected: (nextCfg, nextSec, nextMod) => {
-              if (nextCfg !== undefined && nextCfg !== null) setConfig(nextCfg)
-              if (nextSec !== undefined && nextSec !== null) secretSaved('main', nextSec)
+            onAttempt: () => setNotice(previous => previous?.kind === 'ok' || previous?.text === t('settings.secret.stale') ? null : previous),
+            onSecretSaved: secretSaved,
+            onConnected: (nextCfg, nextSec, nextMod, revision) => {
+              if (nextCfg !== undefined && nextCfg !== null) {
+                setConfig(nextCfg)
+                setCheckedRevision(revision)
+              } else load()
+              if (nextSec !== undefined && nextSec !== null) {
+                boundKeys.current.main = savedTarget(nextCfg,'main')
+                secretSaved('main', nextSec, revision)
+              }
               if (nextMod !== undefined) setModelStatus(nextMod)
             },
           })),
@@ -9768,6 +9924,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: config.embedApiEndpoint ?? '',
               placeholder: t('settings.image.endpointPlaceholder'),
               disabled: pending,
+              onEditing: editTarget('embed'),
               onCommit: (next) => apply({ embedApiEndpoint: next }),
             }),
             h(TextRow, {
@@ -9787,16 +9944,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onCommit: (next) => apply({ embedDimensions: next }),
             }),
             h(SecretBlock, {
-              secret: secrets.embed,
-              t,
-              name: 'embed',
+              ...secretProps('embed'),
               label: t('settings.embed.key'),
-              onSaved: secretSaved,
             }),
             h(EmbedTestRow, {
-              config,
-              t,
-              disabled: pending,
+              config,t,onStale,revision:configRevisionRef,
+              disabled: targetPending || !!editingTargets.embed,
             }),
           ),
 
@@ -9853,6 +10006,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: config.imageApiEndpoint,
               placeholder: t('settings.image.endpointPlaceholder'),
               disabled: pending,
+              onEditing: editTarget('image'),
               onCommit: (next) => apply({ imageApiEndpoint: next }),
             }),
             h(TextRow, {
@@ -9862,11 +10016,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onCommit: (next) => apply({ imageModel: next }),
             }),
             h(SecretBlock, {
-              secret: secrets.image,
-              t,
-              name: 'image',
+              ...secretProps('image'),
               label: t('settings.image.key'),
-              onSaved: secretSaved,
             }),
           ),
 
@@ -9886,14 +10037,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               value: config.searchApiEndpoint,
               placeholder: t('settings.image.endpointPlaceholder'),
               disabled: pending,
+              onEditing: editTarget('search'),
               onCommit: (next) => apply({ searchApiEndpoint: next }),
             }),
             h(SecretBlock, {
-              secret: secrets.search,
-              t,
-              name: 'search',
+              ...secretProps('search'),
               label: t('settings.search.key'),
-              onSaved: secretSaved,
             }),
           ),
         ),

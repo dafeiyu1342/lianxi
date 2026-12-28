@@ -11,7 +11,7 @@
 // 密钥只从凭据库来（`secret:main`）：不进 config.json、不进状态帧、不进日志。
 
 import { createHash } from 'node:crypto'
-import { createChatProvider, isModelReady, normalizeModelConfig } from './chat.js'
+import { createChatProvider, isModelReady, normalizeModelConfig, endpointOk } from './chat.js'
 import { ProviderError, runProvider } from './providers.js'
 import { getMeta, setMeta } from './store.js'
 
@@ -26,7 +26,7 @@ const PROBE_PROMPT = '在吗？回一个字就行。'
  * @param {Function} [input.fetchFn] - 测试注入的假网络
  * @param {object} [input.hostLlm] - 宿主的流式模型接口
  */
-export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLlm, store, now = Date.now } = {}) {
+export function createModel({ getConfig, getApiKey, canOmitKey = () => false, llm, fetchFn = fetch, hostLlm, store, now = Date.now } = {}) {
   /** 最近一次接通的尝试：成功与否、原因、什么时候。 */
   let last = { ok: null, reason: null, at: null }
   // 只有原配置的探针成功后才能挂载，切换过程中停用旧通道。
@@ -53,7 +53,8 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
   /** 配置层面够不够：开关、端点、模型名、密钥。 */
   function configured() {
     const config = cfg()
-    return isModelReady({ config, apiKey: config.chatChannel === 'host' ? null : apiKey() })
+    return isModelReady({ config, apiKey: config.chatChannel === 'host' ? null : apiKey(),
+      allowKeyless: config.chatChannel !== 'host' && canOmitKey() })
   }
 
   function current(attempt) {
@@ -72,12 +73,13 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
 
   async function probeChannel(attempt, { signal, timeoutMs }) {
     const { config, key, controller } = attempt
-    const p = createChatProvider({ config, apiKey:key, hostLlm, fetchFn })
+    const p = createChatProvider({ config, apiKey:key, hostLlm, fetchFn,
+      allowKeyless: config.chatChannel !== 'host' && canOmitKey() })
     if (!p) {
       const reason = !config.modelEnabled ? '模型开关关着' : !config.chatModel ? '没填模型名'
-        : config.chatChannel === 'host' ? '未指定宿主渠道' : !key ? '没有密钥' : '端点不合法'
+        : config.chatChannel === 'host' ? '未指定宿主渠道' : !endpointOk(config.chatApiEndpoint) ? '端点不合法' : '没有密钥'
       const code = !config.chatModel ? 'missing_model' : config.chatChannel === 'host' ? 'unavailable'
-        : !key ? 'missing_credential' : 'invalid_request'
+        : !endpointOk(config.chatApiEndpoint) ? 'invalid_request' : 'missing_credential'
       last = { ok:false, reason, code, at:now() }
       return false
     }
@@ -135,8 +137,10 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     }
   }
 
-  function disconnect() {
+  function disconnect({defer=false}={}) {
     const was = active !== null
+    // 引擎宿主提交事务前只能预备断开。撤回配置时，原信号仍然可用。
+    if (defer) return disconnect
     deferredUntil = null
     probe?.controller.abort()
     active?.controller.abort()

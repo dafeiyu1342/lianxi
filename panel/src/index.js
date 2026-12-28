@@ -24,6 +24,7 @@
 //   POST /api/lianxi/secret   → 写密钥明文（响应只回掩码）；body 可带 name：main（默认）| image | search
 
 import { readFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { EngineHost } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
@@ -849,11 +850,29 @@ export async function apply(ctx, config) {
     },
   }), 'lianxi-panel: 模型列表路由')
 
+  // 每个入口只拒绝相同且仍在途的提交。不同目标能立即重试，完成后不留凭据或结果缓存。
+  function singleRequest(handle) {
+    const active = new Set()
+    return ownerPost(engine, async (req,res,peer,body) => {
+      const {configRevision,...input} = body
+      if (configRevision !== undefined && configRevision !== engine.configRevision) {
+        return sendJson(res,409,{ok:false,reason:'stale'})
+      }
+      for (const other of active) {
+        if (isDeepStrictEqual(input,other)) return sendJson(res,409,{ok:false,reason:'busy'})
+      }
+      active.add(input)
+      try { return await handle(req,res,peer,body,engine.configRevision) }
+      finally { active.delete(input) }
+    })
+  }
+
   // 只读探针随本次授权、客户端和插件的生命期取消；已确认的保存操作不走这里。
   const probes = new AbortController()
   const hostSignal = ctx.fiber?.signal
   ctx.effect(() => () => probes.abort(), 'lianxi-panel: 取消未完成的探针')
   async function probe(res, peer, reason, invoke, respond) {
+    const configRevision = engine.configRevision
     const client = new AbortController()
     const close = () => client.abort()
     const signal = AbortSignal.any([probes.signal, hostSignal, peer.signal, client.signal].filter(Boolean))
@@ -866,7 +885,7 @@ export async function apply(ctx, config) {
       }
       if (!signal.aborted && !cancelled) return false
       // 已交给引擎不表示网关收到了请求。不要自动重发，也不承诺本次没有计费。
-      sendJson(res, 200, { ok:false, reason, errorCode:'aborted', dispatch:started?'unconfirmed':'not-started' })
+      sendJson(res, 200, { ok:false, configRevision, reason, errorCode:'aborted', dispatch:started?'unconfirmed':'not-started' })
       return true
     }
     res.once?.('close', close)
@@ -876,7 +895,7 @@ export async function apply(ctx, config) {
       const result = await invoke(signal)
       if (!finished(result?.errorCode==='aborted')) return respond(result)
     } catch {
-      if (!finished()) return sendJson(res, 500, { ok:false, reason })
+      if (!finished()) return sendJson(res, 500, { ok:false, configRevision, reason })
     } finally {
       res.off?.('close', close)
     }
@@ -887,7 +906,7 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/model-models`,
     auth: 'required',
-    handler: ownerPost(engine, async (req, res, peer, body) => {
+    handler: singleRequest(async (req, res, peer, body, configRevision) => {
       if (body?.headers !== undefined && body?.headers !== null) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
@@ -901,8 +920,8 @@ export async function apply(ctx, config) {
         headers: body?.headers && typeof body.headers === 'object' ? body.headers : {},
         timeoutMs: Number(body?.timeoutMs) || 15000,
       }), r => {
-        if (!r.ok) return sendJson(res, 200, { ok:false, reason:'fetch-models-failed', errorCode:modelFailureCode(r) })
-        return sendJson(res, 200, { ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
+        if (!r.ok) return sendJson(res, 200, { configRevision, ok:false, reason:'fetch-models-failed', errorCode:modelFailureCode(r) })
+        return sendJson(res, 200, { configRevision, ok: true, models: jsonSafe(r.models), count: r.models.length, endpoint: r.endpoint })
       })
     }),
   }), 'lianxi-panel: 远端获取模型路由')
@@ -912,7 +931,7 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/model-test`,
     auth: 'required',
-    handler: ownerPost(engine, async (req, res, peer, body) => {
+    handler: singleRequest(async (req, res, peer, body, configRevision) => {
       if (body?.headers !== undefined && body?.headers !== null) {
         const hErr = chatHeadersError(body.headers)
         if (hErr) return sendJson(res, 400, { ok: false, reason: 'invalid-headers', message: hErr })
@@ -934,9 +953,10 @@ export async function apply(ctx, config) {
         prompt: typeof body?.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 200) : undefined,
       }), r => {
         if (!r.ok) {
-          return sendJson(res, 200, { ok:false, reason:'test-call-failed', errorCode:modelFailureCode(r) })
+          return sendJson(res, 200, { configRevision, ok:false, reason:'test-call-failed', errorCode:modelFailureCode(r) })
         }
         return sendJson(res, 200, {
+          configRevision,
           ok: true,
           reply: r.reply,
           latencyMs: r.latencyMs,
@@ -952,7 +972,7 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/embed-test`,
     auth: 'required',
-    handler: ownerPost(engine, async (req, res, peer, body) => {
+    handler: singleRequest(async (req, res, peer, body, configRevision) => {
       const cfg = engine.brain?.config || {}
       const endpoint = body?.endpoint !== undefined && body?.endpoint !== ''
         ? body.endpoint
@@ -981,8 +1001,9 @@ export async function apply(ctx, config) {
         dimensions,
         timeoutMs: Number(body?.timeoutMs) || 15000,
       }), r => {
-        if (!r.ok) return sendJson(res, 200, { ok: false, reason: 'embed-test-failed' })
+        if (!r.ok) return sendJson(res, 200, { configRevision, ok: false, reason: 'embed-test-failed' })
         return sendJson(res, 200, {
+          configRevision,
           ok: true,
           dim: r.dim,
           latencyMs: r.latencyMs,
@@ -998,26 +1019,20 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/model-connect`,
     auth: 'required',
-    handler: ownerPost(engine, async (req, res, peer, body) => {
+    handler: singleRequest(async (req, res, peer, body) => {
       const { status, body: cfgResp } = writeConfigFromBody(engine, body, req, peer, true)
       if (status !== 200) {
         return sendJson(res, status, cfgResp)
       }
       publishChange('config')
-      const rawKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : ''
-      if (rawKey.length > 0 && cfgResp.config.chatChannel !== 'host') {
-        try {
-          engine.writeNamedSecret('main', rawKey)
-        } catch {
-          return sendJson(res, 500, { ok: false, reason: 'write-secret-failed' })
-        }
-      }
+      const {configRevision} = cfgResp
       try {
         if (body.patch.modelEnabled === false) {
           engine.disconnectModel()
           return sendJson(res, 200, {
             ok: true,
             connected: false,
+            configRevision,
             config: cfgResp.config,
             secret: jsonSafe(engine.namedSecretState('main')),
             model: jsonSafe(engine.status()?.model ?? null),
@@ -1025,12 +1040,15 @@ export async function apply(ctx, config) {
         }
         const conn = await engine.connectModel()
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+        if (configRevision !== engine.configRevision) return sendJson(res,409,{ok:false,saved:true,configRevision,reason:'stale'})
         if (conn.ok !== true) return sendJson(res, 200, {
+          configRevision,
           ok:false, saved:true, connected:false, reason:'connect-failed', errorCode:modelFailureCode(conn),
         })
         const snap = engine.status()
         return sendJson(res, 200, {
           ok: conn.ok,
+          configRevision,
           connected: conn.connected,
           latencyMs: conn.latencyMs,
           config: cfgResp.config,
@@ -1039,7 +1057,7 @@ export async function apply(ctx, config) {
         })
       } catch {
         if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
-        return sendJson(res, 500, { ok:false, saved:true, connected:false, reason:'connect-failed' })
+        return sendJson(res, 500, { ok:false, saved:true, configRevision, connected:false, reason:'connect-failed' })
       }
     }),
   }), 'lianxi-panel: 模型保存并连接路由')
@@ -1054,6 +1072,13 @@ export async function apply(ctx, config) {
       if (name !== 'main' && !NAMED_SECRETS.includes(name)) {
         return sendJson(res, 400, { ok: false, reason: 'unknown-secret', message: `密钥名只能是 main / ${NAMED_SECRETS.join(' / ')}` })
       }
+      const addressKey = name === 'main' ? 'chatApiEndpoint' : name + 'ApiEndpoint'
+      const config = engine.brain.config
+      if ((body.configRevision !== undefined && body.configRevision !== engine.configRevision) ||
+          (body.endpoint !== undefined && body.endpoint !== config[addressKey]) ||
+          (body.imageProtocol !== undefined && (name !== 'image' || body.imageProtocol !== config.imageProtocol))) {
+        return sendJson(res,409,{ok:false,reason:'stale'})
+      }
       const value = typeof body?.value === 'string' ? body.value.trim() : ''
       if (value.length === 0) {
         return sendJson(res, 400, { ok: false, reason: 'empty-value' })
@@ -1061,8 +1086,8 @@ export async function apply(ctx, config) {
       try {
         // 四把都走凭据库（main / image / search / embed 同一个 setSecret）；模型密钥读的就是 secret:main。
         const secret = engine.writeNamedSecret(name, value)
-        if (name === 'embed' || name === 'image') publishChange('config')
-        return sendJson(res, 200, { ok: true, name, secret: jsonSafe(secret) })
+        publishChange('config')
+        return sendJson(res, 200, { ok: true, configRevision:engine.configRevision, name, secret: jsonSafe(secret) })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'write-failed' })
       }
@@ -1220,7 +1245,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return fail(400, 'bad-patch')
   const keys = Object.keys(patch)
   if (!owner(peer) && keys.some(key => Object.hasOwn(OWNER_RULES, key))) return fail(403, 'forbidden')
-  if (!keys.length || Object.keys(body).some(k => k !== 'patch' && !(modelOnly && k === 'apiKey'))) return fail(400, 'bad-patch')
+  if (!keys.length || Object.keys(body).some(k => k !== 'patch' && !(modelOnly && (k === 'apiKey' || k === 'configRevision')))) return fail(400, 'bad-patch')
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES
   const rejected = keys.filter(key => !Object.hasOwn(rules, key))
   if (rejected.length) return fail(400, 'unknown-fields', modelOnly ? undefined : { fields: rejected })
@@ -1238,10 +1263,11 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   if (invalid.length) return fail(400, 'invalid-values', { fields: invalid, message: invalid.map(i => i.message).join('；') })
   if (modelOnly) clean.chatAutoConnect = clean.modelEnabled !== false
   try {
-    const next = engine.saveConfig(clean, { actor: owner(peer) ? 'owner' : 'authenticated' })
+    const next = engine.saveConfig(clean, { actor: owner(peer) ? 'owner' : 'authenticated',
+      ...(modelOnly && body.apiKey?.trim() ? {apiKey:body.apiKey.trim()} : {}) })
     const visible = owner(peer) ? next : engine.status()?.config
     return { status: 200, body: { ok: true, config: jsonSafe(visible), configRevision:engine.configRevision } }
-  } catch {
-    return fail(500, 'config-save-failed')
+  } catch (error) {
+    return fail(500, error.message === 'write-secret-failed' ? error.message : 'config-save-failed')
   }
 }

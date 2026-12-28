@@ -10,6 +10,8 @@
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, join, dirname } from 'node:path'
+import { DEFAULT_CHAT_ENDPOINT } from './chat.js'
+import { secretOrigin } from './secret-origin.js'
 
 export const DEFAULT_CONFIG = {
   engineEnabled: true,
@@ -265,26 +267,33 @@ function withDefaults(saved,defaults=DEFAULT_CONFIG) {
 }
 
 export function loadConfig(dataRoot = defaultDataRoot()) {
+  return loadConfigWithSource(dataRoot).config
+}
+
+// 迁移密钥只看确实读出的旧字段。缺文件时允许先封存未配对的旧密钥，再创建默认配置。
+export function loadConfigWithSource(dataRoot = defaultDataRoot(), {deferCreate=false}={}) {
   if (lstatSync(join(dataRoot, PENDING), { throwIfNoEntry: false })) throw new Error('config-recovery-failed')
   const file = join(dataRoot, 'config.json')
   let bytes = readBytes(file)
   if (bytes === null) {
+    if (deferCreate) return {config:structuredClone(DEFAULT_CONFIG),stored:null,missing:true}
     // 首次创建也只发布完整的私有文件。另一个进程先创建成功时，读取它的版本。
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
     const temp = stage(file, JSON.stringify(DEFAULT_CONFIG, null, 2))
     try {
       linkSync(temp, file)
-      return structuredClone(DEFAULT_CONFIG)
+      return {config:structuredClone(DEFAULT_CONFIG),stored:null}
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
       bytes = readBytes(file)
     } finally { discard(temp) }
   }
   try {
-    return withDefaults(parse(bytes))
+    const stored = parse(bytes)
+    return {config:withDefaults(stored),stored}
   } catch {
     console.error('[config] 配置损坏，使用默认值，保留原文件')
-    return structuredClone(DEFAULT_CONFIG)
+    return {config:structuredClone(DEFAULT_CONFIG),stored:null}
   }
 }
 
@@ -319,6 +328,11 @@ export function commitConfig(patch, dataRoot = defaultDataRoot(), transaction, d
     // 保存必须直接读取磁盘；不能把 loadConfig 的损坏兜底值当作有效配置覆盖。
     const current = withDefaults(original === null ? {} : parse(original),defaults)
     const update = mergeNested(current, patch)
+    // 部分更新只改网关时，自定义请求头（包括认证头）不能跟随到其他服务。
+    if (Object.hasOwn(update,'chatApiEndpoint') && !Object.hasOwn(update,'chatHeaders') && current.chatHeaders) {
+      const target = secretOrigin(update.chatApiEndpoint,DEFAULT_CHAT_ENDPOINT)
+      if (!target || target !== secretOrigin(current.chatApiEndpoint,DEFAULT_CHAT_ENDPOINT)) update.chatHeaders = {}
+    }
     for (const key of ['bucketShares', 'llmLimits']) {
       if (object(update[key]) && object(current[key])) update[key] = { ...current[key], ...update[key] }
     }

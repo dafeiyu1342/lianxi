@@ -21,7 +21,7 @@ function fixture(t,{polling=false,late=false}={}) {
     close(){this.closed=true}
   }
   const fetch=(url,init)=>new Promise((resolve,reject)=>{
-    const call={url,signal:init.signal,method:init.method,answer:body=>resolve(Response.json(body))}
+    const call={url,signal:init.signal,method:init.method,body:init.body && JSON.parse(init.body),answer:body=>resolve(Response.json(body))}
     calls.push(call)
     if(!late) init.signal?.addEventListener('abort',()=>reject(new DOMException('cancel','AbortError')),{once:true})
   })
@@ -209,4 +209,170 @@ for(const late of [false,true]) test('成员首帧撤销已读或在途的同版
   await flush()
   assert.match(f.settings(),/data-lianxi-model-key-input/)
   assert.ok(f.calls.every(c=>c.method==='GET'))
+})
+
+async function modelPanel(t,patch={}) {
+  const f=fixture(t)
+  const config={engineEnabled:true,modelEnabled:true,chatChannel:'custom',chatApiEndpoint:'https://alpha.invalid/v1',
+    chatModel:'alpha',chatHeaders:{'X-Demo':'OLD_HEADER'},chatDiscoveredModels:[{id:'alpha-only'}],
+    imageProtocol:'openai',imageApiEndpoint:'https://image.invalid',embedApiEndpoint:'https://vec.invalid',
+    searchApiEndpoint:'https://search.invalid',dailyLimit:30,...patch}
+  const secret={configured:true,masked:'OLD_MASK'}
+  const owner=(configRevision,fields=config)=>({ok:true,config:fields,configRevision,secret,secrets:{image:secret,embed:secret,search:secret}})
+  f.settings()
+  f.calls[0].answer(owner(1))
+  await flush()
+  f.push({studio:true,configRevision:1,config:{modelEnabled:true,dailyLimit:30}})
+  f.settings()
+  const nodes=n=>n&&typeof n==='object'?[n,...n.children.flatMap(nodes)]:[]
+  const get=(id,value=true,root=f.tree())=>nodes(root).find(n=>n.props?.['data-lianxi-'+id]===value)?.props
+  const field=label=>nodes(f.tree()).find(n=>n.props?.['aria-label']==='settings.'+label)?.props
+  const change=async(next,rev=2)=>{
+    f.push({studio:true,configRevision:rev,config:{dailyLimit:next.dailyLimit,modelEnabled:true}})
+    const read=f.calls.at(-1)
+    assert.equal(read.url,'/ui/api/lianxi/config')
+    read.answer(owner(rev,next))
+    await flush()
+    f.tree()
+  }
+  return {...f,config,secret,get,field,change}
+}
+
+test('模型连接晚于新的预算，不能恢复旧设置和绿灯',async t=>{
+  const f=await modelPanel(t)
+  const result=f.get('model-connect').onClick()
+  const req=f.calls.at(-1)
+  assert.equal(req.url,'/ui/api/lianxi/model-connect')
+  await f.change({...f.config,dailyLimit:43},3)
+  assert.equal(f.field('budget.dailyLimit').value,'43')
+  req.answer({ok:true,connected:true,configRevision:2,model:{connected:true},secret:f.secret,config:f.config})
+  await result
+  f.tree()
+  assert.equal(f.field('budget.dailyLimit').value,'43')
+  assert.equal(f.get('model-test-result','ok'),undefined)
+  assert.equal(req.body.configRevision,1)
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,1)
+})
+
+for(const action of ['model-test','fetch-models','embed-test']) test('切换目标后不采纳先前的成功回执 '+action,async t=>{
+  const f=await modelPanel(t)
+  const result=f.get(action,action==='embed-test'?'true':true).onClick()
+  const req=f.calls.at(-1)
+  await f.change({...f.config,chatModel:'beta',embedModel:'new-vector'})
+  req.answer({ok:true,models:[{id:'SYNTHETIC_OLD'}],configRevision:1,reply:'SYNTHETIC_OLD',latencyMs:1,dim:8})
+  await result
+  f.tree()
+  assert.doesNotMatch(f.settings(),/SYNTHETIC_OLD|data-lianxi-(model-test|embed-test|fetch-models)-result="ok"/)
+  assert.equal(f.field('model.name').value,'beta')
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,1)
+})
+
+test('主地址换源即清除草稿、批量头和旧清单，不给新地址带旧鉴权头',async t=>{
+  const f=await modelPanel(t)
+  f.get('model-key-input').onChange({target:{value:'draft'}})
+  f.get('header-batch-toggle').onClick()
+  f.get('header-batch-input').onChange({target:{value:'X-New: private'}})
+  f.field('model.endpoint').onChange({target:{value:'https://beta.invalid/v1'}})
+  assert.equal(f.get('model-key-input').value,'')
+  assert.equal(f.get('header-val',0),undefined)
+  assert.equal(f.get('header-batch-input'),undefined)
+  f.get('header-batch-toggle').onClick()
+  assert.equal(f.get('header-batch-input').value,'')
+  assert.doesNotMatch(f.settings(),/OLD_HEADER|alpha-only/)
+  f.get('model-key-input').onChange({target:{value:'new'}})
+  assert.equal(f.get('secret-submit').disabled,true)
+  const result=f.get('model-test').onClick()
+  const request=f.calls.at(-1)
+  assert.deepEqual(request.body.headers,{})
+  assert.equal(request.body.endpoint,'https://beta.invalid/v1')
+  request.answer({ok:false,errorCode:'missing_credential',configRevision:1})
+  await result
+  f.field('model.endpoint').onBlur()
+  assert.deepEqual(f.calls.at(-1).body.patch,{chatApiEndpoint:'https://beta.invalid/v1',chatHeaders:{},chatDiscoveredModels:[]})
+})
+
+for(const name of ['image','embed','search']) test('密钥提交绑定实际目标及版本，换源时禁用旧稿 '+name,async t=>{
+  const f=await modelPanel(t)
+  const secret=id=>{
+    const nodes=n=>n&&typeof n==='object'?[n,...n.children.flatMap(nodes)]:[]
+    const node=nodes(f.tree()).find(n=>n.props?.['data-lianxi-group']==='secret-'+name)
+    return f.get('secret-'+id,true,node)
+  }
+  secret('input').onChange({target:{value:'demo-only'}})
+  const result=secret('submit').onClick()
+  const request=f.calls.at(-1)
+  assert.deepEqual(request.body,{name,value:'demo-only',configRevision:1,endpoint:f.config[name+'ApiEndpoint'],
+    ...name==='image'&&{imageProtocol:'openai'}})
+  request.answer({ok:true,secret:{configured:true},configRevision:1})
+  await result
+  secret('input').onChange({target:{value:'old-target'}})
+  const field=name==='embed'?'embed.cloudEndpoint':name+'.endpoint'
+  f.field(field).onChange({target:{value:'https://new.invalid'}})
+  f.tree()
+  assert.equal(secret('input').value,'')
+  assert.equal(secret('submit').disabled,true)
+  f.field(field).onBlur()
+  assert.equal(secret('submit').disabled,true)
+  assert.equal(f.calls.at(-1).url,'/ui/api/lianxi/config')
+  assert.equal(f.calls.filter(c=>c.url.endsWith('/secret')).length,1)
+})
+
+test('仅收到新版本状态帧时，旧地址草稿不得使用新版本号提前提交',async t=>{
+  const f=await modelPanel(t)
+  f.get('model-key-input').onChange({target:{value:'old-origin-only'}})
+  const oldSubmit=f.get('secret-submit')
+  assert.equal(oldSubmit.disabled,false)
+  f.push({studio:true,configRevision:2,config:{dailyLimit:31}})
+  const read=f.calls.at(-1)
+  assert.equal(read.url,'/ui/api/lianxi/config')
+  assert.equal(f.get('secret-submit').disabled,true)
+  assert.equal(f.get('model-connect').disabled,true)
+  assert.equal(f.get('model-test').disabled,true)
+  read.answer({ok:true,configRevision:2,config:{...f.config,chatApiEndpoint:'https://beta.invalid/v1',chatHeaders:{}},
+    secret:{configured:false,masked:null,mismatch:true}})
+  await flush()
+  f.tree()
+  assert.equal(f.get('model-key-input').value,'')
+  assert.match(f.settings(),/settings.secret.mismatch/)
+  assert.doesNotMatch(f.settings(),/OLD_MASK|OLD_HEADER/)
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,0)
+})
+
+test('连接保存成功但探针未通过时撤下旧绿灯并核实配置',async t=>{
+  const f=await modelPanel(t)
+  f.push({studio:true,configRevision:1,config:{modelEnabled:true},model:{model:'alpha',connected:true}})
+  assert.ok(f.get('model-conn','online'))
+  const done=f.get('model-connect').onClick()
+  f.calls.at(-1).answer({ok:false,saved:true,connected:false,configRevision:2,errorCode:'auth'})
+  await done
+  assert.ok(f.get('model-conn','offline'))
+  assert.match(f.settings(),/settings.model.savedFail/)
+  assert.equal(f.calls.at(-1).url,'/ui/api/lianxi/config')
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,1)
+})
+
+test('主密钥保存携带既有配置版本，冲突后清空旧稿不写回凭据',async t=>{
+  const f=await modelPanel(t)
+  f.get('model-key-input').onChange({target:{value:'example'}})
+  const done=f.get('secret-submit').onClick()
+  const req=f.calls.at(-1)
+  assert.deepEqual(req.body,{name:'main',value:'example',endpoint:f.config.chatApiEndpoint,configRevision:1})
+  req.answer({ok:false,reason:'stale',message:'PRIVATE'})
+  await done
+  assert.equal(f.get('model-key-input').value,'')
+  assert.match(f.settings(),/settings.secret.stale/)
+  assert.doesNotMatch(f.settings(),/PRIVATE/)
+  assert.equal(f.calls.at(-1).url,'/ui/api/lianxi/config')
+})
+
+for (const name of ['model-connect','model-test','fetch-models','embed-test']) test('在途重复请求只显示受控提示，不自动重试 '+name,async t=>{
+  const f=await modelPanel(t)
+  const result=f.get(name,name==='embed-test'?'true':true).onClick()
+  const req=f.calls.at(-1)
+  assert.equal(req.body.configRevision,1)
+  req.answer({ok:false,reason:'busy',message:'PRIVATE_ERROR'})
+  await result
+  assert.match(f.settings(),/settings.model.busy/)
+  assert.doesNotMatch(f.settings(),/PRIVATE_ERROR|settings.model.error.unknown/)
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,1)
 })

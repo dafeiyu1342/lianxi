@@ -93,6 +93,8 @@ test('历史明文向后兼容并在默认加密开启时于启动自动升级�
   assert.equal(isEncryptedSecret(raw), true)
   assert.ok(!raw.includes(plain))
   assert.equal(getSecret(brain.store, 'search'), plain)
+  assert.deepEqual(brain.secretState('search'), {configured:false, masked:null, mismatch:true}, '旧库没有地址，保留原值但不能自动发往默认服务')
+  brain.saveSecret('search', plain)
   assert.equal(brain.secretState('search').configured, true)
 })
 

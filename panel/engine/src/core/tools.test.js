@@ -149,6 +149,10 @@ test('搜索：配了 Tavily 密钥 → 走 tavily；没配 → 用必应（连�
 
   brain.config.searchApiEndpoint = 'https://search.example.com/q'
   let seen = null
+  const mismatched=await brain.search('x',{fetchFn:async url=>{seen=url}})
+  assert.equal(mismatched.reached,false)
+  assert.equal(seen,null)
+  brain.saveSecret('search','fixture-custom-search')
   // 第一个请求是 Tavily（配了自己的端点）；它没结果之后才会去试必应 / 360，所以只看第一个
   await brain.search('x', { lookup: publicLookup, fetchFn: async (url) => { seen = seen ?? url; return { ok: true, json: async () => ({ results: [] }) } } })
   assert.equal(seen, 'https://search.example.com/q', '可独立配置端点')

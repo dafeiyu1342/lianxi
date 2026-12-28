@@ -223,11 +223,12 @@ export function relevance(words, text) {
 const TAVILY_WHY = { 401: 'API Key 不对', 403: 'API Key 没有权限', 429: '用量超了或请求太快', 432: '这个月的额度用完了', 433: '超出了套餐限制' }
 
 /** 调 Tavily 搜一次。返回 [{url, title, snippet, published?}]；出错抛带原因的错误。 */
-export async function tavilySearch(query, { key, endpoint = 'https://api.tavily.com/search', max = MAX_RESULTS, fetchFn = fetch, timeoutMs = TIMEOUT_MS.tavily, signal } = {}) {
+export const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
+export async function tavilySearch(query, { key, endpoint = TAVILY_ENDPOINT, max = MAX_RESULTS, fetchFn = fetch, timeoutMs = TIMEOUT_MS.tavily, signal } = {}) {
   if (signal?.aborted) throw new Error('请求已取消')
   if (!key) throw new Error('没有填 Tavily 的 API Key')
   const res = await withTimeout(fetchFn, endpoint, {
-    method: 'POST',
+    method: 'POST', redirect:'error', credentials:'omit',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({ query: String(query).slice(0, 400), search_depth: 'basic', max_results: max }),
     ...(signal ? { signal } : {}),

@@ -14,9 +14,24 @@
 // 密钥只从凭据库来（secret:main），不进 config.json、不进日志、不进状态帧。
 
 import { generateText, ProviderError, providerReason } from './providers.js'
+import { secretOrigin } from './secret-origin.js'
 
 /** 默认端点：留空时用它。换供应商改配置，不改代码。 */
 export const DEFAULT_CHAT_ENDPOINT = 'https://api.modelgo.ai/v1'
+
+// 旧宿主渠道可能残留上次的地址，不能据此分配密钥。只有显式保存的空串才代表默认地址。
+export function mainUpgradeOrigin(stored) {
+  if (!stored || !Object.hasOwn(stored,'chatApiEndpoint') || stored.chatChannel === 'host') return null
+  const endpoint = stored.chatApiEndpoint
+  if (typeof endpoint !== 'string' || /[?#]/u.test(endpoint) || !endpointOk(endpoint)) return null
+  const origin = secretOrigin(endpoint,DEFAULT_CHAT_ENDPOINT)
+  if (stored.chatChannel === undefined || stored.chatChannel === 'custom') return origin
+  const presets = stored.chatChannels
+  if (typeof stored.chatChannel !== 'string' || !stored.chatChannel || !Array.isArray(presets)) return null
+  const matches = presets.filter(p=>p?.id===stored.chatChannel)
+  return matches.length===1 && typeof matches[0].endpoint==='string' &&
+    secretOrigin(matches[0].endpoint,DEFAULT_CHAT_ENDPOINT)===origin ? origin : null
+}
 
 /** 取值边界（超出就夹回来，不报错——配置面板传什么都不该把引擎弄坏）。 */
 export const MODEL_BOUNDS = {
@@ -39,11 +54,10 @@ function boolOr(value, d) {
   return typeof value === 'boolean' ? value : d
 }
 
-function endpointOk(value) {
+export function endpointOk(value) {
   if (value === '' || value === undefined || value === null) return true        // 留空 = 用默认
   if (typeof value !== 'string' || value.length > 300) return false
-  if (!/^https?:\/\/[^\s]+$/i.test(value)) return false
-  return true
+  return !!secretOrigin(value)
 }
 
 /**
@@ -81,17 +95,26 @@ export function chatUrl(endpoint) {
   return `${base.replace(/\/+$/, '')}/chat/completions`
 }
 
+// 只有本机服务和确实自带鉴权的请求头才允许省略主密钥。普通自定义头不能充当授权。
+export function permitsChatWithoutKey(endpoint, headers) {
+  const origin = secretOrigin(endpoint, DEFAULT_CHAT_ENDPOINT)
+  if (!origin) return false
+  if (['localhost','127.0.0.1','0.0.0.0','[::1]'].includes(new URL(origin).hostname)) return true
+  return Object.entries(headers ?? {}).some(([name,value]) =>
+    /^(authorization|x-api-key|api-key)$/iu.test(name) && typeof value === 'string' && value.trim())
+}
+
 /**
- * 配好了吗：开关开着、端点合法、有模型名、有密钥。缺一样都不算。
+ * 配好了吗：开关开着、端点合法、有模型名、有对应的鉴权方式。
  * @param {{ config?: object, apiKey?: string|null }} input
  */
-export function isModelReady({ config = {}, apiKey = null } = {}) {
+export function isModelReady({ config = {}, apiKey = null, allowKeyless = false } = {}) {
   const c = normalizeModelConfig(config)
   if (!c.modelEnabled) return false
   if (!c.chatModel) return false
   if (c.chatChannel === 'host') return !!c.chatHostProvider
   if (!endpointOk(c.chatApiEndpoint)) return false
-  return typeof apiKey === 'string' && apiKey.length > 0
+  return allowKeyless === true || (typeof apiKey === 'string' && apiKey.length > 0)
 }
 
 // 保持字符串调用接口。系统提示及用户文本由业务方提供，原样交给协议层。
@@ -124,8 +147,8 @@ export async function chatComplete(cfg, prompt, { fetchFn = fetch, hostLlm, sign
  * @param {{ config?: object, apiKey?: string|null, fetchFn?: Function, hostLlm?: object }} input
  * @returns {null | ((prompt: string, opts?: object) => Promise<string | { text: string, finishReason: string|null }>)}
  */
-export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, hostLlm } = {}) {
-  if (!isModelReady({ config, apiKey })) return null
+export function createChatProvider({ config = {}, apiKey = null, fetchFn = fetch, hostLlm, allowKeyless = false } = {}) {
+  if (!isModelReady({ config, apiKey, allowKeyless })) return null
   const cfg = normalizeModelConfig(config)
   const base = { ...cfg, apiKey }
   return async function provider(prompt, opts = {}) {

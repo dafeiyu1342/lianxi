@@ -117,7 +117,9 @@ test('模型：密钥只从凭据库来，明文不进 config.json、不进 stat
 })
 
 test('模型：端点写错（ftp://）→ configured 为 false，connect 老实说原因', async () => {
-  const { root, brain } = freshBrain({ modelEnabled: true, chatModel: 'm', chatApiEndpoint: 'ftp://x' }, { chatFetch: okFetch() })
+  const { root, brain } = freshBrain({ modelEnabled: true, chatModel: 'm' }, { chatFetch: okFetch() })
+  brain.config.chatApiEndpoint = 'ftp://x'
+  assert.throws(()=>brain.saveSecret('main',KEY),/invalid-secret-origin/)
   assert.equal(brain.status().model.configured, false)
   assert.equal(await brain.model.connect(), false)
   assert.match(String(brain.status().model.lastError), /端点/)

@@ -240,6 +240,9 @@ test('brain：任务失败记「没成」+ 原因；openai 协议（旧配置没
   delete brain.config.imageProtocol                                   // 老配置没有这个字段
   Object.assign(brain.config, { imageApiEndpoint: 'https://api.example.com/v1', imageModel: 'dall-e' })
   assert.equal(brain.status().tools.image.protocol, 'openai')
+  assert.equal(brain.status().tools.image.configured, false, '通义密钥不随端点转移')
+  assert.equal(await approve('猫'), null)
+  brain.saveSecret('image','fixture-openai-image')
   const p = await approve('猫', router([['images/generations', () => resp({ json: { data: [{ b64_json:PNG.toString('base64') }] } })]]))
   assert.equal(brain.studio.image(p.id).bytes.equals(PNG),true)
 }))

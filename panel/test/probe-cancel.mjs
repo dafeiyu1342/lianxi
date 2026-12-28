@@ -103,3 +103,65 @@ test('授权后已启动的保存操作不受探针取消牵连，不会双发',
   assert.equal((await f.call('status')).body.status.model.connected,true)
   assert.equal(f.calls.length,1)
 })
+
+for(const [name,body] of [['model-test',host],['model-models',custom],['embed-test',custom],
+  ['model-connect',{patch:{modelEnabled:true,chatChannel:'host',chatHostProvider:'fixture',chatModel:'echo'}}]]){
+  test(name+' 同时重复提交只发一次，迟到的回执注明原来的配置版本',async t=>{
+    const f=await fixture(t)
+    const started=f.entered()
+    const result=f.call(name,body)
+    const first=await Promise.race([started,result])
+    assert.ok(first.signal)
+    const revision=(await f.call('config')).body.configRevision
+    const again=f.entered()
+    const duplicate=f.call(name,Object.fromEntries(Object.entries(body).reverse()))
+    const second=await Promise.race([again,duplicate])
+    const saved=await f.call('config',{patch:{dailyLimit:43}})
+    assert.equal(saved.status,200)
+    assert.equal(saved.body.configRevision,revision+1)
+    second.release?.(Response.json({}))
+    first.release(Response.json({}))
+    const [r,d]=await Promise.all([result,duplicate])
+    assert.equal(f.calls.length,1)
+    assert.equal(d.status,409)
+    assert.equal(d.body.reason,'busy')
+    assert.equal(r.body.configRevision,revision)
+    assert.equal((await f.call('config')).body.config.dailyLimit,43)
+    const next=f.entered()
+    const fresh=f.call(name,body)
+    const {release}=await Promise.race([next,fresh])
+    release?.(Response.json({}))
+    await fresh
+    assert.equal(f.calls.length,2)
+  })
+}
+
+test('密钥与连接写入核对配置版本和当前目的地址，旧标签页不覆盖新设置',async t=>{
+  const f=await fixture(t)
+  const endpoint='https://one.invalid/v1',value=custom.apiKey
+  const first=await f.call('config',{patch:{embedApiEndpoint:endpoint}})
+  const configRevision=first.body.configRevision
+  const update={name:'embed',value,endpoint,configRevision}
+  for(const stale of [{...update,endpoint:'https://two.invalid/v1'},{...update,configRevision:null}]){
+    const r=await f.call('secret',stale)
+    assert.equal(r.status,409)
+    assert.equal(r.body.reason,'stale')
+  }
+  assert.equal((await f.call('config')).body.secrets.embed.configured,false)
+  const put=await f.call('secret',update)
+  assert.equal(put.status,200)
+  assert.equal(put.body.configRevision,configRevision+1)
+  assert.equal((await f.call('secret',update)).status,409)
+  const patch={modelEnabled:false,chatApiEndpoint:endpoint}
+  for(const v of [configRevision,configRevision+2,'1',-1,null]){
+    const r=await f.call('model-connect',{patch,apiKey:value,configRevision:v})
+    assert.equal(r.status,409)
+    assert.equal(r.body.reason,'stale')
+    assert.ok(!JSON.stringify(r.body).includes(value))
+  }
+  const r=await f.call('model-connect',{patch,apiKey:value,configRevision:configRevision+1})
+  assert.equal(r.status,200)
+  assert.equal(r.body.configRevision,configRevision+2)
+  assert.equal((await f.call('config')).body.secret.configured,true)
+  assert.equal(f.calls.length,0)
+})

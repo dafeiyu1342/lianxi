@@ -6,9 +6,10 @@
 
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { defaultDataRoot, loadConfig, recoverConfig } from './config.js'
+import { defaultDataRoot, loadConfig, loadConfigWithSource, recoverConfig } from './config.js'
 import { getMeta, openStore, setMeta } from './store.js'
-import { getOrCreateAuditSecret, getSecret, setSecret, secretState as readSecretState, syncSecretEncryption } from './credentials.js'
+import { getOrCreateAuditSecret, syncSecretEncryption } from './credentials.js'
+import { TAVILY_ENDPOINT } from './web.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
 import { createExperience, visibleSessions, eventKey, sessionKey, groupSession } from './experience.js'
@@ -60,6 +61,8 @@ import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
 import { hostInputUsage } from './providers.js'
 import { createModel } from './model.js'
+import { DEFAULT_CHAT_ENDPOINT, mainUpgradeOrigin, permitsChatWithoutKey } from './chat.js'
+import { bindPendingSecret, boundSecret, boundState, ensureSecretOrigin, saveBoundSecret, secretOrigin } from './secret-origin.js'
 import { createJudge } from '../emotion/judge.js'
 import { LINGERING_MS } from '../emotion/mood-anchor.js'
 import { createWatchdog } from './watchdog.js'
@@ -76,6 +79,21 @@ function isImagePayload(text) {
   return IMAGE_TEXT.test(String(text || ''))
 }
 
+function destination(name,config,endpoint) {
+  switch (name) {
+    case 'main': return secretOrigin(endpoint === undefined ? config.chatApiEndpoint : endpoint, DEFAULT_CHAT_ENDPOINT)
+    case 'search': return secretOrigin(config.searchApiEndpoint,TAVILY_ENDPOINT)
+    case 'image':
+      if (config.imageProtocol==='dashscope') return secretOrigin(config.imageApiEndpoint,DASHSCOPE_BASE)
+      return config.imageApiEndpoint==='' ? 'pending' : secretOrigin(config.imageApiEndpoint)
+    case 'embed': {
+      const address=endpoint === undefined ? config.embedApiEndpoint : endpoint
+      return address==='' ? 'pending' : secretOrigin(address)
+    }
+    default: throw Error('未知密钥名')
+  }
+}
+
 export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undefined, hostLlm, now = Date.now,
   embedLoad = undefined, embedFetch = undefined, paintFetch, paintLookup } = {}) {
   const root = dataRoot || defaultDataRoot()
@@ -87,10 +105,21 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   try {
     recoverConfig(root, store, getAudit)
-    config = loadConfig(root)
+    const loaded = loadConfigWithSource(root,{deferCreate:true})
+    config = loaded.config
+    const stored = loaded.stored
     migrate(store, root, undefined, { timezone: config.timezone })
     getAudit()
     syncSecretEncryption(store, { enabled: config.encryptionEnabled === true, dataRoot: root })
+    ensureSecretOrigin(store, 'main', mainUpgradeOrigin(stored))
+    for (const name of ['image','search','embed']) {
+      const address=stored?.[name+'ApiEndpoint']
+      const known=typeof address==='string' && !/[?#]/u.test(address) &&
+        (name!=='image' || stored.imageProtocol===undefined || ['openai','dashscope'].includes(stored.imageProtocol)) &&
+        (name!=='search' || stored.searchProvider===undefined || stored.searchProvider==='tavily')
+      ensureSecretOrigin(store,name,known ? destination(name,stored) : null)
+    }
+    if (loaded.missing) config = loadConfig(root)
   } catch (cause) {
     store.close()
     throw cause
@@ -286,10 +315,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 真实模型（规格 2.5 / 2.6）：把 OpenAI 兼容的模型接到 llm 的 provider 上。
   // 没配好就什么都不挂，一切照旧走规则版——「接了模型」这件事由真调通说话，不由配置说话。
-  // 密钥只从凭据库读，读出来的明文不出这个闭包。
+  // 主密钥限同源，端点变动不能顺带改写原有凭据的归属。
+  function secretFor(name,endpoint) {
+    return boundSecret(store,name,destination(name,config,endpoint))
+  }
+  const mainKeyFor = endpoint => secretFor('main',endpoint)
+  function bindPendingSecrets(next,patch) {
+    for (const name of ['image','embed']) {
+      if (Object.hasOwn(patch,name+'ApiEndpoint') || (name==='image' && Object.hasOwn(patch,'imageProtocol'))) {
+        bindPendingSecret(store,name,destination(name,next))
+      }
+    }
+  }
   const model = createModel({
     getConfig: () => config,
-    getApiKey: () => getSecret(store, 'main'),
+    getApiKey: () => mainKeyFor(),
+    canOmitKey: () => permitsChatWithoutKey(config.chatApiEndpoint, chatFetch ? config.chatHeaders : undefined),
     llm, hostLlm, store, now,
     ...(chatFetch === undefined ? {} : { fetchFn: chatFetch }),
     ...(chatSleep === undefined ? {} : { sleep: chatSleep }),
@@ -345,16 +386,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     } catch { /* 存失败不阻断建向量 */ }
     return Promise.resolve()
   }
+  function cloudSlotKey(secret) {
+    return JSON.stringify([config.embedApiEndpoint,config.embedModel,config.embedDimensions,secret ? hashOf(secret) : null])
+  }
   function slotEmbedder(kind) {
     const isCloud = kind === 'cloud'
-    const key = isCloud
-      ? JSON.stringify([
-        config.embedApiEndpoint || '',
-        config.embedModel || '',
-        config.embedDimensions ?? null,
-        getSecret(store, 'embed') ? hashOf(getSecret(store, 'embed')) : null,
-      ])
-      : validLocalModel(config.embedLocalModel)
+    const endpoint = isCloud ? String(config.embedApiEndpoint || '').trim() : ''
+    const key = isCloud ? cloudSlotKey(secretFor('embed')) : validLocalModel(config.embedLocalModel)
     const slot = embedSlots[kind]
     if (slot.embedder && slot.key === key) return slot.embedder
     slot.key = key
@@ -362,9 +400,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       root,
       mode: isCloud ? 'cloud' : 'local',
       model: isCloud ? String(config.embedModel || '').trim() : validLocalModel(config.embedLocalModel),
-      endpoint: isCloud ? String(config.embedApiEndpoint || '').trim() : '',
+      endpoint,
       dimensions: isCloud && Number.isInteger(config.embedDimensions) ? config.embedDimensions : null,
-      getApiKey: isCloud ? () => getSecret(store, 'embed') : null,
+      getApiKey: isCloud ? () => {
+        if (config.embedMode!=='cloud' || slot.key!==key) return null
+        const current=secretFor('embed',endpoint)
+        return cloudSlotKey(current)===key ? current : null
+      } : null,
       fetchFn: isCloud ? (embedFetch ?? fetch) : fetch,
       load: isCloud ? null : embedLoad,
       floor: () => config.embedFloor,
@@ -381,17 +423,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function embedStatusSnapshot() {
     const localModel = validLocalModel(config.embedLocalModel)
     const cloudModel = String(config.embedModel || '').trim()
-    const cloudConfigured = validCloudEndpoint(config.embedApiEndpoint || '')
-      && cloudModel.length > 0 && !!getSecret(store, 'embed')
+    const secret = secretFor('embed')
+    const cloudConfigured = validCloudEndpoint(config.embedApiEndpoint || '') && cloudModel.length > 0 && !!secret
     const local = embedSlots.local.embedder && embedSlots.local.key === localModel
       ? embedSlots.local.embedder.status()
       : { mode: 'local', model: localModel, ready: false, configured: true, broken: null, vectors: 0, dim: knownLocalDim(localModel) }
-    const cloudKey = JSON.stringify([
-      config.embedApiEndpoint || '',
-      config.embedModel || '',
-      config.embedDimensions ?? null,
-      getSecret(store, 'embed') ? hashOf(getSecret(store, 'embed')) : null,
-    ])
+    const cloudKey = cloudSlotKey(secret)
     const cloud = embedSlots.cloud.embedder && embedSlots.cloud.key === cloudKey
       ? embedSlots.cloud.embedder.status()
       : {
@@ -2028,10 +2065,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // ---- 工具：画图 / 搜索（API 空就降级，不报错）----
 
   /** 密钥状态：只回「配没配」和掩码，绝不回显明文。 */
-  function secretState(name) { return readSecretState(store, name, { dataRoot: root }) }
-  function saveSecret(name, value) {
-    const save=()=>setSecret(store,name,value,{encrypt:config.encryptionEnabled===true,dataRoot:root})
-    if (name!=='image') return save()
+  function secretState(name) {
+    return boundState(store,name,destination(name,config))
+  }
+  function saveSecret(name, value, {endpoint,deferDisconnect=false,encrypt=config.encryptionEnabled===true}={}) {
+    const save=()=>saveBoundSecret(store,name,value,destination(name,config,endpoint),{encrypt,dataRoot:root})
+    if (name!=='image') {
+      const result=save()
+      if (name==='main' && !deferDisconnect && config.chatChannel!=='host') model.disconnect()
+      return result
+    }
     store.exec('SAVEPOINT image_secret')
     try {
       const result=save()
@@ -2049,7 +2092,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const protocol=normalizeProtocol(config.imageProtocol)
     const endpoint=String(config.imageApiEndpoint || '').trim() || (protocol==='dashscope' ? DASHSCOPE_BASE : '')
     return {enabled:!!config.imageEnabled && config.engineEnabled!==false, protocol, endpoint,
-      model:String(config.imageModel||'').trim(), secret:getSecret(store,'image')}
+      model:String(config.imageModel||'').trim(), secret:secretFor('image')}
   }
   function imageReady() {
     const setup=imageSetup()
@@ -2085,7 +2128,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 连上了才算她「试了」：搜到了记成功、连上了却没有相关结果记没成；连不上（断网 / 被拦）是环境问题，不算她没成。
    */
   async function search(query, opts = {}) {
-    const key = getSecret(store, 'search')
+    const key = config.searchProvider==='free' ? null : secretFor('search')
+    if (!key && config.searchProvider!=='free' && secretState('search').mismatch) {
+      const note='搜索地址与原密钥不匹配，请核对地址后重新填写密钥。'
+      lastToolError.search={at:now(),message:note}
+      return {provider:'tavily',engine:null,results:[],reached:false,note}
+    }
     const r = await searchTool({
       provider: config.searchProvider, apiKey: key, endpoint: config.searchApiEndpoint || undefined,
     }, query, {
@@ -2183,7 +2231,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       recall: recaller.snapshot(),
       tools: {
         image: { enabled: !!config.imageEnabled, configured: imageReady(), provider: config.imageProvider, protocol: normalizeProtocol(config.imageProtocol), lastError: lastToolError.paint },
-        search: { provider: config.searchProvider, configured: !!getSecret(store, 'search'), lastError: lastToolError.search },
+        search: { provider: config.searchProvider, configured: !!secretFor('search'), lastError: lastToolError.search },
       },
       embed: embedStatusSnapshot(),
       cause: cause.snapshot(),
@@ -2248,7 +2296,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,
-    cognition, promptState, moodState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
+    cognition, promptState, moodState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, mainKeyFor, secretFor, bindPendingSecrets, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }
   // cognition 建在前面（它得挂在这个对象上），拼好之后回头接上自己。
   cognition.attach(brain)

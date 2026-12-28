@@ -1345,6 +1345,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.emotion.expression.restrained': '克制内敛（点到为止）',
       'settings.emotion.sensitivity': '情绪灵敏度（0.5–2.0）',
       'settings.emotion.sensitivity.hint': '倍率越高，怒/委屈/吃醋/兴奋等起伏越明显、余韵越久；不影响工作模式。',
+      'settings.emotion.parallelJudge': '独立私聊并行判读',
+      'settings.emotion.parallelJudge.hint': '开启「模型读潜台词」后，最多同时判读两个互不关联的私聊。已发出的请求即使取消也可能计费。',
       'settings.emotion.modelJudge': '模型读潜台词',
       'settings.emotion.modelJudge.hint': '用对话模型辅助识别反话、吃醋和委屈。每条私聊最多一次判读请求，连接探测另计。',
       'settings.windows.title': '时段',
@@ -1865,6 +1867,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.hint': '只向可信地址发送密钥和请求头。测试和连接可能收费。',
       'settings.model.hostHint': '宿主渠道使用自己的凭据。测试和连接可能收费。',
       'settings.model.directoryLoading': '正在读取宿主渠道…',
+      'settings.model.loadingChoices': '正在读取候选模型，可先手动填写模型名。',
+      'settings.model.missingChoices': '未能取得这个渠道的模型清单。可先手填模型名，或点「获取列表」重试。',
       'settings.model.directoryError': '无法读取宿主渠道。',
       'settings.model.directoryRemoved': '当前宿主渠道已移除，请重新选择。',
       'settings.model.directoryRefresh': '宿主渠道有更新，点「获取列表」查看所选渠道的模型。',
@@ -2496,6 +2500,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.emotion.expression.restrained': 'Restrained (subtle touch)',
       'settings.emotion.sensitivity': 'Sensitivity (0.5–2.0)',
       'settings.emotion.sensitivity.hint': 'Higher values amplify anger, hurt, jealousy, and excitement with longer lingering. Does not apply in work mode.',
+      'settings.emotion.parallelJudge': 'Parallel private chat assessment',
+      'settings.emotion.parallelJudge.hint': 'With subtext judging enabled, assess up to two unrelated private chats at once. Providers may charge for requests sent before cancellation.',
       'settings.emotion.modelJudge': 'Model subtext judge',
       'settings.emotion.modelJudge.hint': 'Use the chat model to help interpret sarcasm, jealousy and subtext. Up to one assessment per private message. Connection checks are separate.',
       'settings.windows.title': 'Time windows',
@@ -3000,6 +3006,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.hint': 'Use a trusted URL for keys and headers. Tests and connections may incur charges.',
       'settings.model.hostHint': 'The host uses its own credentials. Tests and connections may incur charges.',
       'settings.model.directoryLoading': 'Loading host providers…',
+      'settings.model.loadingChoices': 'Loading models. You can enter a model ID now.',
+      'settings.model.missingChoices': 'No model list was returned. Enter a model ID or fetch the list again.',
       'settings.model.directoryError': 'Could not read host providers.',
       'settings.model.directoryRemoved': 'This host provider was removed. Choose another.',
       'settings.model.directoryRefresh': 'Host providers changed. Fetch the list to see models for this provider.',
@@ -5270,11 +5278,50 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       } catch { return origin + root }
     })()
 
-    async function getJson(path, controller) {
-      // 宿主逐渠道枚举模型可能较慢。仅限制只读请求，写操作不做超时重发。
+    const completedRows = rows => rows?.map(row=>row.models===undefined ? {...row,models:null} : row)
+
+    // 服务端每帧只发一行 JSON。UTF-8 字符和帧边界都可能跨多个网络分块。
+    async function readModelStream(response,signal,show) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let pending = '', revision, providers
+      try {
+        while (!signal.aborted) {
+          const chunk = await reader.read()
+          if (chunk.done || signal.aborted) break
+          const lines = (pending+decoder.decode(chunk.value,{stream:true})).split('\n')
+          pending = lines.pop()
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue
+            const frame = JSON.parse(line.slice(5))
+            if (frame.type === 'end') {
+              if (!providers || !['partial','complete'].includes(frame.reason)) return {ok:false,reason:frame.reason}
+              return {ok:true,modelCatalogRevision:revision,providers:completedRows(providers)}
+            }
+            if (frame.type === 'providers' && !providers && Array.isArray(frame.providers) &&
+                frame.providers.every(p=>typeof p?.provider==='string')) {
+              providers = frame.providers
+              revision = frame.modelCatalogRevision
+            } else if (frame.type === 'models' && providers && (frame.models===null || Array.isArray(frame.models))) {
+              providers = providers.map(p=>p.provider === frame.provider ? {...p,models:frame.models} : p)
+            } else return {ok:false}
+            show(providers,revision)
+          }
+        }
+        return {ok:false}
+      } finally { reader.cancel().catch(()=>{}) }
+    }
+
+    async function getJson(path, controller, stream) {
+      // 旧宿主的完整目录可能较慢。仅限制只读请求，写操作不做超时重发。
       const timeout = setTimeout(() => controller.abort(), path === '/models' ? 600_000 : 15_000)
       try {
-        const response = await fetch(API_BASE + path, { method: 'GET', signal: controller.signal })
+        const response = await fetch(API_BASE + path, { method: 'GET', signal: controller.signal,
+          ...(stream && typeof ReadableStream === 'function' && typeof TextDecoder === 'function' &&
+            {headers:{accept:'text/event-stream'},cache:'no-store',mode:'same-origin',redirect:'error'}) })
+        if (stream && response.ok && response.headers?.get?.('content-type')?.startsWith('text/event-stream')) {
+          return await readModelStream(response,controller.signal,stream)
+        }
         return await response.json()
       } catch (cause) {
         if (controller.signal.aborted) return { ok: false, reason: 'timeout' }
@@ -7643,6 +7690,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
      */
     function ModelApiSection({ t, config, secret, modelStatus, pending, toggle, apply, onAttempt, onSecretSaved, onConnected, revision, onStale }) {
       const [providers, setProviders] = useState(null)
+      const [loadingChoices,setLoadingChoices] = useState(false)
       const [channelSelect, setChannelSelect] = useState(() => {
         if (config.chatChannel === 'host' && config.chatHostProvider) return 'host:' + config.chatHostProvider
         if (config.chatChannel && config.chatChannel !== 'custom' && config.chatChannel !== 'host') return 'saved:' + config.chatChannel
@@ -7685,8 +7733,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         function cancel() {
           clearTimeout(timer)
           timer = null
+          if (mounted.current && request && !dirty) setProviders(completedRows)
           request?.abort()
           request = null
+          if (mounted.current) setLoadingChoices(false)
         }
         // 首次打开保留原有模型清单。后续事件只读本地已注册渠道，模型由用户按需获取。
         const hidden = () => !mounted.current || document.visibilityState === 'hidden' ||
@@ -7697,15 +7747,29 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const controller = request = new AbortController()
           const path = started ? '/models?providers=1' : '/models'
           started = true
-          const r = await getJson(path,controller)
-          if (controller.signal.aborted || !mounted.current) return
-          request = null
-          if (r?.reason === 'stale' && path === '/models') return visible()
-          dirty = false
+          const show = (rows,rev) => {
+            if (request !== controller || controller.signal.aborted || !mounted.current) return
+            if (Number.isSafeInteger(rev)) directoryRevision.current = rev
+            // 来回切页沿用已到的候选，停止等待尚未完成的查询。
+            dirty = false
+            setProviders(rows)
+          }
+          const r = await getJson(path,controller,path === '/models' ? (rows,rev)=>{
+            show(rows,rev)
+            if (request === controller && mounted.current) setLoadingChoices(true)
+          } : undefined)
+          if (request !== controller || !mounted.current) return
+          setLoadingChoices(false)
           if (r?.ok === true && Array.isArray(r.providers)) {
-            if (Number.isSafeInteger(r.modelCatalogRevision)) directoryRevision.current = r.modelCatalogRevision
-            setProviders(r.providers)
-          } else setDirectoryError(true)
+            show(r.providers,r.modelCatalogRevision)
+            request = null
+            return
+          }
+          request = null
+          setProviders(null)
+          dirty = r?.reason === 'stale' && path === '/models'
+          if (dirty) visible()
+          else setDirectoryError(true)
         }
         function visible() {
           if (hidden()) {
@@ -7881,7 +7945,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const hostFlat = []
       for (const p of providers ?? []) {
         for (const m of p.models ?? []) {
-          hostFlat.push({ provider: p, model: m })
+          hostFlat.push({ provider:p, model:m, key:JSON.stringify([p.provider,m.id]) })
         }
       }
 
@@ -7896,6 +7960,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const route = isHostMode && providers?.find(p=>p.provider === hostProvider)
       const absent = isHostMode && providers !== null && !route
       const unavailable = absent || (isHostMode && (directoryError || (!providers && directoryRevision.current !== null)))
+      const listing = route && loadingChoices && route.models === undefined
       const issued = directoryRevision.current
       const retired = () => isHostMode && issued !== directoryRevision.current
       const keyConfigured = sameTarget && secret?.configured === true
@@ -8017,7 +8082,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 从当前填写的接口地址 + 密钥 + 自定义请求头实时获取模型列表
       const handleFetchModels = async () => {
-        if (busy || unavailable || retired()) return
+        if (busy || unavailable || retired() || listing) return
         onAttempt?.()
         setFetchingModels(true)
         setFetchNotice(null)
@@ -8159,7 +8224,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const headerCount = new Set(Object.keys(rowsToHeaders(headerRows)).map(key => key.toLowerCase())).size
 
       const directoryHint = directoryError ? 'directoryError' : absent ? 'directoryRemoved'
-        : !providers ? 'directoryLoading' : route && !route.models && !fetchNotice ? 'directoryRefresh' : null
+        : !providers ? 'directoryLoading' : route && !route.models && !fetchNotice
+          ? listing ? 'loadingChoices' : route.models===null ? 'missingChoices' : 'directoryRefresh' : null
       return h('section', { ref:modelPanel, className: 'lx-section lx-model-panel', 'data-lianxi-group': 'model' },
         h('div', { className: 'lx-model-top' },
           h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
@@ -8305,13 +8371,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   if (!channelDraftRef.current) apply({ chatModel: picked.id })
                   return
                 }
-                const pick = hostFlat[Number(rawVal)]
+                const pick = hostFlat.find(entry=>entry.key === rawVal)
                 if (!pick) return
                 handleChannelChange('host:' + pick.provider.provider)
                 setModelDraft(pick.model.id)
               },
             },
-              h('option', { value: '', key: '' }, totalModelOptions === 0 ? t('settings.model.none') : t('settings.model.pick')),
+              h('option', { value: '', key: '' }, totalModelOptions || loadingChoices ? t('settings.model.pick') : t('settings.model.none')),
               ...(normalizedDiscovered.length > 0
                 ? [
                   h('option', { value: '', key: 'grp-fetched', disabled: true }, t('settings.model.group.fetched')),
@@ -8323,7 +8389,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               ...(hostFlat.length > 0
                 ? [
                   h('option', { value: '', key: 'grp-host', disabled: true }, t('settings.model.group.host')),
-                  ...hostFlat.map((o, i) => h('option', { key: 'h-' + i, value: String(i) },
+                  ...hostFlat.map(o => h('option', { key:o.key, value:o.key },
                     `${o.provider.displayName} · ${o.model.name}`,
                   )),
                 ]
@@ -8332,8 +8398,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button',
               className: 'lx-button lx-btn-xs',
-              disabled: busy || unavailable,
-              'aria-busy': fetchingModels,
+              disabled: busy || unavailable || !!listing,
+              'aria-busy': fetchingModels || !!listing,
               'data-lianxi-fetch-models': true,
               onClick: handleFetchModels,
             }, fetchingModels ? t('settings.model.fetchingModels') : t('settings.model.fetchModels')),
@@ -10020,6 +10086,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               checked: config.modelJudgeEnabled === true,
               disabled: pending,
               onChange: (next) => toggle('modelJudgeEnabled', next),
+            }),
+            owner && h(SwitchRow, {
+              label: t('settings.emotion.parallelJudge'),
+              hint: t('settings.emotion.parallelJudge.hint'),
+              checked: config.parallelJudgeEnabled === true,
+              disabled: pending,
+              onChange: (next) => toggle('parallelJudgeEnabled', next),
             }),
           ),
 

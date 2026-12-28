@@ -219,6 +219,17 @@ await flush()
 check('普通开关直接写了', writes.length === 1 && writes[0].museEnabled === false, JSON.stringify(writes))
 check('普通开关不碰危险字段', !writes.some((p) => 'selfEvolutionEnabled' in p))
 
+writes.length = 0
+const overlap = findSwitch(await getTree(), '独立私聊并行判读')
+check('并行判读在未授权时关闭', overlap?.props['aria-checked'] === false)
+check('并行判读保留收费提醒', (await getHtml()).includes('已发出的请求即使取消也可能计费'))
+overlap.props.onClick()
+await flush()
+check('开启仅改变并行设置', JSON.stringify(writes) === JSON.stringify([{parallelJudgeEnabled:true}]))
+findSwitch(await getTree(), '独立私聊并行判读').props.onClick()
+await flush()
+check('可以关闭并行判读', writes[1]?.parallelJudgeEnabled === false)
+
 // ---------- [2] 持续进化：必须二次确认 ----------
 console.log('\n[2] 持续进化二次确认')
 writes.length = 0

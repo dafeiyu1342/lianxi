@@ -108,6 +108,11 @@ function valueMoved(key, a, b) {
 export function hasPerceptibleChange(previous, next) {
   if (next === null || next === undefined) return false
   if (previous === null || previous === undefined) return true
+  // 收件开始和提交时已有明确变化。相同版本仍须核对配置、画稿等独立字段。
+  if (Number.isSafeInteger(previous.revision) && Number.isSafeInteger(next.revision) &&
+      previous.revision !== next.revision) return true
+  if (typeof previous.experience?.processing === 'boolean' && typeof next.experience?.processing === 'boolean' &&
+      previous.experience.processing !== next.experience.processing) return true
   const before = flatten(previous)
   const after = flatten(next)
   if (before.size !== after.size) return true
@@ -129,9 +134,12 @@ export class StatusWatcher {
    * @param {object} options
    * @param {() => any} options.read - 读当前状态。
    * @param {number} [options.intervalMs] - 采样周期。
+   * @param {boolean} [options.coalesce] - 只读面板收到同次提交的连续通知时合并采样。
    */
-  constructor({ read, intervalMs = 1000 }) {
+  constructor({ read, intervalMs = 1000, coalesce = false }) {
     this.read = read
+    this.coalesce = coalesce
+    this.pendingMessage = null
     this.intervalMs = intervalMs
     this.started = false
     /** @type {Set<(status: any, reason: string) => void>} */
@@ -150,9 +158,11 @@ export class StatusWatcher {
    * @returns {() => void} 退订。
    */
   subscribe(listener, initial) {
+    this.pendingMessage = null
     if (this.started && this.subscribers.size === 0) this.resume(initial)
     this.subscribers.add(listener)
     return () => {
+      this.pendingMessage = null
       if (this.subscribers.delete(listener) && this.subscribers.size === 0) this.pause()
     }
   }
@@ -162,6 +172,7 @@ export class StatusWatcher {
    * @param {string} reason - 推送原因。
    */
   publish(reason) {
+    this.pendingMessage = null
     if (!this.subscribers.size) return
     const status = this.read()
     if (status === null) return
@@ -200,6 +211,7 @@ export class StatusWatcher {
   }
 
   pause() {
+    this.pendingMessage = null
     clearInterval(this.timer)
     this.timer = null
     this.lastPushed = null
@@ -212,8 +224,32 @@ export class StatusWatcher {
 
     // 引擎事件：新感受提交、有人说话——立刻采样，不等心跳。
     if (bus !== undefined && bus !== null && typeof bus.on === 'function') {
-      for (const type of ['experience:processing', 'experience:committed', 'window:message', 'conflict','studio:changed']) {
-        this.offBus.push(bus.on(type, () => this.publish(`bus:${type}`)))
+      const receipt = ['experience:processing', 'experience:committed', 'window:message']
+      for (const type of [...receipt, 'conflict','studio:changed']) {
+        this.offBus.push(bus.on(type, event => {
+          // 只认同窗、同版本且没有其他同步监听者的连续回执。任何独立采样都会断开这组通知。
+          const single = this.coalesce && receipt.every(name => bus.listenerCount?.(name) === 1)
+          const previous = this.lastPushed
+          const pending = this.pendingMessage
+          if (single && pending && !pending.committed && type === 'experience:committed' &&
+              event?.source === 'human' && pending.windowId === event.windowId && pending.revision === event.revision) {
+            pending.committed = true
+            return
+          }
+          if (single && pending?.committed && type === 'experience:processing' && event?.processing === false) {
+            this.pendingMessage = null
+            return
+          }
+          this.publish(`bus:${type}`)
+          // 首帧和消息帧仍同步送达。只在消息帧已包含完成状态时标记，微任务仅清标。
+          if (single && type === 'window:message' && event?.windowId && previous?.experience?.processing === true &&
+              this.lastPushed?.experience?.processing === false && Number.isSafeInteger(previous.revision) &&
+              this.lastPushed.revision === previous.revision + 1) {
+            const token = {windowId:event.windowId, revision:this.lastPushed.revision}
+            this.pendingMessage = token
+            queueMicrotask(() => { if (this.pendingMessage === token) this.pendingMessage = null })
+          }
+        }))
       }
     }
   }

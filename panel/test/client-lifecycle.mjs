@@ -21,7 +21,8 @@ function fixture(t,{polling=false,late=false}={}) {
     close(){this.closed=true}
   }
   const fetch=(url,init)=>new Promise((resolve,reject)=>{
-    const call={url,signal:init.signal,method:init.method,body:init.body && JSON.parse(init.body),answer:body=>resolve(Response.json(body))}
+    const call={url,signal:init.signal,method:init.method,body:init.body && JSON.parse(init.body),
+      accept:init.headers?.accept,respond:resolve,answer:body=>resolve(Response.json(body))}
     calls.push(call)
     if(!late) init.signal?.addEventListener('abort',()=>reject(new DOMException('cancel','AbortError')),{once:true})
   })
@@ -639,4 +640,65 @@ test('上限越界不写，清空失焦放弃，合法的零值和 999 正常提
     await flush()
     assert.equal(f.read(key),String(accepted))
   }
+})
+
+async function modelStream(t) {
+  const f=await modelPanel(t,{chatChannel:'host',chatHostProvider:'slow'})
+  const req=f.calls.at(-1)
+  assert.equal(req.url,'/ui/api/lianxi/models')
+  assert.equal(req.accept,'text/event-stream')
+  let writer
+  req.respond(new Response(new ReadableStream({start(c){writer=c}}),{headers:{'content-type':'text/event-stream; charset=utf-8'}}))
+  const send=async frame=>{
+    const bytes=new TextEncoder().encode('data: '+JSON.stringify(frame)+'\n\n')
+    for(let i=0;i<bytes.length;i+=3)writer.enqueue(bytes.slice(i,i+3))
+    await flush()
+  }
+  await send({type:'providers',modelCatalogRevision:0,providers:[
+    {provider:'slow',displayName:'慢渠道'},{provider:'fast',displayName:'快渠道'},{provider:'empty',displayName:'空渠道'},
+  ]})
+  const nodes=n=>n&&typeof n==='object'?[n,...n.children.flatMap(nodes)]:[]
+  const options=()=>nodes(f.tree()).filter(n=>n.type==='option')
+  return {...f,send,writer,req,options}
+}
+
+test('分片的中文目录可渐进选择，迟到的靠前渠道不会改变已显示选项的身份',async t=>{
+  const f=await modelStream(t)
+  assert.match(f.settings(),/慢渠道/)
+  assert.ok(f.get('fetch-models').disabled)
+  assert.equal(f.get('model-test').disabled,false)
+  await f.send({type:'models',provider:'fast',models:[{id:'same',name:'快速模型'}]})
+  const first=f.options().find(n=>n.children.join('').includes('快速模型')).props.value
+  f.field('model.name').onChange({target:{value:'typing'}})
+  await f.send({type:'models',provider:'slow',models:[{id:'same',name:'慢速模型'}]})
+  await f.send({type:'models',provider:'empty',models:[]})
+  await f.send({type:'end',reason:'complete'})
+  assert.equal(f.field('model.name').value,'typing')
+  assert.equal(f.options().find(n=>n.children.join('').includes('快速模型')).props.value,first)
+  f.field('model.pick').onChange({target:{value:first}})
+  assert.equal(f.get('channel-select').value,'host:fast')
+  assert.equal(f.field('model.name').value,'same')
+  f.get('channel-select').onChange({target:{value:'host:empty'}})
+  assert.equal(f.field('model.name').disabled,false)
+  assert.equal(f.get('fetch-models').disabled,false)
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,0)
+})
+
+test('清单中途断流不会当成合法空清单或保留旧候选，重试只查本机',async t=>{
+  const f=await modelStream(t)
+  await f.send({type:'models',provider:'fast',models:[{id:'RETIRED',name:'RETIRED'}]})
+  f.writer.close()
+  await flush()
+  assert.doesNotMatch(f.settings(),/RETIRED/)
+  assert.ok(f.get('directory','directoryError'))
+  assert.equal(f.get('model-test').disabled,true)
+  assert.equal(f.calls.filter(c=>c.url.includes('/models')).length,1)
+})
+
+test('目录的旧读取仍在传输时撤回权限，之后的结果无权重新挂载',async t=>{
+  const f=await modelStream(t)
+  f.push({configRevision:1,config:{modelEnabled:true}})
+  assert.ok(f.req.signal.aborted)
+  await f.send({type:'models',provider:'fast',models:[{id:'RETIRED',name:'RETIRED'}]})
+  assert.doesNotMatch(f.settings(),/RETIRED|data-lianxi-channel-select/)
 })

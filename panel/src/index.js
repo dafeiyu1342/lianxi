@@ -151,6 +151,7 @@ const BUDGET_RULES = {
 const OWNER_RULES = {
   ...MODEL_RULES,
   modelJudgeEnabled: booleanError,
+  parallelJudgeEnabled: booleanError,
   perspectiveHintEnabled: booleanError,
   selfEvolutionEnabled: booleanError,
   skillAutoAdoptEnabled: booleanError,
@@ -593,6 +594,7 @@ export async function apply(ctx, config) {
   // 变化检测：按引擎心跳采样，但只在可感知的变化出现时才推。
   // 同时在线的窗口共用一次采样，最后一个窗口断开后释放。
   let modelCatalogRevision = 0
+  const catalogs = new Set()
   function readStatus() {
     const status = engine.status()
     return status && { ...status, modelCatalogRevision }
@@ -600,6 +602,7 @@ export async function apply(ctx, config) {
   const watcher = new StatusWatcher({
     read: readStatus,
     intervalMs: 1000,
+    coalesce: true,
   })
   watcher.start(engine.brain?.bus)
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
@@ -613,6 +616,7 @@ export async function apply(ctx, config) {
     let timer
     const changed = () => {
       modelCatalogRevision++
+      for (const finish of catalogs) finish('stale')
       clearTimeout(timer)
       timer = setTimeout(() => publishChange('models'), 80)
       timer.unref?.()
@@ -624,6 +628,7 @@ export async function apply(ctx, config) {
   // 插件卸载时停掉采样器。
   const streams = new Set()
   ctx.effect(() => () => {
+    for (const finish of catalogs) finish('cancelled')
     for (const finish of streams) finish()
     watcher.stop()
   }, 'lianxi-panel: 状态观察者')
@@ -831,6 +836,76 @@ export async function apply(ctx, config) {
     engine, apiBase: API_BASE, owner, sameOrigin, jsonAction, readJsonBody, sendJson, publishChange,
   }), 'lianxi-panel: 五层记忆管理')
 
+  async function modelOptions(id) {
+    try {
+      const models = await ctx.llm.listModels(id)
+      return Array.isArray(models) ? models.map(m=>({id:m?.id,name:m?.name ?? m?.id})).filter(m=>m.id) : null
+    } catch { return null }
+  }
+
+  // 单次 GET，先交付本地渠道。只允许四个并发查询，不额外试探或重发。
+  function streamModels(req,res,peer,providers,revision) {
+    const active = () => owner(peer) && !req.aborted && !res.destroyed && !res.writableEnded &&
+      !ctx.fiber?.signal?.aborted && modelCatalogRevision === revision
+    // 只调整查询顺序。首帧与下拉框仍按宿主顺序展示，优先给已选宿主一个名额。
+    const queue = providers.slice()
+    const config = engine.brain?.config
+    if (config?.chatChannel === 'host') {
+      const first = queue.findIndex(item => item.provider === config.chatHostProvider)
+      if (first > 0) queue.unshift(...queue.splice(first,1))
+    }
+    let closed = false, next = 0, running = 0
+    // 宿主查询不支持中止。断开后收回本次等待，不让悬挂的渠道长期持有连接和所有者。
+    const stopped = Promise.withResolvers()
+    const cancel = () => finish('cancelled')
+    function finish(reason) {
+      if (closed) return
+      closed = true
+      stopped.resolve()
+      clearTimeout(timer)
+      catalogs.delete(finish)
+      peer.signal?.removeEventListener('abort', cancel)
+      res.off?.('close',cancel)
+      res.off?.('error',cancel)
+      res.off?.('drain',pump)
+      if (res.destroyed || res.writableEnded) return
+      try { res.end(owner(peer) ? sseFrame({type:'end',reason}) : undefined) }
+      catch { res.destroy?.() }
+    }
+    function write(frame) {
+      if (closed) return false
+      if (!active()) { cancel(); return false }
+      try { res.write(sseFrame(frame)); return true }
+      catch { cancel(); return false }
+    }
+    function pump() {
+      if (closed) return
+      if (!active()) return cancel()
+      while (!closed && !res.writableNeedDrain && running<4 && next<queue.length) {
+        if (!active()) return cancel()
+        const {provider} = queue[next++]
+        running++
+        Promise.race([modelOptions(provider),stopped.promise]).then(models=>{
+          if (closed) return
+          running--
+          if (write({type:'models',provider,models})) pump()
+        })
+      }
+      if (!running && next===queue.length) finish('complete')
+    }
+    res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store, no-transform',
+      'x-accel-buffering':'no',vary:'Accept'})
+    // listModels 不支持中断。超时后仍可手填和按需读取，迟到结果无法再写回。
+    const timer = setTimeout(()=>finish('partial'),15_000)
+    timer.unref?.()
+    catalogs.add(finish)
+    res.on('close',cancel)
+    res.on('error',cancel)
+    res.on('drain',pump)
+    peer.signal?.addEventListener('abort',cancel,{once:true})
+    if (write({type:'providers',providers,modelCatalogRevision:revision})) pump()
+  }
+
   // 模型列表（只读）：拉取 DSH 里已配置的模型，给面板的模型选择器用。
   // 数据从 ctx.llm 来：listProviders() 拿 provider（id/name），listModels() 拿模型，
   // listConfigurableProviders() 拿 baseURL（好自动填端点）。和网页版模型选择器同源。
@@ -846,11 +921,12 @@ export async function apply(ctx, config) {
       }
       try {
         const providers = ctx.llm.listProviders() ?? []
-        if (new URL(req.url,'http://localhost').searchParams.get('providers') === '1') {
-          return sendJson(res, 200, { ok:true, modelCatalogRevision, providers:providers.filter(p=>p?.id)
-            .map(p=>({provider:p.id,displayName:p.name ?? p.id})) })
-        }
         const revision = modelCatalogRevision
+        const names = providers.filter(p=>p?.id).map(p=>({provider:p.id,displayName:p.name ?? p.id}))
+        if (new URL(req.url,'http://localhost').searchParams.get('providers') === '1') {
+          return sendJson(res, 200, { ok:true, modelCatalogRevision, providers:names })
+        }
+        if (req.headers?.accept === 'text/event-stream') return streamModels(req,res,peer,names,revision)
         const configurable = (typeof ctx.llm.listConfigurableProviders === 'function' ? ctx.llm.listConfigurableProviders() : []) ?? []
         const baseUrlByProvider = new Map()
         for (const p of configurable) {
@@ -861,8 +937,7 @@ export async function apply(ctx, config) {
         for (const p of providers) {
           const pid = p?.id
           if (!pid) continue
-          let models
-          try { models = await ctx.llm.listModels(pid) } catch { models = null }
+          const models = await modelOptions(pid)
           if (res.destroyed || res.writableEnded || req.aborted || ctx.fiber?.signal?.aborted) return
           if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
           if (revision !== modelCatalogRevision) return sendJson(res, 409, { ok:false, reason:'stale' })
@@ -870,7 +945,7 @@ export async function apply(ctx, config) {
             provider: pid,
             displayName: p?.name ?? pid,
             baseURL: baseUrlByProvider.get(pid) ?? '',
-            models: Array.isArray(models) ? models.map((m) => ({ id: m?.id, name: m?.name ?? m?.id })).filter((m) => m.id) : null,
+            models,
           })
         }
         return sendJson(res, 200, { ok: true, modelCatalogRevision, providers: out })

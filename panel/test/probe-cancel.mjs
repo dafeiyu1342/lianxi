@@ -10,7 +10,8 @@ import {invokeJson,TEST_OWNER} from './mock-http.mjs'
 
 const host={channel:'host',hostProvider:'fixture',model:'echo'}
 const custom={endpoint:'http://127.0.0.1:37777/v1',model:'echo',apiKey:'mock-key-do-not-return'}
-async function fixture(t,modern=true) {
+async function fixture(t,modern=true,directory={}) {
+  const signals=new EventEmitter()
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-probes-')),routes=new Map(),effects=[]
   const fiber=new AbortController()
   const calls=[]
@@ -27,9 +28,9 @@ async function fixture(t,modern=true) {
   await apply({
     ...(modern?{fiber:{signal:fiber.signal}}:{}),
     effect(fn){const dispose=fn();if(typeof dispose==='function')effects.push(dispose);return dispose},
-    on:()=>()=>{},agents:{list:()=>[]},
+    on(name,fn){signals.on(name,fn);return ()=>signals.off(name,fn)},agents:{list:()=>[]},
     webServer:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}},
-    llm:{async *stream({signal}) {
+    llm:{...directory,async *stream({signal}) {
       await begin(signal)
       yield {type:'text-delta',text:'OK'}
       yield {type:'finish',reason:{kind:'stop'}}
@@ -42,7 +43,7 @@ async function fixture(t,modern=true) {
     const init=body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}
     return invokeJson(routes.get(path),new Request('http://127.0.0.1'+path,init),peer)
   }
-  return {call,close,calls,fiber,entered:()=>entered.promise,events:routes.get('/api/lianxi/events').handler}
+  return {call,close,calls,fiber,routes,signals,entered:()=>entered.promise,events:routes.get('/api/lianxi/events').handler}
 }
 
 test('已进入卸载的宿主不启动探针，且先前撤权只回拒绝',async t=>{
@@ -370,4 +371,115 @@ test('两个窗口按相同版本同时提交预算，只接受一次',async t=>
   const saved=(await f.call('config')).body
   assert.equal(saved.configRevision,configRevision+1)
   assert.equal(saved.config.dailyLimit,replies.find(r=>r.status===200).body.config.dailyLimit)
+})
+
+async function openCatalog(t,selected) {
+  const reads=[],frames=[]
+  const f=await fixture(t,true,{
+    listProviders:()=>Array.from({length:7},(_,i)=>({id:'p'+i,name:'P'+i,extra:'PRIVATE'})),
+    listModels(id){const gate=Promise.withResolvers();reads.push({id,...gate});return gate.promise},
+    listConfigurableProviders(){throw Error('the stream does not need full settings')},
+  })
+  if (selected) {
+    const saved=await f.call('config',{patch:{chatChannel:'host',chatHostProvider:selected,chatModel:'fixture'}})
+    assert.equal(saved.status,200)
+  }
+  const route=f.routes.get('/api/lianxi/models')
+  const headers={accept:'text/event-stream',host:'localhost'}
+  const request=new Request('http://localhost/api/lianxi/models',{headers})
+  assert.equal((await invokeJson(route,request,{principal:{kind:'member'}})).status,403)
+  assert.equal((await invokeJson(route,new Request(request,{headers:{...headers,origin:'https://unrelated.invalid'}}),TEST_OWNER)).status,403)
+  assert.equal(reads.length,0)
+  const peer=new AbortController()
+  const res=Object.assign(new EventEmitter(),{
+    writeHead(code,h){this.code=code;this.headers=h},
+    write(s){frames.push(JSON.parse(s.slice(5)));return true},
+    end(s){if(s)this.write(s);this.writableEnded=true;this.emit('close')},
+  })
+  route.handler({method:'GET',headers,url:'/api/lianxi/models'},res,{...TEST_OWNER,signal:peer.signal})
+  assert.equal(res.code,200)
+  assert.match(res.headers['content-type'],/^text\/event-stream/)
+  assert.equal(frames[0].providers.length,7)
+  assert.equal(frames[0].providers[6].provider,'p6')
+  assert.doesNotMatch(JSON.stringify(frames),/PRIVATE/)
+  assert.equal(reads.length,4)
+  return {...f,peer,res,reads,frames}
+}
+
+test('先发本机渠道，快候选先到，慢查询、空列表和失败彼此独立',async t=>{
+  const {reads,frames,res}=await openCatalog(t)
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  reads[2].resolve([{id:'quick',name:'立即',private:'PRIVATE'}])
+  await settle()
+  assert.deepEqual(frames[1],{type:'models',provider:'p2',models:[{id:'quick',name:'立即'}]})
+  assert.equal(reads.length,5)
+  reads[1].reject(Error('PRIVATE'))
+  reads[3].resolve([])
+  await settle()
+  assert.equal(reads.length,7)
+  assert.equal(frames.find(r=>r.provider==='p1').models,null)
+  assert.deepEqual(frames.find(r=>r.provider==='p3').models,[])
+  for(const r of reads.slice(4))r.resolve([{id:r.id}])
+  await settle()
+  assert.equal(frames.length,7)
+  assert.ok(!res.writableEnded)
+  reads[0].resolve([{id:'slow'}])
+  await settle()
+  assert.equal(frames.at(-1).reason,'complete')
+  assert.equal(res.writableEnded,true)
+  assert.equal(new Set(reads.map(r=>r.id)).size,7)
+  assert.equal(reads.length,7)
+  assert.doesNotMatch(JSON.stringify(frames),/PRIVATE/)
+})
+
+for(const reason of ['close','revoke','catalog','unload','deadline'])test('停止模型枚举后不再调度或写入 '+reason,async t=>{
+  if(reason==='deadline')t.mock.timers.enable({apis:['setTimeout']})
+  const f=await openCatalog(t)
+  if(reason==='close'){f.res.destroyed=true;f.res.emit('close')}
+  if(reason==='revoke')f.peer.abort()
+  if(reason==='catalog')f.signals.emit('llm/adapters-updated')
+  if(reason==='unload')await f.close()
+  if(reason==='deadline')t.mock.timers.tick(15000)
+  assert.ok(f.res.writableEnded||f.res.destroyed)
+  for(const key of ['close','error','drain'])assert.equal(f.res.listenerCount(key),0)
+  if(reason==='catalog')assert.equal(f.frames.at(-1).reason,'stale')
+  if(reason==='deadline')assert.equal(f.frames.at(-1).reason,'partial')
+  const count=f.frames.length
+  for(const r of f.reads)r.resolve([{id:'LATE'}])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.reads.length,4)
+  assert.equal(f.frames.length,count)
+  assert.doesNotMatch(JSON.stringify(f.frames),/LATE/)
+})
+
+test('前四个渠道全部挂起时仍先查已选渠道，首帧顺序不变，保留四个并发上限',async t=>{
+  const {reads,frames,res}=await openCatalog(t,'p6')
+  assert.deepEqual(frames[0].providers.map(p=>p.provider),['p0','p1','p2','p3','p4','p5','p6'])
+  assert.deepEqual(reads.map(r=>r.id),['p6','p0','p1','p2'])
+  reads[0].resolve([{id:'selected'}])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(frames[1].provider,'p6')
+  assert.equal(frames[1].models[0].id,'selected')
+  assert.deepEqual(reads.slice(1).map(r=>r.id),['p0','p1','p2','p3'])
+  res.emit('close')
+  for (const r of reads.slice(1))r.resolve([])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(reads.length,5)
+})
+
+test('独立私聊同时判读默认关闭，只有所有者可以明确更改',async t=>{
+  const f=await fixture(t)
+  const get=async()=>(await f.call('config')).body
+  const set=(value,peer)=>f.call('config',{patch:{parallelJudgeEnabled:value}},peer)
+  const first=await get()
+  assert.equal(first.config.parallelJudgeEnabled,false)
+  assert.equal((await set(true,{principal:{kind:'member'}})).status,403)
+  assert.equal((await set('true')).status,400)
+  assert.equal((await get()).configRevision,first.configRevision)
+  const on=await set(true)
+  assert.equal(on.status,200)
+  assert.equal(on.body.config.parallelJudgeEnabled,true)
+  assert.equal((await f.call('status')).body.status.config.parallelJudgeEnabled,true)
+  assert.equal((await set(false)).body.config.parallelJudgeEnabled,false)
+  assert.equal(f.calls.length,0)
 })

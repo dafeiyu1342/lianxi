@@ -1378,6 +1378,16 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
       'settings.budget.sleepLimit': '睡眠独立预算（0 = 不限）',
       'settings.budget.bucketSharesHint': '每项填 0 到 1，四项合计不超过 1。',
+      'settings.budget.sum': '合计 {amount} / 1',
+      'settings.budget.range': '每项需要填写 0 到 1 之间的数字。',
+      'settings.budget.over': '合计超过 1，请调低其他份额。',
+      'settings.budget.conflict': '{label}已在别处改为 {value}，请核对后再保存。',
+      'settings.budget.limitFailed': '未能确认保存，上次同步值为 {value}。',
+      'settings.budget.sharesFailed': '份额尚未保存，请核对后再试。',
+      'settings.budget.save': '保存份额',
+      'settings.budget.saveLimit': '保存此值',
+      'settings.budget.replace': '确认覆盖',
+      'settings.budget.draft': '未保存',
       'settings.budget.bucket.muse': '内循环（muse）',
       'settings.budget.bucket.speak': '主动说话（speak）',
       'settings.budget.bucket.sleep': '睡眠（sleep）',
@@ -2519,6 +2529,16 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
       'settings.budget.sleepLimit': 'Sleep separate quota (0 = unlimited)',
       'settings.budget.bucketSharesHint': 'Use 0–1 per share. The total cannot exceed 1.',
+      'settings.budget.sum': 'Total {amount} / 1',
+      'settings.budget.range': 'Enter a number from 0 to 1 for each share.',
+      'settings.budget.over': 'The total exceeds 1. Reduce another share.',
+      'settings.budget.conflict': '{label} changed elsewhere to {value}. Review before saving.',
+      'settings.budget.limitFailed': 'Save unconfirmed. Last synced value was {value}.',
+      'settings.budget.sharesFailed': 'Shares were not saved. Review and try again.',
+      'settings.budget.save': 'Save shares',
+      'settings.budget.saveLimit': 'Save value',
+      'settings.budget.replace': 'Confirm overwrite',
+      'settings.budget.draft': 'Unsaved',
       'settings.budget.bucket.muse': 'Inner loop (muse)',
       'settings.budget.bucket.speak': 'Proactive speak (speak)',
       'settings.budget.bucket.sleep': 'Sleep (sleep)',
@@ -3441,7 +3461,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-time-pair{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(124px,100%),1fr))}
 .lx-time-pair label{display:grid;gap:4px;min-width:0;font-size:12px;color:var(--lx-muted)}
 .lx-time-pair input{box-sizing:border-box;min-width:0;width:100%;min-height:44px;border:1px solid var(--lx-line);border-radius:10px;background:var(--lx-soft);color:var(--lx-ink);font:500 16px var(--lx-sans);font-variant-numeric:tabular-nums;padding:6px 9px}
-.lx-time-pair input[aria-invalid=true]{border-color:var(--lx-danger)}
+.lx-time-pair input[aria-invalid=true],.lx-page [data-lianxi-group=budget] input[aria-invalid=true]{border-color:var(--lx-danger)}
 .lx-time-actions{justify-content:flex-end}
 .lx-time-actions .lx-primary,.lx-time-actions .lx-light-act{min-height:44px;border-radius:12px;font-size:13px;padding:9px 14px}
 .lx-time-actions [role=status]{margin-inline-end:auto;color:var(--lx-muted);font-size:12px}
@@ -8613,6 +8633,122 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
+    function BudgetField({label,value,min,max,disabled,invalid,decimal=false,...events}) {
+      return h('div',{className:'lx-row','data-lianxi-row':'number'},
+        h('span',{className:'lx-row-label'},label),
+        h('input',{className:'lx-input',type:'number',inputMode:decimal?'decimal':'numeric',step:decimal?0.05:1,
+          'aria-label':label,'aria-invalid':invalid,min,max,disabled,value,...events}))
+    }
+
+    function BudgetLimit({name,value,min,max,pending,onSave,t}) {
+      const [edit,setEdit]=useState(null)
+      const [saveFailed,setFailed]=useState(false)
+      const failed=!!edit && saveFailed
+      const [saved,setSaved]=useState(null)
+      const saving=useRef(false)
+      const tr=(key,args)=>t('settings.budget.'+key,args)
+      const label=tr(name)
+      const raw=edit ? edit.text : String(value)
+      const n=Number(raw)
+      const invalid=!!raw && (!Number.isSafeInteger(n) || n<min || n>max)
+      const conflict=edit && edit.from!==value && (!raw || n!==value)
+      const reset=()=>{setEdit(null);setFailed(false);setSaved(null)}
+      useEffect(()=>{
+        if (edit && raw && n===value) {setEdit(null);setFailed(false)}
+        if (saved!==null && saved!==value) setSaved(null)
+      },[value])
+      const change=e=>{
+        const text=e.target.value
+        if (text && Number(text)===value) return reset()
+        setEdit(previous=>({text,from:previous ? previous.from : value}))
+        setFailed(false)
+        setSaved(null)
+      }
+      const commit=async (explicit=false)=>{
+        if (!edit || pending || saving.current) return
+        if (!raw || n===value) return reset()
+        if (invalid || (!explicit && (conflict || failed))) return
+        saving.current=true
+        try {
+          if (await onSave(n)) {
+            setEdit(null)
+            setFailed(false)
+            setSaved(n)
+          } else setFailed(true)
+        } finally { saving.current=false }
+      }
+      return h('div',{'data-lianxi-budget-limit':name},
+        h(BudgetField,{label,value:raw,min,max,disabled:pending,invalid,
+          onChange:change,
+          onBlur:()=>commit(),
+          onKeyDown:e=>{
+            if (e.key==='Enter') {e.preventDefault();commit()}
+            if (e.key==='Escape') reset()
+          }}),
+        (invalid || conflict || failed) && h('p',{className:'lx-notice',role:'alert'},
+          invalid ? min+'–'+max+' · '+t('settings.evolution.invalid') : conflict ? tr('conflict',{label,value}) : tr('limitFailed',{value})),
+        (invalid || conflict || failed || saved===value) && h('div',{className:'lx-time-actions'},
+          saved===value && h('span',{role:'status'},t('settings.saved')),
+          edit && h('button',{type:'button',className:'lx-light-act',disabled:pending,
+            'data-lianxi-budget-action':'reset-'+name,onClick:reset},t('settings.windows.cancel')),
+          (failed || conflict) && !invalid && !!raw && h('button',{type:'button',className:'lx-primary',disabled:pending,
+            'data-lianxi-budget-action':'save-'+name,onClick:()=>commit(true)},tr(conflict?'replace':'saveLimit'))))
+    }
+
+    // 先在本页完成份额之间的调整，只向宿主发送实际改过的项。
+    function BudgetShares({value,pending,onSave,t}) {
+      const [edits,setEdits]=useState({})
+      const [result,setResult]=useState(null)
+      const saving=useRef(false)
+      const tr=(key,args)=>t('settings.budget.'+key,args)
+      const stored={muse:.4,speak:.2,sleep:.2,feel:.2,...value}
+      const keys=['muse','speak','sleep','feel']
+      const raw=key=>edits[key] ? edits[key].text : String(stored[key])
+      const invalid=key=>!raw(key) || !Number.isFinite(Number(raw(key))) || Number(raw(key))<0 || Number(raw(key))>1
+      const total=keys.reduce((sum,key)=>sum+Number(raw(key)),0)
+      const changed=keys.filter(k=>edits[k] && (invalid(k) || Number(raw(k))!==stored[k]))
+      const conflicts=changed.filter(k=>edits[k].from!==stored[k])
+      useEffect(()=>{
+        if (Object.keys(edits).length!==changed.length) setEdits(Object.fromEntries(changed.map(k=>[k,edits[k]])))
+      },[value])
+      const problem=keys.some(invalid)?'range':total>1+1e-9?'over':null
+      const dirty=changed.length>0
+      const save=async ()=>{
+        if (!dirty || pending || saving.current || problem) return
+        const patch=Object.fromEntries(changed.map(k=>[k,Number(raw(k))]))
+        saving.current=true
+        try {
+          if (await onSave(patch)) {setEdits({});setResult(patch)}
+          else setResult(false)
+        } finally {saving.current=false}
+      }
+      return h('details',{className:'lx-pref-allocation'},
+        h('summary',null,t('prefs.shares'),dirty && ' · '+tr('draft')),
+        h('p',{className:'lx-sub'},tr('bucketSharesHint')),
+        keys.map(k=>h(BudgetField,{key:k,label:tr('bucket.'+k),value:raw(k),decimal:true,min:0,max:1,
+          disabled:pending,invalid:invalid(k),onChange:e=>{
+            const text=e.target.value
+            setResult(null)
+            setEdits(previous=>{
+              const next={...previous}
+              if (text && Number(text)===stored[k]) delete next[k]
+              else next[k]={text,from:previous[k] ? previous[k].from : stored[k]}
+              return next
+            })
+          }})),
+        problem && h('p',{className:'lx-notice',role:'alert'},tr(problem)),
+        !problem && conflicts.map(k=>h('p',{key:k,className:'lx-notice',role:'alert'},
+          tr('conflict',{label:tr('bucket.'+k),value:stored[k]}))),
+        !problem && !conflicts.length && dirty && result===false && h('p',{className:'lx-notice',role:'alert'},tr('sharesFailed')),
+        h('div',{className:'lx-time-actions'},
+          problem!=='range' && h('span',{role:'status'},tr('sum',{amount:Number(total.toFixed(9))}),
+            result && Object.keys(result).every(k=>stored[k]===result[k]) && ' · '+t('settings.saved')),
+          h('button',{type:'button',className:'lx-light-act','data-lianxi-budget-action':'reset',
+            disabled:pending || !dirty,onClick:()=>{setEdits({});setResult(null)}},t('settings.windows.cancel')),
+          h('button',{type:'button',className:'lx-primary','data-lianxi-budget-action':'save',
+            disabled:pending || !dirty || !!problem,onClick:save},tr(conflicts.length?'replace':'save'))))
+    }
+
     function TimeWindows({ config, disabled, onCommit, t }) {
       // 仅覆盖编辑中的字段。其它时间跟随实时推送，保存时也不会把旧值写回。
       const [edits, setEdits] = useState({})
@@ -9509,7 +9645,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         },
       ), [])
 
-      const apply = useCallback(async (patch, inline = false) => {
+      const apply = useCallback(async (patch, inline = false, expected) => {
         const sequence = ++configLoad.current
         configRequest.current?.abort()
         configRequest.current = null
@@ -9517,10 +9653,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         checkingReset.current = null
         setPending(true)
         setNotice(null)
-        const result = await postJson('/config', { patch })
+        const result = await postJson('/config', { patch,...revisionOf(expected) })
+        if (Number.isSafeInteger(expected) && result.reason === 'stale' && sequence === configLoad.current) {
+          await load(result.configRevision)
+          setPending(false)
+          return false
+        }
         setPending(false)
         // SSE 触发的新读取优先。旧宿主没有版本号时也按请求先后判断。
         if (sequence !== configLoad.current || previous !== configRevisionRef.current) {
+          if (Number.isSafeInteger(expected)) return result.ok === true && result.configRevision === configRevisionRef.current
           if (!inline && result.ok && Number.isSafeInteger(result.configRevision) &&
               result.configRevision === configRevisionRef.current) setNotice({kind:'ok',text:t('settings.saved')})
           return result.ok === true
@@ -9541,6 +9683,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
         return result.ok === true
       }, [t,load])
+
+      const budgetSaving = useRef(false)
+      const saveBudget = async patch => {
+        if (pending || budgetSaving.current || (Number.isSafeInteger(checkedRevision) &&
+            (checkedRevision !== configRevisionRef.current || lastOwner.current === false))) return false
+        budgetSaving.current = true
+        try { return await apply(patch,true,checkedRevision) }
+        finally { budgetSaving.current = false }
+      }
 
       const toggle = useCallback((key, next) => {
         const guarded = (DANGER_GUARDS.indexOf(key) >= 0 && next === true)
@@ -9901,52 +10052,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             Number.isSafeInteger(allowance) && allowance > 0 && dailyUsed !== null && h('div',{
               className:'lx-pref-usage-track','aria-hidden':true,
             }, h('span',{style:{transform:'scaleX('+Math.min(1,dailyUsed/allowance)+')'}})),
-            h(NumberRow, {
-              label: t('settings.budget.dailyLimit'),
-              value: config.dailyLimit,
-              min: 1,
-              max: 999,
-              disabled: pending,
-              onCommit: (next) => apply({ dailyLimit: next }),
-            }),
-            h(NumberRow, {
-              label: t('settings.budget.willpowerLimit'),
-              value: config.willpowerLimit ?? 3,
-              min: 0,
-              max: 100,
-              disabled: pending,
-              onCommit: (next) => apply({ willpowerLimit: next }),
-            }),
-            h(NumberRow, {
-              label: t('settings.budget.sleepLimit'),
-              value: config.llmLimits?.sleep ?? 10,
-              min: 0,
-              max: 999,
-              disabled: pending,
-              onCommit: (next) => apply({ llmLimits: { sleep: next } }),
-            }),
+            h(BudgetLimit,{name:'dailyLimit',value:config.dailyLimit,min:1,max:999,pending,t,
+              onSave:dailyLimit=>saveBudget({dailyLimit})}),
+            h(BudgetLimit,{name:'willpowerLimit',value:config.willpowerLimit ?? 3,min:0,max:100,pending,t,
+              onSave:willpowerLimit=>saveBudget({willpowerLimit})}),
+            h(BudgetLimit,{name:'sleepLimit',value:config.llmLimits?.sleep ?? 10,min:0,max:999,pending,t,
+              onSave:sleep=>saveBudget({llmLimits:{sleep}})}),
             h(CacheUsage, { t }),
-            h('details', {className:'lx-pref-allocation'},
-              h('summary',null,t('prefs.shares')),
-              h('p', {className:'lx-sub'}, t('settings.budget.bucketSharesHint')),
-            ['muse', 'speak', 'sleep', 'feel'].map((bucket) => h(NumberRow, {
-              key: bucket,
-              label: t('settings.budget.bucket.' + bucket),
-              value: config.bucketShares?.[bucket] ?? { muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2 }[bucket],
-              min: 0,
-              max: 1,
-              float: true,
-              step: 0.05,
-              disabled: pending,
-              onCommit: (next) => apply({
-                bucketShares: {
-                  muse: 0.4, speak: 0.2, sleep: 0.2, feel: 0.2,
-                  ...(config.bucketShares || {}),
-                  [bucket]: next,
-                },
-              }),
-            })),
-            ),
+            h(BudgetShares,{value:config.bucketShares,pending,t,onSave:bucketShares=>saveBudget({bucketShares})}),
           ),
         ),
 

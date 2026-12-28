@@ -337,12 +337,12 @@ limitInput2.props.onBlur()
 await flush()
 check('失焦提交了新值', writes.length === 1 && writes[0].dailyLimit === 50, JSON.stringify(writes))
 
-// 另一个 NumberRow 没被这次输入带跑
+// 其他设置仍保留原值
 const tree15 = await getTree()
 const tidyInput = findNode(tree15, (n) => n.props?.type === 'number' && n.props?.['aria-label'] === '深度整理时刻')
 check('深度整理时刻没被带跑', tidyInput.props.value === '4', tidyInput.props.value)
 
-// 越界值被夹到范围内
+// 预算上限越界时保留输入，不能用邻近值代替用户提交
 writes.length = 0
 const tree16 = await getTree()
 const limitInput3 = findNode(tree16, (n) => n.props?.type === 'number' && n.props?.['aria-label'] === '每日调用上限')
@@ -351,7 +351,13 @@ await flush()
 const tree17 = await getTree()
 findNode(tree17, (n) => n.props?.type === 'number' && n.props?.['aria-label'] === '每日调用上限').props.onBlur()
 await flush()
-check('越界值被夹到上限', writes.length === 1 && writes[0].dailyLimit === 999, JSON.stringify(writes))
+check('越界上限不提交，提示允许范围', !writes.length && (await getHtml()).includes('1–999'), JSON.stringify(writes))
+const acceptedLimit = findNode(await getTree(), n => n.props?.['aria-label'] === '每日调用上限')
+check('保留越界的原始输入供修改', acceptedLimit.props.value === '9999' && acceptedLimit.props['aria-invalid'] === true)
+acceptedLimit.props.onChange({ target:{ value:'999' } })
+findNode(await getTree(), n => n.props?.['aria-label'] === '每日调用上限').props.onBlur()
+await flush()
+check('明确填写 999 后只保存一次', writes.length === 1 && writes[0].dailyLimit === 999, JSON.stringify(writes))
 
 // 时段同时校验，只提交发生变化的值。旧配置中的一位小时应可见。
 writes.length = 0

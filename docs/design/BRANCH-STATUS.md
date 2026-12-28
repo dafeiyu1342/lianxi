@@ -2,12 +2,14 @@
 
 ## 如何选版本
 
-本次候选在 [feat/lianxi-companion-polish](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-companion-polish)，基于 [1.5.0-preview.4 的固定提交](https://github.com/dafeiyu1342/lianxi/tree/3c632ebcee0128a24f4bca7ddd7f5cdb6ab21e67)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
+本次候选在 [perf/lianxi-latency](https://github.com/dafeiyu1342/lianxi/tree/perf/lianxi-latency)，基于 [v1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
 
 下表按固定标签列出可复现的源码。每次验证都由对应历史版本创建临时数据，再由候选代码读回。覆盖早期单体快照、新版整份与增量快照、正常停机，以及支持事件回执的版本在最后一份快照之后的提交。
 
 | 版本 | 标签指向的提交 | 原库格式 | 恢复场景通过数 |
 |---|---|---:|---:|
+| [v1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5) | [`0ddf396e`](https://github.com/dafeiyu1342/lianxi/commit/0ddf396ebe5781538b363abc0dfadb547582d3b9) | 9 | 4 |
+| [v1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4) | [`3c632ebc`](https://github.com/dafeiyu1342/lianxi/commit/3c632ebcee0128a24f4bca7ddd7f5cdb6ab21e67) | 9 | 4 |
 | [v1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3) | [`0e8cba7e`](https://github.com/dafeiyu1342/lianxi/commit/0e8cba7e61b8ce6454359c866b1a8c9832c3325d) | 9 | 4 |
 | [v1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2) | [`cf38ea97`](https://github.com/dafeiyu1342/lianxi/commit/cf38ea97392e6ae46d515854c42a7096d63a742c) | 9 | 4 |
 | [v1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) | [`f76b3fce`](https://github.com/dafeiyu1342/lianxi/commit/f76b3fcece4f4b2b68e541fadba9ebbf1e14c9aa) | 9 | 4 |
@@ -21,6 +23,10 @@
 | [v0.2.0](https://github.com/dafeiyu1342/lianxi/tree/v0.2.0) | [`ee166fed`](https://github.com/dafeiyu1342/lianxi/commit/ee166fed393d77a50b1f8974a22a57a5d58bd324) | 1 | 3 |
 
 **要精确恢复 preview.9 请使用标签。** 同名远端分支 `1.4.0-preview.9` 与标签 `v1.4.0-preview.9` 指向不同提交。分支少四个提交。要恢复 preview.8，请选 `v1.4.0-preview.8`。代码历史不包含个人数据库、凭据或插件运行时产生的文件。回退需配合[升级前留存的同一份数据](../INSTALL.md#6-升级备份回滚)。
+
+## 2026-12-28 preview.6 开始前
+
+`main` 先合入 preview.4，再合入 preview.5，两个标签均保留。主线和标签的四组 CI 分别通过。可查看 [preview.4 主线](https://github.com/dafeiyu1342/lianxi/actions/runs/52282642927)、[preview.4 标签](https://github.com/dafeiyu1342/lianxi/actions/runs/52283221382)、[preview.5 主线](https://github.com/dafeiyu1342/lianxi/actions/runs/52283267676) 和 [preview.5 标签](https://github.com/dafeiyu1342/lianxi/actions/runs/52283891851)。此时公开历史共有 24 个分支、13 个标签和 199 个提交。
 
 ## 2026-12-28 preview.5 开始前
 
@@ -89,4 +95,4 @@
 
 所有列出分支的本地与远端提交一致。原有 11 个功能分支和一个整合分支均可从主线追溯。没有删除分支、工作区或备份。若日后清理，须先重新检查工作区和远端状态，并由所有者逐项确认。
 
-当前候选的数据库格式为 9。白名单共 68 个字段，包含 13 个模型字段、40 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场索引继续指向已发布版本。
+当前候选的数据库格式为 9。白名单共 69 个字段，包含 13 个模型字段、41 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场索引继续指向已发布版本。

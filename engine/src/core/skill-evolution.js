@@ -137,22 +137,25 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
 
   // 只认仍可见的同一私聊原件、已收录的助手输出和独立真人回执。解绑不合并历史样本。
+  const evidenceSource=
+    ' FROM skill_feedback f '+
+    'JOIN experiences a ON a.revision=f.prior_revision AND a.session_hash=f.owner_hash '+
+    'JOIN experiences b ON b.revision=f.revision AND b.session_hash=f.owner_hash '+
+    'JOIN observed_replies r ON r.event_key=f.reply_key '+
+    'JOIN nodes x ON x.id=a.memory_id JOIN nodes y ON y.id=b.memory_id '+
+    "WHERE a.source='human' AND b.source='human' "+
+    "AND a.event_key IS NOT NULL AND b.event_key IS NOT NULL AND a.revision<b.revision "+
+    "AND x.silenced=0 AND y.silenced=0 AND x.layer='contextual' AND y.layer='contextual' "+
+    "AND x.session=y.session AND x.sensitivity IN ('internal','public') AND y.sensitivity IN ('internal','public') "+
+    "AND x.verification_state IS NOT 'rejected' AND y.verification_state IS NOT 'rejected' "
+  const readable=(scope,r)=>sessionKey(r.session)===scope &&
+    (!canRead || (canRead(r.previous,r.session) && canRead(r.feedback,r.session)))
+  const evidenceRows=store.prepare(
+    'SELECT f.revision,b.at,a.memory_id AS previous,b.memory_id AS feedback,f.reply_key AS answer,'+
+    'x.session AS session,x.content AS question,y.content AS correction'+evidenceSource+
+    'AND f.owner_hash=? AND f.category=? AND f.proposal_id IS ? ORDER BY f.revision DESC LIMIT 3')
   function evidence(scope,category,id) {
-    return store.prepare(
-      'SELECT f.revision,b.at,a.memory_id AS previous,b.memory_id AS feedback,f.reply_key AS answer,'+
-      'x.session AS session,x.content AS question,y.content AS correction FROM skill_feedback f '+
-      'JOIN experiences a ON a.revision=f.prior_revision AND a.session_hash=f.owner_hash '+
-      'JOIN experiences b ON b.revision=f.revision AND b.session_hash=f.owner_hash '+
-      'JOIN observed_replies r ON r.event_key=f.reply_key '+
-      'JOIN nodes x ON x.id=a.memory_id JOIN nodes y ON y.id=b.memory_id '+
-      "WHERE f.owner_hash=? AND f.category=? AND f.proposal_id IS ? AND a.source='human' AND b.source='human' "+
-      "AND a.event_key IS NOT NULL AND b.event_key IS NOT NULL AND a.revision<b.revision "+
-      "AND x.silenced=0 AND y.silenced=0 AND x.layer='contextual' AND y.layer='contextual' "+
-      "AND x.session=y.session AND x.sensitivity IN ('internal','public') AND y.sensitivity IN ('internal','public') "+
-      "AND x.verification_state IS NOT 'rejected' AND y.verification_state IS NOT 'rejected' "+
-      'ORDER BY f.revision DESC LIMIT 3'
-    ).all(scope,category,id).filter(r=>sessionKey(r.session)===scope &&
-      (!canRead || (canRead(r.previous,r.session) && canRead(r.feedback,r.session))))
+    return evidenceRows.all(scope,category,id).filter(r=>readable(scope,r))
   }
 
   const proof=refs=>sign(['skill-evidence',...refs.map(r=>[r.revision,r.at,r.previous,r.feedback,r.answer,r.question,r.correction])])
@@ -370,16 +373,33 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const samples=refs.map(r=>excerpts.get(r.revision)).filter(x=>x?.scope===row.owner_hash)
     return samples.length===3 ? samples.map(x=>x.sample) : null
   }
-  function progress() {
-    const rows=store.prepare('SELECT owner_hash,category FROM skill_feedback WHERE proposal_id IS NULL '+
-      'GROUP BY owner_hash,category ORDER BY max(revision) DESC LIMIT 80').all()
-    return rows.flatMap(({owner_hash:scope,category})=>{
-      if (!POLICY_CATEGORIES.includes(category)) return []
-      const refs=evidence(scope,category,null)
-      if (!refs.length) return []
-      return [{scope:scopeLabel(scope),category,count:refs.length,required:3,lastAt:refs[0].at,
-        improving:!!current(scope,category),waiting:refs.length===3}]
-    })
+  // 同窗同类只检查最新三份可核依据。按组内最大 revision 排序，同一组连续，进度不读取正文。
+  const learning=store.prepare(
+    'SELECT f.owner_hash AS scope,f.category,b.at,a.memory_id AS previous,b.memory_id AS feedback,x.session,'+
+    'MAX(f.revision) OVER (PARTITION BY f.owner_hash,f.category) AS latest'+evidenceSource+
+    'AND f.proposal_id IS NULL ORDER BY latest DESC,f.revision DESC')
+  function progress(state,page) {
+    const size=80
+    let latest,group,seen,total=0,rows=[]
+    for (const r of learning.iterate()) {
+      if (r.latest!==latest) { latest=r.latest; group=null; seen=0 }
+      if (++seen>3 || !POLICY_CATEGORIES.includes(r.category) || !readable(r.scope,r)) continue
+      if (!group) {
+        group={scope:r.scope,category:r.category,count:0,lastAt:r.at}
+        // 只保留当前或所请求的一页。撤回后页数缩短，最后一页自然接替。
+        if (Math.floor(total/size)<page) {
+          if (rows.length===size) rows=[]
+          rows.push(group)
+        }
+        total++
+      }
+      group.count++
+    }
+    const pages=Math.max(1,Math.ceil(total/size))
+    state.progressPagination={page:Math.min(page,pages),pages,total}
+    state.progress=rows.map(({scope,category,count,lastAt})=>({
+      scope:scopeLabel(scope),category,count,required:3,lastAt,improving:!!current(scope,category),waiting:count===3,
+    }))
   }
 
   const useStats=store.prepare('SELECT count(*) AS applied,count(*) FILTER(WHERE corrected=1) AS corrected '+
@@ -438,9 +458,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
   }
   const allItems=listing(''), openItems=listing(" WHERE state NOT IN ('rejected','rolled_back')")
-  function overview(peer,page=1) {
+  function overview(peer,page=1,progressPage=1) {
     if (!owner(peer)) return fail('forbidden')
-    if (!validPage(page)) return fail('invalid')
+    if (!validPage(page) || !validPage(progressPage)) return fail('invalid')
     try {
       const on=enabled(), list=on?allItems:openItems
       const {total}=list.count.get()
@@ -451,7 +471,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if (pages>1 || page>1) state.pagination={page:currentPage,pages,total}
       if (!on) return {ok:true,state}
       state.autoAdopt=automatic()
-      state.progress=progress()
+      progress(state,progressPage)
       try { state.quota=meter().quota }
       catch (error) { state.quotaError=failure(error).reason }
       if (!healthy) state.quotaError='integrity'
@@ -459,13 +479,13 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     } catch { return fail('integrity') }
   }
 
-  function act(body,peer,page=1) {
+  function act(body,peer,page=1,progressPage=1) {
     if (!owner(peer)) return fail('forbidden')
-    if (!validPage(page) || !valid(body)) return fail('invalid')
+    if (!validPage(page) || !validPage(progressPage) || !valid(body)) return fail('invalid')
     if (!enabled() && !free(body.action)) return fail('disabled')
     const result=change(body,'owner')
     if (result.ok) registerReview(result.row,false)
-    return result.ok?overview(peer,page):result
+    return result.ok?overview(peer,page,progressPage):result
   }
 
   function update(row,revision,actor,action,charge,permissionKind) {

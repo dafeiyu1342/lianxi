@@ -15,11 +15,17 @@ export function registerSkillEvolution(ctx,{engine,apiBase,owner,sameOrigin,json
       if (!['GET','POST'].includes(req.method)) return fail(405,'method-not-allowed')
       const api=engine.brain?.skillEvolution
       if (!api) return fail(503,'unsupported')
-      let pages
-      try { pages=new URL(req.url,'http://localhost').searchParams.getAll('page') }
+      let params
+      try { params=new URL(req.url,'http://localhost').searchParams }
       catch { return fail(400,'invalid') }
-      if (pages.length>1 || (pages.length && !/^[1-9]\d*$/u.test(pages[0]))) return fail(400,'invalid')
-      const page=pages.length?Math.min(Number(pages[0]),Number.MAX_SAFE_INTEGER):1
+      const readPage=key=>{
+        const values=params.getAll(key)
+        if (!values.length) return 1
+        if (values.length!==1 || !/^[1-9]\d*$/u.test(values[0])) return null
+        return Math.min(Number(values[0]),Number.MAX_SAFE_INTEGER)
+      }
+      const page=readPage('page'), progressPage=readPage('progressPage')
+      if (!page || !progressPage) return fail(400,'invalid')
       let body
       if (req.method==='POST') {
         if (!jsonAction(req)) return fail(415,'json-required')
@@ -28,7 +34,7 @@ export function registerSkillEvolution(ctx,{engine,apiBase,owner,sameOrigin,json
         if (!owner(peer) || !sameOrigin(req)) return fail(403,'forbidden')
       }
       try {
-        const result=req.method==='GET' ? api.overview(peer,page) : api.act(body,peer,page)
+        const result=req.method==='GET' ? api.overview(peer,page,progressPage) : api.act(body,peer,page,progressPage)
         if (result.ok) return sendJson(res,200,result)
         return codes.has(result.reason) ? fail(codes.get(result.reason),result.reason) : fail(500,'verification-failed')
       } catch { return fail(500,'verification-failed') }

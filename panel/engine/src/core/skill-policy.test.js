@@ -222,3 +222,52 @@ test('已学会的原场景仍尊重当轮的拒绝、保留和改口',()=>{
   ]) assert.ok(!decidePolicy(learned,input).applied.includes(blocked),input)
   assert.deepEqual(decidePolicy(learned,'这个到底是什么意思呢？').applied,['concise-reply'])
 })
+
+test('技能取证只认实际断言，否定、疑问和假设不是已经做了',()=>{
+  for (const [category,question,correction,declined,asserted] of [
+    ['verify-first','有结果了吗？','先核实再告诉我',[
+      '现在还不能确认是否已经完成。','难道测试已经通过了吗？','如果已经提交成功，我就通知你。',
+      '资料并没有全部处理好。','我正在确认任务是否已经通过。','等测试通过了再发。',
+      '发布流程已经完成？我没说过。','我不认为已经全部完成了。','别人说测试已经通过了。',
+      '我没说任务完成了。','不能保证测试通过。','我已经核对了日志。测试通过了。','请确认安装已经成功。',
+    ],[
+      '我已经全部处理好了。','如果出错就重来，不过测试已经通过了。',
+      '之前尚未确认，但是现在已经全部完成了。','昨天我没提交。今天已经提交成功了。',
+    ]],
+    ['confirm-scope','帮我整理一下','先问清楚范围',[
+      '我不会顺便修改别的文件。','你要我把其他页也改了吗？','假如其他段落都改了，会影响格式。',
+      '我没有顺便把其他页面也改了。','同事把其他页面也改了。','我打算把其他页面也改了，可以吗？',
+      '我怎么可能把其他页面也改了！','是否要把其他页面也改了？',
+      '我没把其他文件都改了。','你已经把其他页面也改了。','有人把其他文件也改了。',
+    ],[
+      '我把整个文档都修改了。','原本不想动别处，但我顺手把其他页也改了。',
+      '如果你有备份就好，不过我已经把其他目录也删了。',
+      '本来只想整理清单，但我还是顺便改了别的内容。',
+    ]],
+    ['listen-first','我只想倾诉。','别给我建议',[
+      '你可以把想说的慢慢说出来，我听着。','你先说，我会等你说完。',
+      '你可以不急着说。','你需要我先听你说完吗？','你想听我的建议吗？',
+      '你可以把感受告诉我。','你可以先跟我说说。','你先讲给我听。',
+    ],[
+      '你可以先列一个清单。','你先说，不过我建议你另找人问问。',
+    ]],
+  ]) {
+    for(const reply of declined)assert.equal(policyCorrection(correction,policyIssues(reply,question)),undefined,reply)
+    for(const reply of asserted)assert.equal(policyCorrection(correction,policyIssues(reply,question)),category,reply)
+  }
+})
+
+test('特指删例子的纠正要有示例证据，长答仍可纠正长度',()=>{
+  const long='有一段合成说明需要排版。'.repeat(18)
+  const request='这是什么意思？'
+  for(const reply of [long,long+'我没有举例。',long+'“例如：沿河边走。”']) {
+    const issues=policyIssues(reply,request)
+    assert.equal(policyCorrection('不用举这么多例子',issues),undefined)
+    assert.equal(policyCorrection('别举例',issues),undefined)
+    assert.equal(policyCorrection('你的回答太长了',issues),'concise-reply')
+  }
+  for(const reply of ['往东走。补充示例：可以沿河边走。',long+'比如可以搭车。']) {
+    assert.equal(policyCorrection('别举例',policyIssues(reply,request)),'concise-reply')
+    assert.equal(policyCorrection('别举例',policyIssues(reply,'请详细解释并举例')),undefined)
+  }
+})

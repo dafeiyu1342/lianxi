@@ -560,7 +560,7 @@ globalThis.fetch = online
   let delayed, fault
   globalThis.fetch=async (url,init)=>{
     const base='/api/lianxi/skill-evolution'
-    if (![base,base+'?page=2'].includes(url) || init.mode!=='same-origin' || init.redirect!=='error') throw Error('技能页面只允许同源端点')
+    if (![base,base+'?page=2',base+'?progressPage=2',base+'?page=2&progressPage=2'].includes(url) || init.mode!=='same-origin' || init.redirect!=='error') throw Error('技能页面只允许同源端点')
     urls.push(url)
     calls.push(init.method==='POST'?JSON.parse(init.body):init.method)
     if (delayed) return delayed(init)
@@ -676,9 +676,27 @@ globalThis.fetch = online
   await press(pick('skill-page','prev'))
   check('回第一页沿用原路由并切到有记录的分类',urls.at(-1)==='/api/lianxi/skill-evolution' && calls.at(-1)==='GET'
     && html().includes('窗 B8') && pick('skill-view','pending').props['aria-pressed']===true)
+  state.progressPagination={page:1,pages:2,total:81}
+  state.progress=Array.from({length:80},(_,i)=>({scope:'进度窗 '+i,category:'listen-first',count:2,required:3}))
+  await refresh()
+  await press(pick('skill-view','progress'))
+  check('收集中单独显示全量组数',html().includes('81 组') && html().includes('进度窗 79'))
+  state.progressPagination.page=2
+  state.progress=[{scope:'早期进度',category:'listen-first',count:1,required:3}]
+  await press(pick('skill-page','next'))
+  check('学习进度第二页不切换提案页',urls.at(-1).endsWith('?progressPage=2') && calls.at(-1)==='GET'
+    && html().includes('早期进度') && !html().includes('进度窗 79'))
+  await press(pick('skill-view','pending'))
+  check('返回提案保留提案第一页',pick('skill-page','prev').props.disabled && html().includes('窗 B8'))
+  state.pagination.page=2
+  state.items=[old]
+  await press(pick('skill-page','next'))
+  await press(pick('skill-view','progress'))
+  await refresh()
+  check('两类页码分别保留',urls.at(-1).endsWith('?page=2&progressPage=2') && html().includes('早期进度'))
   fault='forbidden'
   await refresh()
-  check('失权后收回旧内容且不回显错误正文',html().includes('需要面板所有者权限') && !html().includes('窗 B8') && !html().includes('PRIVATE'))
+  check('失权后收回旧内容且不回显错误正文',html().includes('需要面板所有者权限') && !html().includes('窗 B8') && !html().includes('早期进度') && !html().includes('PRIVATE'))
   let release,signal
   delayed=init=>new Promise(resolve=>{release=resolve;signal=init.signal})
   await refresh()

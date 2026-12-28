@@ -289,3 +289,49 @@ test('技能分页保留原私聊的早期待审及生效项，停用后仍可�
   assert.deepEqual(api.activeRules(a),[])
   assert.ok(f.brain.audit.verify().ok)
 })
+
+test('收集中按有效的原窗进度独立翻页，撤回来源后空尾页退回且不消费额度',async t=>{
+  const f=fixture(t)
+  await f.corrections(3,direct)
+  const api=f.brain.skillEvolution
+  const initial=f.state()
+  const {id,revision}=initial.items[0]
+  const command={id,revision,action:'draft'}
+  for (const p of [0,-2,'2',1.5,NaN,Infinity,null]) {
+    assert.equal(api.overview(owner,1,p).reason,'invalid')
+    assert.equal(api.act(command,owner,1,p).reason,'invalid')
+  }
+  assert.equal(api.overview({principal:{kind:'member'}},1,2).reason,'forbidden')
+  assert.equal(api.act(command,{...owner,signal:AbortSignal.abort()},1,2).reason,'forbidden')
+  await f.corrections(2,short,b)
+  const first=f.state().progress[0]
+  for(let i=0;i<81;i++) await f.corrections(1,short,'progress-window-'+i)
+  const head=f.state()
+  assert.deepEqual(head.progressPagination,{page:1,pages:2,total:82})
+  assert.equal(head.progress.length,80)
+  assert.equal(head.pagination,undefined)
+  const tail=api.overview(owner,1,2).state
+  assert.deepEqual(tail.progressPagination,{page:2,pages:2,total:82})
+  assert.deepEqual(tail.progress.map(row=>row.count),[1,2])
+  assert.deepEqual(tail.progress[1],first)
+  assert.equal(new Set([...head.progress,...tail.progress].map(row=>row.scope)).size,82)
+  assert.doesNotMatch(JSON.stringify(tail.progress),/window-|fixture-|合成|问题|太长/)
+  assert.deepEqual(api.overview(owner,1,9999).state,tail)
+  assert.deepEqual(tail.quota,initial.quota)
+  const written=api.act(command,owner,2,2).state
+  assert.deepEqual(written.pagination,{page:1,pages:1,total:1})
+  assert.deepEqual(written.progress,tail.progress)
+  assert.equal(written.quota.used,initial.quota.used+1)
+  const remove=f.brain.store.prepare("UPDATE nodes SET silenced=1 WHERE session=?")
+  assert.ok(remove.run('progress-window-80').changes)
+  assert.ok(remove.run('progress-window-79').changes)
+  const reduced=api.overview(owner,1,2).state
+  assert.deepEqual(reduced.progressPagination,{page:1,pages:1,total:80})
+  assert.equal(reduced.progress.length,80)
+  assert.deepEqual(reduced.progress.at(-1),first)
+  assert.deepEqual(reduced.progress.slice(0,78),head.progress.slice(2))
+  f.brain.config.selfEvolutionEnabled=false
+  const disabled=api.overview(owner,1,2).state
+  assert.equal(disabled.progress,undefined)
+  assert.equal(disabled.progressPagination,undefined)
+})

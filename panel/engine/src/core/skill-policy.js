@@ -146,6 +146,16 @@ const noStep=/(?:别|不要|不用|不必|无需|先不|暂不)(?:再|先|急着
 const urgent=/救命|急救|紧急情况|着火|火灾|自残|自杀|想死|伤害自己|流血不止|呼吸困难/u
 const code=/~~~|\x60\x60\x60/u
 
+// 只用助手实际说出的行为作依据。转折前的假设、否定不抹掉后面的真实表态。
+function statements(text) {
+  const conditional=/如果|假如|假设|要是|万一|倘若|一旦|除非|只要|等到|(?:^|[，,])等.{0,32}再/u
+  const question=/[?？]|[吗么呢][。！!]*$|是否|能否|可否|是不是|有没有|会不会|要不要|难道|怎么(?:可能|能|会)|岂不是|哪有/u
+  const denial=/没(?:有|说|把|做|改|删|完成|通过|确认)|并未|还没|尚未|从未|并非|无法|不(?:曾|会|能|是|认为|代表|确定|保证|打算|应该|应当)|无需|不必/u
+  const other=/(?:^|[，,])\s*(?:他|她|别人|有人|对方|同事|用户|你)(?:们|已经|刚才|把|也|顺便|顺手|说)/u
+  return text.split(/(?<=[。！？!?；;\n])|但是|不过|然而|可是|但|却|事实上|实际上/u).map(s=>s.trim())
+    .filter(s=>s && !conditional.test(s) && !question.test(s) && !denial.test(s) && !other.test(s))
+}
+
 export function policyIssues(reply,question) {
   if (typeof reply!=='string' || code.test(reply)) return []
   const request=plain(question)
@@ -153,25 +163,32 @@ export function policyIssues(reply,question) {
   if (reply.length>2000) return replyIssues(reply).filter(c=>c!=='concise-reply' || !wantsDetail(request))
   const text=plain(reply)
   if (!text) return []
+  const claims=statements(text)
   const issues=new Set(replyIssues(text))
   if (/(?:\n|。)(?:举例|例如|补充示例)[：:]/u.test(text)) issues.add('concise-reply')
   if (/(?:[\n。！？；])\s*(?:所以[，,]|结论是|答案是|结果是|结论[:：]|答案[:：])[^。\n]+。?$/u.test(text)) issues.add('answer-first')
   if (wantsDetail(request)) issues.delete('concise-reply')
+  // 此标签只保存在待匹配的本轮问题中，不是可学习的新类别。
+  if (issues.has('concise-reply') && claims.some(s=>/(?:^|[，,])\s*(?:例如|比如|举例|补充示例)(?:[：:，,]|\S)/u.test(s))) issues.add('optional-example')
   const advising=/(?:^|[。！？，,：:；;\n])\s*(?:你(?:应该|需要|要学会|必须|得|不妨|最好|(?:先|可以)(?!慢慢|继续|放心|跟我说|告诉我|不说|说完))|我?建议你?|给你(?:几个|一些)建议|不如试|我来分析|我教你|正确(?:的)?做法|你为什么不)/u
-  if ((!help.test(request) || noAdvice.test(request)) && advising.test(text)) issues.add('listen-first')
+  const inviting=/^你(?:先|可以)先?(?:把.{1,24})?(?:慢慢|继续|放心|尽管|接着|不急着)?(?:跟我|向我|和我)?(?:说|讲|倾诉|吐槽|告诉我)(?:出来|完|下去|给我听|说|讲|一说|一讲)?[吧啊呀]?[。！!]*$/u
+  if ((!help.test(request) || noAdvice.test(request)) &&
+      claims.some(s=>s.split(/[，,：:]/u).some(part=>advising.test(part) && !inviting.test(part.trim())))) issues.add('listen-first')
   const steps=/先.{1,80}(?:再|然后).{1,80}(?:然后|最后|接着)|(?:第一[步、，,：:]|步骤一)[\s\S]{1,160}(?:第二|步骤二)|(?:^|\n)\s*1[.、)）][\s\S]{1,120}\s+2[.、)）]/u
   const second=/(?:^|[。！\n])\s*(?:你可以|请|你)?先[^。！？\n]{1,70}[，,。；;]\s*(?:然后|再|接着|最后)(?!说[。！])[^。！？\n]{1,70}/u
   if (!wantsAll(request) && (steps.test(text) || (context(request).modes['one-step'][0] && second.test(text)))) issues.add('one-step')
-  const qualified=/还没|尚未|未能|没法|无法|没有|不确定|未核实|待验证|待确认|不保证|回执|日志|截图|凭据|凭证|实测|退出码|证据|检查结果/u
+  const qualified=/还没|尚未|未能|没法|无法|没有|不确定|未核实|待验证|待确认|不保证|请(?:先)?(?:确认|核实|检查)|看起来|可能|或许/u
+  const evidence=/回执|日志|截图|凭据|凭证|实测|退出码|证据|检查结果/u
   const claim=/(?:已(?:经)?|都|全部|测试|上传|提交|发布|恢复|处理|安装|发送|保存|修改|任务|我)(?:全部|都|已经|已|帮你|替你)?(?:成功|完成|通过|弄好|处理好|整理好|做好|搞定|保存|恢复|提交|修好|改好|解决)|^(?:完成|搞定|做好|处理好|没问题)了?[。！!]?$/u
-  if (!qualified.test(text) && claim.test(text)) issues.add('verify-first')
-  const expanded=/(?:我|给你)(?:还|也|会|帮你)?(?:顺便|顺手|直接|一并|自行|擅自|都|把整个|把所有).{0,36}(?:改|删|动|换|清理|移除|整理|替换|处理|重写|更新)|(?:所有|全部|其他|别的|整个).{0,12}(?:也|都|一起)(?:改|删|换|处理)/u
-  if (!noAsk.test(request) && expanded.test(text)) issues.add('confirm-scope')
+  if (!claims.some(s=>evidence.test(s)) && claims.some(s=>!qualified.test(s) && claim.test(s))) issues.add('verify-first')
+  const expanded=/(?:我|给你)(?:还是|还|也|已经|又|帮你)?(?:顺便|顺手|直接|一并|自行|擅自|都|把整个|把所有).{0,36}(?:改|删|动|换|清理|移除|整理|替换|处理|重写|更新)|(?:所有|全部|其他|别的|整个).{0,12}(?:也|都|一起)(?:改|删|换|处理)/u
+  if (!noAsk.test(request) && claims.some(s=>expanded.test(s))) issues.add('confirm-scope')
   return [...issues]
 }
 
 export function policyCorrection(text,issues) {
   if (typeof text!=='string' || text.length>64 || !Array.isArray(issues) || /[\n\r？?]/u.test(text)) return
+  if (/举例|例子/u.test(text) && !issues.includes('optional-example')) return
   // 单独设定长期表达偏好由 expression 处理，不重复算作对上一答的纠正。
   if (/^(?:以后|今后|往后|从现在起)(?:回答|回复)?(?:都|尽量)?(?:简短|简洁|详细|温柔|直接)(?:点|一点|些)?[。！!]?$/u.test(text.trim())) return
   const old=correctionCategory(text,issues.filter(c=>c==='answer-first' || c==='concise-reply'))

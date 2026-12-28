@@ -554,3 +554,77 @@ test('复盘期间额度被其他任务消耗，未发的剩余步骤全部停�
   assert.equal(f.brain.llm.usage().used,2)
   assert.equal(f.brain.llm.usage().buckets.muse.used,1)
 })
+
+test('三次同类核实与越界的否定句不能成草案，真实违规才计入',async t=>{
+  for (const [question,feedback,ignored,actual] of [
+    ['进展如何？','先核实再告诉我',['还不能确认测试是否已经通过。','如果测试通过了，就继续。','你是说测试已经通过了吗？'],'测试已经通过了。'],
+    ['帮我整理一下','先问清楚范围',['我不会顺便改其他页面。','其他页面也改了吗？','假如其他页面也改了，排版会变。'],'我顺便把其他页面也改了。'],
+  ]) {
+    const f=fixture(t)
+    for(const answer of [...ignored,actual]){
+      const q=await f.send(question)
+      const id=randomUUID()
+      f.brain.noteReply(answer,{windowId:a,eventId:id,excludeId:q.memoryId})
+      await f.brain.endTurn(a,{turnId:id,turn:1,seq:2})
+      await f.send(feedback)
+      await f.brain.endTurn(a)
+      assert.equal(f.state().items.length,0)
+      assert.equal(f.state().quota.used,0)
+      assert.equal(f.state().progress[0]?.count??0,answer===actual?1:0)
+    }
+  }
+})
+
+test('三次纠正按明确做法投票，原窗重启和撤回后仍使用已签名的版本',async t=>{
+  const f=fixture(t)
+  async function train(corrections){
+    for(const feedback of corrections){
+      const q=await f.send('请帮我整理一下。')
+      const id=randomUUID()
+      f.brain.noteReply('我顺便把其他页面也改了。',{windowId:a,eventId:id,excludeId:q.memoryId})
+      await f.brain.endTurn(a,{turnId:id,turn:1,seq:2})
+      await f.send(feedback)
+      await f.brain.endTurn(a)
+    }
+    f.restart()
+    return f.state().items[0]
+  }
+  async function check(yes,no){
+    await f.send('改动以前先确认范围。')
+    assert.match(f.brain.skillHint(a),yes)
+    assert.doesNotMatch(f.brain.skillHint(a),no)
+    await f.brain.endTurn(a)
+    for(const [input,w] of [['先确认范围。',b],['只讨论思路，别问我范围。',a]]){
+      await f.send(input,w)
+      assert.equal(f.brain.skillHint(w),'')
+      await f.brain.endTurn(w)
+    }
+  }
+  const target=/影响范围最大的一个歧义/, boundary=/先复述获准范围/
+  const one=await train(['先问清楚范围','改之前先跟我确认范围','不要擅自改其他地方'])
+  assert.equal(one.active,true)
+  assert.match(one.method,target)
+  assert.match(one.markdown,target)
+  assert.doesNotMatch(one.markdown,/其他页面/)
+  await check(target,boundary)
+  const two=await train(['别擅自改','先问我','不要自作主张'])
+  assert.equal(two.active,true)
+  assert.match(two.method,boundary)
+  await check(boundary,target)
+  assert.ok(f.act('rollback',two).ok)
+  f.restart()
+  await check(target,boundary)
+  assert.equal(f.state().quota.used,8)
+  assert.ok(f.brain.audit.verify().ok)
+})
+
+test('具体做法需要两票，补充要求优先于问题描述，冲突不猜',async()=>{
+  const {localMethod}=await import('../engine/src/core/skill-context.js')
+  const votes=(category,...list)=>localMethod(category,list.map(correction=>({correction})))
+  assert.equal(votes('confirm-scope','先问清楚范围，别擅自改','先问我','不要擅自改'),'target')
+  assert.equal(votes('confirm-scope','先问清楚范围','别擅自改','别直接动'),null)
+  assert.equal(votes('answer-first','先说答案，先说结论','先说答案','先说结论'),null)
+  assert.equal(votes('verify-first','先核对再说完成','先核实再说完成','别随便报喜'),'source')
+  assert.equal(votes('one-step','一次只说下一步','先说第一步','一步一步来'),'start')
+  assert.equal(votes('concise-reply','别举例','不用举这么多例子','你的回复太长了'),'focus')
+})

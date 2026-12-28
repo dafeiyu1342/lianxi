@@ -22,10 +22,10 @@ export function planOf(row) {
 const preferences={
   'listen-first':{space:/听我|说完|倾诉|吐槽/u,present:/建议|分析|道理|说教/u},
   'answer-first':{choice:/答案|结果/u,evidence:/太绕|绕远|委婉|直接|结论/u},
-  'one-step':{pause:/一步一步|一次|一口气|一下子/u,start:/第一步|下一步|只.*一步/u},
-  'verify-first':{state:/没做完|没完成|报喜|说完成/u,source:/核实|核对|检查|验证|先测/u},
-  'confirm-scope':{boundary:/擅自|顺便|范围|边界/u,target:/先问|问清楚|跟我确认/u},
-  'concise-reply':{summary:/简短|简洁|重点|短一点/u,deduplicate:/太长|啰嗦|罗嗦|冗长|废话|长篇/u},
+  'one-step':{pause:/一步一步|一步步|一次一步|一口气|一下子/u,start:/第一步|下一步|只.*一步/u},
+  'verify-first':{state:/没做完|没完成|报喜|谎报进度|(?:别|不要)(?:再)?说完成/u,source:/核实|核对|检查|验证|先测/u},
+  'confirm-scope':{boundary:/擅自|顺便|自作主张|扩大范围|超出范围|改错地方|直接动手/u,target:/先问|问清楚|跟我确认|和我确认|先确认|先弄清楚/u},
+  'concise-reply':{summary:/简短|简洁|重点|短一点/u,deduplicate:/太长|啰嗦|罗嗦|冗长|废话|长篇/u,focus:/举例|例子/u},
 }
 
 export function localMethod(category,refs) {
@@ -33,7 +33,13 @@ export function localMethod(category,refs) {
   const votes=refs.map(({session,correction})=>{
     const prefix='['+session+'] '
     const words=session && correction.startsWith(prefix) ? correction.slice(prefix.length) : correction
-    return Object.keys(preferences[category]).find(id=>preferences[category][id].test(words))
+    const methods=preferences[category]
+    const matches=Object.keys(methods).filter(id=>methods[id].test(words))
+    if (matches.length<2) return matches[0]
+    // 一条纠正只有一票。先看明确要求的动作，仍有多个方向时不替用户选择。
+    const requests=words.split(/[，,、；;。]/u).filter(s=>/先|只说|告诉我|听我|简短|简洁|重点/u.test(s) && !/别|不要|不用|没/u.test(s))
+    const chosen=matches.filter(id=>requests.some(s=>methods[id].test(s)))
+    return chosen.length===1 ? chosen[0] : null
   })
   return votes.find(id=>id && votes.filter(v=>v===id).length>=2) ?? null
 }

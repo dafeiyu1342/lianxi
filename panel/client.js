@@ -1470,6 +1470,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.failed': '本次操作未确认。请刷新核对来源、审计和导出目录。',
       'settings.skills.workspace': '技能进度',
       'settings.skills.pages': '技能记录翻页',
+      'settings.skills.progressPages': '学习进度翻页',
+      'settings.skills.progressPageInfo': '第 {page}/{pages} 页，共 {total} 组',
       'settings.skills.pageInfo': '第 {page}/{pages} 页，共 {total} 条',
       'settings.skills.pageEmpty': '本页没有这类技能。',
       'settings.skills.recentProgress': '这里显示最近 80 组学习进度。',
@@ -2600,6 +2602,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.failed': 'Could not confirm the result. Refresh and check the evidence, audit log and export folder.',
       'settings.skills.workspace': 'Skill activity',
       'settings.skills.pages': 'Skill record pages',
+      'settings.skills.progressPages': 'Learning progress pages',
+      'settings.skills.progressPageInfo': 'Page {page}/{pages} · {total} groups',
       'settings.skills.pageInfo': 'Page {page}/{pages} · {total} records',
       'settings.skills.pageEmpty': 'No matching skills on this page.',
       'settings.skills.recentProgress': 'Showing the 80 most recent learning groups.',
@@ -8722,7 +8726,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       },[active,standalone,model,paused,running,pending,busy,confirm,review])
       if (!active) return null
 
-      async function send(body,why='action',page=review?.pagination?.page) {
+      async function send(body,why='action',page=review?.pagination?.page,progressPage=review?.progressPagination?.page) {
         if (request.current || (body && (pending || latest.current!==review))) return
         const controller=new AbortController()
         request.current=controller
@@ -8734,7 +8738,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setFailure(null)
         if (why!=='sync') setNotice(null)
         try {
-          const query=Number.isSafeInteger(page) && page>1 ? '?page='+page : ''
+          const params=new URLSearchParams()
+          if (Number.isSafeInteger(page) && page>1) params.set('page',page)
+          if (Number.isSafeInteger(progressPage) && progressPage>1) params.set('progressPage',progressPage)
+          const query=params.size ? '?'+params : ''
           const result=await fetch(API_BASE+'/skill-evolution'+query,{
             method:body?'POST':'GET',signal:controller.signal,cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',
             ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}),
@@ -8755,9 +8762,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setView(changed ? skillGroup(changed) : null)
             setNotice(tr('saved'))
           } else if (why==='refresh') setNotice(tr('refreshed'))
-          else if (why==='page') {
+          else if (why==='page' || why==='progress') {
             setSource(null)
-            if (!data.state.items.some(row=>skillGroup(row)===view)) setView(null)
+            if (why==='progress') setView('progress')
+            else if (!data.state.items.some(row=>skillGroup(row)===view)) setView(null)
             pageStart.current?.scrollIntoView?.({block:'nearest'})
           }
         } catch {
@@ -8905,17 +8913,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           groups.push({name,items:name==='progress' ? (review.enabled ? review.progress : []) : review.items.filter(row=>skillGroup(row)===name)})
         }
       }
-      const pages=review?.pagination
-      const paged=pages?.pages>1
       const current=groups.find(g=>g.name===view) ||
-        (paged && groups.find(g=>g.name!=='progress' && g.items.length)) || groups.find(g=>g.items.length) || groups[0]
+        (review?.pagination?.pages>1 && groups.find(g=>g.name!=='progress' && g.items.length)) || groups.find(g=>g.items.length) || groups[0]
+      const learning=standalone && current?.name==='progress'
+      const pages=learning ? review?.progressPagination : review?.pagination
+      const paged=pages?.pages>1
       function pager(top) {
         if (!paged) return null
         const page=pages.page
         const link=(name,n)=>h('button',{type:'button',className:'lx-light-act','data-lianxi-skill-page':name,
-          disabled:pending || busy || !!confirm || n<1 || n>pages.pages,onClick:()=>send(null,'page',n)},t('vault.'+name))
-        return h('nav',{className:'lx-skill-pages','aria-label':tr('pages'),ref:top?pageStart:null},
-          link('prev',page-1),h('span',{className:'lx-sub',role:top?'status':undefined},tr('pageInfo',pages)),link('next',page+1))
+          disabled:pending || busy || !!confirm || n<1 || n>pages.pages,
+          onClick:()=>learning ? send(null,'progress',undefined,n) : send(null,'page',n)},t('vault.'+name))
+        return h('nav',{className:'lx-skill-pages','aria-label':tr(learning?'progressPages':'pages'),ref:top?pageStart:null},
+          link('prev',page-1),h('span',{className:'lx-sub',role:top?'status':undefined},
+            tr(learning?'progressPageInfo':'pageInfo',pages)),link('next',page+1))
       }
       const controls=h('div',{className:'lx-skill-controls'},
         standalone && config.selfEvolutionEnabled===true && h(SwitchRow,{
@@ -8961,16 +8972,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         pager(true),
         standalone && current && h('div',{className:'lx-skill-groups',role:'group','aria-label':tr('workspace')},
           groups.map(group=>h('button',{type:'button',key:group.name,'data-lianxi-skill-view':group.name,
-            'aria-pressed':group===current,onClick:()=>setView(group.name)},tr(group.name),h('b',null,String(group.items.length))))),
+            'aria-pressed':group===current,onClick:()=>setView(group.name)},tr(group.name),
+            h('b',null,String(group.name==='progress' && review.progressPagination ? review.progressPagination.total : group.items.length))))),
         standalone && current && !current.items.length && h('p',{className:'lx-sub',role:'status'},
           tr(paged && current.name!=='progress' ? 'pageEmpty' : enabled ? current.name+'Empty' : 'ready')),
-        standalone && current?.name==='progress' && current.items.length===80 && h('p',{className:'lx-sub'},tr('recentProgress')),
+        learning && !pages && current.items.length===80 && h('p',{className:'lx-sub'},tr('recentProgress')),
         standalone && current && current.items.length>0 && h('ul',{className:'lx-list lx-evolution-content',key:current.name},
           current.items.map(current.name==='progress'?progress:item)),
         standalone && current && (current.name==='progress' || !groups.some(g=>g.items.length)) && examples(),
         !standalone && review?.items.length===0 && h('p',{className:'lx-sub',role:'status'},tr('empty')),
         !standalone && review?.items.length>0 && h('ul',{className:'lx-list lx-evolution-content'},review.items.map(item)),
-        (standalone ? current && current.name!=='progress' && current.items.length>6 : review?.items.length>6) && pager(false),
+        (standalone ? current && current.items.length>6 : review?.items.length>6) && pager(false),
         !standalone && controls,
         confirm && h(ConfirmDialog,{title:tr(confirm.hint==='recheckHint'?'recheckTitle':confirm.payload.action+'Title'),
           body:[tr(confirm.category),confirm.scope,tr(confirm.hint)].filter(Boolean).join(' · '),

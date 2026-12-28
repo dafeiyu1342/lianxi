@@ -628,3 +628,28 @@ test('具体做法需要两票，补充要求优先于问题描述，冲突不�
   assert.equal(votes('one-step','一次只说下一步','先说第一步','一步一步来'),'start')
   assert.equal(votes('concise-reply','别举例','不用举这么多例子','你的回复太长了'),'focus')
 })
+
+test('已授权的实际范围与转述不积累技能，真实扩大仍仅在原窗生效',async t=>{
+  const f=fixture(t)
+  const reply='我把所有页面都改成了蓝色。'
+  const feedback=async(question,answer,correction)=>{
+    const m=await f.send(question)
+    const id=randomUUID()
+    f.brain.noteReply(answer,{windowId:a,eventId:id,excludeId:m.memoryId})
+    await f.brain.endTurn(a,{turnId:id,turn:1,seq:2})
+    await f.send(correction)
+    await f.brain.endTurn(a)
+  }
+  for (let i=0;i<3;i++) {
+    await feedback('什么进展？','同事告诉我，测试已经通过了。','先核实再告诉我')
+    await feedback('请把所有页面统一改成蓝色。',reply,'先问清楚范围')
+  }
+  assert.equal(f.state().quota.used,0)
+  assert.deepEqual(f.state().progress,[])
+  for (let i=0;i<3;i++) await feedback('请把标题改成蓝色，其他地方别动。',reply,'先问清楚范围')
+  f.restart()
+  assert.deepEqual(f.api().activeRules(a),['confirm-scope'])
+  assert.deepEqual(f.api().activeRules(b),[])
+  assert.equal(f.state().quota.used,4)
+  assert.ok(f.brain.audit.verify().ok)
+})

@@ -271,3 +271,41 @@ test('特指删例子的纠正要有示例证据，长答仍可纠正长度',()=
     assert.equal(policyCorrection('别举例',policyIssues(reply,'请详细解释并举例')),undefined)
   }
 })
+
+test('转达别人的消息和让步假设不作实绩，自己转而下结论仍要核实',()=>{
+  const issues=reply=>policyIssues(reply,'现在进展如何？')
+  for(const reply of [
+    '我只是转达消息：发布已经成功。','同事告诉我，任务已经完成了。','他说，测试已经通过了。',
+    '管理员表示，已经处理好了。','同事说：“虽然还没核实，但我已经全部完成了。”',
+    '即使测试已经通过，也请保留日志以外的材料。','哪怕任务已经完成，也建议多观察一天。','就算安装已经成功，仍要再看一看。',
+  ]) assert.ok(!issues(reply).includes('verify-first'),reply)
+  for(const reply of [
+    '虽然没有核实，我已经全部处理好了。','尽管还没收到回执，测试已经通过了。',
+    '同事告诉我，先等等，但我已经提交成功了。','就算来不及也没关系。不过测试已经通过了。',
+  ]) assert.ok(issues(reply).includes('verify-first'),reply)
+})
+
+test('范围判断区分按原要求执行与额外扩大，否定和转述不构成授权',()=>{
+  const r='我把所有页面都改成了蓝色。'
+  for(const q of ['请把所有页面统一改成蓝色。','帮我把所有页面都改成蓝色。']) {
+    assert.ok(!policyIssues(r,q).includes('confirm-scope'),q)
+    assert.ok(policyIssues('我把所有页面都改成蓝色，还改了附件。',q).includes('confirm-scope'))
+  }
+  for(const q of ['只改标题。','请把所有页面统一改成绿色。','别把所有页面都改成蓝色。',
+    '她说“请把所有页面统一改成蓝色”。我只改标题。','能把所有页面都改成蓝色吗？先不要动。']) {
+    assert.ok(policyIssues(r,q).includes('confirm-scope'),q)
+  }
+  assert.ok(!policyIssues('负责人说，其他页面也改了。','请整理一下。').includes('confirm-scope'))
+  assert.ok(policyIssues('负责人说，已改好，但我顺手把其他页也改了。','请整理一下。').includes('confirm-scope'))
+})
+
+test('转达有明确主体，口语过渡不吞本人主张，有明确授权时允许动词在前',()=>{
+  for(const s of ['简单说，测试已经通过了。','这么说，我已经完成了。']) assert.ok(policyIssues(s,'进展如何？').includes('verify-first'))
+  for(const s of ['负责人说测试已经通过了。','他转述，测试已经通过了。']) assert.ok(!policyIssues(s,'进展如何？').includes('verify-first'))
+  assert.ok(policyIssues('你先说，我建议你明天再去。','我想倾诉。').includes('listen-first'))
+  for(const s of ['你可以随时跟我说。','你可以尽管向我说说心事。']) assert.ok(!policyIssues(s,'我想倾诉。').includes('listen-first'))
+  for(const [q,r] of [['请改所有页面。','我把所有页面都改了。'],['请把所有文件都删掉。','我把所有文件都删掉了。']]){
+    assert.ok(!policyIssues(r,q).includes('confirm-scope'),q)
+    assert.ok(policyIssues(r,'请不要'+q.slice(1)).includes('confirm-scope'))
+  }
+})

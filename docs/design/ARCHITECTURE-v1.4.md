@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）架构与数据契约
 
-> 1.5.0-preview.3 沿用 1.4 的整体架构和数据库格式 9。当前变化与验证范围见[预览验收](PREVIEW-1.5.0-3.md)。
+> 1.5.0-preview.4 沿用 1.4 的整体架构和数据库格式 9。当前变化与验证范围见[预览验收](PREVIEW-1.5.0-4.md)。
 > 本文档说明子系统、数据契约和演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---

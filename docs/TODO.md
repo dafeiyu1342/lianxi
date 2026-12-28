@@ -20,7 +20,7 @@
 - [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
   - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
-  - 本轮已有[两组 120 虚拟日、4 小时 10 分钟真实时钟和恢复演练](design/PREVIEW-1.5.0-3.md)。本地模型样例不足以确认外部服务商的效果和费用。尚需跨天实机观察，暂不据合成输入调整 `scars` 与 `detours`。保留[历史压力数据](design/EVAL-AND-SOAK-REPORT.md)。
+  - preview.3 已有[两组 120 虚拟日、4 小时 10 分钟真实时钟和恢复演练](design/PREVIEW-1.5.0-3.md)。本地模型样例不足以确认外部服务商的效果和费用。尚需跨天实机观察，暂不据合成输入调整 `scars` 与 `detours`。保留[历史压力数据](design/EVAL-AND-SOAK-REPORT.md)。
 - [x] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
   - 默认关闭，所有者可在「设置 → 日常节律」切换。[八题对照和代理盲审](design/LOCAL-PROMPT-REVIEW.md)已完成，切题表现有波动，不能保证某个模型的回复质量。
 - [x] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)
@@ -42,7 +42,8 @@
 
 ## 已完成里程碑
 
-- [x] **1.5.0-preview.3 分支候选**　[请求隔离、技能回测、陪伴校准与运行稳定性](design/PREVIEW-1.5.0-3.md)。库格式不变，原版 DSH 的直接跟进队列仍有已知边界。
+- [x] **1.5.0-preview.4 分支候选**　[DSH 0.4 适配、按服务核对密钥、技能纠正与预算检查](design/PREVIEW-1.5.0-4.md)。保留格式 9，真实账号消息和付费质量验证仍待安排。
+- [x] **1.5.0-preview.3**　[请求隔离、技能回测、陪伴校准与运行稳定性](design/PREVIEW-1.5.0-3.md)。库格式不变，原版 DSH 的直接跟进队列仍有已知边界。
 
 - [x] **1.5.0-preview.2**　[对话模型连接](design/PROVIDERS.md#模型连接与排查)。宿主请求携带独立临时标识，测试遵守配置上限，区分配置已保存和实际接通。数据库格式 9。
 - [x] **1.5.0-preview.1**　[设置与偏好](INSTALL.md#找到模型与预算)。对话模型和调用预算从首页直达，手机逐项编辑，宽屏左右分栏。数据库格式 9。

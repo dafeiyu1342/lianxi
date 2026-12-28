@@ -1,6 +1,6 @@
 # DSH 的单次请求参考
 
-安装 `1.5.0-preview.3` 面板后，受测的原版 DSH 已能按请求提供参考。通常无需制作独立副本。这里的快照指模型上下文中的动态参考。用来重启恢复的磁盘快照仍按原来的周期保留。
+安装 `1.5.0-preview.4` 面板后，受测的原版 DSH 已能按请求提供参考。通常无需制作独立副本。这里的快照指模型上下文中的动态参考。用来重启恢复的磁盘快照仍按原来的周期保留。
 
 | 环境 | 本轮参考与摘要 | 需要做什么 |
 |---|---|---|
@@ -46,6 +46,21 @@ Memory
 具体规则见[恢复旧事与撤回](../../docs/design/MEMORY-TIERS.md)和[档案册](../../docs/design/PROFILES.md)。同一请求中的技能提示不会跟着查档一起提供。
 
 ## 本地复验
+
+先核对 [DSH 0.4.0-rc.1 的升级说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)。原生与 PTC 工具使用宿主已有的注册表。鲢汐只在 `tools` 服务上注册工具，未增加第二份注册表。原生模式暴露四个工具。PTC 模式通过宿主的 `run_code` 调用工具，搜索的 `query` 为字符串，`limit` 可省略或为 1–5 的整数。无论哪种模式，群聊只能看到鲢汐的搜索工具。
+
+使用已安装的原版宿主和包内运行时检查注册、参数、权限、撤销和重载。两个受测宿主均要求 Node.js `^24.22.3 || >=26.13.1`。本地使用 24.24.0。工具测试使用固定的合成输入和内存中的测试引擎，不读取真实会话或请求外部服务。
+
+```bash
+source="$(npm root -g)/@deepseek-ai/dsh"
+node integrations/dsh/prepare.mjs --verify-host "$source"
+node scripts/verify-agent-loop.mjs --root "$source" --tools-native
+node scripts/verify-agent-loop.mjs --root "$source" --tools-ptc
+```
+
+只想检查安装或打开网页，可用[原版试装](../../docs/INSTALL.md#用独立-web-配置试装)。`--stock` 会创建独立的空白配置，不写宿主安装目录。省略该选项时才复制宿主。
+
+### 请求与压缩
 
 从项目根目录运行。需要可用的 Node.js、已安装的完整 DSH 和一个可写的临时目录。示例适用于 Linux 或 macOS 的 npm 全局安装。若 DSH 安装在其他位置，把 `source` 改为含 DSH 自身 `package.json` 与 `node_modules` 的目录。副本的磁盘用量与原安装相近。
 

@@ -2,12 +2,13 @@
 
 ## 如何选版本
 
-本次候选在 [feat/lianxi-continuity](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-continuity)，基于 [v1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
+本次候选在 [feat/lianxi-reliable-learning](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-reliable-learning)，基于 [v1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)。候选包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
 
 下表按固定标签列出可复现的源码。每次验证都由对应历史版本创建临时数据，再由候选代码读回。覆盖早期单体快照、新版整份与增量快照、正常停机，以及支持事件回执的版本在最后一份快照之后的提交。
 
 | 版本 | 标签指向的提交 | 原库格式 | 恢复场景通过数 |
 |---|---|---:|---:|
+| [v1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3) | [`0e8cba7e`](https://github.com/dafeiyu1342/lianxi/commit/0e8cba7e61b8ce6454359c866b1a8c9832c3325d) | 9 | 4 |
 | [v1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2) | [`cf38ea97`](https://github.com/dafeiyu1342/lianxi/commit/cf38ea97392e6ae46d515854c42a7096d63a742c) | 9 | 4 |
 | [v1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) | [`f76b3fce`](https://github.com/dafeiyu1342/lianxi/commit/f76b3fcece4f4b2b68e541fadba9ebbf1e14c9aa) | 9 | 4 |
 | [v1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/v1.4.0-preview.9) | [`7c2fa6bc`](https://github.com/dafeiyu1342/lianxi/commit/7c2fa6bcd5a817dd1458fe60dba7432df7386d54) | 9 | 4 |
@@ -21,9 +22,13 @@
 
 **要精确恢复 preview.9 请使用标签。** 同名远端分支 `1.4.0-preview.9` 与标签 `v1.4.0-preview.9` 指向不同提交。分支少四个提交。要恢复 preview.8，请选 `v1.4.0-preview.8`。代码历史不包含个人数据库、凭据或插件运行时产生的文件。回退需配合[升级前留存的同一份数据](../INSTALL.md#6-升级备份回滚)。
 
-## 2026-12-28 分支盘点
+## 2026-12-28 preview.4 开始前
 
-下表记录推送本轮候选前的 GitHub 分支。以 `main` 的 `cf38ea97` 为基准，原有 21 个分支的独有提交数均为 0，10 个历史标签的目标提交也都可从主线追溯。只保留和核对，不移动旧标签、强推或删除工作区。
+`main`、`feat/lianxi-continuity` 与 `v1.5.0-preview.3` 对应同一提交 `0e8cba7e`。22 个分支和 11 个标签的原提交都可以从主线追溯。Node 22.13 和 24.24 分别通过上表 39 个合成升级、恢复与重启场景。老版本没有存储的数据无法从快照中补出。
+
+## 2026-12-28 preview.3 分支盘点
+
+下表记录推送 preview.3 候选前的 GitHub 分支。以 `main` 的 `cf38ea97` 为基准，原有 21 个分支的独有提交数均为 0，10 个历史标签的目标提交也都可从主线追溯。只保留和核对，不移动旧标签、强推或删除工作区。
 
 | 远端分支 | 盘点提交 | 本地检出情况 |
 |---|---|---|

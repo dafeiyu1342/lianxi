@@ -4,14 +4,14 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版源码见[预览分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-continuity)。已发布的 [preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-3.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版源码见[预览分支](https://github.com/dafeiyu1342/lianxi/tree/feat/lianxi-reliable-learning)。已发布的 [preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-4.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 ## 0. 你需要什么
 
 | 需要 | 说明 |
 |---|---|
-| Node.js ≥ 22.13 | 引擎使用 `node:sqlite`。本地测试覆盖 Node 22.13.0 和 24.24.0。 |
-| 一个能装本地 bundle 的 DSH | 面板是 DSH 的 bundle 插件。引擎本身**不依赖** DSH，也能独立运行。 |
+| 独立引擎需要 Node.js ≥ 22.13 | 引擎使用 `node:sqlite`。本地测试覆盖 Node 22.13.0 和 24.24.0。 |
+| 使用面板需要 DSH | 已验证 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4。按宿主 `engines.node` 要求，使用 24.22.3 及以后的 24.x，或 26.13.1 及以上。Node 22 和 25 不在这两个宿主的范围内。 |
 | 核心无需 `npm install` | 面板和基本引擎可独立运行。要启用本地向量检索，另需可选依赖与模型权重。 |
 | 大模型 API（可选） | 引擎不内置聊天模型。没有模型时，情绪判断回到本地规则，依赖文本生成的复述和主动联系受限。 |
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch feat/lianxi-continuity --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch feat/lianxi-reliable-learning --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -62,7 +62,9 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 使用宿主所有者账号打开「设置」。手机顶部的「对话模型」和「调用预算」可各自点开，点「全部设置」返回。宽屏选择左侧条目即可编辑。
 
-- **对话模型**先选渠道，再选模型。使用宿主渠道时，直接点「保存并连接」并确认显示「已接通」。只看见模型列表或保存提示无法确认接通。[查看失败原因及处理办法](design/PROVIDERS.md#模型连接与排查)。选择自定义渠道时核对地址、密钥和请求头。自定义渠道共用已保存的主密钥，留空会沿用该密钥。切换渠道或修改地址后需重新输入未保存的密钥。测试调用和保存连接都可能收费。
+- **对话模型**先选渠道，再选模型。使用宿主渠道时，直接点「保存并连接」并确认显示「已接通」。只看见模型列表或保存提示无法确认接通。[查看失败原因及处理办法](design/PROVIDERS.md#模型连接与排查)。选择自定义渠道时核对地址、密钥和请求头。同一服务的不同路径可以继续使用已配对的密钥。换到其他服务时，核对地址并重新输入密钥。测试调用和保存连接都可能收费。
+- **升级后提示密钥不匹配**时，先核对地址。旧配置缺失、损坏或只留有宿主渠道历史时，鲢汐会保留原密钥，等你确认服务后重新填写。主对话、嵌入、画图、搜索分别管理。每项只保存一把，重新填写会替换该项旧值。更换前请在自己的密码管理器中保留备份。
+- **宿主渠道变化**时，打开的模型页只刷新本机清单，不自动改选其他服务。已撤下的渠道保留输入框中的草稿，暂时不能获取列表、测试或连接。恢复渠道后再点「获取列表」。预算页不会因渠道变更自行查询服务商。
 - **调用预算**可调整每日上限和睡眠独立预算。展开「每日额度分配」调整四项份额。技能进化的独立限额仍在「技能」中。
 - **权限与审计**位于「记忆与维护」分组，写闸也在这里。
 
@@ -76,36 +78,18 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ### 用独立 Web 配置试装
 
-**可选的独立副本**还会处理旧消息被跳过后紧跟的新消息。要试这条路径，请从预览包或源码根目录运行下列命令。宿主、AgentLoop 和压缩器必须匹配受测版本，复制需要约 1 GB 空间。可以把 `TMPDIR` 指向数据盘。旧副本请从未修改的对应宿主重新制作。
+先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.5.0-preview.3.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.4.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.4.tgz
 ```
 
-将 `--web` 换成 `--check` 可只验证副本安装。每次都会创建新的试用目录，默认工作区位于该目录的 `work/deepseek-harness/default-workspace`。脚本不会复制现有账户、聊天、模型配置或密钥。
+脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
 
-第一次打开网页时，如果显示「预览版说明」，点「继续」。只想浏览面板时，关闭「开始使用」弹窗，从侧栏打开「鲢汐 · 状态」后点顶部「设置」，无需登录或填写密钥。使用完毕按 Ctrl+C 停止，保留输出的试用目录以便核对。详见[副本校验与限制](../integrations/dsh/README.md)。
+启动后在本机浏览器打开终端里的登录链接，请勿分享。若显示「预览版说明」，点「继续」。关闭「开始使用」弹窗即可浏览。结束时在终端按 Ctrl+C。
 
-**只试装面板**可在全新配置里直接安装 TGZ，不需要复制宿主。原版 DSH 的单次请求和主动队列边界见[兼容说明](../integrations/dsh/README.md)。
-
-以下示例适用于已安装 受测 DSH 与 pnpm 的 Linux 环境。在安装包所在目录运行，临时配置和鲢汐数据均保留在新建目录。复制终端里的本机登录链接，在本机浏览器中打开，勿对外分享。试用结束按 Ctrl+C 退出。
-
-```bash
-(
-  set -eu
-  umask 077
-  package="$PWD/local-lianxi-panel-1.5.0-preview.3.tgz"
-  test -f "$package"
-  trial=$(mktemp -d)
-  mkdir -p "$trial/home" "$trial/work" "$trial/data"
-  export HOME="$trial/home" DSH_HOME="$trial/home/.dsh"
-  export DSH_AGENTS_HOME="$trial/home/.agents" LIANXI_DATA_ROOT="$trial/data"
-  unset LIANXI_ENGINE_ROOT DSH_PROFILE_ROOT LIANXI_PROFILE_ROOT
-  cd "$trial/work"
-  dsh plugin --profile web add --offline --ignore-scripts "$package"
-  dsh --profile web --host 127.0.0.1 --port 0 --no-open
-)
-```
+去掉 `--stock` 可按旧方式生成独立实验副本，需要约 1 GB 空间。仅该副本另处理旧消息被跳过后紧跟的新消息。旧副本请从未修改的对应宿主重新制作。详见[宿主边界与复验](../integrations/dsh/README.md)。
 
 左侧栏只显示「鲢汐 · 状态」。工作和设置在面板顶部。先打开状态，点相册、试播动作，再回主页轻触头顶。相册试播不会更改感受，主页正式互动成功后会出现最近一次感受。
 
@@ -186,7 +170,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.5.0-preview.3.tgz
 
 点顶部「技能」即可查看进度、待审核、使用中和历史。开启持续进化，保留审批裁决和审计链后才会整理新纠正。在「授权与每日限额」里可以分别打开自主采纳和模型复盘，默认都关闭。每天默认共用 30 次，整理、起草、回测和采纳各扣 1 次。可调 0–300，设 0 暂停推进。查看、拒绝和撤回不扣次数。
 
-「用于原私聊」是手动启用入口，「仅导出文件」只保存草稿。开启自主采纳后，通过本地回测与关联复核的规则才可在原私聊自动生效。若另行授权模型复盘，还要通过盲评。首次模型请求只带必要的脱敏方法词和合成任务，每次复盘最多 4 次调用，会使用日常与走神额度。可在「技能」翻页核对或撤回。详见[技能进化](design/SKILL-EVOLUTION.md)。
+「用于原私聊」是手动启用入口，「仅导出文件」只保存草稿。开启自主采纳后，通过本地回测与关联复核的规则才可在原私聊自动生效。若另行授权模型复盘，还要通过盲评。首次模型请求只带必要的脱敏方法词和合成任务，日常与走神额度都至少剩 4 次才开始。执行一步计一次，若中途余量不足则停在草案阶段。可在「技能」翻页核对或撤回。详见[技能进化](design/SKILL-EVOLUTION.md)。
 
 ### 可选的宿主验证
 
@@ -194,7 +178,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.5.0-preview.3.tgz
 
 本机已安装 DSH 时，在项目根目录运行 `node scripts/verify-dsh.mjs` 和 `node scripts/verify-agent-loop.mjs`。找不到全局包时用 `--root` 指定 DSH 包目录。测试只用临时会话、合成输入和进程内模型。它们验证接线与请求顺序，不会发送真实 QQ 消息。
 
-另可运行 `node --no-global-search-paths scripts/verify-panel-dsh.mjs --root /path/to/dsh`，其中目录需包含 DSH 的 `package.json`。该脚本使用宿主的 Cordis 校验配置和三个主区入口，支持用 `--panel /path/to/package` 测试已解包的插件。
+另可运行 `node --no-global-search-paths scripts/verify-panel-dsh.mjs --root /path/to/dsh`，其中目录需包含 DSH 的 `package.json`。该脚本使用宿主的 Cordis 校验配置与侧栏入口，支持用 `--panel /path/to/package` 测试已解包的插件。
 
 ## 4. 配画图 / 搜索（可选）
 
@@ -222,7 +206,7 @@ bash integrations/dsh/preview.sh --web ./local-lianxi-panel-1.5.0-preview.3.tgz
 1. 停止宿主和自动重启，确认没有进程占用写锁。分别保存原版程序、**完整数据目录**和同级的 `<dataRoot>.backup`（若有）。保留数据库及其日志、配置、快照、画作和隐藏文件（包括已有的 `.credentials.key`）。若使用 `LIANXI_ENCRYPTION_KEY` 或 `LIANXI_AUDIT_SECRET`，请单独保管原值，恢复时使用原凭据环境。
 2. 优先在目录副本上试升级。首次打开 v1 至 v8 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 9。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案。v8 增加技能版本及使用记录，保留旧审批和额度。v9 建立空的档案表，保留原来的五层记忆，不在升级时读取聊天正文建档。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
-4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2 和 1.5.0-preview.3 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
+4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2、1.5.0-preview.3 和 1.5.0-preview.4 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
 
 新版本会在同目录创建私有临时文件、硬链接和恢复标记，请使用支持这些操作和原子重命名的本地文件系统。配置保存中断后，启动时先核对文件与审计结果。未提交的修改恢复原值，已提交的保留新值。若出现 `config-recovery-failed`，保留 `.config.pending`、`.config-*.tmp`、正式配置和数据库，先核对外部改动与配套备份。不要强删标记或用默认配置覆盖现场。
 

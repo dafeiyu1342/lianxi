@@ -3,6 +3,7 @@
 | 文档 | 内容 |
 |---|---|
 | [../AGENTS.md](../AGENTS.md) | 编程 Agent 与贡献者协作规范、提示词地图与同步铁律 |
+| [1.5.0-preview.4 验收](design/PREVIEW-1.5.0-4.md) | DSH 0.4 原生与程序化工具、凭据配对、技能复盘额度与历史升级 |
 | [1.5.0-preview.3 验收](design/PREVIEW-1.5.0-3.md) | 请求的隔离范围、草稿质量、盲评限制、运行开销与故障恢复 |
 | [架构与数据契约](design/ARCHITECTURE-v1.4.md) | 1.4 架构及 1.5 的请求、反馈与恢复路径 |
 | [design/STUDIO.md](design/STUDIO.md) | 随笔本、画室、画册、本地画师 `artist/`、`art-ledger.js` 与验收边界 |

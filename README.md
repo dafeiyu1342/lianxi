@@ -11,7 +11,7 @@
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
-  <a href="docs/design/PREVIEW-1.5.0-3.md">本版验收</a> ·
+  <a href="docs/design/PREVIEW-1.5.0-4.md">本版验收</a> ·
   <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -22,17 +22,21 @@
 
 ## 这次更新了什么
 
-**同一轮只带当下需要的参考。** 鲢汐重新判断这一回合需要的记忆、心情和回复方式。上一轮附加的参考不再随对话累积。你和鲢汐已经说过的话仍留在原会话。
+**适配 DSH 0.4。** 宿主增减模型渠道时，设置页会更新，不用关掉重开。原生工具和程序化工具都能识别搜索词与结果数量。群聊里只开放鲢汐搜索。想先试用时，可在[空白配置里启动原版宿主](docs/INSTALL.md#用独立-web-配置试装)，无需复制整套 DSH。
 
-**技能可以继续修正。** 如果同一种做法反复被纠正，鲢汐会比较旧做法与新草稿，检查明确例外和逐字复述。旧规则仍能在「技能」里翻页查看、撤回。
+**换模型服务前，先核对地址。** 对话、云端嵌入、画图和搜索的密钥各自认原服务。更换服务后不会自动沿用上一家的密钥。多开页面时，晚到的连接结果也不会把刚调好的预算改回去。
 
-**陪伴会考虑话是谁说的。** “朋友说他很难过”和“我很难过”会分别判断。连续倾诉时，鲢汐会保留先前的感受，减少重复加重和相同的主动问候。
+**技能从明确的纠正里学。** “同事说，测试已经通过了”和“我确认测试通过”含义不同。鲢汐会先核对是谁在下结论，再决定这次纠正是否计入学习。点开「技能 → 收集中」，可以翻到较早的学习进度。
 
-[查看本版验证范围与限制](docs/design/PREVIEW-1.5.0-3.md) · [历史版本与分支](docs/design/BRANCH-STATUS.md)
+**模型复盘开始前先看余额。** 只有授权了复盘，才会使用对话模型。日常和走神额度各剩至少 4 次才开始，执行一步扣一次。额度不够时，草案留在「待审核」。
+
+[查看本版验证范围与限制](docs/design/PREVIEW-1.5.0-4.md) · [上一版的请求隔离与陪伴校准](docs/design/PREVIEW-1.5.0-3.md) · [历史版本与分支](docs/design/BRANCH-STATUS.md)
 
 ## 调整模型和预算
 
 从宿主渠道选定模型后，点「保存并连接」。看到「已接通」才表示模型确实回复。若提示「已保存，但未接通」，可以根据提示核对登录、额度或输出上限。查看[模型连接与排查](docs/design/PROVIDERS.md#模型连接与排查)。
+
+没有窗口查看时，面板暂停状态采样。鲢汐的作息和引擎心跳继续运行。重新打开即可看到当前状态。
 
 打开「设置」，前两项是**对话模型**和**调用预算**。手机上可以在两页之间直接切换，宽屏上点左侧目录即可。想改温度或查看额度分配，也可以直接搜「温度」或「份额」。
 
@@ -94,7 +98,7 @@
 
 比如你说“别急着分析，先听我说”。开启持续进化、审批裁决和审计后，同一私聊里三次独立纠正能形成候选。她会对比新旧做法，也会检查“先倾听”和“一次一步”能否并用。只想倾诉时先听，明确想要下一步时再答。同类问题再出现，可以继续改版。
 
-在「技能 → 授权与每日限额」分别决定是否**自主采纳**和**允许模型复盘**。两项默认关闭。通过检查的做法只用于原私聊。仅导出文件不会启用技能。整理、起草、回测和采纳各用一次，每日共用 30 次，可调 0–300 次。查看、拒绝和撤回不占技能次数。若允许模型复盘，草案还必须通过盲评。每次复盘最多另用 4 次日常及走神模型额度，服务商可能收费。
+在「技能 → 授权与每日限额」分别决定是否**自主采纳**和**允许模型复盘**。两项默认关闭。通过检查的做法只用于原私聊。仅导出文件不会启用技能。整理、起草、回测和采纳各用一次，每日共用 30 次，可调 0–300 次。查看、拒绝和撤回不占技能次数。若允许模型复盘，草案还必须通过盲评。模型复盘最多调用 4 次，服务商可能收费。
 
 [采纳与撤回规则](docs/design/SKILL-EVOLUTION.md) · [与 dsh-mnemon 的对照](docs/design/MNEMON-COMPARISON.md) · [查看技能联动](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
 
@@ -156,9 +160,9 @@
 
 ## 开始使用
 
-需要 Node.js 22.13 或更高版本。要使用面板，还需要支持本地插件的 DeepSeek Harness（DSH）。面板已经内嵌引擎，基本功能不需要另装依赖。
+使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 下载并解压[本预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-continuity.zip)。旧版可下载 [1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 下载并解压[本预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/feat/lianxi-reliable-learning.zip)。旧版可下载 [1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
@@ -173,11 +177,11 @@
 <details>
 <summary>English introduction</summary>
 
-Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and the [isolated DSH preview](integrations/dsh/README.md).
+Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and a [verified request boundary](integrations/dsh/README.md).
 
-Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. You can also import existing artwork.
+Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. The gallery holds Lianxi’s own work.
 
-Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 7. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with DSH 0.4.0-rc.1 or 0.3.0-rc.4. These hosts require Node.js `^24.22.3 || >=26.13.1`. The standalone engine runs on Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 9. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -205,13 +209,13 @@ Install the bundled `panel/` directory with Node.js 22.13 or newer. **Back up th
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
 | DSH 请求顺序 | 0.3.0-rc.4 和 0.4.0-rc.1 的真实 AgentLoop 搭配进程内回声模型。100 轮对话与 20 次工具调用中每次最多一份动态参考，后续历史与摘要输入均为零份。 |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
-| 1.5 模型连接 | preview.3 用两版原生 DSH 和本地模拟网关验证自动重连、错误分类、渠道切换与取消。preview.2 曾用合成短句在一个实际渠道验证。 |
+| 1.5 模型连接 | preview.4 在隔离配置中检查服务切换、凭据配对、重复提交与取消。preview.2 曾用合成短句在一个实际渠道验证。 |
 | 1.5 设置页 | 隔离 DSH 在 390 像素宽的页面中，设置目录高 1172 像素，原版高 3093 像素。另用中英文合成配置验证窄屏返回、预算切换与渠道密钥隔离，未向服务商发出请求 |
 | 面板测试 | 模拟浏览器套件与独立包检查。另用 Chrome 159、ReactDOM 18.3.1 和临时引擎验证同源服务、子路径、十景视频、触摸、睡眠与工作模式 |
 | 独立运行入口 | 子进程验证了启动、SIGTERM 存快照退出和下次恢复 |
 | 在真实 DSH 里安装面板 | 已从 `.tgz` 安装到全新 Web 配置，验证根路径与 `/ui/` 代理。测试宿主只有本机回环网络 |
 | 模型、画图和搜索 | [DeepSeek 输入缓存实测](docs/design/PROMPT-CACHE.md)使用 4 个成功的合成请求。情绪样例在本机判读，画图与搜索通道仍使用模拟服务 |
-| 时间演化 | 本轮覆盖 30 日对照、两组 120 虚拟日和两套各 4 小时 10 分钟的真实时钟测试。仍需跨天实机观察。[本轮数据](docs/design/PREVIEW-1.5.0-3.md) · [早期压力测试](docs/design/EVAL-AND-SOAK-REPORT.md) |
+| 时间演化 | preview.3 覆盖 30 日对照、两组 120 虚拟日和两套各 4 小时 10 分钟的真实时钟测试。仍需跨天实机观察。[前版数据](docs/design/PREVIEW-1.5.0-3.md) · [早期压力测试](docs/design/EVAL-AND-SOAK-REPORT.md) |
 | Node 22 | 已用最低声明版本 22.13.0 在独立环境验证。实际部署环境另验 |
 | 持续集成 | [GitHub Actions](https://github.com/dafeiyu1342/lianxi/actions/workflows/ci.yml) 检查 Node 22 和 24 在 UTC 与纽约时区的行为。本地另测上海时区与可选模型 |
 

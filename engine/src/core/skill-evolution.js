@@ -415,10 +415,13 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const latest=state!=='approved' || newest(row)
     const online=healthy && collect()
     const active=state==='approved' && latest && online && valid && authorized(row) && passed(row)
-    const pendingReview=state==='evaluated' && policy?.model?.status==='pending'
-    const job=jobs.get(id)
-    const modelReview=pendingReview
-      ? (job ? {status:job.running?'running':'pending'} : {status:'held',reason:'cancelled'}) : policy?.model
+    let modelReview=policy?.model
+    if (modelReview?.status==='pending') {
+      // 拒绝后只保留历史决策，不把签名中的旧排队状态当作仍在运行的任务。
+      const job=jobs.get(id)
+      if (state!=='evaluated') modelReview=null
+      else modelReview=job ? {status:job.running?'running':'pending'} : {status:'held',reason:'cancelled'}
+    }
     const relatedChanged=online && (isPending(state) || (state==='approved' && !active)) &&
       (parentChanged(row) || (row.current_score!==null && changed(row)))
     const blocker=!latest?'superseded':!valid?'withdrawn':!online?'paused':relatedChanged?'related-changed'

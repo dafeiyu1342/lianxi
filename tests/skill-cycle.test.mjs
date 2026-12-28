@@ -781,3 +781,33 @@ test('排队后的复盘不能继承另一条新模型连接',async t=>{
   assert.equal(f.state().items.every(row=>row.modelReview.status==='held' && !row.active),true)
   assert.equal(f.state().quota.used,6)
 })
+
+test('拒绝队首或等待中的复盘，历史项和重启后的页面都不再显示等待',async t=>{
+  for(const rejectFirst of [true,false]){
+    const f=fixture(t,{skillModelReviewEnabled:true})
+    const pending=holdFirstReview(t,f)
+    await f.train('listen')
+    const signal=await pending.started
+    const first=f.state().items[0]
+    await f.train('listen',3,b)
+    const second=f.state().items.find(row=>row.id!==first.id)
+    const target=rejectFirst?first:second
+    const after=()=>f.state().items.find(row=>row.id===target.id)
+    assert.equal(f.act('reject',target).ok,true)
+    const immediate=after()
+    pending.release()
+    await new Promise(resolve=>setImmediate(resolve))
+    const done=after()
+    assert.equal(signal.aborted,rejectFirst)
+    assert.equal(pending.calls.length,rejectFirst?5:4)
+    assert.equal(f.act('retry',done).ok,false)
+    f.restart()
+    for(const row of [immediate,done,after()]){
+      assert.equal(row.state,'rejected')
+      assert.equal(row.active,false)
+      assert.equal(row.canRetry,false)
+      assert.equal(row.modelReview,undefined)
+    }
+    assert.equal(f.brain.audit.verify().ok,true)
+  }
+})

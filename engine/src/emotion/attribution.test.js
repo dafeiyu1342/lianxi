@@ -89,6 +89,13 @@ test('对第三人说的“你”不指鲢汐，保留本人的感受和随后�
     assert.equal(parseJudgeReply(raw,text),null,text)
     assert.notEqual(contextualPraise(text,[{who:'我',text:'我已经安排好了'}],null)?.feedback,'praise',text)
   }
+  assert.equal(parseJudgeReply(raw,'我告诉她，你好优秀。'),null)
+  const ownPraise='我对她说，“你真棒”。我对你说，“你真棒”。'
+  assert.deepEqual(appraiseText(ownPraise).signals,['praise'])
+  assert.equal(contextualPraise(ownPraise,[],null),null)
+  const subtle=JSON.stringify({feelings:{忧:.15},userFeels:{悲:.4}})
+  for (const text of ['我告诉她，你好优秀。现在我心里有点堵。','我对同事说，你真笨。但我自己很不是滋味。'])
+    assert.equal(parseJudgeReply(subtle,text)?.userFeels.悲,.4,text)
   assert.deepEqual(appraiseText('我对同事说： “你真笨，我很难过。”').signals,['sad'])
   assert.deepEqual(appraiseText('我告诉他，你真笨。但我对你说，你真棒。').signals,['praise'])
   assert.deepEqual(appraiseText('我跟她说，我爱你。我对你说，你真笨。').signals,['insult'])

@@ -439,6 +439,7 @@ export function contextualPraise(text, context, judged) {
   if (outside !== text) {
     if (personalStance(outside) || PRAISE.test(outside) || !PRAISE.test(text)
         || !/(?:对.{1,8})?(?:说|讲|夸|评|称赞|喊|写|赞)|台词|引文|原话|转述|引用/u.test(outside)) return null
+    if (/(?:对|向|跟)你说/u.test(outside) && appraiseText(text).signals?.includes('praise')) return null
     const plain = appraiseText(outside)
     if (plain.corrected || plain.nuances.length || Object.keys(plain.feelings).length || Object.keys(plain.userFeels).length) return null
     return { ...plain, feedback:'reported' }
@@ -515,7 +516,7 @@ export function appraiseText(text) {
   const joke=/(?<!不(?:是|在))开(?:个|个小)?玩笑|逗你(?:玩|的)|别当真|不要当真|说笑的/u.test(outsideQuotes(raw)) && !/没开玩笑|不是开玩笑|没在开玩笑/u.test(raw)
   const selfCorrection=/(?:是我|我自己|我)(?:刚才|之前|前面)?(?:说反|说错|搞错|弄错|记错|写错|理解错|口误)/u.test(raw)
   const sarcastic=/才怪|说的是反话|在说反话/u.test(raw) && !/不是(?:说|在说)?反话/u.test(raw)
-  let constrained = original!==raw
+  let constrained = original!==raw || reported.some(([from,to,addressed])=>addressed && /[你您]/u.test(raw.slice(from,to)))
   const feelings = {}
   const userFeels = {}
   const taken = new Uint8Array(raw.length)

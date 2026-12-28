@@ -137,7 +137,7 @@ export function parseJudgeReply(raw, input) {
       if (reading.constrained) {
         // 引文之外若另有本人陈述，不可因前句被排除就抹掉模型读出的隐晦感受。
         const outside=withoutReports(input).replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu,'。')
-        const personal=/(?:^|[，,。；;！？!?\n])\s*(?:但是?|而|可|不过|可是|今天|其实|说起来)*我(?:自己|心里|感到|感觉|倒|反倒|整天|现在心|今天心|也很|有种|既)/u.test(outside)
+        const personal=/(?:^|[，,。；;！？!?\n])\s*(?:但是?|而|可|不过|可是|今天|现在|其实|说起来)*我(?:自己|心里|感到|感觉|倒|反倒|整天|现在心|今天心|也很|有种|既)/u.test(outside)
         if (!personal && !reading.signals) return null
         if (!personal && !reading.corrected) return normalizeJudged({ ...reading, cues:[] })
       }

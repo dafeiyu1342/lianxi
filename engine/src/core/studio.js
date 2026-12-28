@@ -162,16 +162,21 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     const last=page ? (page.lastRequest ? getJob(page.lastRequest) : null) : currentJob(latest.get())
     const missing=last?.paintingId && !ledger.originals().has(last.paintingId)
     const activeId=active?.id ?? running.get()?.request_id
-    return {...quote(page),active:activeId?getJob(activeId):null,latest:missing?null:last}
+    const job=activeId && getJob(activeId)
+    return {...quote(page),active:job?.state==='running'?job:null,latest:missing?null:last}
   }
   function currentJob(row) {
     if (row?.kind!=='paint') return null
-    return jobView(pendingResult?.request_id===row.request_id ? {...row,...pendingResult}:row,ledger.draftId(row.request_id))
+    return jobView(row.state==='running' && pendingResult?.request_id===row.request_id ? {...row,...pendingResult}:row,ledger.draftId(row.request_id))
   }
   const getJob=id=>currentJob(read.get(id))
+  const currentDraft=row=>row?.state==='running' && pendingResult && row.lastRequest===pendingResult.request_id
+    ? {...row,state:pendingResult.state} : row
   // 作品与任务回执在不同存储中。回执写盘失败时只重试登记，不能重新发送绘图请求。
   function flush() {
     if (!pendingResult) return true
+    // 外层事务可能回滚。仅在回执真正落盘后才能清掉待补写结果。
+    if (store.isTransaction) return false
     const {state,result_id,reason,updated,request_id}=pendingResult
     try {
       const result=finish.run(state,result_id,reason,updated,request_id)
@@ -286,7 +291,8 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       const needle=q.trim().toLowerCase()
       if (action==='drafts.list') {
         if (!match('q')) return fail('invalid')
-        const all=ledger.drafts()
+        flush()
+        const all=ledger.drafts().map(currentDraft)
         const items=all.filter(p=>[p.title,p.text].some(x=>x.toLowerCase().includes(needle)))
           .map(({id,title,text,at,version,size,state})=>({id,title,preview:preview(text),at,version,size,state}))
         return ok({items,count:items.length,total:all.length,...jobInfo()})
@@ -300,7 +306,8 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       return ok({items,count:items.length,total:all.length,limit:MAX_PAINTINGS})
     }
     if (action==='drafts.get' && isNote && match('id')) {
-      const row=ledger.draft(id)
+      flush()
+      const row=currentDraft(ledger.draft(id))
       if (!row) return fail('not-artist')
       if (row.state==='succeeded' || row.completed) return fail('already-drawn')
       return ok({draft:{...noteView(row,true),size:row.size,state:row.state},...jobInfo(row)})
@@ -318,6 +325,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       return result
     }
     if (action==='notes.remove' && isNote && validVersion(expectedVersion) && match('id','expectedVersion')) {
+      if (pendingResult && ledger.draftId(pendingResult.request_id)===id) flush()
       if (active?.artist?.draftId===id || ledger.draft(id)?.state==='running') return fail('busy')
       const result=transaction(()=>{
         const removed=notebook.remove(id,expectedVersion)
@@ -345,6 +353,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     }
     if (action==='paint.start') return start(body)
     if (['paint.status','paint.cancel'].includes(action) && validRequest(requestId) && match('requestId')) {
+      if (pendingResult?.request_id===requestId) flush()
       const job=getJob(requestId)
       if (!job || !ledger.hasTicket(requestId)) return fail('not-found')
       if (action==='paint.cancel' && active?.id===requestId) {

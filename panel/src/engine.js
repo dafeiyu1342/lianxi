@@ -650,8 +650,10 @@ export class EngineHost {
       if (typeof releaseModel === 'function') releaseModel()
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
-          (original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled) ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
+      else if ((original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled)) {
+        this.brain.interruptEssay?.({autoOnly:true})
+      }
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',
         'engineEnabled','workModeEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) this.brain.resetSkillReview?.()

@@ -386,3 +386,65 @@ test('内循环清醒空闲后才能自主作画，24 小时内不重复，不�
   assert.equal(calls.length,0)
   assert.equal(brain.memory.count(),0)
 })
+
+for (const terminal of ['cancelled','failed']) {
+  test('回执临时写失败后只补写本地 '+terminal+'，画稿查询、重放和删除保持一致',async t=>{
+    const service=Promise.withResolvers()
+    const {act,ticket,calls,brain,wait,restart}=setup(t,()=>service.promise)
+    const approval=await ticket()
+    const {requestId,draftId:id}=approval
+    assert.ok(act('paint.start',approval).ok)
+    const during=act('drafts.get',{id}).configToken
+    brain.store.exec("CREATE TRIGGER offline BEFORE UPDATE ON studio_requests WHEN OLD.kind='paint' BEGIN SELECT RAISE(ABORT,'busy'); END")
+    if (terminal==='cancelled') assert.equal(act('paint.cancel',{requestId}).job.state,'cancelled')
+    service.resolve(Response.json({error:'fixture'},{status:503}))
+    assert.equal((await wait(requestId)).state,terminal)
+    assert.equal(act('paint.start',approval).job.state,terminal)
+    const pending=act('drafts.get',{id})
+    assert.equal(pending.draft.state,terminal)
+    assert.equal(pending.active,null)
+    assert.equal(act('drafts.list').items[0].state,terminal)
+    assert.equal(act('paint.start',{...approval,configToken:pending.configToken,requestId:randomUUID()}).reason,'storage')
+    assert.equal(calls.length,1)
+    brain.store.exec('DROP TRIGGER offline')
+    const [page,list,job]=await Promise.all([
+      Promise.resolve().then(()=>act('drafts.get',{id})),
+      Promise.resolve().then(()=>act('drafts.list')),
+      Promise.resolve().then(()=>act('paint.status',{requestId})),
+    ])
+    assert.equal(page.draft.state,terminal)
+    assert.equal(list.items[0].state,terminal)
+    assert.equal(page.active,null)
+    assert.equal(list.active,null)
+    assert.deepEqual(page.latest,job.job)
+    assert.equal(job.job.state,terminal)
+    assert.equal(brain.store.prepare("SELECT state FROM studio_requests WHERE request_id=?").get(requestId).state,terminal)
+    for (const configToken of [approval.configToken,during]) {
+      assert.equal(act('paint.start',{...approval,configToken,requestId:randomUUID()}).reason,'config-changed')
+    }
+    restart()
+    assert.equal(act('paint.start',approval).job.state,terminal)
+    assert.equal(act('notes.remove',{id,expectedVersion:1}).ok,true)
+    assert.equal(act('drafts.list').total,0)
+    assert.equal(calls.length,1)
+  })
+}
+
+test('关停时画稿取消回执仍不可写，重启保留未知状态，不重交旧批准',async t=>{
+  const {act,ticket,calls,brain,restart}=setup(t,()=>new Promise(()=>{}))
+  const approval=await ticket()
+  const {requestId,draftId:id}=approval
+  assert.ok(act('paint.start',approval).ok)
+  brain.store.exec("CREATE TEMP TRIGGER offline BEFORE UPDATE ON studio_requests WHEN OLD.kind='paint' BEGIN SELECT RAISE(ABORT,'busy'); END")
+  assert.equal(act('paint.cancel',{requestId}).job.state,'cancelled')
+  restart()
+  const {draft,latest,active}=act('drafts.get',{id})
+  assert.equal(draft.state,'unknown')
+  assert.equal(active,null)
+  assert.equal(latest.draftId,id)
+  assert.equal(latest.requestId,requestId)
+  assert.equal(act('paint.status',{requestId}).job.state,'unknown')
+  assert.deepEqual(act('paint.start',approval).job,latest)
+  assert.equal(act('paint.start',{...approval,requestId:randomUUID()}).reason,'config-changed')
+  assert.equal(calls.length,1)
+})

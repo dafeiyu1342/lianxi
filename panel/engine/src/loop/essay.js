@@ -117,7 +117,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     } catch { return fail('storage') }
 
     const current=new AbortController()
-    pen={id,controller:current}
+    pen={id,auto,controller:current}
     const signal=AbortSignal.any([outer,current.signal,model.signal].filter(Boolean))
     let stateAfter='failed'
     try {
@@ -168,7 +168,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     },
     muse() { return compose('essay:auto:'+randomUUID(),true) },
     get writing() { return pen!==null },
-    interrupt() { pen?.controller.abort() },
+    interrupt({autoOnly=false}={}) { if (pen && (!autoOnly || pen.auto)) pen.controller.abort() },
     close() {
       if (closed) return
       closed=true

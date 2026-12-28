@@ -5,6 +5,8 @@ import { mkdtempSync,rmSync,writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from '../engine/src/core/brain.js'
+import * as configModule from '../engine/src/core/config.js'
+import { EngineHost } from '../panel/src/engine.js'
 import { apply } from '../panel/src/index.js'
 import { createSection } from '../panel/src/cognition.js'
 import { invokeJson,TEST_OWNER } from '../panel/test/mock-http.mjs'
@@ -187,4 +189,66 @@ test('新输入入队即阻止落笔和再次调用，已处理的同编号重�
   assert.ok((await fresh).ok)
   assert.equal(brain.notebook.count(),0)
   assert.equal(brain.llm.usage().buckets.muse.used,1)
+})
+
+function essayHost(t) {
+  const dataRoot=scratch(t,{autoEssayEnabled:true,museEnabled:true,creativeNotesEnabled:true})
+  let time=Date.UTC(2026,5,2,12)
+  const brain=createBrain({dataRoot,now:()=>time})
+  const host=new EngineHost({dataRoot})
+  Object.assign(host,{brain,configModule})
+  t.after(()=>{brain.studio.close();brain.store.close()})
+  const jobs=[]
+  brain.model.connected=()=>true
+  brain.llm.useProvider((_,{signal})=>{
+    const job=Promise.withResolvers()
+    jobs.push({signal,finish:()=>job.resolve(JSON.stringify({title:'细雨',text:'我想把雨声缝在云朵的衣角，听一听夏天的回响。'}))})
+    return job.promise
+  })
+  brain.loop.tick=()=>({state:'awake',reason:'urge',action:{type:'muse'}})
+  return {brain,jobs,save:patch=>host.saveConfig(patch,{actor:'owner'}),
+    async idle(){time+=25*60000;await brain.tickAll()}}
+}
+
+for (const setting of ['museEnabled','autoEssayEnabled']) {
+  test('关闭 '+setting+' 只打断自主随笔，已确认的手动写作继续且不重复扣额',async t=>{
+    const {brain,jobs,save,idle}=essayHost(t)
+    const id=randomUUID()
+    const manual=brain.writeEssay(id)
+    save({[setting]:false})
+    jobs[0].finish()
+    const page=await manual
+    assert.equal(page.ok,true)
+    assert.deepEqual(await brain.writeEssay(id),page)
+    assert.equal(jobs.length,1)
+    assert.equal(brain.llm.usage().buckets.muse.used,1)
+    save({[setting]:true})
+    await idle()
+    assert.equal(jobs.length,2)
+    save({[setting]:false})
+    save({[setting]:true})
+    assert.equal(jobs[1].signal.aborted,true)
+    jobs[1].finish()
+    await new Promise(resolve=>setImmediate(resolve))
+    await idle()
+    assert.equal(jobs.length,2)
+    assert.equal(brain.notebook.count(),1)
+    assert.equal(brain.store.prepare("SELECT state FROM studio_requests WHERE request_id GLOB 'essay:auto:*'").get().state,'cancelled')
+  })
+}
+
+test('工作模式、关闭本子、切模型与自动开关同时更改，原手动随笔不可续写',async t=>{
+  for (const [field,value] of [['creativeNotesEnabled',false],['workModeEnabled',true],['chatModel','other']]) {
+    const {brain,jobs,save}=essayHost(t)
+    const id=randomUUID(), original=brain.config[field]
+    const manual=brain.writeEssay(id)
+    save({[field]:value,autoEssayEnabled:false})
+    save({[field]:original,autoEssayEnabled:true})
+    assert.equal(jobs[0].signal.aborted,true)
+    jobs[0].finish()
+    assert.equal((await manual).reason,'cancelled')
+    assert.equal((await brain.writeEssay(id)).reason,'duplicate')
+    assert.equal(brain.notebook.count(),0)
+    assert.equal(jobs.length,1)
+  }
 })

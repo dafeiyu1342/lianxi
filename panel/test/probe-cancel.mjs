@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {EventEmitter} from 'node:events'
+import {StatusWatcher} from '../src/watch.js'
 import {apply} from '../src/index.js'
 import {invokeJson,TEST_OWNER} from './mock-http.mjs'
 
@@ -40,7 +42,7 @@ async function fixture(t,modern=true) {
     const init=body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{}
     return invokeJson(routes.get(path),new Request('http://127.0.0.1'+path,init),peer)
   }
-  return {call,close,calls,fiber,entered:()=>entered.promise}
+  return {call,close,calls,fiber,entered:()=>entered.promise,events:routes.get('/api/lianxi/events').handler}
 }
 
 test('已进入卸载的宿主不启动探针，且先前撤权只回拒绝',async t=>{
@@ -234,4 +236,101 @@ test('宿主目录变更只查本地渠道。清单过期、成员及撤权时�
   await close()
   assert.equal(events.has('llm/adapters-updated'),false)
   assert.equal(events.has('llm/models-updated'),false)
+})
+
+test('没有面板订阅时零轮询，两个窗口共用采样，重连以当前值为准',t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let reads=0, count=1, deliveries=0
+  const bus=new EventEmitter()
+  const watcher=new StatusWatcher({read:()=>{reads++;return {memory:count}},intervalMs:1000})
+  const source={on(name,listener){bus.on(name,listener);return ()=>bus.off(name,listener)}}
+  watcher.start(source)
+  t.after(()=>watcher.stop())
+  const minute=()=>t.mock.timers.tick(60_000)
+  minute()
+  bus.emit('window:message')
+  watcher.sampleNow('config')
+  assert.equal(reads,0)
+  assert.equal(watcher.timer,null)
+  const first=watcher.subscribe(()=>deliveries++)
+  const second=watcher.subscribe(()=>deliveries++)
+  assert.equal(reads,1)
+  minute()
+  assert.equal(reads,61)
+  assert.equal(deliveries,0)
+  count++
+  bus.emit('experience:committed')
+  assert.equal(deliveries,2)
+  first()
+  count++
+  bus.emit('window:message')
+  assert.equal(deliveries,3)
+  second()
+  const idle=reads
+  assert.equal(watcher.lastPushed,null)
+  assert.equal(watcher.timer,null)
+  minute()
+  count++
+  bus.emit('experience:committed')
+  assert.equal(reads,idle)
+  const end=watcher.subscribe(()=>deliveries++)
+  minute()
+  assert.equal(deliveries,3)
+  count++
+  watcher.sampleNow()
+  assert.equal(deliveries,4)
+  end()
+  watcher.stop()
+  assert.equal(bus.eventNames().length,0)
+})
+
+test('事件流初写失败、连接失效、撤权与卸载均释放心跳和订阅',async t=>{
+  const f=await fixture(t)
+  let watcher
+  const subscribe=StatusWatcher.prototype.subscribe
+  t.mock.method(StatusWatcher.prototype,'subscribe',function(...args){
+    watcher=this
+    return subscribe.apply(this,args)
+  })
+  const ticks=new Set()
+  const originalSet=globalThis.setInterval,originalClear=globalThis.clearInterval
+  t.mock.method(globalThis,'setInterval',(fn,ms,...args)=>{
+    const timer=originalSet(fn,ms,...args)
+    if(ms===15000)ticks.add(timer)
+    return timer
+  })
+  t.mock.method(globalThis,'clearInterval',timer=>{ticks.delete(timer);originalClear(timer)})
+  const open=(failAt=Infinity)=>{
+    let writes=0
+    const peer=new AbortController()
+    const req=Object.assign(new EventEmitter(),{method:'GET'})
+    const res=Object.assign(new EventEmitter(),{
+      writeHead(){},write(){if(++writes===failAt)throw Error('closed');return true},
+      end(){this.writableEnded=true;this.emit('close')},
+    })
+    f.events(req,res,{...TEST_OWNER,signal:peer.signal})
+    return {req,res,peer}
+  }
+  const a=open(),b=open()
+  assert.equal(ticks.size,2)
+  assert.equal(watcher.subscribers.size,2)
+  a.req.emit('close')
+  assert.equal(ticks.size,1)
+  for(const n of [1,2])open(n)
+  assert.equal(ticks.size,1)
+  assert.equal(watcher.subscribers.size,1)
+  b.peer.abort()
+  assert.equal(watcher.subscribers.size,0)
+  assert.equal(ticks.size,0)
+  assert.equal(b.res.writableEnded,true)
+  const dead=open(3)
+  watcher.sampleNow('profiles')
+  assert.equal(watcher.subscribers.size,0)
+  assert.equal(ticks.size,0)
+  assert.equal(dead.res.listenerCount('close'),0)
+  const last=open()
+  await f.close()
+  assert.equal(ticks.size,0)
+  assert.equal(watcher.subscribers.size,0)
+  assert.equal(last.res.writableEnded,true)
 })

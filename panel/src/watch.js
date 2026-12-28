@@ -133,6 +133,7 @@ export class StatusWatcher {
   constructor({ read, intervalMs = 1000 }) {
     this.read = read
     this.intervalMs = intervalMs
+    this.started = false
     /** @type {Set<(status: any, reason: string) => void>} */
     this.subscribers = new Set()
     /** @type {NodeJS.Timeout | null} */
@@ -148,9 +149,12 @@ export class StatusWatcher {
    * @param {(status: any, reason: string) => void} listener - 回调。
    * @returns {() => void} 退订。
    */
-  subscribe(listener) {
+  subscribe(listener, initial) {
+    if (this.started && this.subscribers.size === 0) this.resume(initial)
     this.subscribers.add(listener)
-    return () => this.subscribers.delete(listener)
+    return () => {
+      if (this.subscribers.delete(listener) && this.subscribers.size === 0) this.pause()
+    }
   }
 
   /**
@@ -158,6 +162,7 @@ export class StatusWatcher {
    * @param {string} reason - 推送原因。
    */
   publish(reason) {
+    if (!this.subscribers.size) return
     const status = this.read()
     if (status === null) return
     // 没变就不推——这是「变化驱动」的核心。
@@ -180,16 +185,9 @@ export class StatusWatcher {
     this.publish(reason)
   }
 
-  /**
-   * 开始采样。
-   * @param {any} [bus] - 引擎的事件总线（可选）；接上后事件会立刻触发一次采样。
-   */
-  start(bus) {
-    if (this.timer !== null) return
-    // 记下当前帧，这样第一次采样不会把「初始状态」当成变化推出去
-    // —— 初始状态由 /events 连上时直接给，观察者只负责后续变化。
-    this.lastPushed = this.read()
-
+  // 重连只比较新连接的首帧，不保留上次连接的数据。
+  resume(initial = this.read()) {
+    this.lastPushed = initial
     this.timer = setInterval(() => {
       try {
         this.publish('tick')
@@ -199,6 +197,18 @@ export class StatusWatcher {
     }, this.intervalMs)
     // 采样定时器不该拖住进程退出。
     if (typeof this.timer.unref === 'function') this.timer.unref()
+  }
+
+  pause() {
+    clearInterval(this.timer)
+    this.timer = null
+    this.lastPushed = null
+  }
+
+  start(bus) {
+    if (this.started) return
+    this.started = true
+    if (this.subscribers.size) this.resume()
 
     // 引擎事件：新感受提交、有人说话——立刻采样，不等心跳。
     if (bus !== undefined && bus !== null && typeof bus.on === 'function') {
@@ -210,10 +220,8 @@ export class StatusWatcher {
 
   /** 停止采样并退订总线。 */
   stop() {
-    if (this.timer !== null) {
-      clearInterval(this.timer)
-      this.timer = null
-    }
+    this.started = false
+    this.pause()
     for (const off of this.offBus) {
       try {
         off()
@@ -223,7 +231,6 @@ export class StatusWatcher {
     }
     this.offBus = []
     this.subscribers.clear()
-    this.lastPushed = null
   }
 }
 

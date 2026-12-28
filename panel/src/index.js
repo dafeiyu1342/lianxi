@@ -587,7 +587,7 @@ export async function apply(ctx, config) {
   }
 
   // 变化检测：按引擎心跳采样，但只在可感知的变化出现时才推。
-  // 没有连接时它也照常采样——指纹只有一份，谁连上来都从当前状态接上。
+  // 同时在线的窗口共用一次采样，最后一个窗口断开后释放。
   let modelCatalogRevision = 0
   function readStatus() {
     const status = engine.status()
@@ -618,7 +618,11 @@ export async function apply(ctx, config) {
     return () => { clearTimeout(timer); routes?.(); models?.() }
   }, 'lianxi-panel: 宿主模型目录')
   // 插件卸载时停掉采样器。
-  ctx.effect(() => () => watcher.stop(), 'lianxi-panel: 状态观察者')
+  const streams = new Set()
+  ctx.effect(() => () => {
+    for (const finish of streams) finish()
+    watcher.stop()
+  }, 'lianxi-panel: 状态观察者')
 
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/studio',auth:'required',
@@ -681,6 +685,7 @@ export async function apply(ctx, config) {
         return
       }
 
+      if (peer?.signal?.aborted) return sendJson(res,403,{ok:false,reason:'forbidden'})
       res.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
@@ -688,57 +693,52 @@ export async function apply(ctx, config) {
         // 本地回环部署时不需要；留着让中间代理别缓存。
         'x-accel-buffering': 'no',
       })
-      // 安全写：连接已断 / 已结束就什么都不写。
-      // 往死连接写会抛（ERR_STREAM_DESTROYED / WRITE_AFTER_END），而这条路径跑在事件回调
-      // 和定时器里——抛出去就是未捕获异常，会把整个 DSH 进程带走。面板只是看客，不能有这种权力。
-      let closed = false
-      const send = (chunk) => {
-        if (closed) return false
-        try {
-          if (res.writableEnded || res.destroyed) { closed = true; return false }
-          res.write(chunk)
-          return true
-        } catch {
-          closed = true
-          return false
-        }
-      }
-
-      // 注释行：告诉浏览器「连上了」，同时让首字节立刻出去。
-      send(': connected\n\n')
-
-      // 连上先给一帧完整状态，面板不用再单独拉一次 /status。
-      const current = statusForPeer(readStatus(), peer)
-      if (current !== null) {
-        send(sseFrame({ type: 'status', status: jsonSafe(current) }))
-      }
-
-      // 之后只在变化时推。推不动就退订，异常不外抛。
-      const unsubscribe = watcher.subscribe((status, reason) => {
-        if ((reason==='profiles' || reason==='models') && !owner(peer)) return
-        try {
-          if (!send(sseFrame({ type: 'status', reason, status: jsonSafe(statusForPeer(status, peer)) }))) unsubscribe()
-        } catch {
-          closed = true
-          unsubscribe()
-        }
-      })
-
-      // 心跳注释行：让中间代理知道连接还活着。
-      // 只发注释，不发 data，所以不会触发浏览器的 message 事件。
-      const keepAlive = setInterval(() => {
-        if (!send(': ping\n\n')) clearInterval(keepAlive)
-      }, KEEPALIVE_MS)
-      if (typeof keepAlive.unref === 'function') keepAlive.unref()
-
-      const cleanup = () => {
+      let closed = false, keepAlive, unsubscribe
+      function cleanup() {
+        if (closed) return
         closed = true
         clearInterval(keepAlive)
-        unsubscribe()
+        unsubscribe?.()
+        streams.delete(finish)
+        req.off?.('close', cleanup)
+        res.off?.('close', cleanup)
+        res.off?.('error', cleanup)
+        peer?.signal?.removeEventListener('abort',finish)
       }
+      function finish() {
+        if (closed) return
+        cleanup()
+        if (res.writableEnded || res.destroyed) return
+        try { res.end() } catch { /* 客户端已断开 */ }
+      }
+      function send(chunk) {
+        if (closed) return false
+        if (res.writableEnded || res.destroyed) { cleanup(); return false }
+        try { res.write(chunk); return !closed }
+        catch { finish(); return false }
+      }
+      streams.add(finish)
       req.on('close', cleanup)
       res.on('close', cleanup)
       res.on('error', cleanup)
+      peer?.signal?.addEventListener('abort',finish,{once:true})
+      if (!send(': connected\n\n')) return
+
+      // 首帧和后续帧都按接收者权限投影，采样器只比较未投影的状态。
+      try {
+        const current = readStatus()
+        if (current !== null && !send(sseFrame({ type:'status', status:jsonSafe(statusForPeer(current,peer)) }))) return
+        unsubscribe = watcher.subscribe((status, reason) => {
+          if ((reason==='profiles' || reason==='models') && !owner(peer)) return
+          try { send(sseFrame({type:'status',reason,status:jsonSafe(statusForPeer(status,peer))})) }
+          catch { finish() }
+        }, current)
+      } catch {
+        finish()
+        return
+      }
+      keepAlive = setInterval(() => send(': ping\n\n'), KEEPALIVE_MS)
+      keepAlive.unref?.()
     },
   }), 'lianxi-panel: 实时推送路由')
 

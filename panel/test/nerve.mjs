@@ -807,3 +807,93 @@ test('同一会话只有子代理时不改投，顶层原窗口恢复后才交�
   assert.equal(inbox.length, 1)
   assert.equal(state().state, 'queued')
 })
+
+test('同一步逐条收件和记账，只为最后获准的新原件预取；异常尾件与工具续步不覆盖它',async t=>{
+  const ctx=mockCtx(),brain=mockBrain(),stored=[],primed=[]
+  brain.receive=async ({payload,eventId})=>{
+    brain.received.push(eventId)
+    if (payload==='收件失败') throw Error('fixture')
+    if (payload==='被过滤') return {ok:true,ignored:true}
+    if (payload==='重复') return {ok:true,duplicate:true}
+    stored.push(payload)
+    return {ok:true,memoryId:'receipt-'+eventId}
+  }
+  const section={prime(id,text,excludeId){
+    primed.push([id,text,excludeId,[...stored]])
+  }}
+  const nerve=createNerve({ctx,brain,route,section})
+  nerve.start()
+  t.after(()=>nerve.stop())
+  const session={id:'web:batch'},agent={session}
+  const event=ctx.listeners['session/event']
+  await event(session,{type:'turn/start',data:{turn:1}})
+  const messages=['我的风筝是蓝色的','我的风筝是什么颜色？','收件失败','重复','被过滤']
+    .map((text,i)=>({...userMsg(text).data,id:String(i+1)}))
+  const enter=async list=>ctx.listeners['agent/pre-step']({agent,messages:list},()=>({kind:'enter',messages:list}))
+  assert.deepEqual((await enter(messages)).messages,messages)
+  await enter([{role:'tool',content:[{type:'text',text:'合成结果'}]}])
+  assert.deepEqual(brain.received,['1','2','3','4','5'])
+  assert.deepEqual(primed,[['web:batch','我的风筝是什么颜色？','receipt-2',['我的风筝是蓝色的','我的风筝是什么颜色？']]])
+})
+
+test('同批收件期间撤销本轮，不启动遗留预取',async t=>{
+  const ctx=mockCtx(),brain=mockBrain(),controller=new AbortController()
+  const primed=[]
+  brain.receive=async ({eventId})=>{
+    if (eventId==='2') controller.abort()
+    return {ok:true,memoryId:'receipt-'+eventId}
+  }
+  const nerve=createNerve({ctx,brain,route,section:{prime:(id,text)=>primed.push([id,text])}})
+  nerve.start()
+  t.after(()=>nerve.stop())
+  const agent={session:{id:'web:cancel'}}
+  const messages=['1','2'].map(id=>({...userMsg(id).data,id}))
+  await ctx.listeners['agent/pre-step']({agent,signal:controller.signal,messages},()=>({kind:'enter',messages}))
+  assert.deepEqual(primed,[])
+})
+
+test('后续输入处理中撤回同批原件，不再预取，也不退回旧参考',async t=>{
+  const ctx=mockCtx(),brain=mockBrain(),primed=[],session={id:'web:withdraw'}
+  const section={said:new Map(),prime(id,text){primed.push(text);this.said.set(id,text)}}
+  let withdrawn=false
+  brain.memory={isDetached:id=>withdrawn && id==='fact'}
+  brain.receive=async ({eventId})=>{
+    if (eventId==='tail') {withdrawn=true;return {ok:true,ignored:true}}
+    return {ok:true,memoryId:eventId}
+  }
+  const nerve=createNerve({ctx,brain,route,section})
+  nerve.start()
+  t.after(()=>nerve.stop())
+  await ctx.listeners['session/event'](session,{type:'turn/start',data:{turn:1}})
+  const enter=(...ids)=>{
+    const messages=ids.map(id=>({...userMsg(id).data,id}))
+    return ctx.listeners['agent/pre-step']({agent:{session},messages},()=>({kind:'enter',messages}))
+  }
+  await enter('old')
+  assert.equal(section.said.get(session.id),'old')
+  await enter('fact','tail')
+  assert.deepEqual(primed,['old'])
+  assert.equal(section.said.has(session.id),false)
+})
+
+test('合批期间更改参考授权，未授权的原件不能追认，已撤权的原件不能预取',async()=>{
+  for (const initial of [false,true]) {
+    const ctx=mockCtx(),brain=mockBrain(),seen=[]
+    const section={prime(id,text){seen.push([text,brain.config.stateInjectEnabled])}}
+    brain.config.stateInjectEnabled=initial
+    brain.receive=async ({eventId})=>{
+      if (eventId==='tail') {
+        brain.config.stateInjectEnabled=!initial
+        return {ok:true,ignored:true}
+      }
+      return {ok:true,memoryId:eventId}
+    }
+    const nerve=createNerve({ctx,brain,route,section})
+    nerve.start()
+    try {
+      const messages=['early','tail'].map(id=>({...userMsg(id).data,id}))
+      await ctx.listeners['agent/pre-step']({agent:{id:'web:expired'},messages},()=>({kind:'enter',messages}))
+      assert.deepEqual(seen,[['early',false]])
+    } finally { nerve.stop() }
+  }
+})

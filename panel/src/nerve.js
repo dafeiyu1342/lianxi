@@ -120,7 +120,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!entered && insertions > 1) return 'returned'
   }
 
-  async function receive(windowId, msg, input, signal, session) {
+  async function receive(windowId, msg, input, signal, session, batch) {
     if (!windowId || signal?.aborted || !enabled()) return
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
@@ -163,13 +163,23 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
     }
-    if (section) {
-      let timer
-      try {
-        await Promise.race([section.prime(windowId, text, result?.memoryId, signal, turn.framed ? turn.lifetime.signal : undefined),
-          new Promise((resolve) => { timer = setTimeout(resolve, 250) })])
-      } finally { clearTimeout(timer) }
+    if (!section) return
+    if (batch && brain.config?.stateInjectEnabled !== false) {
+      section.said?.delete(windowId)
+      batch.last = {turn, text, excludeId: turn.excludeId}
+    } else {
+      // 关闭参考时仍按收件当时的授权处理心境，不能因后件处理期间开启而补取正文。
+      if (batch) batch.last = null
+      await prime(windowId, text, turn, signal)
     }
+  }
+
+  async function prime(windowId, text, turn, signal) {
+    let timer
+    try {
+      await Promise.race([section.prime(windowId, text, turn.excludeId, signal, turn.framed ? turn.lifetime.signal : undefined),
+        new Promise((resolve) => { timer = setTimeout(resolve, 250) })])
+    } finally { clearTimeout(timer) }
   }
 
   // 先让后续中间件完成准入检查。被拒绝的输入不会在记忆里凭空出现。
@@ -189,15 +199,25 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const messages = decision.messages ?? []
     const keep = []
     const acceptedMids = new Set()
+    // 同一步仍按原顺序逐条入脑。回复只消费最后一个有效原件，后面的重放和拒收不替换它。
+    const batch = section && (input.messages ?? messages).length > 1 ? {} : null
     for (const message of messages) {
       try {
         const parsed = inputFor(windowId, message)
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
         if (mid && acceptedMids.has(mid)) continue
-        if (parsed && await receive(windowId, message, parsed, signal, agent.session)) continue
+        if (parsed && await receive(windowId, message, parsed, signal, agent.session, batch)) continue
         if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)
       } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
       keep.push(message)
+    }
+    if (batch?.last && !signal?.aborted && enabled()) {
+      const {turn, text, excludeId} = batch.last
+      if (turn === active.get(windowId) && turn.excludeId === excludeId && !turn.lifetime.signal.aborted) {
+        try {
+          if (!excludeId || !brain.memory?.isDetached?.(excludeId)) await prime(windowId, text, turn, signal)
+        } catch { log?.warn?.('[nerve] 本轮参考预取失败，宿主继续') }
+      }
     }
     // 中断后宿主可能退回原件，保留它的限制直到重新取件或明确丢弃。
     if (!signal?.aborted) for (const message of input.messages ?? messages) releaseWork(windowId, message)

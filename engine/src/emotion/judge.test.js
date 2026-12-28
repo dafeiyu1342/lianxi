@@ -104,6 +104,15 @@ test('解析：认不出来的回复 → null（调用方据此退回规则版�
   }
 })
 
+test('解析：空判定或坏 JSON 只检查一次相同候选，仍按规则兜底', t => {
+  const parse = t.mock.method(JSON, 'parse')
+  for (const candidate of ['{"feelings":{}}', '{"userFeels":{}}', '{"feelings":broken}']) {
+    const reply = candidate.includes('userFeels') ? REPLY({ userFeels: {} }) : candidate
+    assert.equal(parseJudgeReply(reply, '我很难过'), null)
+    assert.equal(parse.mock.calls.filter(c => c.arguments[0] === candidate).length, 1)
+  }
+})
+
 test('解析：越界的数值 / 不认识的情绪名 / 超长的 about 都被收拾（不信任模型）', () => {
   const j = parseJudgeReply(JSON.stringify({
     feelings: { 喜: 99, 悲: -3, 不存在的情绪: 0.5, 惊: 0.2 },

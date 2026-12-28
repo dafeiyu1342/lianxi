@@ -387,6 +387,7 @@ function buildNarrative({
 export function evaluateExperience({
   text = '',
   judged = null,
+  reading,
   previous = null,
   work = false,
   enabled = true,
@@ -407,9 +408,9 @@ export function evaluateExperience({
   const prevDims = cleanDims(previous, nature)
   const isWork = !!work
   const workOutcome = isWork ? detectWorkOutcome(rawText) : 'neutral'
-  // 宿主传入的 judged 可能只有 feelings 而没有 about；用同一套规则补足标签，
-  // 避免重新用宽泛的原文正则把否认、引用误判成道歉。
-  const apology = isApologyContext(j) || (j.source !== 'rules' && !j.about && isApologyContext(appraiseText(rawText)))
+  // 缺主题时只复用本轮原文的规则标签。独立调用没有这份判读，仍须先排除否认和引用。
+  const apology = isApologyContext(j) || (j.source !== 'rules' && !j.about &&
+    isApologyContext(reading?.source === 'rules' ? reading : appraiseText(rawText)))
   const nuances = normalizeNuances(j.nuances)
   const isSoothing = !!(soothing || j.soothing || apology)
   const hasNegLingering = !!(lingering && !lingering.soothed && ['angry', 'hurt', 'jealous', 'sulking'].includes(lingering.kind))

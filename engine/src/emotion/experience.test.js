@@ -143,6 +143,20 @@ test('否决与压抑（suppress）：返回压抑后 delta，重算 valence/tot
   assert.equal(emptyCalls, 0)
 })
 
+test('模型缺少主题时复用本轮规则判读，否认、转述、道歉和独立调用仍一致', () => {
+  for (const text of ['对不起，刚才我话重了', '我没说对不起', '她说，对不起。', '我好难过']) {
+    const args = { text, judged: normalizeJudged({ feelings: { 忧: .1 } }), previous: { 怒: .4 } }
+    const local = appraiseText(text)
+    let reads = 0
+    const reading = { ...local, get about() { reads++; return local.about } }
+    assert.deepEqual(evaluateExperience({ ...args, reading }), evaluateExperience(args))
+    assert.equal(reads, 1)
+    const withTopic = { ...args, judged: { ...args.judged, about: '其他事情' } }
+    assert.deepEqual(evaluateExperience({ ...withTopic, reading }), evaluateExperience(withTopic))
+    assert.equal(reads, 1)
+  }
+})
+
 test('混合感受：道歉后余怒和释然共存，委屈与缓和共存，且单次正负共存均自然表达', () => {
   // 1. 真实 emotion 先有怒，再收到道歉（含个人信息原文），验证余怒与释然共存
   const emotion = createEmotion()

@@ -6,6 +6,7 @@
 
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { defaultDataRoot, loadConfig, loadConfigWithSource, recoverConfig } from './config.js'
 import { getMeta, openStore, setMeta } from './store.js'
 import { getOrCreateAuditSecret, syncSecretEncryption } from './credentials.js'
@@ -501,7 +502,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let lastSelfReflectAt = 0 // 上次睡前自我反思的时刻：只拿这之后的新证据，不重复反思同一批
   let lastSelfMaterial = '' // 上次睡前反思用的自我材料：没有新变化时不重复写同一条
   let lastForeseeAt = 0     // 上次生成「预料自己」的时刻：节流，不是每拍都下判断
-  let queuedInputs = 0
+  const queuedInputs = new Set()
+  let readingInput = null
+  let parallelPermit
+  function interruptParallelJudge() {
+    parallelPermit?.abort()
+    parallelPermit=null
+  }
   let generating = null
   function interruptSpeak() { generating?.abort() }
   let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
@@ -697,17 +704,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const s = String(text ?? '').trim()
     return /^(?:查(?:看|一下)?|看看|打开|列出)(?:我的)?(?:个人)?档案[。？?]?$/u.test(s)
   }
-  async function readFeeling(text, windowId, signal, work) {
+  function readingContext(windowId, work) {
+    return {context:recentTurns(windowId).slice(-4), closeness:experience.relationship(windowId).closeness,
+      lingering:activeLingering(windowId,work)}
+  }
+
+  async function readFeeling(text, windowId, signal, work, prepared) {
     if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
     if (!model.connected() && !llm.checkBudget('daily')) return null
     const effectiveWork = work || config.workModeEnabled
-    const initialLingering = activeLingering(windowId, effectiveWork)
+    const initialLingering = prepared ? prepared.lingering : activeLingering(windowId, effectiveWork)
     // 有限闭集确定性短路：无活跃余韵且规则版无任何情绪/道歉/哄劝/更正线索时，仅跳过固定字面纯查档指令（零自由文本槽位）。
     // 严禁跳过任何自然语言短话或工作模式代码/日志/URL 输入，避免任何情绪/反话/指令漏判。
     if (!initialLingering && isPureArchiveInput(text) && !hasRuleEmotionClue(appraiseText(text))) return null
     // 保留原来按归档周期和私聊绑定过滤的来由。判读模板只取最后四句。
-    const context = recentTurns(windowId)
-    const closeness = experience.relationship(windowId).closeness
+    const context = prepared ? prepared.context : recentTurns(windowId)
+    const closeness = prepared ? prepared.closeness : experience.relationship(windowId).closeness
     const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
     return bounded(async signal => {
@@ -742,6 +754,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!tunnel.nodes.length || !embeddings()) return null
     return bounded(async signal => {
       await pendingIndexes
+      if (signal.aborted) return null
       const near = await embeddings()?.near(payload, { signal, prepare:ticket })
       if (!near?.size) return null
       const mapped = new Map()
@@ -772,7 +785,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const sensitivity = !work && enabled ? Math.max(0.5, Math.min(2.0, Number(config.emotionSensitivity) || 1)) : 1
     const result = evaluateExperience({
       text, judged: j, previous, work, enabled, userFeels, markers, nature: emotion.NATURE,
-      lingering, sensitivity, soothing, companion,
+      lingering, sensitivity, soothing, companion, reading,
       respond: (delta, opts) => feel(delta, { ...opts, ...social }),
       bonding: neurochem.effects().bonding * (1 + .3 * (trust - .5)),
       psyche: { ...psyche, contagion: (uf) => psyche.contagion(uf, relation.closeness) },
@@ -899,6 +912,51 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return {epoch:skills.epoch,model:config.skillModelReviewEnabled===true}
   }
 
+  const duplicate = first => ({ ok:true, source:'human', routed:'human', revision:first.revision, memoryId:first.memoryId, duplicate:true })
+  const cancelled = input => store.isOpen === false || config.engineEnabled === false || input.signal?.aborted || input.turnSignal?.aborted
+  const signalFor = ({signal,turnSignal}) => signal && turnSignal ? AbortSignal.any([signal,turnSignal]) : signal || turnSignal
+
+  // 只有队首和紧邻的独立私聊能同时等判读。依赖前文的同窗、绑定、群聊和冷连接仍按原顺序开始。
+  function prepareNextFeeling() {
+    if (config.parallelJudgeEnabled!==true || !readingInput || !queuedInputs.size || !contactWindow(readingInput.windowId)) return
+    const next=queuedInputs.values().next().value
+    if (!next.parallelSignal || next.parallelSignal.aborted || next.ahead || next.judged!=null || !contactWindow(next.windowId) || next.windowId===readingInput.windowId) return
+    // 异步错误留到该条消息自己的位置处理，不能让后一条影响先到的收件。
+    next.ahead=Promise.allSettled([readAhead(next)])
+  }
+
+  async function readAhead(input) {
+    const {windowId,payload,inputKey}=input
+    if (cancelled(input) || store.isTransaction || activeTurns.has(windowId) || clock.snapshot().asleep ||
+        !model.signal || !model.connected() || model.autoPaused || config.feelEnabled===false || config.modelJudgeEnabled===false ||
+        visibleSessions(config,windowId).length!==1 || experience.seen(inputKey)) return null
+    const connection=model.signal
+    const work=input.work || config.workModeEnabled
+    const basis=readingContext(windowId,work)
+    const signal=AbortSignal.any([input.parallelSignal,input.signal,input.turnSignal].filter(Boolean))
+    const value=await readFeeling(payload,windowId,signal,work,basis)
+    // 先收到回执也要等原顺序提交。回忆范围、联系程度、余韵或授权变化时仅用当下规则，不向新连接重发。
+    const valid=()=>!signal.aborted && !connection.aborted && model.signal===connection && model.connected() &&
+      config.parallelJudgeEnabled===true && config.feelEnabled!==false && config.modelJudgeEnabled!==false &&
+      (input.work || config.workModeEnabled)===work && visibleSessions(config,windowId).length===1 &&
+      isDeepStrictEqual(basis,readingContext(windowId,work))
+    return {value,valid}
+  }
+
+  async function assessmentFor(input,signal) {
+    if (input.ahead) {
+      const [result]=await input.ahead
+      if (result.status==='rejected') throw result.reason
+      if (result.value) return result.value
+      if (cancelled(input)) return {value:null}
+    }
+    // 必须等当前条真正取得判读资格后再放行下一条，避免后窗抢走最后一次额度。
+    const pending=input.judged ?? readFeeling(input.payload,input.windowId,signal,input.work)
+    readingInput=input
+    prepareNextFeeling()
+    return {value:await pending}
+  }
+
   function receive(opts = {}) {
     const receivedAt = now()
     if (config.engineEnabled === false) return Promise.resolve({ ok: true, disabled: true })
@@ -918,39 +976,46 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
       skillEpoch, modelConsent:skillEpoch!==null && permit.model && queued.model===true,
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
-    // 入队到串行任务启动之间也可能收到模型结果。已登记的重投不打断她。
-    const incoming = !input.signal?.aborted && !input.turnSignal?.aborted && store.isOpen!==false &&
-      ((!writer.writing && !generating && !skills.reviewing) || !experience.seen(eventKey(input.windowId,input.eventId)))
-    if (incoming) {
-      queuedInputs++
-      interruptSpeak()
-      writer.interrupt()
-      skills.interrupt(input.windowId)
+    if (cancelled(input)) return Promise.resolve({ok:true,disabled:true})
+    input.inputKey=eventKey(input.windowId,input.eventId)
+    input.parallelSignal=config.parallelJudgeEnabled===true && config.feelEnabled!==false && config.modelJudgeEnabled!==false
+      ? (parallelPermit ??= new AbortController()).signal : null
+    input.ahead=null
+    // 只快返已提交的回执。首条尚未写完的同号重投留在队列中再次验重。
+    if (!store.isTransaction && (readingInput || writer.writing || generating || skills.reviewing)) {
+      const first=experience.seen(input.inputKey)
+      if (first) return Promise.resolve(duplicate(first))
     }
-    return serial.run(() => {
-      if (incoming) queuedInputs--
+    queuedInputs.add(input)
+    interruptSpeak()
+    writer.interrupt()
+    skills.interrupt(input.windowId)
+    const result=serial.run(()=>{
+      queuedInputs.delete(input)
       return receiveHuman(input)
     })
+    if (readingInput && queuedInputs.size===1) queueMicrotask(prepareNextFeeling)
+    return result
   }
 
   async function receiveHuman(input) {
-    const { windowId, payload, signal, turnSignal, eventId, judged, meaning } = input
-    if (store.isOpen === false || config.engineEnabled === false || signal?.aborted || turnSignal?.aborted) return { ok: true, disabled: true }
-    const key = eventKey(windowId, eventId)
-    const first = experience.seen(key)
-    if (first) return { ok: true, source: 'human', routed: 'human', revision: first.revision, memoryId: first.memoryId, duplicate: true }
+    const {windowId,payload,inputKey:key,meaning}=input
+    if (cancelled(input)) return { ok:true, disabled:true }
+    const first=experience.seen(key)
+    if (first) return duplicate(first)
     experience.setProcessing(true)
     bus.emit('experience:processing', { processing: true })
     try {
       const ticket = {}
-      const feelSignal = signal && turnSignal ? AbortSignal.any([signal, turnSignal]) : (signal || turnSignal)
-      const [assessment, semantic] = await Promise.all([
-        judged ?? readFeeling(payload, windowId, feelSignal, input.work),
-        meaning ?? semanticCues(payload, signal, ticket),
-      ])
-      if (config.engineEnabled === false || signal?.aborted || turnSignal?.aborted || store.isOpen === false) return { ok: true, disabled: true }
-      return commitHuman(input, key, assessment, semantic, ticket)
+      const signal = signalFor(input)
+      const feeling = assessmentFor(input,signal)
+      const [assessment, semantic] = await Promise.all([feeling, meaning ?? semanticCues(payload, signal, ticket)])
+      if (cancelled(input)) return { ok:true, disabled:true }
+      readingInput = null
+      const judged=assessment.valid && !assessment.valid() ? null : assessment.value
+      return commitHuman(input, key, judged, semantic, ticket)
     } finally {
+      readingInput = null
       experience.setProcessing(false)
       bus.emit('experience:processing', { processing: false })
     }
@@ -2273,7 +2338,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const {hour,asleep,tired}=clock.snapshot()
       return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
         ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating &&
-          !queuedInputs && !activeTurns.size && !experience.snapshot().processing}
+          !queuedInputs.size && !activeTurns.size && !experience.snapshot().processing}
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
@@ -2292,7 +2357,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, interruptSpeak, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
+    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, interruptSpeak, interruptParallelJudge, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,

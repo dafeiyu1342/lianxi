@@ -371,3 +371,33 @@ test('未能登记旧密钥来源时停止启动，空地址的首次配对也�
   assert.equal(getMeta(store,'secret-origin:embed'),'pending')
   assert.equal(h.brain.secretFor('embed',b),null)
 })
+
+test('关闭并行立即取消提前判读，不打断前窗或重连；马上重开不追认旧回执',async t=>{
+  const {h}=await fixture(t,{parallelJudgeEnabled:true,modelJudgeEnabled:true,feelEnabled:true},token)
+  assert.ok((await h.connectModel()).connected)
+  const {brain}=h
+  const original=brain.model.signal
+  const jobs=[]
+  h.fetchFn=async (_,init)=>{
+    const response=Promise.withResolvers()
+    jobs.push({signal:init.signal,finish:()=>response.resolve(Response.json({choices:[{message:{
+      content:JSON.stringify({feelings:{喜:.6},userFeels:{喜:.3},about:'合成材料'})},finish_reason:'stop'}]}))})
+    return response.promise
+  }
+  const send=windowId=>brain.receive({windowId,eventId:'inbox',payload:'普通输入'})
+  const first=send('first'),other=send('other')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(jobs.length,2)
+  h.saveConfig({parallelJudgeEnabled:false},{actor:'owner'})
+  const stopped=jobs.map(job=>job.signal.aborted)
+  h.saveConfig({parallelJudgeEnabled:true},{actor:'owner'})
+  for(const job of jobs)job.finish()
+  const receipts=await Promise.all([first,other])
+  assert.deepEqual(stopped,[false,true])
+  assert.equal(brain.model.signal,original)
+  assert.equal(brain.model.connected(),true)
+  assert.deepEqual(receipts.map(x=>x.revision),[1,2])
+  assert.equal(jobs.length,2)
+  assert.equal(brain.llm.usage().used,2)
+  assert.equal(brain.status().model.judge,1)
+})

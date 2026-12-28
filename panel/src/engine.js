@@ -28,7 +28,7 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
 const AUDIT_FIELDS = [
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
-  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
+  'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
@@ -44,7 +44,7 @@ const AUDIT_FIELDS = [
 function governanceValues(config, patch) {
   const result = {}
   for (const key of ['selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
-    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled',
+    'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled',
     'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
   }
@@ -158,7 +158,7 @@ function statusConfig(config) {
   // strings, endpoints, private bindings, and future ad hoc config stay on /config.
   const safe = {}
   for (const key of [
-    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
+    'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled', 'selfEvolutionEnabled',
     'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'modelEnabled', 'workModeEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
@@ -653,6 +653,9 @@ export class EngineHost {
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
       else if ((original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled)) {
         this.brain.interruptEssay?.({autoOnly:true})
+      }
+      if (['engineEnabled','feelEnabled','modelJudgeEnabled','parallelJudgeEnabled'].some(k=>original[k] && !live[k])) {
+        this.brain.interruptParallelJudge?.()
       }
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',

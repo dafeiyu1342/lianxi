@@ -23,6 +23,7 @@ export const DEFAULT_CONFIG = {
   perspectiveHintEnabled: false, // 由所有者显式启用固定的换位提示。
   emotionExpression: 'vivid',    // restrained | natural | vivid
   emotionSensitivity: 1.35,      // 0.5 ~ 2.0：情绪敏感度倍率（非工作模式）
+  parallelJudgeEnabled: false,  // 仅允许相互独立的私聊并行等待判读，最多两条
   modelJudgeEnabled: true,       // 启用已连接对话模型读取潜台词/反话/吃醋
   stateInjectEnabled: true,
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。

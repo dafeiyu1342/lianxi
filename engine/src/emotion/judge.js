@@ -110,7 +110,10 @@ export function parseJudgeReply(raw, input) {
   // 前后夹着别的话：从第一个 { 到最后一个 }
   const first = text.indexOf('{')
   const last = text.lastIndexOf('}')
-  if (first >= 0 && last > first) candidates.push(text.slice(first, last + 1))
+  if (first >= 0 && last > first) {
+    const inner = text.slice(first, last + 1)
+    if (!candidates.includes(inner)) candidates.push(inner)
+  }
 
   for (const c of candidates) {
     let obj

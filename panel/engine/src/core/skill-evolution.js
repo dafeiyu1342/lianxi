@@ -139,8 +139,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 只认仍可见的同一私聊原件、已收录的助手输出和独立真人回执。解绑不合并历史样本。
   const evidenceSource=
     ' FROM skill_feedback f '+
-    'JOIN experiences a ON a.revision=f.prior_revision AND a.session_hash=f.owner_hash '+
-    'JOIN experiences b ON b.revision=f.revision AND b.session_hash=f.owner_hash '+
+    // SQLite 先从技能反馈按 revision 定位经历，避免进度翻页时扫描所有无关对话。
+    'CROSS JOIN experiences a ON a.revision=f.prior_revision AND a.session_hash=f.owner_hash '+
+    'CROSS JOIN experiences b ON b.revision=f.revision AND b.session_hash=f.owner_hash '+
     'JOIN observed_replies r ON r.event_key=f.reply_key '+
     'JOIN nodes x ON x.id=a.memory_id JOIN nodes y ON y.id=b.memory_id '+
     "WHERE a.source='human' AND b.source='human' "+
@@ -373,7 +374,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const samples=refs.map(r=>excerpts.get(r.revision)).filter(x=>x?.scope===row.owner_hash)
     return samples.length===3 ? samples.map(x=>x.sample) : null
   }
-  // 同窗同类只检查最新三份可核依据。按组内最大 revision 排序，同一组连续，进度不读取正文。
+  // 同窗同类只检查最新三份可核依据。按组内最大 revision 排序，同一组连续，原件只用于逐条验源。
   const learning=store.prepare(
     'SELECT f.owner_hash AS scope,f.category,b.at,a.memory_id AS previous,b.memory_id AS feedback,x.session,'+
     'MAX(f.revision) OVER (PARTITION BY f.owner_hash,f.category) AS latest'+evidenceSource+

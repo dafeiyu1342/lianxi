@@ -1853,6 +1853,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.enabled': '启用模型',
       'settings.model.hint': '只向可信地址发送密钥和请求头。测试和连接可能收费。',
       'settings.model.hostHint': '宿主渠道使用自己的凭据。测试和连接可能收费。',
+      'settings.model.directoryLoading': '正在读取宿主渠道…',
+      'settings.model.directoryError': '无法读取宿主渠道。',
+      'settings.model.directoryRemoved': '当前宿主渠道已移除，请重新选择。',
+      'settings.model.directoryRefresh': '宿主渠道有更新，点「获取列表」查看所选渠道的模型。',
       'settings.model.endpoint': '自定义请求地址（API 地址）',
       'settings.model.endpointPlaceholder': 'https://…/v1（留空用默认）',
       'settings.model.name': '模型名',
@@ -2973,6 +2977,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.model.enabled': 'Enable model',
       'settings.model.hint': 'Use a trusted URL for keys and headers. Tests and connections may incur charges.',
       'settings.model.hostHint': 'The host uses its own credentials. Tests and connections may incur charges.',
+      'settings.model.directoryLoading': 'Loading host providers…',
+      'settings.model.directoryError': 'Could not read host providers.',
+      'settings.model.directoryRemoved': 'This host provider was removed. Choose another.',
+      'settings.model.directoryRefresh': 'Host providers changed. Fetch the list to see models for this provider.',
       'settings.model.endpoint': 'Custom request URL (API endpoint)',
       'settings.model.endpointPlaceholder': 'https://…/v1 (blank = default)',
       'settings.model.name': 'Model name',
@@ -7628,7 +7636,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [headerRows, setHeaderRows] = useState(() => headersToRows(config.chatHeaders))
       const [showBatchPaste, setShowBatchPaste] = useState(false)
       const [batchText, setBatchText] = useState('')
-      const [discoveredModels, setDiscoveredModels] = useState(() => Array.isArray(config.chatDiscoveredModels) ? config.chatDiscoveredModels : [])
+      const [discoveredModels, setDiscoveredModels] = useState(() => config.chatChannel !== 'host' && Array.isArray(config.chatDiscoveredModels) ? config.chatDiscoveredModels : [])
       const [fetchingModels, setFetchingModels] = useState(false)
       const [fetchNotice, setFetchNotice] = useState(null)
       const [testingCall, setTestingCall] = useState(false)
@@ -7643,13 +7651,83 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const channelDraftRef = useRef(false)
 
       const mounted = useRef(false)
+      const modelPanel = useRef(null)
+      const directoryRevision = useRef(null)
+      const retryDirectory = useRef(null)
+      const [directoryError,setDirectoryError] = useState(false)
+      const channel = useRef(channelSelect)
+      channel.current = channelSelect
       useEffect(() => {
         mounted.current = true
-        const controller = new AbortController()
-        getJson('/models', controller).then((r) => {
-          if (mounted.current && !controller.signal.aborted) setProviders(r.ok === true ? (r.providers || []) : [])
-        })
-        return () => { mounted.current = false; controller.abort() }
+        let request, dirty = true, started = false, timer
+        function cancel() {
+          clearTimeout(timer)
+          timer = null
+          request?.abort()
+          request = null
+        }
+        // 首次打开保留原有模型清单。后续事件只读本地已注册渠道，模型由用户按需获取。
+        const hidden = () => !mounted.current || document.visibilityState === 'hidden' ||
+          modelPanel.current?.getClientRects?.().length === 0
+        async function read() {
+          timer = null
+          if (hidden()) return
+          const controller = request = new AbortController()
+          const path = started ? '/models?providers=1' : '/models'
+          started = true
+          const r = await getJson(path,controller)
+          if (controller.signal.aborted || !mounted.current) return
+          request = null
+          if (r?.reason === 'stale' && path === '/models') return visible()
+          dirty = false
+          if (r?.ok === true && Array.isArray(r.providers)) {
+            if (Number.isSafeInteger(r.modelCatalogRevision)) directoryRevision.current = r.modelCatalogRevision
+            setProviders(r.providers)
+          } else setDirectoryError(true)
+        }
+        function visible() {
+          if (hidden()) {
+            cancel()
+            return
+          }
+          if (!dirty || request || timer) return
+          if (started) timer = setTimeout(read,120)
+          else read()
+        }
+        retryDirectory.current = () => { dirty = true; setDirectoryError(false); visible() }
+        const off = statusHub.subscribe(status => {
+          if (Number.isSafeInteger(status?.configRevision) && !status.studio && !status.memoryTiers) {
+            mounted.current = false
+            cancel()
+            return
+          }
+          const next = status?.modelCatalogRevision
+          if (!Number.isSafeInteger(next) || directoryRevision.current === next) return
+          const first = directoryRevision.current === null
+          directoryRevision.current = next
+          if (first) return
+          cancel()
+          dirty = true
+          setDirectoryError(false)
+          setProviders(null)
+          if (channel.current.startsWith('host:')) {
+            setDiscoveredModels([])
+            setFetchNotice(null)
+            clearTest()
+          }
+          visible()
+        }, () => {})
+        const observer = typeof ResizeObserver === 'function' && modelPanel.current ? new ResizeObserver(visible) : null
+        observer?.observe(modelPanel.current)
+        document.addEventListener?.('visibilitychange',visible)
+        visible()
+        return () => {
+          mounted.current = false
+          off()
+          cancel()
+          observer?.disconnect()
+          document.removeEventListener?.('visibilitychange',visible)
+        }
       }, [])
 
       // 失败只展示已知短码的译文，旧接口的 reason 也须经过同一白名单。
@@ -7793,8 +7871,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const isHostMode = channelSelect.startsWith('host:')
       const sameTarget = isHostMode ? config.chatChannel === 'host' && hostProvider === config.chatHostProvider
         : config.chatChannel !== 'host' && endpointDraft.trim() === savedEndpoint
+      const route = isHostMode && providers?.find(p=>p.provider === hostProvider)
+      const absent = isHostMode && providers !== null && !route
+      const unavailable = absent || (isHostMode && (directoryError || (!providers && directoryRevision.current !== null)))
+      const issued = directoryRevision.current
+      const retired = () => isHostMode && issued !== directoryRevision.current
       const keyConfigured = sameTarget && secret?.configured === true
-      const isOnline = sameTarget && modelStatus?.connected === true && modelDraft.trim() === config.chatModel
+      const isOnline = !unavailable && sameTarget && modelStatus?.connected === true && modelDraft.trim() === config.chatModel
       const requestChannel = isHostMode
         ? { channel:'host', hostProvider, apiKey:'', headers:{} }
         : { channel:'custom', endpoint:endpointDraft.trim(), apiKey:apiKeyDraft.trim(), headers:rowsToHeaders(headerRows) }
@@ -7912,7 +7995,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 从当前填写的接口地址 + 密钥 + 自定义请求头实时获取模型列表
       const handleFetchModels = async () => {
-        if (busy) return
+        if (busy || unavailable || retired()) return
         onAttempt?.()
         setFetchingModels(true)
         setFetchNotice(null)
@@ -7920,6 +8003,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const r = await postJson('/model-models', { ...requestChannel,...revisionOf(started) })
         if (!mounted.current) return
         setFetchingModels(false)
+        if (retired()) return
         if (staleReceipt(revision,started,r)) return onStale()
         if (r?.ok === true && Array.isArray(r.models)) {
           setDiscoveredModels(r.models)
@@ -7938,7 +8022,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 真实测试调用一次模型
       const handleTestCall = async () => {
-        if (busy) return
+        if (busy || unavailable || retired()) return
         onAttempt?.()
         setTestingCall(true)
         setTestResult(null)
@@ -7953,6 +8037,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         })
         if (!mounted.current) return
         setTestingCall(false)
+        if (retired()) return
         if (staleReceipt(revision,started,r)) {
           clearTest()
           return onStale()
@@ -7975,7 +8060,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 测试并保存连接（真正写配置 + 写密钥 + 触发引擎 connectModel）
       const handleSaveAndConnect = async () => {
-        if (busy) return
+        if (busy || unavailable || retired()) return
         if (displayedRevision !== revision.current) return onStale()
         onAttempt?.()
         setConnectingCall(true)
@@ -8012,7 +8097,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         })
         if (!mounted.current) return
         setConnectingCall(false)
-        if (staleReceipt(revision,started,r,true)) {
+        if (retired() || staleReceipt(revision,started,r,true)) {
           clearTest()
           return onStale()
         }
@@ -8051,7 +8136,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const currentModel = sameTarget ? modelStatus?.model || config.chatModel : modelDraft.trim()
       const headerCount = new Set(Object.keys(rowsToHeaders(headerRows)).map(key => key.toLowerCase())).size
 
-      return h('section', { className: 'lx-section lx-model-panel', 'data-lianxi-group': 'model' },
+      const directoryHint = directoryError ? 'directoryError' : absent ? 'directoryRemoved'
+        : !providers ? 'directoryLoading' : route && !route.models && !fetchNotice ? 'directoryRefresh' : null
+      return h('section', { ref:modelPanel, className: 'lx-section lx-model-panel', 'data-lianxi-group': 'model' },
         h('div', { className: 'lx-model-top' },
           h('h3', { className: 'lx-section-title' }, t('settings.model.title')),
           h(SwitchRow, {
@@ -8086,21 +8173,25 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('select', {
             className: 'lx-select',
             style: { maxWidth: 'none', width: '100%' },
-            value: channelSelect,
+            value: isHostMode && !route ? '' : channelSelect,
             disabled: busy,
             'aria-label': t('settings.model.channel'),
             'data-lianxi-channel-select': true,
             onChange: (e) => handleChannelChange(e.target.value),
           },
+            isHostMode && !route && h('option',{value:'',disabled:true},hostProvider),
             h('option', { value: 'custom', key: 'custom' }, t('settings.model.channel.custom')),
             ...savedChannels.map((c) => h('option', { key: 'saved:' + c.id, value: 'saved:' + c.id },
               t('settings.model.channel.savedPrefix') + c.name + (c.model ? ` (${c.model})` : ''),
             )),
             ...(providers ?? []).map((p) => h('option', { key: 'host:' + p.provider, value: 'host:' + p.provider },
-              t('settings.model.channel.hostPrefix') + p.displayName + ` (${(p.models || []).length})`,
+              t('settings.model.channel.hostPrefix') + p.displayName + (p.models ? ` (${p.models.length})` : ''),
             )),
           ),
         ),
+        directoryHint && h('p', { className:'lx-sub', role:'status', 'data-lianxi-directory':directoryHint },
+          t('settings.model.'+directoryHint),
+          directoryError && h('button',{type:'button',className:'lx-light-act',onClick:()=>retryDirectory.current()},t('overview.retryLoad'))),
         // 宿主渠道使用宿主凭据，配置提交不改写自定义渠道的地址与请求头。
         h('div', { className: 'lx-row lx-model-address', hidden:isHostMode, 'data-lianxi-row': 'text' },
           h('span', { className: 'lx-row-label' }, t('settings.model.endpoint')),
@@ -8219,7 +8310,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button',
               className: 'lx-button lx-btn-xs',
-              disabled: busy,
+              disabled: busy || unavailable,
               'aria-busy': fetchingModels,
               'data-lianxi-fetch-models': true,
               onClick: handleFetchModels,
@@ -8276,7 +8367,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button', {
             type: 'button',
             className: 'lx-button',
-            disabled: busy,
+            disabled: busy || unavailable,
             'data-lianxi-model-test': true,
             'aria-busy': testingCall,
             onClick: handleTestCall,
@@ -8284,7 +8375,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button', {
             type: 'button',
             className: 'lx-button-primary',
-            disabled: busy,
+            disabled: busy || unavailable,
             'data-lianxi-model-connect': true,
             'aria-busy': connectingCall,
             onClick: handleSaveAndConnect,

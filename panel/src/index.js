@@ -416,6 +416,7 @@ function statusForPeer(status, peer) {
   delete out.affairs
   delete out.studio
   delete out.skillRevision
+  delete out.modelCatalogRevision
   delete out.opsHealth
   delete out.cacheUsage
   if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
@@ -587,8 +588,13 @@ export async function apply(ctx, config) {
 
   // 变化检测：按引擎心跳采样，但只在可感知的变化出现时才推。
   // 没有连接时它也照常采样——指纹只有一份，谁连上来都从当前状态接上。
+  let modelCatalogRevision = 0
+  function readStatus() {
+    const status = engine.status()
+    return status && { ...status, modelCatalogRevision }
+  }
   const watcher = new StatusWatcher({
-    read: () => engine.status(),
+    read: readStatus,
     intervalMs: 1000,
   })
   watcher.start(engine.brain?.bus)
@@ -598,6 +604,19 @@ export async function apply(ctx, config) {
     try { watcher.sampleNow(reason) }
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
   }
+  // 目录变化只通知版本，禁止在宿主事件里发起模型发现。
+  if (typeof ctx.on === 'function') ctx.effect(() => {
+    let timer
+    const changed = () => {
+      modelCatalogRevision++
+      clearTimeout(timer)
+      timer = setTimeout(() => publishChange('models'), 80)
+      timer.unref?.()
+    }
+    const routes = ctx.on('llm/adapters-updated', changed)
+    const models = ctx.on('llm/models-updated', changed)
+    return () => { clearTimeout(timer); routes?.(); models?.() }
+  }, 'lianxi-panel: 宿主模型目录')
   // 插件卸载时停掉采样器。
   ctx.effect(() => () => watcher.stop(), 'lianxi-panel: 状态观察者')
 
@@ -629,7 +648,7 @@ export async function apply(ctx, config) {
     path: `${API_BASE}/status`,
     auth: 'required',
     resource: async (_request, peer) => {
-      const status = statusForPeer(engine.status(), peer)
+      const status = statusForPeer(readStatus(), peer)
       if (status === null) {
         return json({
           ok: false,
@@ -689,14 +708,14 @@ export async function apply(ctx, config) {
       send(': connected\n\n')
 
       // 连上先给一帧完整状态，面板不用再单独拉一次 /status。
-      const current = statusForPeer(engine.status(), peer)
+      const current = statusForPeer(readStatus(), peer)
       if (current !== null) {
         send(sseFrame({ type: 'status', status: jsonSafe(current) }))
       }
 
       // 之后只在变化时推。推不动就退订，异常不外抛。
       const unsubscribe = watcher.subscribe((status, reason) => {
-        if (reason==='profiles' && !owner(peer)) return
+        if ((reason==='profiles' || reason==='models') && !owner(peer)) return
         try {
           if (!send(sseFrame({ type: 'status', reason, status: jsonSafe(statusForPeer(status, peer)) }))) unsubscribe()
         } catch {
@@ -823,6 +842,11 @@ export async function apply(ctx, config) {
       }
       try {
         const providers = ctx.llm.listProviders() ?? []
+        if (new URL(req.url,'http://localhost').searchParams.get('providers') === '1') {
+          return sendJson(res, 200, { ok:true, modelCatalogRevision, providers:providers.filter(p=>p?.id)
+            .map(p=>({provider:p.id,displayName:p.name ?? p.id})) })
+        }
+        const revision = modelCatalogRevision
         const configurable = (typeof ctx.llm.listConfigurableProviders === 'function' ? ctx.llm.listConfigurableProviders() : []) ?? []
         const baseUrlByProvider = new Map()
         for (const p of configurable) {
@@ -833,17 +857,19 @@ export async function apply(ctx, config) {
         for (const p of providers) {
           const pid = p?.id
           if (!pid) continue
-          let models = []
-          try { models = (await ctx.llm.listModels(pid)) ?? [] } catch { models = [] }
+          let models
+          try { models = await ctx.llm.listModels(pid) } catch { models = null }
+          if (res.destroyed || res.writableEnded || req.aborted || ctx.fiber?.signal?.aborted) return
           if (!owner(peer)) return sendJson(res, 403, { ok:false, reason:'forbidden' })
+          if (revision !== modelCatalogRevision) return sendJson(res, 409, { ok:false, reason:'stale' })
           out.push({
             provider: pid,
             displayName: p?.name ?? pid,
             baseURL: baseUrlByProvider.get(pid) ?? '',
-            models: models.map((m) => ({ id: m?.id, name: m?.name ?? m?.id })).filter((m) => m.id),
+            models: Array.isArray(models) ? models.map((m) => ({ id: m?.id, name: m?.name ?? m?.id })).filter((m) => m.id) : null,
           })
         }
-        return sendJson(res, 200, { ok: true, providers: out })
+        return sendJson(res, 200, { ok: true, modelCatalogRevision, providers: out })
       } catch {
         return sendJson(res, 500, { ok:false, reason:'models-failed' })
       }

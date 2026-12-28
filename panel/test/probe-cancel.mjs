@@ -188,3 +188,50 @@ test('新连接替换未结束的旧连接，旧回执仍明确说明本次没�
   assert.equal((await f.call('status')).body.status.model.connected,true)
   assert.equal(f.calls.length,2)
 })
+
+test('宿主目录变更只查本地渠道。清单过期、成员及撤权时不提供候选',async t=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),'lx-models-')),events=new Map(),routes=new Map(),effects=[]
+  const first=Promise.withResolvers(), release=Promise.withResolvers()
+  let providers=['a','b'],reads=0,enumerated=0
+  await apply({
+    effect(fn){const off=fn();if(typeof off==='function') effects.push(off);return off},
+    on(name,fn){events.set(name,fn);return ()=>events.delete(name)},
+    agents:{list:()=>[]},webServer:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}},
+    llm:{
+      listProviders(){reads++;return providers.map(id=>({id,name:id+' name',extra:'DO_NOT_EXPOSE'}))},
+      listModels(){enumerated++;first.resolve();return release.promise},
+    },
+  },{dataRoot})
+  const close=async()=>{for(const off of effects.splice(0).reverse())await off()}
+  t.after(async()=>{await close();rmSync(dataRoot,{recursive:true,force:true})})
+  function read(path,peer=TEST_OWNER,headers={}) {
+    const request=new Request('http://localhost/api/lianxi/'+path,{headers})
+    return invokeJson(routes.get(new URL(request.url).pathname),request,peer)
+  }
+  const member={principal:{kind:'member'}}
+  const names='models?providers=1'
+  for(const peer of [member,{...TEST_OWNER,signal:AbortSignal.abort()}])assert.equal((await read(names,peer)).status,403)
+  assert.equal((await read(names,TEST_OWNER,{origin:'https://other.invalid'})).status,403)
+  assert.equal(reads,0)
+  const old=read('models')
+  await first.promise
+  providers=['b']
+  events.get('llm/adapters-updated')()
+  events.get('llm/models-updated')('b')
+  release.resolve([{id:'OLD'}])
+  const prior=await old
+  assert.equal(prior.status,409)
+  assert.equal(prior.body.reason,'stale')
+  const fresh=await read(names)
+  assert.deepEqual(fresh.body.providers,[{provider:'b',displayName:'b name'}])
+  assert.equal(fresh.body.modelCatalogRevision,2)
+  assert.equal((await read('status')).body.status.modelCatalogRevision,2)
+  assert.equal((await read('status',member)).body.status.modelCatalogRevision,undefined)
+  providers=[]
+  events.get('llm/adapters-updated')()
+  assert.deepEqual((await read(names)).body.providers,[])
+  assert.equal(enumerated,1)
+  await close()
+  assert.equal(events.has('llm/adapters-updated'),false)
+  assert.equal(events.has('llm/models-updated'),false)
+})

@@ -194,3 +194,28 @@ test('同一运行实例显式断开后可立即重新连接，仍共用一个�
   assert.deepEqual(await Promise.all([connect(), connect()]), [true, true])
   assert.equal(sent, 2)
 })
+
+test('同一连接乱序完成，旧成功不能解除新鉴权暂停，旧拒绝也不能覆盖新成功', async t => {
+  let pending, status=200
+  const { brain, root } = makeBrain({embedMode:'off'}, async () => {
+    const deferred=pending
+    pending=null
+    const code=deferred ? await deferred.promise : status
+    return Response.json(code===200 ? {choices:[{message:{content:'ok'}}]} : {error:{message:'private'}},{status:code})
+  })
+  t.after(()=>{brain.studio.close();brain.store.close();rmSync(root,{recursive:true,force:true})})
+  assert.equal(await brain.model.connect(),true)
+  const ask=()=>brain.llm.call('合成请求',{purpose:'judge'})
+  for (const failureFirst of [true,false]) {
+    const deferred=pending=Promise.withResolvers()
+    const older=ask()
+    status=failureFirst?401:200
+    const recent=await ask()
+    assert.equal(recent.ok,!failureFirst)
+    assert.equal(brain.model.autoPaused,failureFirst)
+    deferred.resolve(failureFirst?200:401)
+    assert.equal((await older).ok,failureFirst)
+    assert.equal(brain.model.autoPaused,failureFirst)
+    assert.equal(brain.model.status().connected,!failureFirst)
+  }
+})

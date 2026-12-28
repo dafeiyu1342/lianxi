@@ -176,3 +176,37 @@ test('自主鉴权失败与探针取消显示受控提示，恢复连接后移�
     assert.doesNotMatch(markup,/PRIVATE_DETAIL/)
   }
 })
+
+for(const late of [false,true]) test('成员首帧撤销已读或在途的同版本所有者配置，旧读取迟到 '+late,async t=>{
+  const f=fixture(t,{late:true})
+  f.settings()
+  const [old]=f.calls
+  const config={engineEnabled:true}
+  const owner={ok:true,config:{...config,chatModel:'PRIVATE_MODEL'},secret:{configured:true,masked:'STALE'},configRevision:1}
+  if (!late) {
+    old.answer(owner)
+    await flush()
+    assert.match(f.settings(),/data-lianxi-model-key-input/)
+  }
+  const member={config,configRevision:1}
+  f.push(member)
+  f.push(member)
+  assert.doesNotMatch(f.settings(),/STALE|PRIVATE_MODEL|data-lianxi-model-key-input/)
+  const reads=f.calls.filter(c=>c.url==='/ui/api/lianxi/config')
+  assert.equal(reads.length,2)
+  if (late) {
+    assert.equal(old.signal.aborted,true)
+    old.answer(owner)
+    await flush()
+    assert.doesNotMatch(f.settings(),/STALE|PRIVATE_MODEL|data-lianxi-model-key-input/)
+  }
+  reads[1].answer({ok:true,...member})
+  await flush()
+  assert.doesNotMatch(f.settings(),/STALE|PRIVATE_MODEL|data-lianxi-model-key-input/)
+  f.push({...member,studio:true})
+  assert.doesNotMatch(f.settings(),/data-lianxi-model-key-input/)
+  f.calls.at(-1).answer(owner)
+  await flush()
+  assert.match(f.settings(),/data-lianxi-model-key-input/)
+  assert.ok(f.calls.every(c=>c.method==='GET'))
+})

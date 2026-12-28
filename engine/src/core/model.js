@@ -94,19 +94,24 @@ export function createModel({ getConfig, getApiKey, llm, fetchFn = fetch, hostLl
     }
     if (pending.aborted || !current(attempt)) return false
     active = attempt
+    // 一条连接上可以并行请求。仅最近发起的有效成功或鉴权失败能更新健康状态。
+    let issued=0, settled=0
     llm.useProvider(async (prompt, options = {}) => {
       if (!current(attempt)) throw new ProviderError({errorCode:'aborted'})
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+      const order=++issued
+      const mayUpdate=()=>order>settled && !signal.aborted && active===attempt && current(attempt)
       // 只暂停这条连接的自主消耗。保留用户发起的正常调用，让成功回执能恢复连接状态。
       try {
         const reply = await p(prompt, { ...options, signal })
-        if (last.code === 'auth' && !signal.aborted && active === attempt && current(attempt)) {
-          last = {ok:true, reason:null, at:now()}
+        if (mayUpdate()) {
+          settled=order
+          if (last.code === 'auth') last = {ok:true, reason:null, at:now()}
         }
         return reply
       } catch (error) {
-        if (error instanceof ProviderError && error.errorCode === 'auth' &&
-            !signal.aborted && active === attempt && current(attempt)) {
+        if (error instanceof ProviderError && error.errorCode === 'auth' && mayUpdate()) {
+          settled=order
           last = {ok:false, code:'auth', reason:error.message, at:now()}
         }
         throw error

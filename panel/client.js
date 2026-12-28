@@ -9226,9 +9226,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (status === null || status === undefined) return
           setPortrait(previous => portraitMood(status, previous))
           const ownerFrame = status.studio === true || !!status.memoryTiers
-          const roleChanged = lastOwner.current !== null && lastOwner.current !== ownerFrame
+          const versioned = Number.isSafeInteger(status.configRevision)
+          // 首次推送也可能晚于所有者读取。只有旧宿主的无版本首帧缺少身份标记时继续等配置响应。
+          const roleChanged = lastOwner.current === null ? versioned && !ownerFrame : lastOwner.current !== ownerFrame
           lastOwner.current = ownerFrame
           if (roleChanged && !ownerFrame) {
+            setNotice(null)
+            setDailyUsed(null)
             setModelStatus(null)
             setSecret(null)
             setSecrets({})
@@ -9238,7 +9242,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setConfig(status.config === undefined ? null : status.config)
           }
           // 同一版本也可能撤权。先收回权限，再区分迟到的旧帧和宿主重启后重置的版本号。
-          const versioned = Number.isSafeInteger(status.configRevision)
           if (versioned && status.configRevision < configRevisionRef.current) {
             if (roleChanged || checkingReset.current !== status.configRevision) load(status.configRevision)
             return

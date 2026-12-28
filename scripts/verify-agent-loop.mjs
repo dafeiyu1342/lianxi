@@ -23,16 +23,19 @@ import { routeIncoming, detectBedtime, pickOutgoing } from '../engine/src/core/n
 
 function dshRootFromArgs(argv) {
   if (argv.length === 2 && argv[0] === '--root' && argv[1]) return resolve(argv[1])
-  if (argv.length) throw new Error('usage: node scripts/verify-agent-loop.mjs [--root <DSH package directory>] [--request-only|--legacy]')
+  if (argv.length) throw new Error('usage: node scripts/verify-agent-loop.mjs [--root <DSH package directory>] [--request-only|--legacy|--tools-native|--tools-ptc]')
   const result = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', timeout: 5000 })
   if (result.status !== 0) throw new Error(`npm root -g failed: ${result.stderr.trim()}`)
   return join(resolve(result.stdout.trim()), '@deepseek-ai', 'dsh')
 }
 
+const modes = ['--request-only','--legacy','--tools-native','--tools-ptc']
+const selected = process.argv.slice(2).filter(arg => modes.includes(arg))
+assert.ok(selected.length <= 1, 'select one verification mode')
+const toolMode = selected[0]?.startsWith('--tools-') ? selected[0].slice('--tools-'.length) : null
 const copy = process.argv.includes('--request-only')
 const requestOnly = !process.argv.includes('--legacy')
-assert.ok(requestOnly || !copy, 'legacy comparison requires a stock host')
-const dshRoot = dshRootFromArgs(process.argv.slice(2).filter(a => !['--request-only','--legacy'].includes(a)))
+const dshRoot = dshRootFromArgs(process.argv.slice(2).filter(a => !modes.includes(a)))
 const dshPackage = JSON.parse(readFileSync(join(dshRoot, 'package.json'), 'utf8'))
 assert.equal(dshPackage.name, '@deepseek-ai/dsh')
 const dshRequire = createRequire(join(dshRoot, 'package.json'))
@@ -564,7 +567,7 @@ async function verifyDraw({send,qq,archived,lookup}) {
     localPNGs:images.length,archivedMaterials:materials.length}
 }
 
-try {
+async function verify() {
   globalThis.fetch = blocked('fetch')
   await writeFile(join(dataRoot, 'config.json'), JSON.stringify({
     modelEnabled: false,
@@ -583,6 +586,8 @@ try {
     timezone: 'UTC',
   }))
 
+  const registry = toolMode && await import('./verify-tool-registry.mjs')
+  const roots = toolMode === 'ptc' ? await registry.ptcPlugins(loadDsh, dataRoot) : [[nativeTools]]
   // SessionData is in-memory; no sessionPersistence plugin is mounted.
   for (const [plugin, config] of [
     [sessionData.default],
@@ -590,7 +595,7 @@ try {
     [sessionStore.SessionStore],
     [systemPrompt.default, { includeHarnessIdentity: false, includeRuntimeContext: true }],
     [tools.ToolsService],
-    [nativeTools],
+    ...roots,
     [llm.LlmRuntime],
     [meter.TokenMeter],
     [compact.BasicCompactionEngine],
@@ -599,6 +604,12 @@ try {
   ]) await ctx.plugin(plugin, config)
 
   unregisterAdapter = ctx.llm.registerAdapter(['fixture'], new EchoAdapter())
+  if (toolMode) {
+    const results = await registry.verifyTools({ ctx, cordis, makeFixture, dataRoot, calls, toolPlans, textOf, mode:toolMode })
+    assert.deepEqual(network, { chat:0, embeddings:0, paint:0, fetch:0 })
+    console.log(JSON.stringify({ dsh:dshPackage.version, mode:toolMode, ...results, network }))
+    return
+  }
   ctx.tools.register({
     name: 'fixture_echo', host: 'independent', description: 'Return a synthetic tool result.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -1010,11 +1021,16 @@ try {
       'web/QQ isolation', 'live mood', 'offline search and quota', 'native tool pairs', 'compaction', 'retry', 'local notes and signed drafts',
       'private pages', 'original local PNGs', 'reject URLs, uploads and external drawing commands'],
   }, null, 2))
+}
+
+try {
+  await verify()
 } finally {
   globalThis.fetch = originalFetch
   nerve?.stop()
   for (const handle of handles.reverse()) await handle.dispose().catch(() => {})
   unregisterAdapter?.()
+  if (toolMode) await ctx.fiber.dispose()
   try { brain?.store?.close() } catch {}
   await rm(dataRoot, { recursive: true, force: true })
 }

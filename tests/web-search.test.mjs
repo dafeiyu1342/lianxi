@@ -59,6 +59,8 @@ test('权限与准入边界：未准入、空会话、回合结束、关闭总�
   assert.equal(registerWebSearch({}, brain), null)
   assert.equal(tool().name, 'lianxi_search')
   assert.deepEqual(tool().parameters.required, ['query'])
+  assert.equal(tool().parameters.properties.query.type, 'string')
+  assert.deepEqual(tool().parameters.properties.limit.enum, [1, 2, 3, 4, 5])
 
   assert.equal(await exec('unadmitted', { query: '北京天气' }), 'Unavailable')
   assert.equal(await exec('', { query: '北京天气' }), 'Unavailable')

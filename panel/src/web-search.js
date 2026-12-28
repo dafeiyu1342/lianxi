@@ -57,7 +57,7 @@ export function registerWebSearch(ctx, brain) {
       required: ['query'],
       properties: {
         query: { type: 'string', description: '1-200 chars' },
-        limit: { type: 'integer', minimum: 1, maximum: 5, description: 'Default 5' },
+        limit: { type: 'integer', enum: [1, 2, 3, 4, 5], description: 'Default 5' },
       },
     },
     output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },

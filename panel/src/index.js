@@ -141,6 +141,13 @@ function llmLimitsError(value) {
   return null
 }
 
+const BUDGET_RULES = {
+  dailyLimit: integerRange(1, 999),
+  willpowerLimit: integerRange(0, 100),
+  llmLimits: llmLimitsError,
+  bucketShares: sharesError,
+}
+
 const OWNER_RULES = {
   ...MODEL_RULES,
   modelJudgeEnabled: booleanError,
@@ -162,10 +169,7 @@ const OWNER_RULES = {
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
   writeGate: v => ['warn', 'enforce', 'off'].includes(v) ? null : '写闸只能是 warn / enforce / off',
-  dailyLimit: integerRange(1, 999),
-  willpowerLimit: integerRange(0, 100),
-  llmLimits: llmLimitsError,
-  bucketShares: sharesError,
+  ...BUDGET_RULES,
   backupEnabled: booleanError,
   backupIntervalHours: integerRange(1, 168),
   backupSlots: integerRange(1, 10),
@@ -1274,7 +1278,13 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return fail(400, 'bad-patch')
   const keys = Object.keys(patch)
   if (!owner(peer) && keys.some(key => Object.hasOwn(OWNER_RULES, key))) return fail(403, 'forbidden')
-  if (!keys.length || Object.keys(body).some(k => k !== 'patch' && !(modelOnly && (k === 'apiKey' || k === 'configRevision')))) return fail(400, 'bad-patch')
+  if (!keys.length || Object.keys(body).some(k => k !== 'patch' && k !== 'configRevision' && !(modelOnly && k === 'apiKey'))) {
+    return fail(400, 'bad-patch')
+  }
+  if (Object.hasOwn(body,'configRevision') && !modelOnly) {
+    if (!keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
+    if (body.configRevision!==engine.configRevision) return fail(409,'stale',{configRevision:engine.configRevision})
+  }
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES
   const rejected = keys.filter(key => !Object.hasOwn(rules, key))
   if (rejected.length) return fail(400, 'unknown-fields', modelOnly ? undefined : { fields: rejected })

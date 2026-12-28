@@ -327,3 +327,13 @@ test('日常不限时兼容原规则，份额为零且有日限时不能调用�
   assert.equal((await unlimited.call('不限', { purpose: 'muse', minimumCalls: 4 })).ok, true)
   assert.equal(unlimited.usage().used, 1)
 })
+
+test('份额乘日限恰为整数时不因浮点误差少给一次，确有余数仍向下取整',async()=>{
+  for(const [dailyLimit,share,expected] of [[90,.7,63],[100,.29,29],[50,.58,29],[90,.699999,62],[60,.19,11],[3,.01,1],[6,0,0]]){
+    const llm=createLLM({dailyLimit,bucketShares:{muse:share}})
+    assert.equal(llm.usage().buckets.muse.limit,expected)
+    for(let i=0;i<expected;i++)assert.ok((await llm.call('样本',{purpose:'muse'})).ok)
+    assert.equal((await llm.call('额外一次',{purpose:'muse'})).reason,'bucket_exceeded')
+    assert.equal(llm.usage().used,expected)
+  }
+})

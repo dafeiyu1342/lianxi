@@ -148,7 +148,9 @@ export function createLLM({
     if (cap.daily === 0) return null
     const s = Number(currentShares()[b])
     if (!Number.isFinite(s) || s <= 0) return 0
-    return Math.max(1, Math.floor(s * cap.daily))
+    // 0.7 × 90 在二进制浮点下略小于 63。只在反算份额严格相同时补回这一格。
+    const count = Math.floor(s * cap.daily)
+    return Math.max(1, (count + 1) / cap.daily === s ? count + 1 : count)
   }
   // 多步任务只核对余量，不预扣尚未发出的步骤。每次调用仍要在同一写事务内重查。
   function shortfall(gate, bucket, minimumCalls) {

@@ -334,3 +334,40 @@ test('事件流初写失败、连接失效、撤权与卸载均释放心跳和�
   assert.equal(watcher.subscribers.size,0)
   assert.equal(last.res.writableEnded,true)
 })
+
+test('预算写入核对读取版本，过期、额外字段与非所有者均不能动新预算',async t=>{
+  const f=await fixture(t)
+  const read=async()=>(await f.call('config')).body
+  const before=await read()
+  const update=(patch,configRevision,who)=>f.call('config',{patch,configRevision},who)
+  const first=await update({dailyLimit:43},before.configRevision)
+  assert.equal(first.status,200)
+  const revision=first.body.configRevision
+  for(const patch of [{bucketShares:{speak:.15}},{llmLimits:{sleep:11}},{dailyLimit:81},{willpowerLimit:4}]){
+    const rejected=await update(patch,before.configRevision)
+    assert.equal(rejected.status,409)
+    assert.deepEqual(rejected.body,{ok:false,reason:'stale',configRevision:revision})
+    assert.equal((await update(patch,revision,{principal:{kind:'member'}})).status,403)
+  }
+  assert.equal((await update({dailyLimit:88},String(revision))).status,409)
+  assert.equal((await update({dailyLimit:45,workModeEnabled:true},revision)).status,400)
+  assert.equal((await f.call('config',{patch:{dailyLimit:56},configRevision:revision,apiKey:'demo'})).status,400)
+  assert.equal((await update({bucketShares:{muse:.45}},revision)).status,400)
+  assert.deepEqual((await read()).config,first.body.config)
+  assert.equal((await read()).configRevision,revision)
+  const next=await update({bucketShares:{muse:.45,speak:.15}},revision)
+  assert.equal(next.status,200)
+  assert.deepEqual(next.body.config.bucketShares,{muse:.45,speak:.15,feel:.2,sleep:.2})
+  const reset=await f.call('config',{patch:{dailyLimit:30}})
+  assert.equal(reset.status,200,'旧版未传版本号仍可用')
+})
+
+test('两个窗口按相同版本同时提交预算，只接受一次',async t=>{
+  const f=await fixture(t)
+  const {configRevision}= (await f.call('config')).body
+  const replies=await Promise.all([45,70].map(dailyLimit=>f.call('config',{configRevision,patch:{dailyLimit}})))
+  assert.deepEqual(replies.map(r=>r.status).sort(),[200,409])
+  const saved=(await f.call('config')).body
+  assert.equal(saved.configRevision,configRevision+1)
+  assert.equal(saved.config.dailyLimit,replies.find(r=>r.status===200).body.config.dailyLimit)
+})

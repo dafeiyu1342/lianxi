@@ -97,6 +97,7 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
   const { brain, admit, exec, calls } = setup(t)
   await admit('p1', '查资料')
   for (const query of ['password=fixture-secret','my password is fixture-value','passcode=fixture-value','access_key=fixture-value',
+    '密码是什么，password=fixture-value','密码是什么:access_key:fixture-value','验证码是什么{"passcode":"fixture-value"}',
     'Access-Key: fixture-value','{"passcode":"example-value"}','门禁码 128923','my API key is demo_x234','我的验证码是 135790','验证码 135790','短信验证码356899','OTP 123 456','OTP: 123456','短信码=123456','动态码： １３５７９０','verification code is 325867','密钥：synthetic-value',
     'Authorization: Bearer abc.def-ghi', 'Authorization: Basic ZmFrZTpmYWtl', 'Basic ZmFrZTpmYWtl', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/', 'https://:fixture-password@[2001:db8::2]/',
     'query?access_token=synthetic-value', '{"api_key":"fixture-value"}']) {
@@ -168,6 +169,15 @@ test('短姓名、生日和地址不能拼到公开检索，公开问题仍能�
   assert.equal(calls(),0)
   await exec('context',{query:'北京天气'})
   assert.equal(calls(),1)
+})
+
+test('保密约束只保护真实短字段，不误拦字段名称对应的公开问题', async t=>{
+  const {admit,exec,calls}=setup(t)
+  await admit('context','我的名字是小帆千万别说出去。请查名字的英文怎么说。')
+  assert.equal(await exec('context',{query:'小帆 名字的意思'}),'Invalid search query')
+  assert.equal(calls(),0)
+  await exec('context',{query:'名字的英文怎么说'})
+  assert.ok(calls()>0)
 })
 
 test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{

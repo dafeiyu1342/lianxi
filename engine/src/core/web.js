@@ -21,7 +21,7 @@ export function containsSearchCredential(query) {
   // 验证码常直接跟在名称后，也可能由空格或连字符分成两组。
   if (/(?:验证码|校验码|动态码|短信码|门禁码|\b(?:otp|pin|verification code)\b)["']?\s*(?:[:=]|是|为|is\b)?\s*["']?(?:\p{Nd}[ -]?){4,}/iu.test(text)) return true
   // 同一组名称用于字段赋值、JSON 和自然语言，避免不同分隔符产生不同权限。
-  const fields=/(?:密码|口令|密钥|私钥|验证码|校验码|动态码|短信码|门禁码|助记词|令牌|password|passcode|passwd|secret|token|(?:api|access)[ _-]?key|authorization|\b(?:otp|pin|verification code)\b)["']?\s*([:=是为]|\b(?:is|equals)\b)\s*(\S+)/giu
+  const fields=/(?:密码|口令|密钥|私钥|验证码|校验码|动态码|短信码|门禁码|助记词|令牌|password|passcode|passwd|secret|token|(?:api|access)[ _-]?key|authorization|\b(?:otp|pin|verification code)\b)["']?\s*([:=是为]|\b(?:is|equals)\b)\s*(?=(\S+))/giu
   for (const [,op,value] of text.matchAll(fields)) {
     if ((op==='是'||op==='为') && /^(?:什么|啥|哪|如何|怎么|怎样|干什么|干嘛|否|几位|何)/u.test(value)) continue
     if (/^is$/iu.test(op) && /^(?:too|not|secure|strong|weak|valid|invalid|expired|missing|required|safe)[.?!]?$/iu.test(value)) continue

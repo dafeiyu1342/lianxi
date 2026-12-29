@@ -688,16 +688,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const body=compact(part)
         if (!body) continue
         const field=/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*([^()[\]【】]+)/iu.exec(part)
+        let sensitive=body
         if (field) {
           const rawValue=compact(field[1])
-          const value=rawValue.replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
+          const value=rawValue.replace(/(?:请|千万|一定要)?(?:保密|别说出去|不要说出去|别告诉|不要告诉|不要公开).*$/u,'')
+            .replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
+          if (value) sensitive=value
           if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
         }
         if (!cited.has(id) && !field && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉/u.test(body)) continue
-        if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
-        const span=/保密|别说出去|不要公开|隐私/u.test(body) ? 2 : 5
-        for (let i=0; i+span<=q.length; i++) {
-          if (body.includes(q.slice(i,i+span))) return true
+        if (q.includes(sensitive) || (q.length>=3 && sensitive.includes(q))) return true
+        for (let i=0; i+5<=q.length; i++) {
+          if (sensitive.includes(q.slice(i,i+5))) return true
         }
       }
     }

@@ -195,22 +195,47 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     return changed
   }
 
-  function next(id = null, includeFuture = false) {
+  function* requestsFor(id) {
     for (const row of read.all()) {
       if (id && id !== row.id) continue
       const prefix = '[' + row.windowId + '] '
       if (!row.content.startsWith(prefix) || !contactWindow(row.windowId)) continue
       const text = row.content.slice(prefix.length)
       if (experience.quiet(row.windowId) || closedBy(row.id)) continue
-      if (includeFuture ? !isContactRequest(text) : !contactDue(text, row.created, now(), config.timezone)) continue
-      return { id: row.id, windowId: row.windowId, text }
+      yield { id: row.id, windowId: row.windowId, text, created:row.created }
+    }
+  }
+
+  function next(id = null, includeFuture = false, reachable) {
+    for (const row of requestsFor(id)) {
+      if (includeFuture ? !isContactRequest(row.text) : !contactDue(row.text, row.created, now(), config.timezone)) continue
+      if (reachable && !reachable(row.windowId)) continue
+      return { id:row.id, windowId:row.windowId, text:row.text }
     }
     return null
   }
 
+  // 只保留下一个相对时刻和日历分钟。心跳不扫原件，生成前仍按原件逐条验权。
+  let zone, after, minute
+  function schedule() {
+    zone = config.timezone || undefined
+    after = minute = Infinity
+    for (const {text,created} of requestsFor()) {
+      const rule = contactTime(text)
+      if (!rule) continue
+      if (rule.delay) after = Math.min(after, created + rule.delay)
+      else minute = Math.min(minute, targetDay(rule,created,zone)*1440 + rule.hour*60 + rule.minute)
+    }
+  }
+  function due() {
+    if ((config.timezone || undefined) !== zone) schedule()
+    const at = now()
+    return at >= after || (minute < Infinity && calendarDay(at,zone)*1440 + minuteIn(at,zone) >= minute)
+  }
   function reconcile() {
     retireClosed()
-    loop.setPromised(!!next(null, true))
+    schedule()
+    loop.setPromised(after < Infinity || minute < Infinity, due)
   }
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
@@ -321,7 +346,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     }
   }
 
-  return { observe, next, reconcile, retireClosed, delivery, begin, cooling, report,
+  return { observe, next, reconcile, refreshSchedule:schedule, retireClosed, delivery, begin, cooling, report,
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

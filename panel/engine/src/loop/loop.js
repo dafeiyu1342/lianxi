@@ -22,6 +22,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   const resolveTimezone = () => (typeof timezone === 'function' ? timezone() : timezone) || null
   let restless = 0
   let promised = 0
+  let due
   let resting = false
   let nextWake = 0
   let lastMuseDay = ''
@@ -31,13 +32,14 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   const boredom = createBoredom({ now })
 
   // 四输入合成 urge：心绪 + 答应的事 + 欲望 + 无聊
-  function urge(frame = regulation(), pull = desire.level(frame)) {
+  const ready = () => promised && (!due || due()) ? 1 : 0
+  function urge(frame = regulation(), pull = desire.level(frame), priority = ready()) {
     const k = initiative(frame)
-    return 1 - (1 - restless * k) * (1 - promised) * (1 - pull) * (1 - boredom.level() * k)
+    return 1 - (1 - restless * k) * (1 - priority) * (1 - pull) * (1 - boredom.level() * k)
   }
 
   function setRestless(v) { restless = clamp(v, 0, 1) }
-  function setPromised(v) { promised = v ? 1 : 0 }
+  function setPromised(v, isDue) { promised = v ? 1 : 0; due = isDue }
 
   // 想做的事：让欲望动起来（opts.wanting 是多巴胺的想要倍率，neurochem.effects().wanting）
   function want(text, opts) { return desire.want(text, opts) }
@@ -49,12 +51,12 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   }
 
   // 醒来之后，用规则选一件要做的事（LLM 接上后走 llm 分支）
-  function chooseAction(frame) {
+  function chooseAction(frame, priority) {
     // 优先级：答应过的事 > 被最强的欲望牵着走（机会 = 强度 × drift） > 走神（restless）
-    if (promised > 0) return { type: 'promised', label: '答应过的事' }
+    if (priority) return { type: 'promised', label: '答应过的事' }
     const d = desire.pulled(random, frame)
-    // 心里难受时，即使另有正向愿望也只走神，不把低落变成联系对方的理由。
-    if (d && (frame.valence < 0 || (d.text === BORED.want && !seekingNovelty))) {
+    // 低落时不主动开口。约定尚未到期时也只走神，避免临时问候抢占发送冷却。
+    if (d && (promised || frame.valence < 0 || (d.text === BORED.want && !seekingNovelty))) {
       return { type: 'muse', label: d.text === BORED.want ? BORED.want : '安静想想' }
     }
     if (d) return { type: 'desire', label: d.text, desire: d }
@@ -90,7 +92,8 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
     }
     seekingNovelty = seeking
     const frame = regulation()
-    const drive = urge(frame)
+    const priority = ready()
+    const drive = urge(frame, desire.level(frame), priority)
 
     // 休息中：到点了吗？
     if (resting) {
@@ -104,7 +107,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
     // 醒着：urge 超过阈值 + 概率命中，才"起身做事"
     if (drive > URGE_THRESHOLD && random() < drive) {
       museCalls++
-      const action = chooseAction(frame)
+      const action = chooseAction(frame, priority)
       return { state: 'awake', urge: drive, action, museCalls, reason: 'urge' }
     }
 

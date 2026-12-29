@@ -43,7 +43,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
   // 只在起笔时查看宿主公开队列。旧授权票据可能长期保留，不能把它们当成在排队。
   const waiting = new Map()
-  let offEssay, offDisposed
+  let offEssay, offDisposed, offTargets
   function essayKey(id, msg) {
     if (msg?.id) return ticketKey(id,msg)
     const input = inputFor(id,msg)
@@ -495,6 +495,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     ].join('\n')
   }
 
+  function targetFor(windowId, agents) {
+    const eligible = agents.filter(a => windowId && !disposed.has(a) && sessionId(a) === windowId)
+    const target = route.pickOutgoing(eligible)
+    return target && canHandoff(windowId,target.session) ? target : null
+  }
+
   async function drainSpeak() {
     if (stopped || draining || !enabled() || brain.config?.workModeEnabled || brain.canSpeak?.() === false) return
     draining = true
@@ -509,9 +515,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         let target, message
         try {
           const agents = ctx.agents?.list?.() ?? []
-          const eligible = agents.filter((a) => intent.windowId && sessionId(a) === intent.windowId)
-          target = route.pickOutgoing(eligible)
-          if (!target || !canHandoff(intent.windowId, target.session) || brain.canSpeak?.(intent.windowId) === false) {
+          target = targetFor(intent.windowId, agents)
+          if (!target || brain.canSpeak?.(intent.windowId) === false) {
             held.push(intent)
             continue
           }
@@ -569,6 +574,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       return
     }
     offEssay ??= brain.watchEssayInbox?.(hasWaitingHuman)
+    offTargets ??= brain.watchSpeakTargets?.(()=>{
+      const agents = ctx.agents?.list?.() ?? []
+      return windowId=>{
+        try { return !!targetFor(windowId,agents) }
+        catch { return false }
+      }
+    })
     try { offDisposed = ctx.on('agent/disposed', disposeAgent) }
     catch { /* 旧宿主没有此事件 */ }
     off = ctx.on('session/event', handleEvent) ?? (() => {})
@@ -615,6 +627,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     offDisposed = null
     offEssay?.()
     offEssay = null
+    offTargets?.()
+    offTargets = null
     reviewTickets.clear()
     witnessedInboxes.clear()
     if (typeof off === 'function') off()

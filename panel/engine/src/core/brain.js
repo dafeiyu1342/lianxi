@@ -341,10 +341,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
 
   const judgeModel = () => auxiliary.selected('judge') ?? model
-  function interruptAux(kind,forget = true) {
+  function interruptAux(kind,forget = true,{requestOnly = false} = {}) {
     auxiliary.reset(kind,forget)
     if (kind === 'judge') interruptJudge()
-    else interruptSleep()
+    else if (!requestOnly) interruptSleep()
   }
   function auxCatalogChanged(provider) {
     const id = typeof provider === 'string' ? provider : null
@@ -1774,23 +1774,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 整理完保持睡着（stayAsleep），由 maybeWake 在睡够 / 睡满时叫醒。
    * @returns {Promise<boolean>} 是否真的入睡了（已经在睡 / 整理出错都会返回 false）
    */
-  function goToSleep() {
+  function goToSleep(auxPermit) {
     if (!config.engineEnabled || lifetime.signal.aborted || store.isOpen === false) return Promise.resolve(false)
     // 晚安可能刚好打断一批整理。等旧任务释放后再入睡，后来的唤醒和新消息优先。
     if (sleeping?.reason === 'alarm') {
       leaveTidy()
       const prior = sleeping
-      const request = {}
+      // 排队只保留旧许可的信号，开关秒切不能让这次晚安借新许可补发原文。
+      const request = { signal:auxiliary.selected('sleep')?.signal }
       waitingBedtime = request
       return prior.done.then(() => {
         if (waitingBedtime !== request) return false
         waitingBedtime = null
-        return !queuedInputs.size && !experience.snapshot().processing && goToSleep()
+        return !queuedInputs.size && !experience.snapshot().processing && goToSleep(request.signal)
       })
     }
     if (clock.snapshot().asleep || sleeping || sleepTask) return Promise.resolve(false)
     sleeping = { reason:'manual' }
-    return sleepCycle({ reason: 'manual', stayAsleep: true })
+    return sleepCycle({ reason: 'manual', stayAsleep: true, auxPermit })
       .catch((e) => {
         if (lifetime.signal.aborted || store.isOpen === false) return null
         audit.record('sleep_error', { payload: { message: String(e.message || e), reason: 'manual' } })
@@ -2199,7 +2200,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 夜间整理全链：泛化 → 反思（碎片升华心智模型）→ 复述（先于沉淀，否则记录已被沉寂）→ 沉淀（按来源分组）→ 因果提边
   // stayAsleep：整理完不立刻醒，保持睡着（自动睡眠用；由 tickAll 在睡够 / 睡满时叫醒）。默认整理完就醒（手动调用 / 测试）。
-  async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false } = {}) {
+  async function sleepCycle({ llm = null, reframe = null, reason = 'manual', stayAsleep = false, auxPermit } = {}) {
     if (sleepTask || !config.engineEnabled || lifetime.signal.aborted || store.isOpen===false) return { interrupted:true }
     let finished = false
     interruptSpeak()
@@ -2239,7 +2240,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 已授权的辅助服务不可用也走暂缓路径，不能把同一份材料转给其他服务。
     const online = !!aux || (!target.autoPaused && target.connected())
     const connection = target.signal
-    const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !target.autoPaused && target.connected())), !!aux)
+    const guard = guardSleepCalls(() => current() && !auxPermit?.aborted &&
+      (!online || (!connection?.aborted && !target.autoPaused && target.connected())), !!aux)
     const session = { call:(prompt, opts) => llmCore.call(prompt,{...opts,signal}) }
     const protect = call => guard(alarm && call ? input => waitForTidy(() => call(input)) : call)
     const sleepLlm = protect(llm || (online ? createSleepLlm(session) : null))
@@ -2260,21 +2262,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!current()) return { interrupted: true }
       const reflected = pause ? await learn.reflectInTurns({ pending, pause, plant }) : learn.reflect({ pending })
       if (!current()) return { interrupted:true }
-      const retold = await sleep.retell({ llm: sleepLlm, pending, pause })
+      const retry = { pending, requireRetell:!!aux }
+      const retold = await sleep.retell({ llm: sleepLlm, pause, ...retry })
       if (!current() || (pause && !await pause())) return { interrupted:true }
-      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending, current })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
+      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, current, ...retry })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
       if (!current()) return { interrupted: true }
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
-        reframe: sleepReframe, pending, current, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
+        reframe: sleepReframe, current, ...retry, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       if (!current()) return { interrupted: true }
       // 只有兜底闹钟分段。手动和自然入睡沿用整批提交的约定。
       let consolidated
       if (pause) {
-        consolidated = await sleep.consolidateInTurns({ pending, pause, plant })
+        consolidated = await sleep.consolidateInTurns({ pause, plant, ...retry })
         if (!consolidated || !await pause()) return { interrupted:true }
       } else {
-        consolidated = memory.transaction(() => sleep.consolidate({ pending }))
+        consolidated = memory.transaction(() => sleep.consolidate(retry))
         for (const item of generalized.nodes ?? []) products.plant(item.id)
         for (const id of reflected.nodes ?? []) products.plant(id)
         for (const item of consolidated.groups ?? []) products.plant(item.node)

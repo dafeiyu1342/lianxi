@@ -169,14 +169,35 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return m >= s || m < e  // 跨午夜
   }
 
+  const RETELL_BATCH_CHARS = 700
+  // 设为 10（而非 12）以兼容既有硬断言 sleep-provenance.test.js 中 11 字原句「花园里有一株紫色风信子」压缩为「紫风信子」的用例。
+  const RETELL_MIN_LEN = 10
+  const RETELL_MAX_LEN = 400
+  const jsonEscLen = (s) => JSON.stringify(String(s ?? '').replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/gu, ' ').trim()).length
+  function canRetell(item, content) {
+    return !!item.session?.trim() && content.length >= RETELL_MIN_LEN && content.length <= RETELL_MAX_LEN &&
+      jsonEscLen(content) <= RETELL_BATCH_CHARS
+  }
+  const normLen = (s) => s.replace(/\s+/gu, ' ').trim().length
+  function shorter(text, content) {
+    return text && text.length < content.length && (text.match(/[\p{L}\p{N}]/gu) || []).length >= 2 &&
+      normLen(text) < normLen(content)
+  }
+
   // consolidate：把 contextual 层未归并的零散记录归并成知识，归并后标记源记录
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
-  function selectSummary(pending,topics) {
+  function selectSummary(pending,topics,requireRetell) {
     // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
     return item => {
       if (pending?.has(item.id) || item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
-      const words = extractKeywords(textOf(item))
+      const text = textOf(item)
+      // 辅助复述只取前 100 条。后面的合格原件也要等处理完成，不能被本轮全量沉淀抢先消费。
+      if (requireRetell && !item.tags.includes('retold') && canRetell(item,text.trim())) {
+        pending?.add(item.id)
+        return false
+      }
+      const words = extractKeywords(text)
       if (!words.length) return false
       topics.set(item.id, words)
       return true
@@ -220,16 +241,16 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return { merged, groups }
   }
 
-  function consolidate({ pending } = {}) {
+  function consolidate({ pending, requireRetell = false } = {}) {
     const topics = new Map()
-    const fresh = memory.list({layer:'contextual',limit:null,filter:selectSummary(pending,topics)})
+    const fresh = memory.list({layer:'contextual',limit:null,filter:selectSummary(pending,topics,requireRetell)})
     return publishSummaries(planSummaries(fresh, topics))
   }
 
   // 每一批先核验来源并同步提交，再投影到隧道。让步时没有未完成的保存点。
-  async function consolidateInTurns({ pending, pause, plant }) {
+  async function consolidateInTurns({ pending, pause, plant, requireRetell = false }) {
     const topics = new Map()
-    const fresh = await memory.contextualInTurns(selectSummary(pending,topics), pause)
+    const fresh = await memory.contextualInTurns(selectSummary(pending,topics,requireRetell), pause)
     if (!fresh) return null
     const batches = planSummaries(fresh, topics)
     if (!batches.length) return { merged:0, skipped:0 }
@@ -323,7 +344,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
   // 按会话与来源切批。仅在本地处理过短、过长、转义后单条即超过整批上限的材料。
-  async function retell({ llm = null, maxCalls = 8, pending, pause } = {}) {
+  async function retell({ llm = null, maxCalls = 8, pending, pause, requireRetell = false } = {}) {
     if (retellActive) return { retold: 0, byModel: 0 }
     retellActive = true
     const callLimit = (typeof maxCalls === 'number' && !Number.isNaN(maxCalls))
@@ -336,13 +357,6 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       if (!toRetell) return { interrupted:true }
       if (toRetell.length === 0) return { retold: 0, byModel: 0 }
       const RETELL_BATCH_MAX = 10
-      const RETELL_BATCH_CHARS = 700
-      // 设为 10（而非 12）以兼容既有硬断言 sleep-provenance.test.js 中 11 字原句「花园里有一株紫色风信子」压缩为「紫风信子」的用例。
-      const RETELL_MIN_LEN = 10
-      const RETELL_MAX_LEN = 400
-      const jsonEscLen = (s) => JSON.stringify(String(s ?? '').replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/gu, ' ').trim()).length
-      const normLen = (s) => String(s ?? '').replace(/\s+/gu, ' ').trim().length
-      const hasSubstance = (s) => (String(s ?? '').match(/[\p{L}\p{N}]/gu) || []).length >= 2
       const truncatedSessions = new Set()
       const changedSessions = new Set()
       let retold = 0
@@ -362,7 +376,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       for (const item of toRetell) {
         if (llm && !unchanged([item])) continue
         const content = textOf(item).trim()
-        if (!llm || !item.session?.trim() || content.length < RETELL_MIN_LEN || content.length > RETELL_MAX_LEN || jsonEscLen(content) > RETELL_BATCH_CHARS) {
+        if (!llm || !canRetell(item,content)) {
           local.push(item)
           continue
         }
@@ -462,13 +476,14 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
           return ran
         }
         // 同批材料相互可见；等待期间任意一条变动，丢弃整批模型输出防交叉污染，
-        // 仅对仍有效的真子集有界批跑 1 次，绝不逐条循环烧额度。
+        // 只有默认渠道可以对仍有效的真子集再试一次，辅助渠道留到下轮。
         const sources = group.map(({ item }) => item)
         const batchChanged = !unchanged(sources)
         if (batchChanged) {
           const sess = batchKey(group[0].item)
           if (sess) changedSessions.add(sess)
           told.clear()
+          if (requireRetell) return ran
           const stillValid = group.filter(({ item }) => unchanged([item]))
           if (allowBatchRetry && stillValid.length > 0 && stillValid.length < group.length) {
             ran += await runRetellBatch(stillValid, { allowSplit: false, allowBatchRetry: false })
@@ -478,13 +493,13 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
         for (const { item, content } of group) {
           if (!unchanged([item])) continue
           retellDeferred.delete(item.id)
-          const text = told.get(item.id) || ''
-          if (text && text.length < content.length && hasSubstance(text) && normLen(text) < normLen(content)) {
+          const text = told.get(item.id)
+          if (shorter(text,content)) {
             // 复述只标记当前原件，但同批展示的每一条都可能影响表述。任一来源撤回时联动失效。
             if (!publish([item], 'retelling', 'self', text, 'retold', sources)) continue
             byModel++
             retold++
-          } else {
+          } else if (!requireRetell) {
             markLocal(item)
           }
         }
@@ -728,19 +743,19 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 复述：想起时打开了改写窗口的记忆，睡觉时被重新讲一遍（只能变短，不能多出东西；原文留在 raw）。
    * llm({ purpose:'retell', items:[{id,text}] }) → { id: 重讲的版本 }；没有模型就用要旨（gistOf）。
    */
-  function eligibleBatch(ranked, limit) {
+  function eligibleBatch(ranked, limit, pending) {
     const accepted = []
     for (const node of ranked) {
-      if (!isEligibleTunnelNode(node) || holds(node.memId || node.id)) continue
+      if (pending?.has(node.memId || node.id) || !isEligibleTunnelNode(node) || holds(node.memId || node.id)) continue
       accepted.push(node)
       if (accepted.length === limit) break
     }
     return accepted
   }
 
-  async function retellNodes({ llm = null, pending, current } = {}) {
+  async function retellNodes({ llm = null, pending, current, requireRetell = false } = {}) {
     if (!tunnel) return { retold: 0 }
-    const batch = eligibleBatch(retellBatch(tunnel.nodes, Infinity), RETELL.batch)
+    const batch = eligibleBatch(retellBatch(tunnel.nodes, Infinity), RETELL.batch, requireRetell ? pending : null)
     const told = new Map()
     const skipped = new Set()
     if (llm && batch.length) {
@@ -759,7 +774,10 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
               ? (Object.hasOwn(r, 'items') && r.items && typeof r.items === 'object' && !Array.isArray(r.items) ? r.items : r)
               : {}
             for (const node of sub) {
-              if (Object.hasOwn(map, node.id) && typeof map[node.id] === 'string') told.set(node.id, map[node.id])
+              if (Object.hasOwn(map, node.id) && typeof map[node.id] === 'string') {
+                if (requireRetell && !shorter(map[node.id],node.text)) skipped.add(node.id)
+                else told.set(node.id, map[node.id])
+              }
             }
           }
         } catch (err) {
@@ -802,9 +820,9 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 新的看法由 reframe(items) 给出（模型写；想不通的不硬写，也不自我安慰）。没有 reframe 就不重评，
    * 返回有多少件在等——不造一句固定的「新看法」。skill/onSkill：越练越会的本事（psyche 存）。
    */
-  async function reappraiseNodes({ reframe = null, pending, current, nature = {}, skill = 0, onSkill = () => {} } = {}) {
+  async function reappraiseNodes({ reframe = null, pending, current, requireRetell = false, nature = {}, skill = 0, onSkill = () => {} } = {}) {
     if (!tunnel) return { reframed: 0, waiting: 0 }
-    const batch = eligibleBatch(reappraiseBatch(tunnel.nodes, nature, now(), Infinity), REAPPRAISE.perSleep)
+    const batch = eligibleBatch(reappraiseBatch(tunnel.nodes, nature, now(), Infinity), REAPPRAISE.perSleep, requireRetell ? pending : null)
     if (!reframe || !batch.length) return { reframed: 0, waiting: batch.length }
     const views = new Map()
     // Keep the existing one-call sleep budget while containing each request to

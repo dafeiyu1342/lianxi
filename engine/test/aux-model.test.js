@@ -244,6 +244,122 @@ test('不同服务前后两条判读不带旧服务授权的历史，额度仍�
   assert.deepEqual(host.status().auxUsage.routes.map(x=>[x.provider,x.calls]),[['aux-b',1]])
 })
 
+test('仅更改默认渠道不打断辅助判读，切回新默认渠道也不恢复旧的历史许可',async t=>{
+  const started=Promise.withResolvers(),wait=Promise.withResolvers()
+  const {b,host,send,set,primary,secondary}=fixture(t,{},async()=>{
+    started.resolve()
+    await wait.promise
+    return {text:answer}
+  })
+  b.saveSecret('main','synthetic-main')
+  assert.ok(await b.model.connect())
+  await send('old',{payload:'旧渠道的青色纸风车'})
+  b.endTurn('web:fixture')
+  const prior=b.judgeInputPermit('web:fixture')
+  set(enabled)
+  const first=send('current',{payload:'辅助判读的紫色灯笼'}),second=send('queued',{payload:'排队中的银色小船'})
+  await started.promise
+  set({chatModel:'replacement',modelTemperature:0.1})
+  const aborted=secondary[0].signal.aborted
+  wait.resolve()
+  await Promise.all([first,second])
+  assert.equal(aborted,false)
+  assert.equal(secondary.length,2)
+  assert.equal(host.status().auxUsage.judge.used,2)
+  assert.doesNotMatch(JSON.stringify(secondary),/青色纸风车/)
+  assert.match(JSON.stringify(secondary[1].messages),/紫色灯笼/)
+  b.endTurn('web:fixture')
+  set({auxJudgeEnabled:false})
+  assert.ok(await b.model.connect())
+  const before=primary.length
+  await send('delayed',{payload:'旧入件的白色树叶',judgeAtEnqueue:prior})
+  b.endTurn('web:fixture')
+  assert.equal(primary.length,before)
+  await send('fresh',{payload:'新渠道的粉色花瓣'})
+  assert.equal(primary.length,before+1)
+  assert.equal(primary.at(-1).model,'replacement')
+  assert.doesNotMatch(JSON.stringify(primary.at(-1)),/青色纸风车|紫色灯笼|银色小船|白色树叶/)
+  assert.match(JSON.stringify(primary.at(-1)),/粉色花瓣/)
+})
+
+for (const mode of ['alarm','manual','queued']) test('睡眠开关秒切只停辅助请求和定时任务，保留手动晚安 '+mode,async t=>{
+  const started=Promise.withResolvers(),wait=Promise.withResolvers()
+  const {b,host,set,primary,secondary}=fixture(t,{...selection,auxSleepEnabled:true,deepTidyHour:15},async()=>{
+    started.resolve()
+    await wait.promise
+    return {text:'已经失效的结果'}
+  })
+  nightData(b)
+  const task=mode==='manual'?b.goToSleep():b.maybeDeepTidy()
+  await started.promise
+  const bedtime=mode==='queued'?b.goToSleep():task
+  set({sleepEnabled:false})
+  set({sleepEnabled:true})
+  const cancelled=secondary[0].signal.aborted
+  wait.resolve()
+  const result=await task
+  if (mode!=='manual') assert.ok(result.interrupted)
+  if (mode!=='alarm') assert.equal(await bedtime,true)
+  assert.equal(b.clock.snapshot().asleep,mode!=='alarm')
+  assert.equal(b.sleep.state().manualRestUntil>0,mode!=='alarm')
+  assert.equal(cancelled,true)
+  assert.equal(secondary.length,1)
+  assert.equal(primary.length,0)
+  assert.equal(host.status().auxUsage.sleep.used,1)
+  assert.equal(b.memory.count({layer:'knowledge'}),0)
+  assert.ok(b.audit.verify().ok)
+})
+
+for (const mode of ['budget','cut','partial','missing']) test('辅助复述不提前归并首百条之外的待处理原件 '+mode,async t=>{
+  const {b,host,primary,secondary}=fixture(t,{...selection,auxSleepEnabled:true,auxSleepLimit:1,deepTidyHour:15},
+    ()=>({reason:mode==='cut'?'length':'stop',text:mode==='missing'?'{}':
+      JSON.stringify(Object.fromEntries(Array.from({length:10},(_,i)=>['m'+(i+1),'紫花'+i]))) }))
+  if (mode==='budget') assert.ok((await b.llm.call('占用最后一次',{purpose:'retell',includeMeta:true})).ok)
+  const add=(id,content)=>b.memory.add({id,content,session:'garden',tags:['record:speech','origin:user']})
+  add('tiny','花园的紫罗兰')
+  for (let i=0;i<128;i++) add('source'+i,'公园里的一丛紫色花朵正在开放编号'+i)
+  const result=mode==='cut'||mode==='budget'?await b.maybeDeepTidy():await b.sleepCycle()
+  const completed=mode==='partial'?10:0
+  assert.equal(result.retold.byModel,completed)
+  assert.equal(result.consolidated.merged,completed+1)
+  assert.equal(b.memory.get('tiny').silenced,true)
+  assert.equal(b.memory.get('source0').silenced,false)
+  assert.equal(b.memory.get('source0').tags.includes('retold'),false)
+  assert.equal(secondary.length,1)
+  assert.equal(primary.length,0)
+  assert.equal(host.status().auxUsage.sleep.used,1)
+  assert.ok(b.audit.verify().ok)
+})
+
+for (const mode of ['withdraw','invalid','mixed']) test('辅助复述不补投变化批次，不把无效输出当作已完成 '+mode,async t=>{
+  const started=Promise.withResolvers(),wait=Promise.withResolvers()
+  const {b,host,primary,secondary}=fixture(t,{...selection,auxSleepEnabled:true},async()=>{
+    started.resolve()
+    await wait.promise
+    return {text:JSON.stringify({m1:mode==='invalid'?'过长'.repeat(30):'院中风信子',m2:'...'})}
+  })
+  for(const id of ['north','south']){
+    const content='花园的院子里有一株紫色风信子'+id
+    b.memory.add({id,content,session:'garden',tags:['record:speech','origin:user']})
+    if(mode==='invalid') b.tunnel.plant(content,{id,origin:'user'}).rewrite=true
+  }
+  const task=b.goToSleep()
+  await started.promise
+  if(mode==='withdraw') assert.ok(b.memory.vault.withdraw('north').ok)
+  wait.resolve()
+  assert.equal(await task,true)
+  assert.equal(secondary.length,1)
+  assert.equal(primary.length,0)
+  assert.equal(host.status().auxUsage.sleep.used,1)
+  const remaining=['north','south'].map(id=>b.memory.get(id)).filter(row=>!row.silenced)
+  assert.equal(remaining.length,mode==='invalid'?2:1)
+  for(const row of remaining){
+    assert.ok(!row.tags.includes('retold'))
+    if(mode==='invalid') assert.ok(b.tunnel.node(row.id).rewrite)
+  }
+  assert.ok(b.audit.verify().ok)
+})
+
 test('只调整上限保留当前渠道已用与缓存统计，预算耗尽的下一条不转投',async t=>{
   const {b,host,set,secondary}=fixture(t,enabled)
   assert.ok((await b.llm.call('合成材料',{purpose:'judge',includeMeta:true})).ok)

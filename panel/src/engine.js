@@ -680,13 +680,17 @@ export class EngineHost {
         if (!original[key+'Enabled'] && !live[key+'Enabled']) continue
         const forget = [key+'Enabled','auxHostProvider','auxModel'].some(k=>original[k]!==live[k])
         const changed = [key+'Limit','auxMaxTokens','modelTimeoutMs','modelEnabled','engineEnabled','workModeEnabled',
-          ...(kind==='Sleep'?['sleepEnabled']:['modelJudgeEnabled','feelEnabled'])].some(k=>original[k]!==live[k])
+          ...(kind==='Sleep'?[]:['modelJudgeEnabled','feelEnabled'])].some(k=>original[k]!==live[k])
         if (forget || changed) this.brain.interruptAux?.(kind.toLowerCase(),forget)
+        else if (kind==='Sleep' && original.sleepEnabled!==live.sleepEnabled) {
+          // 自动开关只撤销原模型许可。下方仍按原规则停止闹钟，保留手动晚安。
+          this.brain.interruptAux?.('sleep',false,{requestOnly:true})
+        }
       }
       if (live.engineEnabled===false || ['embedMode','embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k])) {
         this.brain.interruptEmbedding?.()
       }
-      if (releaseModel || original.workModeEnabled!==live.workModeEnabled ||
+      if ((releaseModel && !live.auxJudgeEnabled) || original.workModeEnabled!==live.workModeEnabled ||
           ['engineEnabled','feelEnabled','modelJudgeEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.interruptJudge?.()
       }

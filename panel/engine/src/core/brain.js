@@ -2102,6 +2102,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const started = now()
     const timeoutMs = Math.min(SPEAK_TTL, config.modelTimeoutMs)
     const task = generating = new AbortController()
+    // 停机可在异步回调前关库。同步结算后，迟到结果由同一张一次性回执拒绝。
+    task.signal.addEventListener('abort',()=>finish('cancelled'),{once:true})
     // 异步生成：等待时有了新经历、用户拒绝或切换模式，旧话就不再发。
     void (async () => {
       try {

@@ -207,3 +207,23 @@ test('离线、冷却、关闭、工作和静默各按首个阻拦原因记一�
     assert.equal(b.llm.usage().used,0)
   }
 })
+
+test('关停时同步结算未决拟稿，迟到的跨日答复不改账',async t=>{
+  const f=fixture(t,{speakStart:'23:00',speakEnd:'02:00',quietStart:'03:00',quietEnd:'07:00'})
+  const b=f.brain
+  b.model.connected=()=>true
+  let resolve
+  b.llm.useProvider(()=>new Promise(done=>{resolve=done}))
+  f.advance(10*3600e3-61000)
+  await f.send('请提醒我喝水','water')
+  f.advance(60000)
+  await b.tickAll()
+  assert.deepEqual(f.stats().speak,{pending:1})
+  f.advance(1500)
+  f.restart()
+  resolve('迟到的结果')
+  await new Promise(done=>setImmediate(done))
+  assert.deepEqual(f.stats().speak,{})
+  assert.deepEqual(f.brain.readDiagnostics().days[1].speak,{cancelled:1})
+  assert.equal(f.brain.pendingSpeak(),0)
+})

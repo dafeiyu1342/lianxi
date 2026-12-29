@@ -622,3 +622,19 @@ test('整理不触发新的自主动作，原先的休息仍会正常到期',asy
   assert.equal(state.museCalls,before.museCalls)
   assert.equal(b.pendingSpeak(),0)
 })
+
+test('闹钟释放时已提交的同号重投不能冒充新消息取消晚安',async t=>{
+  const {b}=setup(t,4)
+  const input={windowId:'same',eventId:'one',payload:'窗前的花开了。'}
+  const first=await b.receive(input)
+  await b.endTurn('same')
+  const job=b.maybeDeepTidy()
+  const replay=job.then(()=>b.receive(input))
+  const requested=b.goToSleep()
+  const duplicate=await replay
+  assert.ok(duplicate.duplicate)
+  assert.equal(duplicate.revision,first.revision)
+  assert.equal(await requested,true)
+  assert.ok(b.clock.snapshot().asleep)
+  assert.equal(b.experience.snapshot().revision,1)
+})

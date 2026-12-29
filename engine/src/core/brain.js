@@ -1021,7 +1021,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       ? (parallelPermit ??= new AbortController()).signal : null
     input.ahead=null
     // 只快返已提交的回执。首条尚未写完的同号重投留在队列中再次验重。
-    if (!store.isTransaction && (activeTidy || readingInput || writer.writing || generating || skills.reviewing)) {
+    if (!store.isTransaction && (activeTidy || waitingBedtime || readingInput || writer.writing || generating || skills.reviewing)) {
       const first=experience.seen(input.inputKey)
       if (first) return Promise.resolve(duplicate(first))
     }

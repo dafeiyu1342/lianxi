@@ -1005,9 +1005,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portable.confirm': '确认下载',
       'portable.refresh': '刷新清单',
       'portable.clear': '清空选择',
+      'portable.clearRefresh': '清空并刷新',
       'portable.prev': '上一页',
       'portable.next': '下一页',
       'portable.limit': '这类已选满 200 项，请分批导出。',
+      'portable.transferLimit': '这类已选满 200 项。迁入同一新库的内容需放在一个包里。',
+      'portable.transferSize': '超过 32 MiB。请精简成一个包，每包只能恢复到独立的新目录。',
       'portable.busy': '另一个导出请求正在处理，请稍后重试。',
       'portable.list': '正在读取可选清单…',
       'portable.export': '正在准备文件…',
@@ -2316,9 +2319,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portable.confirm': 'Download',
       'portable.refresh': 'Refresh list',
       'portable.clear': 'Clear selection',
+      'portable.clearRefresh': 'Clear and refresh',
       'portable.prev': 'Prev',
       'portable.next': 'Next',
       'portable.limit': '200 items selected in this category. Export in batches.',
+      'portable.transferLimit': '200 items selected in this category. Keep everything for one destination in one file.',
+      'portable.transferSize': 'Over 32 MiB. Reduce the selection to one file. Each file needs a separate new folder.',
       'portable.busy': 'Another export request is in progress. Try again later.',
       'portable.list': 'Loading eligible items…',
       'portable.export': 'Preparing file…',
@@ -10152,6 +10158,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const chosen=list ? list.items.filter(item=>picked.has(item.key)) : []
       const selected=id=>chosen.filter(item=>item.type===id).length
       const full=selected(type)>=200
+      const transfer=format==='transfer'
+      const message=transfer && notice==='too-large' ? 'transferSize' : notice
       const summary=tr('count',{n:chosen.length,size:formatBytes(chosen.reduce((n,item)=>n+item.size,0))})
       function preview() {
         const p=page.current
@@ -10197,11 +10205,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             button('prev',()=>setOffset(offset-portablePageSize),!offset),
             h('span',{'aria-live':'polite'},(offset/portablePageSize+1)+' / '+Math.ceil(rows.length/portablePageSize)),
             button('next',()=>setOffset(offset+portablePageSize),offset+portablePageSize>=rows.length)),
-          full && h('p',{className:'lx-sub'},tr('limit')),
+          full && h('p',{className:'lx-sub'},tr(transfer?'transferLimit':'limit')),
           h('p',{className:'lx-sub','aria-live':'polite'},summary)),
-        (busy || notice) && h('p',{className:'lx-notice',role:'status','data-lianxi-portable-notice':busy || notice},tr(busy || notice)),
+        (busy || notice) && h('p',{className:'lx-notice',role:'status','data-lianxi-portable-notice':busy || notice},tr(busy || message)),
         h('div',{className:'lx-preset-actions'},
           type && button('preview',preview,!chosen.length,'lx-primary'),
+          chosen.length>0 && ['storage','invalid'].includes(notice) ? button('clearRefresh',()=>request(page.current)) :
           chosen.length>0 ? button('clear',()=>{dismiss();setPicked(new Set());setNotice(null)}) :
             button('refresh',()=>request(page.current))),
         h('div',{className:'lx-ops-block'},

@@ -169,6 +169,28 @@ test('旧清单、过大文件、错误附件和断流都不下载，不复投�
   }
 })
 
+test('超限时迁移只提示精简成一包，清单读取故障可直接清空刷新',async()=>{
+  for(const reason of ['too-large','storage','invalid']){
+    const f=await fixture({save:()=>Response.json({ok:false,reason},{status:reason==='too-large'?413:503})})
+    await f.open()
+    await f.click(f.action('transfer'))
+    await f.review()
+    await f.click(f.get('confirm','accept'))
+    if (reason==='too-large') {
+      assert.match(f.page(),/一个包/)
+      assert.doesNotMatch(f.page(),/分批/)
+      f.english()
+      assert.match(f.page(),/one file/)
+    } else {
+      assert.equal(f.get('portable-item',0).props['aria-pressed'],true)
+      await f.click(f.action('clearRefresh'))
+      assert.equal(f.calls.at(-1).body.action,'list')
+      assert.ok(f.action('preview').props.disabled)
+    }
+    assert.equal(f.downloads.length,0)
+  }
+})
+
 test('超过 200 条仍可翻页选择，每类最多 200 项，返回后保留选择',async()=>{
   const items=Array.from({length:201},(_,i)=>({...records[0],label:'偏好 '+i,key:i.toString(16).padStart(64,'0')}))
   const f=await fixture({read:()=>Response.json({ok:true,items:[...items,records[1]],excluded:0})})
@@ -181,6 +203,11 @@ test('超过 200 条仍可翻页选择，每类最多 200 项，返回后保留�
   await f.click(f.action('next'))
   assert.ok(f.get('portable-item',0).props.disabled)
   assert.match(f.page(),/偏好 200/)
+  assert.match(f.page(),/分批/)
+  await f.click(f.action('transfer'))
+  assert.match(f.page(),/一个包/)
+  assert.doesNotMatch(f.page(),/分批/)
+  await f.click(f.action('keepsake'))
   await f.click(f.action('prev'))
   assert.equal(f.get('portable-item',0).props['aria-pressed'],true)
   await f.click(f.get('portable-type','note'))

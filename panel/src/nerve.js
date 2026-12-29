@@ -7,7 +7,7 @@
 // 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
 import { groupSessionFallback } from './onebot.js'
-import { humanInput, recalledMedia } from './media.js'
+import { humanInput, legacyMediaReceipt, recalledMedia } from './media.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff, hostContext } from './nerve-delivery.js'
 
@@ -461,7 +461,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const parsed = inputFor(windowId, message)
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
         if (mid && acceptedMids.has(mid)) continue
-        if (parsed?.mediaReceipt) (mediaKeys ??= new Map()).set(message,parsed.mediaReceipt)
+        const marker = !parsed && message.source?.kind==='plugin:dsh-onebot'
+          ? legacyMediaReceipt(windowId,message,textOf(message).trim()) : null
+        if (marker && (recalled.has(marker) || brain.hasMediaRecall?.(marker))) continue
+        const proof=marker ?? parsed?.mediaReceipt
+        if (proof) (mediaKeys ??= new Map()).set(message,proof)
         if (parsed && await receive(windowId, message, parsed, signal, agent.session, batch, agent)) continue
         if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)
       } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }

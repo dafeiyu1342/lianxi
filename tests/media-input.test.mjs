@@ -494,3 +494,19 @@ test('同群旧桥文本撤回标记仅限已核验原发送者，不阻挡其�
   recall(f,104,room,234)
   assert.equal(f.brain.memory.isDetached(memoryId),false)
 })
+
+test('旧桥自动标注不授予新权限，但确已撤回的原消息不能经标注进入宿主',async t=>{
+  const f=fixture(t,{reboot:true})
+  const room='onebot-group-456'
+  const original=incoming('105',[raw,statement('独立配文')],'234','group:456')
+  original.content=[text('[09:30 甲(234)·成员] <user_message qq="234" nickname="甲" mid="105">\n[图片]\n</user_message>')]
+  await f.emit(room,'agent/inbox/spliced',{inserted:[original]})
+  recall(f,105,room,234)
+  f.restart()
+  const annotated=(sender,mid)=>web(sender+'-'+mid,[text('09:30 甲（QQ '+sender+'，成员）在群里说，这条编号 '+mid+'：\n　　[图片内容：海面]独立配文')],'plugin:dsh-onebot')
+  const valid=annotated('234','106'), other=annotated('345','105')
+  assert.deepEqual(await f.send(room,[annotated('234','105'),valid,other]),[valid,other])
+  assert.equal(f.brain.experience.snapshot().revision,0)
+  assert.equal(f.rows().length,0)
+  assert.deepEqual(f.primed,[])
+})

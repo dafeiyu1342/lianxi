@@ -1369,6 +1369,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 接线已核对原消息的发送者、号码及实际宿主会话。只撤同窗媒体配文，保留防重回执。
   const recallMark=store.prepare('SELECT 1 FROM meta WHERE key=?')
   const mediaRecallKey=receipt=>typeof receipt==='string' && /^[a-f0-9]{64}$/u.test(receipt) ? 'media-recall:'+receipt : null
+  function hasMediaRecall(receipt) {
+    const key=mediaRecallKey(receipt)
+    return !!key && store.isOpen!==false && !!recallMark.get(key)
+  }
   function withdrawMedia(windowId,eventId,{mediaReceipt}={}) {
     if (store.isOpen===false || !/^onebot-(?:private|group)-\d+(?:-|$)/u.test(windowId) ||
         !/^onebot:-?[1-9]\d{0,19}$/u.test(eventId)) return false
@@ -2892,7 +2896,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const brain = {
     auxAvailable:auxiliary.available, interruptAux, auxCatalogChanged,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
-    withdrawMedia,
+    withdrawMedia, hasMediaRecall,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

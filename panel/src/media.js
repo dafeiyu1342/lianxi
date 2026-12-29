@@ -46,6 +46,13 @@ function receipt(windowId,{sender,eventId}) {
   return createHash('sha256').update(JSON.stringify([windowId,sender,eventId])).digest('hex')
 }
 
+// 旧桥自动标注不构成真人输入。这里只核对撤回，绝不返回正文或创建新凭据。
+export function legacyMediaReceipt(windowId,msg,text) {
+  if (msg?.source?.kind!=='plugin:dsh-onebot' || msg.source.lianxiMedia || msg.role!=='user') return null
+  const envelope=oneBotEnvelope(windowId,text)
+  return envelope?.eventId && annotation.test(envelope.text) ? receipt(windowId,envelope) : null
+}
+
 export function humanInput(windowId,msg,route,text) {
   const kind=msg.source?.kind
   if (kind==='plugin:dsh-onebot') {

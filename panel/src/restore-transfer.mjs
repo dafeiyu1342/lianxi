@@ -65,17 +65,10 @@ function addProfile(profiles,row) {
   return item.id
 }
 
-function addRecord(brain,row) {
-  if (row.type==='profile') return addProfile(brain.profiles,row)
-  if (row.type==='note') {
-    const {text,book,title,pinned,favorite}=row
-    const note=brain.notebook.write(text,{book,title,pinned,favorite,source:'owner',kind:'note'})
-    check(note.id,'note-rejected')
-    return note.id
-  }
-  const image=brain.paintings.add({prompt:'迁移资料',b64:row.png,ext:'png',imported:true})
+function addPainting(paintings,row) {
+  const image=paintings.add({prompt:'迁移资料',b64:row.png,ext:'png',imported:true})
   check(image?.persisted && image.imported && !image.artist,'painting-rejected')
-  if (row.favorite) check(brain.paintings.setFavorite(image.id,true,image.version).ok)
+  if (row.favorite) check(paintings.setFavorite(image.id,true,image.version).ok)
   return image.id
 }
 
@@ -103,7 +96,7 @@ function verify(brain,records,ids,counts,bytes) {
     if (type==='profile') row=local.get(id)
     else if (type==='note') {
       const item=notebook.read(id)
-      check(item?.source==='owner' && item.kind==='note')
+      check(item?.source==='legacy' && item.kind==='note')
       const {book,title,text,pinned,favorite,at}=item
       row={type,book,title,text,pinned,favorite,at}
     } else {
@@ -149,9 +142,18 @@ async function restore(path,records,counts,bytes) {
     const ids=[]
     const brain=open()
     try {
+      // 迁入的随笔不由主人署名，也不借用新设备的画笔授权。沿用本子首次恢复通路。
+      const pieces=records.filter(row=>row.type==='note').map((row,i)=>({...row,id:'n'+(i+1)}))
+      if (pieces.length) check(brain.notebook.loadState({pieces}),'note-rejected')
+      let noteIndex=0
       for (const row of records) {
-        at=row.type==='profile'?started:row.at
-        ids.push(addRecord(brain,row))
+        if (row.type==='note') ids.push(pieces[noteIndex++].id)
+        else if (row.type==='profile') ids.push(addProfile(brain.profiles,row))
+        else {
+          at=row.at
+          ids.push(addPainting(brain.paintings,row))
+          at=started
+        }
       }
     } finally { close(brain) }
     at=started

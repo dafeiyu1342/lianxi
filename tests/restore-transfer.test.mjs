@@ -90,7 +90,7 @@ test('全新目录重开后保留每个值，重建本机密钥与签名，不�
       const item=b.notebook.read('n'+(i+1))
       const {book,title,text,at,pinned,favorite}=item
       assert.deepEqual({type:'note',book,title,text,at,pinned,favorite},notes[i])
-      assert.deepEqual([item.source,item.kind],['owner','note'])
+      assert.deepEqual([item.source,item.kind],['legacy','note'])
       const image=b.paintings.get('p'+(i+1))
       assert.equal(image.imported,true)
       assert.equal(image.persisted,true)

@@ -13,7 +13,7 @@
 //
 // 好坏不是规定的：同一个做法，在乎的事不同，后果就不同——它自己从用户的反应里学。
 
-import { dayKey } from '../core/day.js'
+import { dayKey, sameDay } from '../core/day.js'
 
 const HOUR = 3600e3
 const MAX_PENDING_SCOPES = 100
@@ -124,7 +124,7 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
       const st = acts[tag] || (acts[tag] = { v: 0, n: 0, days: [], lesson: null })
       st.v = round(clamp(st.v + LESSON.rate * (result - st.v), -1, 1))
       st.n += 1
-      if (!st.days.includes(day)) st.days = [...st.days, day].slice(-30)
+      if (!st.days.some(saved=>sameDay(day,saved))) st.days = [...st.days, day].slice(-30)
       reviseLesson(tag, st)
     }
     if (surprise >= SURPRISE.at) {

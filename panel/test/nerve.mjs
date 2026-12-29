@@ -444,6 +444,78 @@ test('明确标号的旧助手输出和终止事件都不能改动当前回复�
   assert.deepEqual(receipts,[{turnId:'r15',turn:2,seq:15}])
 })
 
+test('未入脑的原件经宿主取件再退回时沿用原许可，正文被换或普通重投不获许可', async t=>{
+  for(const mode of ['retry','changed','duplicate']) {
+    const brain=mockBrain(),ctx=mockCtx()
+    const old={id:1}
+    brain.judgeInputPermit=()=>old
+    const nerve=createNerve({ctx,brain,route})
+    nerve.start()
+    t.after(()=>nerve.stop())
+    const agent={session:{id:'old'}}
+    const message={...userMsg('原件').data,id:'claim'}
+    const queue=msg=>nerve.handleEvent(agent.session,{type:'agent/inbox/spliced',
+      data:{target:'next-turn',start:0,inserted:[msg]}})
+    await queue(message)
+    if(mode!=='duplicate') ctx.listeners['agent/inbox/claimed']({agent,message})
+    brain.judgeInputPermit=()=>({id:2})
+    const next=structuredClone(message)
+    if(mode==='changed') next.content[0].text='替换后'
+    await queue(next)
+    await nerve.handleEvent(agent.session,{type:'user/message',data:next})
+    assert.equal(brain.received[0].judgeAtEnqueue,mode==='retry' ? old : undefined)
+  }
+})
+
+test('跨 513 窗口丢票时不按当前设置给旧件补发授权',async t=>{
+  const brain=mockBrain()
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const msg={...userMsg('合成收件').data,id:'first'}
+  for(let i=0;i<513;i++) {
+    await nerve.handleEvent('s'+i,{type:'agent/inbox/spliced',data:{inserted:[msg]}})
+  }
+  brain.judgeInputPermit=brain.embedInputPermit=brain.referencePermit=()=>({latest:true})
+  await nerve.handleEvent('s0',{type:'user/message',data:{...msg}})
+  const received=brain.received[0]
+  for(const field of ['judgeAtEnqueue','embedAtEnqueue','referenceAtEnqueue']) {
+    assert.ok(Object.hasOwn(received,field))
+    assert.ok(received[field]==null)
+  }
+})
+
+test('同回合倒序或重放工具事件不能覆盖已确认的最终回复',async t=>{
+  const brain=mockBrain(),done=[],usage=[]
+  brain.endTurn=(sid,final)=>{ if(final) done.push(final) }
+  brain.noteDialogueUsage=(sid,item)=>usage.push(item)
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const emit=event=>nerve.handleEvent('web',event)
+  const step=seq=>emit({type:'assistant/message',seq,data:{turn:7,usage:seq,message:{id:'m'+seq,
+    source:{kind:'model'},content:[{type:'text',text:'步骤'+seq},...(seq===11?[]:[{type:'tool-call'}])]}}})
+  await emit({type:'turn/start',data:{turn:7}})
+  await emit(userMsg('核对'))
+  for(const seq of [10,11,10,9,11])await step(seq)
+  await emit({type:'turn/end',data:{turn:7,reason:{kind:'completed'}}})
+  assert.deepEqual(brain.replied,['步骤10','步骤11'])
+  assert.deepEqual(usage,[10,11])
+  assert.deepEqual(done,[{turnId:'m11',turn:7,seq:11}])
+})
+
+test('没有回合框架的宿主在最终正文后释放工具许可，中间工具步保留',async t=>{
+  const brain=mockBrain()
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  await nerve.handleEvent('web',userMsg('看一下'))
+  const turn=brain.received[0].turnSignal
+  const tool=assistantMsg('我查一下')
+  tool.data.message.content.push({type:'tool-call'})
+  await nerve.handleEvent('web',tool)
+  assert.equal(turn.aborted,false)
+  await nerve.handleEvent('web',assistantMsg('查到了'))
+  assert.equal(turn.aborted,true)
+})
+
 test('旧宿主无回合事件时新原件撤销上一轮信号，重复通知不误撤',async t=>{
   const brain=mockBrain()
   const nerve=createNerve({ctx:mockCtx(),brain,route})
@@ -510,9 +582,11 @@ test('回复按原输入关联证据，工具中间文本与最终正文区分�
     ['已核对','a',17,'original-3',false],
     ['clear','a'],
     ['另一会话','b',19,'original-2',false],
+    ['clear','b'],
   ])
+  const size=records.length
   nerve.stop()
-  assert.deepEqual(records.at(-1), ['clear','b'])
+  assert.equal(records.length,size)
   assert.equal(section.said.size,0)
 })
 

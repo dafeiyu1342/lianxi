@@ -13,7 +13,7 @@
 
 import { createDesire, initiative } from './desire.js'
 import { createBoredom, BORED } from './boredom.js'
-import { dayKey } from '../core/day.js'
+import { dayKey, sameDay } from '../core/day.js'
 
 const URGE_THRESHOLD = 0.3   // urge 超过这个值，才"有可能"醒来
 const MAX_STEPS = 12         // 一段空闲时间最多做的事（对齐虚穹枢）
@@ -70,7 +70,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   function tick({ asleep = false } = {}) {
     // 每日 musing 计数（对齐虚穹枢 noteMuse）
     const today = dayKey(now(), resolveTimezone())
-    if (today !== lastMuseDay) { lastMuseDay = today; museCalls = 0 }
+    if (!sameDay(today,lastMuseDay)) { lastMuseDay = today; museCalls = 0 }
 
     // 无聊随真实时间走一步（没被抓住就涨；睡着不长）
     boredom.tick({ asleep })

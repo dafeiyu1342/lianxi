@@ -1,7 +1,7 @@
 // 接收回执与可见范围。回执不保存对话内容，事件不经任何待处理队列。
 import { createHash } from 'node:crypto'
 import { getMeta, iterateRows, setMeta } from './store.js'
-import { dayKey } from './day.js'
+import { alternateDay, dayKey, sameDay } from './day.js'
 import { createRelationships } from './relationship.js'
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -125,6 +125,31 @@ export function createExperience({ store, config }) {
   // Repair once from the retained nodes and receipts; no schema-version bump is needed.
   repairContactsIfNeeded(store, config?.timezone)
   const addContact = store.prepare(ADD_CONTACT + ' RETURNING turns')
+  // 当天只选一次已经使用的标签，避免绑定的另一个窗口把同日算成两天。
+  // 旧账混用时各会话优先沿用自己的键，不改写或合并已有来访。
+  const hasDay = store.prepare('SELECT 1 FROM contact_days WHERE day=? LIMIT 1')
+  const sessionDay = store.prepare('SELECT day FROM contact_days WHERE session_hash=? AND day IN (?,?) ORDER BY day LIMIT 1')
+  let chosenDay, otherDay
+  function contactDay(at, session, windowId) {
+    const today = dayKey(at, config.timezone)
+    if (!sameDay(today, chosenDay)) {
+      const alt = alternateDay(today)
+      const present = hasDay.get(alt)
+      const mixed = present && hasDay.get(today)
+      chosenDay = present && (!mixed || alt.length === 10) ? alt : today
+      otherDay = mixed ? alternateDay(chosenDay) : null
+    }
+    if (otherDay && session) {
+      const own = sessionDay.get(session, chosenDay, otherDay)
+      if (own) return own.day
+      for (const id of visibleSessions(config, windowId)) {
+        if (id === windowId) continue
+        const bound = sessionDay.get(digest(id), chosenDay, otherDay)
+        if (bound) return bound.day
+      }
+    }
+    return chosenDay
+  }
   const relations = createRelationships(store)
   const find = store.prepare('SELECT revision, memory_id AS memoryId, source, at FROM experiences WHERE event_key = ?')
   const insert = store.prepare(`INSERT INTO experiences(event_key, at, session_hash, day, source, memory_id, tone)
@@ -233,7 +258,7 @@ export function createExperience({ store, config }) {
   // 每次同步提交只写最近一份小状态。记忆本体在 nodes 中，精神网由分钟快照 + 新增回执恢复。
   function commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances = [], lingeringInput = null, contact = true, workOk, relationSignal }, state) {
     const session = sessionKey(windowId)
-    const day = contact ? dayKey(at, config.timezone) : null
+    const day = contact ? contactDay(at, session, windowId) : null
     const revision = Number(insert.run(key, at, session, day, source, memoryId, tone ? JSON.stringify(tone) : null).lastInsertRowid)
     if (session && day) {
       const { turns } = addContact.get(session, day)

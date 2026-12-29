@@ -84,6 +84,11 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   const evidence = new Map()
   let invalidation = 0
 
+  function citedIds(windowId) {
+    const turn=evidence.get(windowId)
+    return turn ? turn.rows.map(row=>row.id) : []
+  }
+
   function takeReplyEvidence(windowId, excludeId) {
     const turn = evidence.get(windowId)
     if (!turn || (excludeId !== undefined && turn.excludeId !== excludeId)) return []
@@ -143,8 +148,9 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
 
   function query(message, windowId, excludeId, limits) {
     const q = String(message ?? '').trim()
-    if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false ||
-        host.canReference?.(windowId) === false) return null
+    if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return null
+    // 独立的原窗查询不借用回合许可。绑定原件的预取和临时查档必须仍获准。
+    if ((excludeId || archiveRequest(q,windowId)) && host.canReference?.(windowId) === false) return null
     // 无会话参数的旧独立调用只保留给不带作用域的测试/旧宿主。真实大脑缺少会话时禁止召回。
     const sessions = windowId === undefined && !host.promptState ? undefined : visibleSessions(host.config, windowId)
     if (sessions && !sessions.length) return null
@@ -289,7 +295,8 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   function renderBrief({ message = '', windowId, excludeId } = {}) {
     if (typeof windowId !== 'string' || !windowId.trim()) return ''
     if (!excludeId || evidence.get(windowId)?.excludeId !== excludeId) evidence.delete(windowId)
-    if (!host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return ''
+    if (!host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false ||
+        host.canReference?.(windowId) === false) return ''
     const q = typeof message === 'string' ? message.trim() : ''
     const limits = parameters()
     const req = q ? query(q, windowId, excludeId, limits) : null
@@ -539,7 +546,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     build, render, renderBrief, renderMood, moodKey, styleBrief, briefRules:BRIEF_RULES, moodRules:MOOD_STATIC_RULES, prime, recall, attach, noteCandidates,
     isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
     isProfileRequest: message => !!profileQuery(message),
-    takeReplyEvidence, forgetEvidence, forgetMemories,
+    citedIds, takeReplyEvidence, forgetEvidence, forgetMemories,
   }
   return api
 }

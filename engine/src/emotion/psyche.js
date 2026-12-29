@@ -16,7 +16,7 @@
 
 import { tokenize, similarity } from '../memory/tokens.js'
 import { NATURE, AROUSAL, BODY } from './emotion.js'
-import { dayKey } from '../core/day.js'
+import { alternateDay, dayKey } from '../core/day.js'
 
 export const CARE = { start: 0.5, rate: 0.3, halfDays: 30, floor: 0.05, sameAt: 0.35, max: 40, shown: 6 }
 export const HABIT = {
@@ -234,7 +234,8 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   /** 和用户来了一句话：聊过的日子和来回都往上记。 */
   function meet(at = now()) {
     turns++
-    chatDays.add(dayKey(at, resolveTimezone()))
+    const day = dayKey(at, resolveTimezone())
+    if (!chatDays.has(day) && !chatDays.has(alternateDay(day))) chatDays.add(day)
   }
 
   function closenessNow() {

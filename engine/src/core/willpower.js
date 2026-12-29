@@ -5,7 +5,7 @@
 // 一天最多否 N 次（默认 3），用完就放行——「意志力每日上限 N 次用完放行」。
 // 落库（meta 表），跨天重置，重启不清零（和 llm 预算同一个口径）。
 
-import { dayKey } from './day.js'
+import { alternateDay, dayKey, sameDay } from './day.js'
 
 const unit = (v, fallback = 0) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fallback
 
@@ -27,21 +27,27 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
     return overrideLimit !== null ? Math.min(ceiling, overrideLimit) : ceiling
   }
   let lastAt = now()
-  let day = dayKey(lastAt, resolveTimezone())
-  let used = readStored(day)
+  let day, used, otherUsed
+  openDay(dayKey(lastAt, resolveTimezone()))
 
   function metaKey(d) {
     return `willpower:${d}`
   }
 
-  function readStored(d) {
-    if (!store) return 0
-    try {
-      const row = store.prepare('SELECT value FROM meta WHERE key = ?').get(metaKey(d))
-      const v = Number(row?.value)
-      return Number.isFinite(v) && v > 0 ? v : 0
-    } catch {
-      return 0
+  // 仅有一份时沿用已有键，两份并存时合计核额、新消耗只增 ISO 键。
+  function openDay(today) {
+    day = today
+    used = otherUsed = 0
+    if (!store) return
+    const alt = alternateDay(today)
+    const rows = store.prepare('SELECT key,value FROM meta WHERE key IN (?,?)').all(metaKey(today), metaKey(alt))
+    if (rows.length === 1) day = rows[0].key.slice('willpower:'.length)
+    if (rows.length === 2 && alt.length === 10) day = alt
+    for (const row of rows) {
+      const v = Number(row.value)
+      if (!Number.isFinite(v) || v <= 0) continue
+      used += v
+      if (row.key !== metaKey(day)) otherUsed = v
     }
   }
 
@@ -49,10 +55,7 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
     // 校时回拨时不再领取前一天的配额。
     lastAt = Math.max(lastAt, now())
     const today = dayKey(lastAt, resolveTimezone())
-    if (today !== day) {
-      day = today
-      used = readStored(today)   // 新的一天从头算，旧的一天留在库里不删
-    }
+    if (!sameDay(today, day)) openDay(today)
   }
 
   function remaining() {
@@ -84,7 +87,7 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
     if (store) {
       try {
         store.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-          .run(metaKey(day), String(used))
+          .run(metaKey(day), String(used - otherUsed))
       } catch { /* 落不了库不阻断否决，但也不能假装落成功 */ }
     }
     return { ok: true, remaining: Math.max(0, cap - used) }
@@ -100,9 +103,10 @@ export function createWillpower({ limit = 3, store = null, now = Date.now, timez
     roll()
     lastCeiling = resolveCeiling()
     // 事务回滚后库内计数已还原。旧快照不能抹去之后已提交的否决，也不跨日结转。
-    if (s?.day != null && s.day !== day) return snapshot()
+    if (s?.day != null && !sameDay(day, s.day)) return snapshot()
     if (s && Number.isSafeInteger(s.used) && s.used >= 0) {
-      used = Math.max(s.used, readStored(day))
+      openDay(day)
+      used = Math.max(s.used, used)
     }
     if (s && Number.isSafeInteger(s.limit) && s.limit >= 0) overrideLimit = Math.min(lastCeiling, s.limit)
     return snapshot()

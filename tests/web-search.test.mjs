@@ -97,7 +97,7 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
   const { brain, admit, exec, calls } = setup(t)
   await admit('p1', '查资料')
   for (const query of ['password=fixture-secret','我的验证码是 135790','密钥：synthetic-value',
-    'Authorization: Bearer abc.def-ghi', 'Authorization: Basic ZmFrZTpmYWtl', 'Basic ZmFrZTpmYWtl', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/',
+    'Authorization: Bearer abc.def-ghi', 'Authorization: Basic ZmFrZTpmYWtl', 'Basic ZmFrZTpmYWtl', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/', 'https://:fixture-password@[2001:db8::2]/',
     'query?access_token=synthetic-value', '{"api_key":"fixture-value"}']) {
     assert.equal(await exec('p1', {query}), 'Invalid search query')
     assert.equal((await brain.search(query)).reached, false)
@@ -113,7 +113,8 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
 
 test('普通中英文技术问题不按带值的认证内容处理',async t=>{
   const {admit,exec,calls}=setup(t)
-  for (const query of ['basic education','Basic Python tutorial','密码是什么','验证码是什么原理','token 是什么']) {
+  for (const query of ['basic education','Basic Python tutorial','密码是什么','验证码是什么原理','token 是什么',
+    'token 是怎么计费的','验证码是干什么用的','密码是否区分大小写']) {
     await admit(query,'请查一查')
     const before=calls()
     await exec(query,{query})
@@ -135,6 +136,24 @@ test('旧宿主新一轮命中历史重复件时收回上一轮全部工具权�
   assert.equal(brain.senseState(windowId),'')
   assert.equal(brain.claimSearch(windowId).reason,'unavailable')
   assert.equal(brain.jotIdea(windowId,{kind:'note',text:'不应继续写入'}),'unavailable')
+})
+
+test('搜索拦截私聊原话与本轮引用，保留普通公开查询和本轮证据',async t=>{
+  const {brain,admit,exec,calls}=setup(t)
+  const sid='private'
+  const privateText='我家住在合成街海棠小区三号楼。'
+  await admit(sid,privateText)
+  assert.equal(await exec(sid,{query:privateText}),'Invalid search query')
+  assert.equal(await exec(sid,{query:'合成街海棠小区三号楼'}),'Invalid search query')
+  await admit(sid,'我生日是四月二日。')
+  const request=await brain.receive({windowId:sid,eventId:'birthday',payload:'我的生日是哪天？'})
+  const turn={windowId:sid,excludeId:request.memoryId,message:'我的生日是哪天？'}
+  await brain.cognition.prime(turn.message,turn)
+  assert.match(brain.cognition.renderBrief(turn),/四月二日/)
+  assert.equal(await exec(sid,{query:'我生日是四月二日'}),'Invalid search query')
+  assert.equal(calls(),0)
+  for(let i=0;i<3;i++)assert.match(await exec(sid,{query:'北京天气'}),/Web search results/)
+  assert.ok(brain.cognition.takeReplyEvidence(sid,turn.excludeId).length)
 })
 
 test('参数校验：非法 query、limit 与未知字段直接拒绝，不耗配额也不发请求', async t => {

@@ -20,7 +20,7 @@
 
 import { tokenize, similarity } from './tokens.js'
 import { copyTone, tonesOf } from './tone.js'
-import { dayKey } from '../core/day.js'
+import { dayKey, sameDay } from '../core/day.js'
 import { partTexts } from '../core/watchdog.js'
 import {
   REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB, VISUAL, SKILL,
@@ -480,7 +480,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     n.lastUsed = at
     n.recalls = Math.round(((n.recalls || 0) + k) * 100) / 100
     const day = dayKey(at, resolveTimezone())          // 日界明确：默认机器本地，给了时区就按时区
-    if (k >= 1 && n.practiced !== day) {
+    if (k >= 1 && !sameDay(day,n.practiced)) {
       n.practiced = day
       n.practiceDays = (n.practiceDays || 0) + 1
     }

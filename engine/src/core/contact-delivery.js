@@ -84,5 +84,9 @@ export function createDelivery({ store, now }) {
   }
 
   function cancel(windowId) { withdraw.run(now(), sessionKey(windowId)) }
-  return { start, move, status, cancel }
+  // 草稿可能正在适配器手中等待离线窗口，按未移交阶段撤销，不消费原始约定。
+  function cancelDrafts() {
+    store.prepare("UPDATE contact_delivery SET phase='cancelled', updated=? WHERE phase IN ('generating','generated')").run(now())
+  }
+  return { start, move, status, cancel, cancelDrafts }
 }

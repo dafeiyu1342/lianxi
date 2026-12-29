@@ -69,7 +69,7 @@ import { LINGERING_MS } from '../emotion/mood-anchor.js'
 import { createWatchdog } from './watchdog.js'
 import { createRetention } from './retention.js'
 import { migrate } from './version.js'
-import { dayKey } from './day.js'
+import { dayKey, sameDay } from './day.js'
 import { createSerial } from './serial.js'
 import { createWillpower } from './willpower.js'
 import { createRollingBackup } from './rolling-backup.js'
@@ -571,7 +571,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let handed = null
   function interruptSpeak() {
     generating?.abort()
-    if (lifetime.signal.aborted || !config.engineEnabled || !config.speakEnabled || config.workModeEnabled) handed = null
+    if (lifetime.signal.aborted || !config.engineEnabled || !config.speakEnabled || config.workModeEnabled) {
+      handed = null
+      speakQueue.length=0
+      if (store.isOpen!==false) outreach.delivery.cancelDrafts()
+    }
   }
   let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
   // 兼容独立调用 noteReply(text) 早于第一次 receive 的单会话用法。重启后不推断旧回复归属。
@@ -611,13 +615,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function referencePermit(windowId,text) {
     if (!config.engineEnabled || !config.stateInjectEnabled) return null
     const query=profileQuery(text)
-    if (!query) return {epoch:referenceEpoch}
+    if (!query) return !config.archiveRecallEnabled && archiveRequest(text,windowId) ? null : {epoch:referenceEpoch}
     if (!config.auditEnabled || !contactWindow(windowId) || (config.workModeEnabled && query.kind!=='project')) return null
     return {epoch:referenceEpoch,kind:query.kind,version:profiles.versionOf(windowId,query.kind)}
   }
   function revokeReferences() {
     referenceEpoch=Symbol()
-    for (const windowId of activeTurns.keys()) cognition.forgetEvidence(windowId)
+    for (const [windowId,turn] of activeTurns) {
+      // 已经递交过的引文不能因清掉候选而变成无来源的独立摘记。
+      if (cognition.citedIds(windowId).length) turn.blocked=true
+      cognition.forgetEvidence(windowId)
+    }
   }
   function canReference(windowId) {
     const turn=activeTurns.get(windowId)
@@ -633,12 +641,35 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return profiles.reference(windowId,text)
   }
 
+  function copiesPrivateText(windowId, turn, query) {
+    if (turn.blocked) return true
+    const compact = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
+    const q=compact(query)
+    if (!q) return false
+    const sessions=visibleSessions(config,windowId)
+    const cited=new Set(cognition.citedIds(windowId))
+    for (const id of new Set([...turn.wrote,...cited])) {
+      const row=memory.getForReply(id,sessions)
+      if (!row) {
+        if (cited.has(id)) return true
+        continue
+      }
+      const prefix='['+row.session+'] '
+      const body=compact(row.content.startsWith(prefix) ? row.content.slice(prefix.length) : row.content)
+      if (!body) continue
+      const personal=/我家|我叫|我的|我住|住在|家庭住址|手机号|身份证|病历|病情|我被诊断|隐私|保密|别告诉/u.test(body)
+      if (q.includes(body) && (body.length>=8 || personal || cited.has(id))) return true
+      if (body.includes(q) && (q.length>=8 || (q.length>=3 && (cited.has(id) || personal)))) return true
+    }
+    return false
+  }
+
   function claimSearch(windowId, query) {
     if (config.engineEnabled === false || store.isOpen === false ||
         typeof windowId !== 'string' || !windowId.trim()) return { ok: false, reason: 'unavailable' }
     const turn = activeTurns.get(windowId)
     if (!turn || turn.turnSignal?.aborted) return { ok: false, reason: 'unavailable' }
-    if (query !== undefined && containsSearchCredential(query)) return { ok: false, reason: 'invalid' }
+    if (query !== undefined && (containsSearchCredential(query) || copiesPrivateText(windowId,turn,query))) return { ok: false, reason: 'invalid' }
     const used = turn.searches || 0
     if (used >= MAX_TURN_SEARCHES) return { ok: false, reason: 'limit' }
     turn.searches = used + 1
@@ -1287,7 +1318,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         for (const t of j.wants) loop.desire.want(t, { amount: 0.6, wanting })
         for (const t of j.got) satisfyWant(t)
       }
-      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined)
+      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined, at)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
@@ -1493,7 +1524,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
     const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
       nowMs-lastBackupAt>=config.backupIntervalHours*3600e3
-    if (backupDue || (maintenanceDay && maintenanceDay!==auditDay)) {
+    if (backupDue || (maintenanceDay && !sameDay(maintenanceDay,auditDay))) {
       auditHealth=inspectAudit()
       if (maintenanceDay) auditDay=maintenanceDay
     }
@@ -1901,7 +1932,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (clock.snapshot().asleep) return null
     if (clock.hourOf() !== Number(config.deepTidyHour)) return null
     const today = dayKey(now(), config.timezone)          // 深度整理的“一天”按配置时区，不跟机器
-    if (lastDeepTidy === today || attemptedTidy === today) return null
+    if (sameDay(today,lastDeepTidy) || sameDay(today,attemptedTidy)) return null
     attemptedTidy = today
     return runSleep('alarm')
   }

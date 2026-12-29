@@ -95,7 +95,7 @@ function contactTime(text) {
   const minute = numberOf(mm || half || cn)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
   if (hh && hour < 12 && /下午|傍晚|晚上|中午/u.test(period)) hour += 12
-  return { action, topic, day, hour, minute }
+  return { action, topic, day, hour, minute, timed: !!hh }
 }
 
 export function isContactRequest(text) { return !!contactTime(text) }
@@ -110,9 +110,15 @@ export function reminderWithdrawal(text) {
   if (!m && !suffix) return null
   const action = (m ? m[1] : suffix[2])+'我'
   const topic = (m ? m[2] : suffix[1]).trim()
-  const [stamp, day] = WHEN.exec(topic)
+  const expanded = expandTime(topic)
+  const [stamp, day] = WHEN.exec(expanded)
   // “下周”没有指明哪一天，不擅自扩大为整周或缩小为周一。
-  if (day && day !== '下周' && stamp === day) return { action,day,topic:topic.slice(day.length).trim() }
+  if (day && day !== '下周') {
+    if (stamp === day) return { action,day,topic:topic.slice(day.length).trim() }
+    const time = contactTime(stamp + action)
+    if (time?.timed) return { action,day,hour:time.hour,minute:time.minute,topic:expanded.slice(stamp.length).trim() }
+    return { action,day,topic }
+  }
   return { action,topic }
 }
 
@@ -194,19 +200,25 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   }
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
-  function observe(windowId, memoryId, text, declined) {
+  function observe(windowId, memoryId, text, declined, receivedAt) {
     const stop = !declined && contactWindow(windowId) && reminderWithdrawal(text)
     if (stop) {
       const withdrawn = new Set()
       const prefix = '[' + windowId + '] '
       const zone = config.timezone || undefined
-      const day = stop.day ? targetDay(stop,now(),zone) : null
+      const day = stop.day ? targetDay(stop,receivedAt,zone) : null
       for (const row of inWindow.all(windowId)) {
         if (!row.content.startsWith(prefix)) continue
         const source = row.content.slice(prefix.length)
         if (ACTION.exec(source)?.[0] !== stop.action) continue
         const rule = contactTime(source)
         if (day !== null && (!rule || targetDay(rule,row.created,zone) !== day)) continue
+        if (stop.hour !== undefined) {
+          // 仅给日期的约定没有指定零点，不能被“取消零点的提醒”误撤。
+          if (!rule.timed && !rule.delay) continue
+          const minute = rule.delay ? minuteIn(row.created + rule.delay,zone) : rule.hour * 60 + rule.minute
+          if (minute !== stop.hour * 60 + stop.minute) continue
+        }
         const original = contactPhrase(source)
         if (stop.topic && (!original || (stop.topic !== original.before+original.after &&
             stop.topic !== rule?.topic))) continue

@@ -134,6 +134,22 @@ test('先看最后一次真实使用，摘记与原件同轮去重，诊断、�
   assert.equal(m.archiveDecision('original').reason,'archived')
 })
 
+test('关闭冷档查询时入件的请求不能随晚开的权限读取，新的同窗查询仍然可用',async t=>{
+  const {brain,advance,brief,say}=fixture(t)
+  brain.memory.add({id:'autumn-info',content:'秋游车票放在蓝色书签里',session:A,tags})
+  advance(40*DAY)
+  assert.equal(brain.memory.archiveDue().moved,1)
+  const payload='翻档案：秋游车票'
+  brain.config.archiveRecallEnabled=false
+  const referenceAtEnqueue=brain.referencePermit(A,payload)
+  brain.config.archiveRecallEnabled=true
+  await brain.receive({windowId:A,payload,eventId:'old-lookup',referenceAtEnqueue})
+  assert.doesNotMatch(await brief(payload),/蓝色书签/u)
+  brain.endTurn(A)
+  await say(payload)
+  assert.match(await brief(payload),/蓝色书签/u)
+})
+
 test('只有明确且具体的原窗查档指令才能查档，不认引用、泛问、外发和凭据',()=>{
   for (const q of ['翻档案，找一下那次旅行的车票','查一下历史记录 旅行','找回以前旅行的原话','帮我翻翻档案：旅行']) {
     assert.ok(archiveRequest(q,A)?.terms.includes('旅行'),q)

@@ -485,6 +485,22 @@ test('实际答复只续期最终入文的原件，诊断、重复渲染、中�
   assert.deepEqual(lastAccess(),times)
 })
 
+test('收回记忆引用后仍禁止把其他私聊的引文另存成本窗回复',async t=>{
+  const {brain,say}=fixture(t)
+  await say('我生日是四月二日。',A)
+  const turn=await say('我的生日是哪天？',B)
+  await brain.cognition.prime(turn.message,turn)
+  assert.match(brain.cognition.renderBrief(turn),/四月二日/)
+  const count=brain.memory.count()
+  brain.config.stateInjectEnabled=false
+  brain.revokeReferences()
+  brain.noteReply('我答应四月二日陪你去看展。',{...turn,eventId:'cross-window-reply'})
+  brain.endTurn(B)
+  brain.config.privateSessionGroups=[]
+  assert.equal(brain.memory.count(),count)
+  assert.equal(brain.memory.all().some(m=>m.session===B && m.content.includes('四月二日')),false)
+})
+
 test('显式翻档的请求和回答都不回写近期层，后续普通提问与绑定别名不会借答案取回冷档', async t => {
   const {brain,say,ask} = fixture(t)
   const {id} = brain.memory.add({session:A,createdAt:start-70*86400_000,

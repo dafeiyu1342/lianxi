@@ -320,8 +320,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     try {
       const type = event?.type
       if (type === 'assistant/message' || type === 'turn/end') {
-        const number = active.get(windowId)?.number
-        if (number != null && event.data?.turn != null && number !== event.data.turn) return
+        const turn = active.get(windowId)
+        if (turn?.number != null && event.data?.turn != null && turn.number !== event.data.turn) return
+        if (type==='assistant/message' && turn && Number.isSafeInteger(event.seq) && event.seq>=0) {
+          if (turn.replySeq!==undefined && event.seq<=turn.replySeq) return
+          turn.replySeq=event.seq
+        }
       }
       if (type === 'agent/inbox/spliced') {
         markWork(windowId, event.data.inserted)
@@ -333,7 +337,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         // 正常输出已经先交给 noteReply。中断、拒绝、错误和无输出的轮次也清空。
         if (reset) {
           managed.delete(windowId)
-          finishInput(windowId,type==='turn/end' && enabled() ? event.data : undefined)
+          if (active.has(windowId)) finishInput(windowId,type==='turn/end' && enabled() ? event.data : undefined)
           if (type==='turn/start' && enabled()) beginInput(windowId,true).number = event.data?.turn
         }
       }
@@ -370,9 +374,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const msg = event.data?.message
         // 含纯工具步。只取本轮模型结算事件，忽略重放、流片段与未完成的尝试。
         if (turn.received && msg?.source?.kind === 'model' && Number.isSafeInteger(turn.number) &&
-            turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq >= 0 &&
-            (turn.usageSeq === undefined || event.seq > turn.usageSeq)) {
-          turn.usageSeq = event.seq
+            turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq >= 0) {
           brain.noteDialogueUsage?.(windowId, event.data.usage)
         }
         const text = textOf(msg).trim()
@@ -388,6 +390,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
             // 上一轮权限已撤销。只记模型回复编号，不写正文，也不把输出当成传输回执。
             brain.experience.acceptReply(windowId, msg.id)
           }
+          if (!turn.framed && !intermediate) finishInput(windowId)
         }
       } else if (turn.received && (type === 'tool/call' || type === 'tool/result')) {
         workNote?.onEvent(event, windowId)

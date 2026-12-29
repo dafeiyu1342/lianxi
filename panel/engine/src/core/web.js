@@ -21,8 +21,8 @@ export function containsSearchCredential(query) {
   for (const basic of text.matchAll(/\bbasic\s+([a-z0-9+/]{4,}={0,2})/giu)) {
     if (Buffer.from(basic[1],'base64').includes(58)) return true
   }
-  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|[是为](?!\s*(?:什么|啥|哪|如何)))\s*\S/iu.test(text)
-    || /\bbearer\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/@]+:[^\s/@]+@/iu.test(text)
+  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|[是为](?!\s*(?:什么|啥|哪|如何|怎么|怎样|干什么|干嘛|否|几位|何)))\s*\S/iu.test(text)
+    || /\bbearer\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/?#@]*:[^\s/?#@]+@/iu.test(text)
 }
 
 const MAX_BYTES = 2 * 1024 * 1024

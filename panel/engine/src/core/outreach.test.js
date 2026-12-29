@@ -177,6 +177,50 @@ test('按约定在配置时区的实际日期撤回，跨过午夜后不把昨�
   assert.deepEqual(pending(),[notify,bound])
 })
 
+test('午夜前收件、午夜后提交，撤销明天的提醒以收件时刻为准',async t=>{
+  const {brain,advance}=fixture(t)
+  await receive(brain,'a','明天提醒我买票')
+  const later=await receive(brain,'a','后天提醒我还书')
+  advance(10*60*MINUTE-1000)
+  const stop=receive(brain,'a','取消明天的提醒')
+  advance(2000) // receive 已收件，串行事务尚未执行。
+  await stop
+  const rows=brain.store.prepare('SELECT memory_id FROM contact_requests').all()
+  assert.deepEqual(rows.map(r=>r.memory_id),[later.memoryId])
+})
+
+test('同文提醒分两天登记，撤回同时核对日期、时分、主题和原窗',async t=>{
+  const {brain,advance}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const add=async(text,sid='a')=>(await receive(brain,sid,text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const text='明天下午三点提醒我买票'
+  const today=await add(text)
+  advance(10*60*MINUTE)
+  const tomorrow=await add(text)
+  const later=await add('提醒我明天15:30买票')
+  const other=await add('明天下午三点提醒我还书')
+  const notify=await add('明天下午三点通知我买票')
+  const bound=await add(text,'b')
+  await add('取消明天下午三点买票的提醒')
+  assert.deepEqual(pending(),[today,later,other,notify,bound])
+  assert.equal(brain.memory.affairs.status(tomorrow).state,'open')
+  await add('撤销提醒我明天下午三点半买票')
+  assert.deepEqual(pending(),[today,other,notify,bound])
+  await add('取消今天15:00买票的提醒')
+  assert.deepEqual(pending(),[other,notify,bound])
+})
+
+test('按时分撤回跨午夜的半小时提醒，不把未指定时分的约定当作零点',async t=>{
+  const {brain,advance,requestCount}=fixture(t)
+  advance((9*60+45)*MINUTE)
+  const untimed=await receive(brain,'a','明天提醒我买票')
+  await receive(brain,'a','半小时后提醒我买票')
+  await receive(brain,'a','取消明天零点买票的提醒')
+  assert.equal(requestCount(),2)
+  await receive(brain,'a','取消明天00:15买票的提醒')
+  assert.deepEqual(brain.store.prepare('SELECT memory_id FROM contact_requests').all().map(r=>r.memory_id),[untimed.memoryId])
+})
+
 test('按日撤回覆盖跨午夜的半小时提醒，不撤同窗其他日期和绑定窗约定',async t=>{
   const {brain,advance,requestCount}=fixture(t,{privateSessionGroups:[['a','b']]})
   advance((9*60+45)*MINUTE)
@@ -383,6 +427,22 @@ test('主动联系后重启，别的窗口不能替原窗口确认回应', async
   await receive(restored, 'web:outreach', '收到啦')
   assert.equal(restored.self.snapshot().pending, 0)
   assert.equal(restored.self.snapshot().agency.find(a => a.name === 'reach').hit, 1)
+})
+
+test('暂停主动联系会作废未交给宿主的草稿，仍保留原始约定',async t=>{
+  for(const held of [false,true]){
+    const {brain}=fixture(t)
+    const req=await receive(brain,'web:outreach','请提醒我续药')
+    const intent=enqueueRequest(brain,req)
+    if (held) assert.equal(brain.speakIntent().intent.id,intent.id)
+    brain.config.speakEnabled=false
+    brain.interruptSpeak()
+    brain.config.speakEnabled=true
+    assert.equal(brain.pendingSpeak(),0)
+    assert.equal(brain.speakStatus(intent.id,intent.windowId).state,'cancelled')
+    assert.equal(brain.putDownSpeak(intent),false)
+    assert.equal(brain.loop.status().promised,1)
+  }
 })
 
 test('移交前 putDown 保留约定；入队后不重发且冷却跨快照重启保留', async (t) => {

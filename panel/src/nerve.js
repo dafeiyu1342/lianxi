@@ -293,9 +293,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
       } : {}),
       turnSignal:turn.lifetime.signal })
-    if (result?.ok && !result.disabled && !result.ignored) {
-      if (!inboxKey) reviewTickets.delete(pendingKey(windowId,msg))
-      else if (reviewTickets.get(inboxKey)===saved) reviewTickets.delete(inboxKey)
+    if (inboxKey && result?.ok && !result.disabled && !result.ignored && reviewTickets.get(inboxKey)===saved) {
+      reviewTickets.delete(inboxKey)
     }
     // 旧宿主可能连续投递。前件仍按序入账，不能在后件到达后继续持有本轮工具权限。
     if (turn !== active.get(windowId)) {
@@ -459,6 +458,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           releaseWork(windowId, msg)
         }
         const turn = active.get(windowId)
+        // 准入成功后、正式接手前仍能退回，故无编号防重标记在此刻才释放。
+        if (!msg.id) reviewTickets.delete(pendingKey(windowId,msg))
         if (msg.id && turn?.returnedId === msg.id) turn.returnedSeen = true
         // DSH 正在同步追加 user/message，此时 followup 再写 inbox 会触发重入拒绝。
         await Promise.resolve()

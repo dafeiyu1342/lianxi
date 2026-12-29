@@ -124,10 +124,12 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     const data=normalize(fields)
     const identity=[source,data.kind||'note',...noteFields.map(key=>data[key])]
     if (data.kind==='draft') identity.push(size)
-    const fingerprint=hash(identity)
+    // 本子会裁掉首尾空白。新署名随笔按落盘值核对，旧请求仍能凭当时提交的原值重放。
+    const signedNote=source==='lianxi' && data.kind==='note'
+    const fingerprint=hash(signedNote ? identity.map(x=>typeof x==='string'?x.trim():x) : identity)
     const prior=read.get(requestId)
     if (prior) {
-      if (prior.kind!=='note' || prior.fingerprint!==fingerprint) return fail('conflict')
+      if (prior.kind!=='note' || (prior.fingerprint!==fingerprint && (!signedNote || prior.fingerprint!==hash(identity)))) return fail('conflict')
       return noteResult(notebook.read(prior.result_id))
     }
     store.exec('SAVEPOINT studio_write')

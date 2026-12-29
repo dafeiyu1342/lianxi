@@ -49,3 +49,10 @@ test('画作留念剔除扩展块，迁移包不接受未清理的图片或损�
   assert.equal(cleanPng(annotated),null)
   assert.equal(cleanPng(Buffer.from('title')),null)
 })
+
+test('渠道标记出现在后续行、靠近正文或使用全角字符时同样不导出',()=>{
+  for (const text of ['Web：合成甲','摘录\nWeb：合成甲\nOneBot：合成乙','序言\nＱＱ：问候','手记 OneBot: 回复']) {
+    assert.throws(()=>encodeTransfer([{...note,text}]))
+  }
+  assert.ok(encodeTransfer([{...note,text:'今天我看了 Web 展览。'}]))
+})

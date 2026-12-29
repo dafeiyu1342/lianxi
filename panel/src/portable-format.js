@@ -10,7 +10,7 @@ export const PROFILE_LIMIT=200
 export const ITEM_LIMIT=PROFILE_LIMIT+NOTEBOOK_LIMITS.pieces+MAX_PAINTINGS
 const fields=(row,names)=>Object.keys(row).length===names.length && names.every(k=>Object.hasOwn(row,k))
 const day=at=>Number.isSafeInteger(at) && at>0 && at<=8640000000000000
-const excluded=/密码|口令|密钥|令牌|验证码|(?:聊天|消息)(?:原文|记录)|(?:用户|对方|鲢汐|主人|Human|Assistant|System|AI)[:：]|(?:^|\s)(?:QQ|Web|OneBot)[:：]|[a-z\d]{32,}/iu
+const excluded=/密码|口令|密钥|令牌|验证码|(?:聊天|消息)(?:原文|记录)|(?:用户|对方|鲢汐|主人|Human|Assistant|System|AI|QQ|Web|OneBot)[:：]|[a-z\d]{32,}/iu
 const identity=/姓名|称呼|别名|昵称|本名|真名|名字|联络|联系方式|住址|地址|生日|健康|就医|医疗|收件人|证件|收入|社交账号|网名|name|alias|contact|address|birthday|medical|phone|email/iu
 
 // 全文归一后检查，跨空格或换行拆写也不放行。

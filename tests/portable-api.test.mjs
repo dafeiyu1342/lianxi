@@ -72,6 +72,35 @@ async function fixture(t,observe,install=apply) {
 const list={action:'list'}
 const submit=(items,format='transfer')=>({action:'export',format,confirmed:true,keys:items.map(x=>x.key)})
 
+test('随笔回执与实际保存的空白处理一致，重复请求不增页，画稿仍排除',t=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),'lx-note-identity-'))
+  t.after(()=>rmSync(dataRoot,{recursive:true,force:true}))
+  const artistKey=Symbol()
+  function open() {
+    const store=openStore(dataRoot)
+    const notebook=createNotebook({store,artistKey})
+    const paintings=createPaintings({dir:join(dataRoot,'paintings'),artistKey})
+    const studio=createStudio({store,artistKey,paintings,notebook})
+    return {notebook,studio,close(){studio.close();store.close()}}
+  }
+  const book=open()
+  try {
+    for (const title of ['秋风','  秋风  ','']) {
+      const id=randomUUID()
+      const input={book:'随想',kind:'note',title,text:'  落叶。\n'}
+      assert.equal(book.studio.jot(input,id,artistKey).ok,true)
+      assert.equal(book.studio.jot(input,id,artistKey).ok,true)
+      assert.equal(book.studio.jot({...input,text:'不同的正文'},id,artistKey).reason,'conflict')
+    }
+    assert.equal(book.notebook.count(),3)
+    assert.equal(book.studio.originalNotes().length,3)
+  } finally { book.close() }
+  const reopened=open()
+  try {
+    assert.deepEqual(reopened.studio.originalNotes().map(row=>row.text),Array(3).fill('落叶。'))
+  } finally { reopened.close() }
+})
+
 test('宿主指定外部引擎但未附导出依赖时，仅导出不可用，面板仍能访问',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'lx-entry-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))

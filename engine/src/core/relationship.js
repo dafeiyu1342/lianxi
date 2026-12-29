@@ -74,8 +74,11 @@ export function createRelationships(store) {
     // 旧日期两行并存时，另一行也占用当天次数和最小间隔。不合并两行或改写旧间隔。
     const other = otherDay ? alternate.get(DAILY_LIMIT, session, otherDay) : null
     const cap = other ? DAILY_LIMIT - other.visits : DAILY_LIMIT
-    if (cap > 0 && (other?.visit_at == null || at - other.visit_at >= CONTACT_GAP)) {
-      visit.run(session, day, Math.min(turns, cap), at, Number(privateSession), cap, CONTACT_GAP)
+    // 两边都只有轮次数时，首次建行不削减旧回退值。只记录这次真实到访，不补历史间隔。
+    const priorCount = other && other.visit_at == null ? Math.min(turns - 1, DAILY_LIMIT) : 0
+    const initial = Math.max(priorCount, Math.min(turns, cap))
+    if (initial > 0 && (other?.visit_at == null || at - other.visit_at >= CONTACT_GAP)) {
+      visit.run(session, day, initial, at, Number(privateSession), cap, CONTACT_GAP)
     }
     if (!privateSession || !signal) return
     const last = conflicts.get(session, 1)

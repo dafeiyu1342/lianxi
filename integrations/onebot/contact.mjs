@@ -110,7 +110,7 @@ export function connect(bridge) {
       if (next?.source?.kind !== 'companion-self') return false
       // turn/start 早于 agent/pre-step。预检再慢也不能启动普通回复的超时补发。
       bridge.deferred.clearTimer(session.id)
-      turns.set(session, { id:next.id, turn:data.turn, epoch, version:arrivals.get(session)?.version })
+      turns.set(session, { id:next.id, turn:data.turn, epoch, version:arrivalsFor(session).version })
       return true
     }
     const current = turns.get(session)

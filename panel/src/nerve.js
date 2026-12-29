@@ -82,7 +82,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const seen=uncertain || priorIds.has(msg.id) || reviewTickets.has(key) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
       if (!seen) interrupt=true
       if (key) saveTicket(key,seen ? null : {
-        proof:fingerprint(msg,input),skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.(),embed:brain.embedInputPermit?.(),
+        proof:fingerprint(msg,input),skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.(windowId),embed:brain.embedInputPermit?.(),
         reference:brain.referencePermit?.(windowId,input.text),
       })
     }

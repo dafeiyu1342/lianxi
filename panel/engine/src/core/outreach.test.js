@@ -256,6 +256,22 @@ test('撤回时段只影响本窗指定日期的相同时段，保留主题、�
   assert.deepEqual(pending(),[today,morning,later,notify,bound])
 })
 
+test('按明确时段撤销也认等价的数字时间，保留别窗、仅日期和其他时段',async t=>{
+  const {brain}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const add=async(text,sid='a')=>(await receive(brain,sid,text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const morning=await add('明天09:00提醒我买票')
+  await add('明天15:00提醒我买票')
+  await add('明天下午三点提醒我买票')
+  const dateOnly=await add('明天提醒我买票')
+  const bound=await add('明天15:00提醒我买票','b')
+  const dusk=await add('明天17:30提醒我买票')
+  await add('取消明天下午买票的提醒')
+  assert.deepEqual(pending(),[morning,dateOnly,bound,dusk])
+  await add('取消明天上午的提醒')
+  assert.deepEqual(pending(),[dateOnly,bound,dusk])
+})
+
 test('相邻汉字数字不能截断成单个钟点或分钟',()=>{
   for(const time of ['明天三四点','明天两三点','明天十二三点','明天零十点','明天下午三点四五分']) {
     for(const s of [time+'提醒我买票','提醒我'+time+'买票']) assert.equal(isContactRequest(s),false,s)

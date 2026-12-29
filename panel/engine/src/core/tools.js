@@ -83,7 +83,7 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
 function taskStatus(status) {
   if (status==='FAILED') throw new PaintError('通义万相任务 FAILED')
   if (status==='CANCELED' || status==='CANCELLED') throw new PaintError('通义万相任务 CANCELED','cancelled')
-  if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN')
+  if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN','unknown')
   return status
 }
 
@@ -99,21 +99,26 @@ async function paintDashscope(cfg,prompt,opts,signal) {
   },'通义万相提交失败')
   const id=data.output?.task_id
   if (data.code || typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id')
+  // 上游已受理。查询或取图中断不代表绘制失败，重提之前必须先核对计费记录。
+  function uncertain(error) {
+    if (error instanceof PaintError && error.code!=='failed') throw error
+    throw new PaintError(error instanceof PaintError ? error.message : '无法核实通义万相绘图结果','unknown')
+  }
   if (data.output.task_status!=null) taskStatus(data.output.task_status)
   const poll=new URL(submit)
   poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
   const pause=opts.pollMs===0 ? 1 : delay(opts.pollMs ?? 2000,30_000)
   for (let i=0;i<300;i++) {
     signal.throwIfAborted()
-    const body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败')
+    const body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败').catch(uncertain)
     const output=body.output
-    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效')
+    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效','unknown')
     const status=taskStatus(output.task_status)
     if (status==='SUCCEEDED') {
       const first=Array.isArray(output.results) && output.results.find(item=>item && !item.code && !item.error &&
         typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
       if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable')
-      return resultImage(first.url,cfg,opts,signal)
+      return resultImage(first.url,cfg,opts,signal).catch(uncertain)
     }
     if (opts.sleep) await opts.sleep(pause,signal)
     else await wait(pause,undefined,{signal})

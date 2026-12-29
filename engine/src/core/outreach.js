@@ -8,6 +8,7 @@ const ACTION = /提醒我|通知我|联系我|来找我/u
 const POLITE = /^(?:(?:请|麻烦|拜托|帮我|你|答应我|记得|说好了?|别忘了?)[,\s]*)+/u
 const INDIRECT = /[?？]|[吗么嘛呢]$|是不是|是否|算不算|好不好|行不行|能不能|可不可以|有没有|如果|假如|假设|比如|比方|(?:是|打|作)(?:一?个)?(?:比喻|类比|示例|玩笑)|只是说说|开玩笑|别当真|譬如|例如|例子|举(?:一?个)?例|引用|转述|这句话|这几个字|什么意思|怎么(?:说|理解|翻译)|(?:是|听|据).{1,12}(?:说|写|提议)的/u
 const WHEN = /^(今天|明天|大后天|后天|下周[一二三四五六日天]?)?(早上|上午|中午|下午|傍晚|晚上)?(?:([零一二两三四五六七八九十]{1,3}|\d{1,2})(?::(\d\d)|点(?:(半)|([零一二三四五六七八九十]{1,3}|\d{1,2})分?)?))?/u
+const PERIOD_HOURS = { 早上: 6, 上午: 8, 中午: 12, 下午: 13, 傍晚: 17, 晚上: 18 }
 const LATER = /^(?:稍后|待会儿?|半个?小时后)/u
 // “我”后直接接人名或身份称呼时，不能推断对方要提醒本人。只认明确的动作或时间。
 const SELF_ACTION = /^(?:给|替|为|帮|把|向|跟|去|带|记得|要|需要|该|别忘|喝|倒|浇|吃|用|取|领(?:取|回|快递|包裹|资料|证|药|票|卡|书|钱|工资|奖金|补贴|礼物|东西)|拿|购?买|续|付|交|缴|还|寄|发(?:送|给|出|布|货|起(?!人)|(?:一?[封条份个张])?(?:邮件|消息|短信|通知|文件|资料|照片|报告|快递|红包))|看|读|写|回|开|打|收|出|关|查|借|做|跑|睡|起床|准备|整理|检查|提交|处理|参加|预约|复查|复诊|体检|挂号|散步|休息|运动|洗|遛|喂|换|修|预订|订|叫|接|送|报名|打印|签|完成|打扫|清理|备份|更新|充电|充值)/u
@@ -92,7 +93,7 @@ function contactTime(text) {
   }
   if (later) return { action, topic, delay: 30 * 60e3 }
   const [, day, period, hh, mm, half, cn] = m
-  let hour = hh ? numberOf(hh) : ({ 早上: 6, 上午: 8, 中午: 12, 下午: 13, 傍晚: 17, 晚上: 18 })[period] ?? 0
+  let hour = hh ? numberOf(hh) : PERIOD_HOURS[period] ?? 0
   const minute = numberOf(mm || half || cn, true)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
   if (hh && hour < 12 && /下午|傍晚|晚上|中午/u.test(period)) hour += 12
@@ -215,7 +216,12 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
         if (ACTION.exec(source)?.[0] !== stop.action) continue
         const rule = contactTime(source)
         if (day !== null && (!rule || targetDay(rule,row.created,zone) !== day)) continue
-        if (stop.period && rule.period !== stop.period) continue
+        if (stop.period) {
+          // 明说的时段优先。纯数字时刻按与登记相同的起始钟点归类，只有日期则不推定时段。
+          const hour = rule.delay ? hourIn(row.created + rule.delay,zone) : rule.hour
+          const period = rule.period || ((rule.timed || rule.delay) && Object.entries(PERIOD_HOURS).findLast(([,start])=>hour>=start)?.[0])
+          if (period !== stop.period) continue
+        }
         if (stop.hour !== undefined) {
           // 仅给日期的约定没有指定零点，不能被“取消零点的提醒”误撤。
           if (!rule.timed && !rule.delay) continue

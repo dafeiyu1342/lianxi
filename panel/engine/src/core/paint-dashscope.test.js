@@ -202,6 +202,40 @@ const withBrain = async (fn) => {
 }
 const setup = (brain, extra = {}) => { Object.assign(brain.config, { imageProtocol: 'dashscope', imageModel: 'wanx-v1', imageApiEndpoint: '', ...extra }); brain.saveSecret('image', 'sk-abcdefghijklmnop') }
 
+for (const [name, poll, state] of [
+  ['断网', () => new Error('PRIVATE_DETAIL'), 'unknown'],
+  ['503', () => resp({ status: 503, body: 'PRIVATE_DETAIL' }), 'unknown'],
+  ['无效 JSON', () => resp({ body: 'PRIVATE_DETAIL' }), 'unknown'],
+  ['错误任务', () => resp({ json: { output: { task_id: 'T2', task_status: 'FAILED' } } }), 'unknown'],
+  ...[['UNKNOWN','unknown'], ['FAILED','failed'], ['CANCELED','cancelled']].map(([status, state]) =>
+    [status, () => resp({ json: { output: { task_id: 'T1', task_status: status } } }), state]),
+]) test('已受理任务的查询结果持久可查，不能自动重提：' + name, () => withBrain(async (brain, dir, approve) => {
+  setup(brain)
+  const service = router([
+    [/image-synthesis$/, () => resp({ json: { output: { task_id: 'T1', task_status: 'PENDING' } } })],
+    [/tasks\/T1$/, poll],
+  ])
+  assert.equal(await approve('合成画稿', service), null)
+  const { latest } = brain.studio.run({ action: 'drafts.list' })
+  assert.equal(latest.state, state)
+  assert.equal(brain.studio.run({ action: 'drafts.get', id: latest.draftId }).draft.state, state)
+  assert.deepEqual(brain.studio.run({ action: 'paint.status', requestId: latest.requestId }).job, latest)
+  assert.doesNotMatch(JSON.stringify([latest, brain.status().tools.image.lastError]), /PRIVATE_DETAIL/)
+  assert.deepEqual(service.calls.map(call => call.init.method), ['POST','GET'])
+}))
+
+test('通义确认成功后图片流中断，同样需要核账，不能当成未画成', () => withBrain(async (brain, dir, approve) => {
+  setup(brain)
+  const service = bailian({ statuses:['SUCCEEDED'], image:() => ({
+    ...resp(), arrayBuffer:async () => { throw new Error('PRIVATE_DETAIL') },
+  }) })
+  assert.equal(await approve('合成画稿', service), null)
+  assert.equal(brain.studio.run({ action:'drafts.list' }).latest.state, 'unknown')
+  assert.equal(brain.paintings.count(), 0)
+  assert.doesNotMatch(brain.status().tools.image.lastError.message, /PRIVATE_DETAIL/)
+  assert.deepEqual(service.calls.map(call => call.init.method), ['POST','GET','GET'])
+}))
+
 test('brain：通义万相画一张 → 图落盘、内存里只有元数据；相册摘要说有图；链接为空（不存会过期的）', () => withBrain(async (brain, dir, approve) => {
   assert.equal(brain.status().tools.image.configured, false)
   setup(brain)

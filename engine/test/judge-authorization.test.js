@@ -42,6 +42,76 @@ async function setup(t, settings={}) {
   return {b,set,send,calls,host}
 }
 
+async function nextPrompt(brain,calls,windowId,eventId) {
+  const before=calls.length
+  const pending=brain.receive({windowId,eventId,payload:'本轮请求 '+eventId,meaning:new Map()})
+  await next()
+  const call=calls[before]
+  call?.finish(false)
+  assert.ok((await pending).ok)
+  assert.equal(calls.length,before+1)
+  return call.prompt
+}
+
+for (const mode of ['normal','disabled','reopen','channel','restart','unwitnessed','withdraw']) {
+  test('下一次判读只可发送仍然获准的原话与对应答复 '+mode,async t=>{
+    const {b,set,send,calls,host}=await setup(t,{modelJudgeEnabled:mode!=='disabled'})
+    const old=await send('a','before',{payload:'SYNTH_OLD_USER',judged:{feelings:{}},
+      ...(mode==='unwitnessed'?{judgeAtEnqueue:null}:{})})
+    if (mode==='disabled') set({modelJudgeEnabled:true})
+    if (mode==='reopen') {set({modelJudgeEnabled:false});set({modelJudgeEnabled:true})}
+    if (mode==='channel') {set({chatModel:'another'});assert.ok(await b.model.connect())}
+    b.noteReply('SYNTH_OLD_ANSWER',{windowId:'a',eventId:'answer'})
+    assert.equal(b.promptState('a').voice.turns,1)
+    assert.ok(b.memory.get(old.memoryId).content.includes('SYNTH_OLD_USER'))
+    b.endTurn('a')
+    if(mode==='withdraw')b.memory.silence(old.memoryId)
+    let live=b
+    if(mode==='restart'){
+      host.stop()
+      const restored=new EngineHost({dataRoot:host.dataRoot,fetchFn:host.fetchFn})
+      t.after(()=>restored.stop())
+      await restored.start()
+      live=restored.brain
+      assert.ok(await live.model.connect())
+    }
+    const prompt=await nextPrompt(live,calls,'a','new')
+    assert.equal(prompt.includes('SYNTH_OLD_USER'),mode==='normal')
+    assert.equal(prompt.includes('SYNTH_OLD_ANSWER'),mode==='normal')
+    assert.ok(prompt.includes('本轮请求 new'))
+  })
+}
+
+test('授权前或撤权后的绑定不能带走旧原话，持续授权的绑定仍可参考',async t=>{
+  const {b,send,calls}=await setup(t)
+  const ticket=b.judgeInputPermit('a')
+  b.config.privateSessionGroups=[['a','b']]
+  await send('a','one',{payload:'PRIVATE_AT_ENQUEUE',judged:{feelings:{}},judgeAtEnqueue:ticket})
+  b.endTurn('a')
+  await send('a','two',{payload:'ALLOWED_WHILE_BOUND',judged:{feelings:{}}})
+  b.endTurn('a')
+  const bound=await nextPrompt(b,calls,'b','bound')
+  assert.ok(bound.includes('ALLOWED_WHILE_BOUND'))
+  assert.ok(!bound.includes('PRIVATE_AT_ENQUEUE'))
+  b.endTurn('b')
+  b.config.privateSessionGroups=[]
+  assert.ok(!(await nextPrompt(b,calls,'b','apart')).includes('ALLOWED_WHILE_BOUND'))
+})
+
+test('过滤最近四句时不前补更早历史，混合许可的同轮答复也不外发',async t=>{
+  const {b,send,calls}=await setup(t)
+  await send('a','first',{payload:'EARLIER_FIFTH',judged:{feelings:{}}})
+  b.endTurn('a')
+  const turnSignal=new AbortController().signal
+  for(let i=0;i<3;i++) await send('a','part-'+i,{turnSignal,payload:'PRIVATE_PART_'+i,
+    judged:{feelings:{}},...(i<2?{judgeAtEnqueue:null}:{})})
+  b.noteReply('MIXED_ANSWER',{windowId:'a',eventId:'mixed'})
+  b.endTurn('a')
+  const prompt=await nextPrompt(b,calls,'a','latest')
+  assert.match(prompt,/PRIVATE_PART_2/)
+  assert.doesNotMatch(prompt,/EARLIER_FIFTH|PRIVATE_PART_[01]|MIXED_ANSWER/)
+})
+
 for(const key of ['modelJudgeEnabled','feelEnabled','engineEnabled']) {
   test('已发送的判读关闭后重开仍不接纳，费用只记一次 '+key,async t=>{
     const {b,set,send,calls}=await setup(t)

@@ -92,18 +92,25 @@ export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture,
       message:[{ type:'text', data:{ text:'到家啦' } }] })
     let mid = 80
     const races = {}
-    for (const policy of ['queue', 'steer', 'replay']) {
+    for (const policy of ['queue', 'steer', 'replay', 'coldReplay']) {
+      const replay = policy === 'replay' || policy === 'coldReplay'
+      if (policy === 'coldReplay') {
+        // 新接线接管已有历史的会话，第一回合只重放已收到的编号。
+        bridge.lianxi.stop()
+        const { connect } = await import(pathToFileURL(resolve(root, 'lib/lianxi-contact.mjs')))
+        bridge.lianxi = connect(bridge)
+      }
       config.newMessagePolicy = policy === 'queue' ? 'queue' : 'steer'
       const { id } = await requestDraft(policy)
       const before = frames.length
-      fixture.beforeReply = () => incoming(policy === 'replay' ? mid : ++mid)
+      fixture.beforeReply = () => incoming(replay ? mid : ++mid)
       await nerve.drainSpeak()
       await idle()
       assert.equal(fixture.beforeReply, null)
       assert.equal(frames.length - before, 1, policy)
       assert.equal(handle.agent.inbox.hasPending, false)
       races[policy] = brain.speakStatus(id,windowId).state
-      assert.equal(races[policy], policy === 'replay' ? 'sent' : 'failed')
+      assert.equal(races[policy], replay ? 'sent' : 'failed')
     }
     // 尚未移交就断线。拒绝发生在恢复之前，不得留下可重连补发的文本。
     connection.setConnected(false)

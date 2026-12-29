@@ -234,6 +234,31 @@ test('不同机器时区从旧的同日标签恢复到 UTC，按原日历定位�
   assert.equal(w.snapshot().day,'2026-02-04')
 })
 
+test('双键均缺来访时间时保留原计数，不发明历史间隔，未满的当天仍按原规则增加',t=>{
+  const store=openStore(root(t))
+  t.after(()=>store.close())
+  const at=Date.UTC(2026,1,3,8)
+  for(const [old,iso] of [[7,7],[12,1],[1,12],[11,1],[1,1]]){
+    const x=createExperience({store,config:{timezone:'UTC',feelEnabled:false}})
+    const windowId=old+'-'+iso, scope=sessionKey(windowId)
+    for(const [date,count] of [['Tue Feb 03 2026',old],['2026-02-03',iso]]){
+      store.prepare('INSERT INTO contact_days(session_hash,day,turns) VALUES(?,?,?)').run(scope,date,count)
+    }
+    const before=x.summary().visits
+    const receive=ms=>x.loadState(x.commit({key:windowId+'-'+ms,at:at+ms,windowId,source:'human',memoryId:null},{}))
+    receive(0)
+    const extra=old+iso<12 ? 1 : 0
+    assert.equal(x.summary().visits,before+extra,windowId)
+    const rows=store.prepare('SELECT visits,visit_at,visit_gaps FROM relationship_days WHERE session_hash=?').all(scope)
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].visits,iso+extra)
+    assert.equal(rows[0].visit_at,at)
+    assert.equal(rows[0].visit_gaps,'[]')
+    receive(1)
+    assert.equal(x.summary().visits,before+extra,windowId)
+  }
+})
+
 test('真正跨日跟随配置，而不是把同一时刻的两个日期误合并',()=>{
   const at=Date.UTC(2026,11,28,18)
   let tz='UTC'

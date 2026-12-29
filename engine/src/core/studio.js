@@ -195,14 +195,15 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   }
   async function generate(task,page) {
     let reason='failed'
+    const uncertain=['timeout','image-unavailable','unknown']
     const onError=(_,code)=>{
-      if (['timeout','image-unavailable','cancelled','storage'].includes(code)) reason=code
+      if (uncertain.includes(code) || code==='cancelled' || code==='storage') reason=code
     }
     try {
       const image=await paint(page.text,{ requestId:task.id,artist:task.artist,
         paintOpts:{size:task.size,download:true,signal:task.controller.signal},onError })
-      if (task.controller.signal.aborted) return complete(task,'cancelled',null,'cancelled')
-      if (!image?.id) return complete(task,['timeout','image-unavailable'].includes(reason)?'unknown':'failed',null,reason)
+      if (task.controller.signal.aborted || reason==='cancelled') return complete(task,'cancelled',null,'cancelled')
+      if (!image?.id) return complete(task,uncertain.includes(reason)?'unknown':'failed',null,reason)
       if (!ledger.attest(image.id,task.id)) return complete(task,'unknown',null,'image-unavailable')
       complete(task,'succeeded',image.id,image.persisted===false?'storage':null)
     } catch {

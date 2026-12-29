@@ -176,6 +176,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const [windowId,rows] of turns) {
         const kept = rows.filter(t => {
           let hit = false
+          // 对话原件撤回后，回复仍留给本地理解，但不能再作为判读模型的历史引文。
+          if (judgeHistory.get(t)?.parents?.some(id=>ids.has(id))) judgeHistory.delete(t)
           if (ids.has(t.memoryId)) { mappedIds.add(t.memoryId); hit = true }
           if (Array.isArray(t.sources)) {
             for (const srcId of t.sources) {
@@ -561,11 +563,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     parallelPermit=null
   }
   // 入件时只带本进程的许可身份，不携带正文或渠道配置。
-  function judgeInputPermit() {
+  function judgeInputPermit(windowId) {
     if (config.engineEnabled===false || config.modelEnabled===false || config.feelEnabled===false ||
         config.modelJudgeEnabled===false) return null
-    return {judge:(judgePermit ??= new AbortController()).signal,
+    const permit={judge:(judgePermit ??= new AbortController()).signal,
       parallel:config.parallelJudgeEnabled===true ? (parallelPermit ??= new AbortController()).signal : null}
+    if (windowId!==undefined) judgeHistory.set(permit,{signal:permit.judge,connection:model.signal,
+      windows:windowId===null?[null]:visibleSessions(config,windowId)})
+    return permit
   }
   let generating = null
   let handed = null
@@ -583,6 +588,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let lastHumanWindow = null
   // 只向判定模型提供当前私聊范围内的上下文。原文缓存有界，进程退出后清空。
   const turns = new Map()
+  // 只给内存中的许可、回合和既有片段关联授权范围，重启不恢复，不复制正文。
+  const judgeHistory = new WeakMap()
+  function intersectJudge(a,b) {
+    if (!a || !b || a.signal!==b.signal || a.signal.aborted || a.connection?.aborted || b.connection?.aborted) return null
+    return {...a,windows:a.windows.filter(id=>b.windows.includes(id))}
+  }
   // 每窗仅记一轮编号和是否禁止回写。即便正文被清掉，撤销标记也要留到本轮结束。
   const MAX_TURN_SEARCHES = 3
   const activeTurns = new Map()
@@ -655,14 +666,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         continue
       }
       const prefix='['+row.session+'] '
-      const body=compact(row.content.startsWith(prefix) ? row.content.slice(prefix.length) : row.content)
-      if (!body) continue
-      const personal=/我家|我叫|我的|我住|住在|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉|my(?:address|name|phone|diagnosis)|iliveat/u.test(body)
-      if (!cited.has(id) && !personal) continue
-      // 不因公开关键词长而误拦。带前后缀的检索也不能夹带连续的私密片段。
-      if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
-      for (let i=0; i+5<=q.length; i++) {
-        if (body.includes(q.slice(i,i+5))) return true
+      const source=row.content.startsWith(prefix) ? row.content.slice(prefix.length) : row.content
+      const raw=compact(source)
+      if (!raw) continue
+      if (q.includes(raw) && (cited.has(id) || /^(?:我|本人|俺|my)/u.test(raw))) return true
+      // 在原句中比对敏感片段。相邻的公开提问不因一段地址或“我的问题”而被拦。
+      for (const part of source.split(/[，。！？；,\n!?;]/u)) {
+        const body=compact(part)
+        if (!body) continue
+        const personal=/我(?:的)?(?:家|生日|名字|姓名|称呼|住|病|诊断|邮箱|电话|收入)|我叫|住在|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉|my(?:address|name|phone|diagnosis|birthday)|iliveat/u.test(body)
+        if (!cited.has(id) && !personal) continue
+        if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
+        for (let i=0; i+5<=q.length; i++) {
+          if (body.includes(q.slice(i,i+5))) return true
+        }
       }
     }
     return false
@@ -720,18 +737,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (result.ok) turn.jots.set(kind,requestId)
     return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
   }
-  function recentTurns(windowId, localOnly = false) {
+  function recentTurns(windowId, localOnly = false, forJudge = false) {
     const ids = windowId == null ? [null] : localOnly ? [windowId] : visibleSessions(config, windowId)
     const cutoff = now() - archiveDays(config.archiveAfterDays)*86400e3
-    return ids.flatMap(id=>(turns.get(id) || []).filter(t=>t.at>cutoff && (id===windowId || !t.workLocal)))
-      .sort((a, b) => a.at - b.at)
-      .slice(-8).map(({ who, text }) => ({ who, text }))
+    const recent=ids.flatMap(id=>(turns.get(id) || []).filter(t=>t.at>cutoff && (id===windowId || !t.workLocal)))
+      .sort((a, b) => a.at - b.at).slice(forJudge ? -4 : -8)
+    // 先取原有的最近四句再过滤，不能从更早的历史补位。
+    return (forJudge ? recent.filter(t=>{
+      const grant=judgeHistory.get(t)
+      return grant && grant.signal===judgePermit?.signal && !grant.signal.aborted &&
+        grant.connection===model.signal && !grant.connection.aborted && grant.windows.includes(windowId)
+    }) : recent).map(({ who, text }) => ({ who, text }))
   }
-  function rememberTurn(windowId, who, text, memoryId, workLocal, sources, companion) {
+  function rememberTurn(windowId, who, text, memoryId, workLocal, origin, sources, companion) {
     const s = String(text ?? '').trim()
     if (!s) return
     const ring = turns.get(windowId) || []
-    ring.push({ who, text: s.slice(0, 200), at: now(), memoryId, workLocal, sources, companion })
+    const row={ who, text: s.slice(0, 200), at: now(), memoryId, workLocal, sources, companion }
+    const grant=judgeHistory.get(origin)
+    if (grant && model.signal && !grant.connection?.aborted && !grant.signal.aborted) {
+      judgeHistory.set(row,{...grant,connection:model.signal,parents:origin.wrote})
+    }
+    ring.push(row)
     turns.delete(windowId)
     turns.set(windowId, ring.slice(-8))
     if (turns.size > 100) turns.delete(turns.keys().next().value)
@@ -834,7 +861,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return /^(?:查(?:看|一下)?|看看|打开|列出)(?:我的)?(?:个人)?档案[。？?]?$/u.test(s)
   }
   function readingContext(windowId, work) {
-    return {context:recentTurns(windowId).slice(-4), closeness:experience.relationship(windowId).closeness,
+    return {context:recentTurns(windowId,false,true), closeness:experience.relationship(windowId).closeness,
       lingering:activeLingering(windowId,work)}
   }
 
@@ -1117,9 +1144,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     input.reference=Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
     const cloud=embedInputPermit()
     input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===cloud ? cloud : null
-    const current=judgeInputPermit()
+    const current=judgeInputPermit(input.windowId)
     const seen=Object.hasOwn(opts,'judgeAtEnqueue') ? opts.judgeAtEnqueue : current
     input.judgeSignal=current && seen?.judge===current.judge ? current.judge : null
+    if (input.judgeSignal) judgeHistory.set(input,intersectJudge(judgeHistory.get(current),judgeHistory.get(seen)))
     input.parallelSignal=input.judgeSignal && seen.parallel===current.parallel ? current.parallel : null
     input.ahead=null
     // 只快返已提交的回执。首条尚未写完的同号重投留在队列中再次验重。
@@ -1362,7 +1390,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         dims:{...result.gains},companion:result.companion} : null,
       blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
-    if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal, undefined, result.companion)
+    const grant=judgeHistory.get(input)
+    judgeHistory.set(activeTurns.get(windowId),sameTurn ? intersectJudge(grant,judgeHistory.get(previous)) : grant)
+    if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal, input, undefined, result.companion)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
     const sessions = visibleSessions(config, windowId)
     for (let i = speakQueue.length - 1; i >= 0; i--) {
@@ -2264,7 +2294,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const retained = !containsExpressionCue(text) && learn.retain(text,
         { origin:'self',windowId,at,workLocal,evidence:sources })
       if (retained && receipt) receipt.wrote.push(retained.id)
-      rememberTurn(windowId,'我',text,retained?.id,workLocal,sources)
+      rememberTurn(windowId,'我',text,retained?.id,workLocal,turn,sources)
       if (retained) {
         const node = tunnel.plant(retained.content, { id: retained.id, at: retained.createdAt, origin: 'self' })
         const cues = cuesFor(retained.content)

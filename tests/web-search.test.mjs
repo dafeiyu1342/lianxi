@@ -141,16 +141,27 @@ test('旧宿主新一轮命中历史重复件时收回上一轮全部工具权�
 test('提取公开长关键词不受长度误拦',async t=>{
   const {admit,exec,calls}=setup(t)
   for(const query of ['北京故宫博物院开放时间','Node.js AbortSignal timeout examples']){
-    await admit('public','帮我查一下'+query)
+    await admit('public','我的问题是'+query+'，帮我查一下')
     const before=calls()
     await exec('public',{query})
     assert.ok(calls()>before)
   }
 })
 
+test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{
+  const {admit,exec,calls}=setup(t)
+  await admit('mixed','我家住在合成街海棠小区三号楼。请查一下北京故宫博物院开放时间。')
+  assert.equal(await exec('mixed',{query:'海棠小区三号楼附近的店铺'}),'Invalid search query')
+  assert.equal(calls(),0)
+  await exec('mixed',{query:'北京故宫博物院开放时间'})
+  assert.ok(calls()>0)
+})
+
 test('搜索拦截私聊原话与本轮引用，保留普通公开查询和本轮证据',async t=>{
   const {brain,admit,exec,calls}=setup(t)
   const sid='private'
+  await admit(sid,'我生日是四月二日')
+  assert.equal(await exec(sid,{query:'我生日是四月二日'}),'Invalid search query')
   const privateText='我家住在合成街海棠小区三号楼。'
   await admit(sid,privateText)
   assert.equal(await exec(sid,{query:privateText}),'Invalid search query')

@@ -207,14 +207,33 @@ for (const race of ['occupied','failed']) test('同盘发布遇到冲突或改�
   }else assert.equal(existsSync(output),false)
 })
 
-test('插件随包相对路径可以单独运行，不依赖仓库顶层引擎或脚本',t=>{
-  const {dir,input,output,invoke,restore}=setup(t,[painting])
+function installedCopy(dir) {
   const base=join(dir,'package')
   const manifest=JSON.parse(readFileSync(join(panel,'package.json'),'utf8'))
   assert.ok(manifest.files.includes('src') && manifest.files.includes('engine'))
   for(const name of ['package.json','src','engine/package.json','engine/src']){
     cpSync(join(panel,name),join(base,name),{recursive:true})
   }
+  return base
+}
+
+test('通过插件目录链接执行必须真正检查和落盘，资料来源和目标仍拒绝链接',t=>{
+  const {dir,input,output,invoke,restore}=setup(t,[note])
+  const base=join(dir,'plugin-link')
+  symlinkSync(installedCopy(dir),base,process.platform==='win32'?'junction':'dir')
+  const viewed=invoke(['inspect',input],{base})
+  assert.equal(viewed.status,0)
+  assert.deepEqual(JSON.parse(viewed.stdout),{profiles:0,notes:1,paintings:0})
+  assert.notEqual(restore(join(base,'linked-data'),input,{base}).status,0)
+  const restored=restore(output,input,{base})
+  assert.equal(restored.status,0)
+  assert.equal(restored.stdout,viewed.stdout)
+  assert.ok(existsSync(join(output,'state.db')))
+})
+
+test('插件随包相对路径可以单独运行，不依赖仓库顶层引擎或脚本',t=>{
+  const {dir,input,output,invoke,restore}=setup(t,[painting])
+  const base=installedCopy(dir)
   assert.equal(invoke(['inspect',input],{base}).status,0)
   assert.equal(restore(output,input,{base}).status,0)
   assert.ok(existsSync(join(output,'state.db')))

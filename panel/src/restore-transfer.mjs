@@ -4,7 +4,6 @@ import {randomBytes} from 'node:crypto'
 import {closeSync,constants,fstatSync,fsyncSync,lstatSync,mkdirSync,mkdtempSync,openSync,
   readdirSync,readSync,realpathSync,renameSync,rmdirSync,rmSync,writeFileSync} from 'node:fs'
 import {basename,dirname,join,resolve,sep} from 'node:path'
-import {pathToFileURL} from 'node:url'
 import {decodeTransfer,MAX_TRANSFER_BYTES,encodeTransfer} from './portable-format.js'
 
 const owner={principal:{kind:'owner'}}
@@ -194,7 +193,9 @@ async function main(args) {
   console.log(JSON.stringify(counts))
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+// 插件目录可能由宿主以链接挂载。这里只解析命令入口，输入和目标仍按原路径严格检查。
+if (process.argv[1] && stat(process.argv[1]) &&
+    realpathSync.native(process.argv[1])===realpathSync.native(import.meta.filename)) {
   try { await main(process.argv.slice(2)) }
   catch (error) {
     console.error(error instanceof Refusal ? error.message : 'transfer-failed')

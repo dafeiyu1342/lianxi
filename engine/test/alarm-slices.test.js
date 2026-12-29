@@ -196,6 +196,7 @@ test('普通心跳不把整理当成睡醒，状态页显示真实清醒时长',
   await turn()
   const visible=b.status()
   assert.equal(visible.sleeping.asleep,false)
+  assert.deepEqual(await b.interact('pat',{eventId:'pause-pat'}),{ok:false,reason:'tidying'})
   assert.equal(visible.clock.asleep,false)
   assert.equal(visible.clock.awakeHours,awake)
   assert.equal(Object.hasOwn(visible.clock,'lastSeen'),false)
@@ -301,20 +302,25 @@ for (const phase of ['generalization','reflection']) {
 }
 
 
-test('批间心跳只维持运行，不能多结算一次睡眠情绪和节点衰减',async t=>{
+test('批间心跳按清醒状态推进一次，收尾后不重复衰减',async t=>{
   const ctx=setup(t,98)
   const {b}=ctx
   b.emotion.stir('喜',0.33)
   const task=b.maybeDeepTidy()
   await turn()
   const before=b.emotion.state()
+  const steps=[]
+  const tick=b.emotion.tick
+  b.emotion.tick=(elapsed,opts)=>{steps.push([elapsed,opts.asleep]);return tick(elapsed,opts)}
   ctx.advance(30000)
   await b.tickAll()
-  assert.deepEqual(b.emotion.state(),before)
+  assert.notDeepEqual(b.emotion.state(),before)
+  assert.deepEqual(steps,[[.5,false]])
   assert.ok((await task).offline)
   const settled=b.emotion.state()
   await b.tickAll()
-  assert.notDeepEqual(b.emotion.state(),settled)
+  assert.deepEqual(b.emotion.state(),settled)
+  assert.deepEqual(steps,[[.5,false]])
 })
 
 
@@ -500,4 +506,56 @@ test('撤销一个会话的模型等待后不再以本地规则改写其他窗�
     assert.equal(n.text,original)
     assert.equal(n.rewrite,true)
   }
+})
+
+test('旧等待在收件之前按实际时间结算，下一拍不能追扣新情绪和节点',async t=>{
+  const {b,advance}=setup(t)
+  b.config.embedMode='local'
+  const gate=Promise.withResolvers()
+  b.embedder.index=()=>gate.promise
+  const job=b.maybeDeepTidy()
+  for(let i=0;i<125;i++){
+    advance(1000)
+    await b.tickAll()
+  }
+  const entry=await b.receive({windowId:'awake',eventId:'return',payload:'今天遇到了一件大好事',
+    judged:{feelings:{喜:0.8}},meaning:new Map()})
+  assert.ok(entry.ok)
+  gate.resolve(0)
+  assert.ok((await job).interrupted)
+  const calls=[]
+  for(const [obj,key] of [[b.emotion,'tick'],[b.tunnel,'fade']]){
+    const run=obj[key]
+    obj[key]=(elapsed,...args)=>{ calls.push(elapsed); return run(elapsed,...args) }
+  }
+  advance(1000)
+  await b.tickAll()
+  assert.deepEqual(calls,[1/60,1/60])
+})
+
+test('整理和同样时长的清醒等待消耗相同的真实时间，疲劳不能按睡眠速度回落',async t=>{
+  const primary=setup(t)
+  const control=setup(t)
+  control.b.config.sleepEnabled=false
+  const gate=Promise.withResolvers()
+  const b=primary.b
+  b.config.embedMode='local'
+  b.embedder.index=()=>gate.promise
+  for(const ctx of [primary,control]){
+    ctx.b.clock.loadState({...ctx.b.clock.state(),sleepDriveMs:2*3600000,strain:.67})
+  }
+  const job=b.maybeDeepTidy()
+  for(let i=0;i<125;i++){
+    for(const ctx of [primary,control]) {
+      ctx.advance(1000)
+      await ctx.b.tickAll()
+    }
+  }
+  gate.resolve(0)
+  assert.ok((await job).offline)
+  const keys=['strain','sleepDriveMs','awakeMs','livedMs','absentMin','debtMs']
+  const expected=control.b.clock.state()
+  for (const key of keys) assert.equal(b.clock.state()[key],expected[key],key)
+  const after=primary.restart().clock.state()
+  for (const key of keys) assert.equal(after[key],expected[key],key)
 })

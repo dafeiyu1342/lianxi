@@ -1225,7 +1225,7 @@ export async function apply(ctx, config) {
         const result = await engine.brain.interact(data.kind, { eventId: data.eventId })
         if (result.ok) return sendJson(res, 200, { ok: true, revision: result.revision, duplicate: !!result.duplicate })
         if (result.reason === 'cooldown') return reject(429, 'cooldown')
-        if (['asleep', 'engine-disabled', 'feeling-disabled'].includes(result.reason)) return reject(409, result.reason)
+        if (['asleep', 'tidying', 'engine-disabled', 'feeling-disabled'].includes(result.reason)) return reject(409, result.reason)
         return reject(500, 'failed')
       } catch { return reject(500, 'failed') }
     },

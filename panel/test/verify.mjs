@@ -417,6 +417,12 @@ try {
   const disconnect = await post('model-connect',{patch:{modelEnabled:false,chatModel:'fixture',modelMaxTokens:16}})
   check('模型专用字段可保存并关闭连接', disconnect.status===200 && disconnect.body.config.chatAutoConnect===false)
   check('审计角色只来自第三参', actors.join(',')==='authenticated,owner,owner')
+  const originalInteract = host.brain.interact
+  try {
+    host.brain.interact = async () => ({ok:false,reason:'tidying'})
+    const r = await post('interact',{kind:'pat',eventId:'busy-tidy'})
+    check('等待整理时分别报告忙碌和睡眠', r.status===409 && r.body.reason==='tidying')
+  } finally { host.brain.interact = originalInteract }
   // 同一份配置经读取、普通设置回执、状态轮询、睡眠回执和实时更新返回时都不能越权。
   const privateValue = 'private-channel-sentinel'
   const details = {

@@ -204,9 +204,15 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   }
 
   // 收件人由宿主事件提供。不使用昵称或正文推断身份，也不将空 ID 归给最近用户。
-  function inputFor(windowId, msg) {
-    if (!msg || discarded.has(msg) || (msg.role && msg.role !== 'user')) return null
-    const input=humanInput(windowId,msg,route,textOf(msg).trim())
+  function inputFor(windowId, msg, noteReceipt) {
+    if (!msg || (msg.role && msg.role !== 'user') || (!noteReceipt && discarded.has(msg))) return null
+    const text=textOf(msg).trim()
+    const input=humanInput(windowId,msg,route,text)
+    // 丢弃的旧件没有收件权，但同号副本仍可能出现在宿主批次。先记可核验的撤回依据。
+    if (noteReceipt && msg.source?.kind==='plugin:dsh-onebot') {
+      noteReceipt(input?.mediaReceipt ?? legacyMediaReceipt(windowId,msg,text))
+    }
+    if (discarded.has(msg)) return null
     if (input?.media && droppedMedia.size) {
       const old=droppedMedia.get(ticketKey(windowId,msg))
       if (old && old===fingerprint(msg,input)) return null
@@ -458,13 +464,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     for (const message of messages) {
       if (stale()) return {kind:'reject'}
       try {
-        const parsed = inputFor(windowId, message)
+        let proof
+        const parsed = inputFor(windowId,message,key=>{proof=key})
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
         if (mid && acceptedMids.has(mid)) continue
-        const marker = !parsed && message.source?.kind==='plugin:dsh-onebot'
-          ? legacyMediaReceipt(windowId,message,textOf(message).trim()) : null
-        if (marker && (recalled.has(marker) || brain.hasMediaRecall?.(marker))) continue
-        const proof=marker ?? parsed?.mediaReceipt
+        if (proof && (recalled.has(proof) || (!parsed && brain.hasMediaRecall?.(proof)))) continue
         if (proof) (mediaKeys ??= new Map()).set(message,proof)
         if (parsed && await receive(windowId, message, parsed, signal, agent.session, batch, agent)) continue
         if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)

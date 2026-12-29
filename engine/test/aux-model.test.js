@@ -419,3 +419,20 @@ test('真实判读时限与撤权分开，超时仍只扣一次且不影响当�
   assert.equal(host.status().auxUsage.routes[0].timeout,1)
   assert.equal(host.status().auxUsage.judge.used,1)
 })
+
+test('独立读连接在另一个连接计费后即展示已占用次数，不触发第二次请求',async t=>{
+  const {b,host,send,secondary}=fixture(t,enabled)
+  const {getStoreDataRoot,openStore}=await import('../src/core/store.js')
+  const {createLLM}=await import('../src/core/llm.js')
+  const {createAuxModel}=await import('../src/core/aux-model.js')
+  const other=openStore(getStoreDataRoot(b.store))
+  t.after(()=>other.close())
+  const meter=createLLM({store:other,now:()=>Date.UTC(2026,2,4,15),timezone:'UTC',
+    routing:createAuxModel({config:b.config})})
+  meter.hydrate()
+  assert.equal(meter.auxUsage().judge.used,0)
+  await send('first')
+  assert.equal(meter.auxUsage().judge.used,host.status().auxUsage.judge.used)
+  assert.equal(meter.usage().used,1)
+  assert.equal(secondary.length,1)
+})

@@ -1797,24 +1797,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * 整理完保持睡着（stayAsleep），由 maybeWake 在睡够 / 睡满时叫醒。
    * @returns {Promise<boolean>} 是否真的入睡了（已经在睡 / 整理出错都会返回 false）
    */
-  function goToSleep(auxPermit) {
+  function goToSleep() {
     if (!config.engineEnabled || lifetime.signal.aborted || store.isOpen === false) return Promise.resolve(false)
     // 晚安可能刚好打断一批整理。等旧任务释放后再入睡，后来的唤醒和新消息优先。
     if (sleeping?.reason === 'alarm') {
       leaveTidy()
       const prior = sleeping
       // 排队只保留旧许可的信号，开关秒切不能让这次晚安借新许可补发原文。
-      const request = { signal:auxiliary.selected('sleep')?.signal }
+      const request = { signal:auxiliary.selected('sleep')?.signal,day:attemptedTidy }
       waitingBedtime = request
       return prior.done.then(() => {
         if (waitingBedtime !== request) return false
         waitingBedtime = null
-        return !queuedInputs.size && !experience.snapshot().processing && goToSleep(request.signal)
+        return !queuedInputs.size && !experience.snapshot().processing && startManualSleep(request)
       })
     }
+    return startManualSleep()
+  }
+  function startManualSleep(handoff) {
+    if (!config.engineEnabled || lifetime.signal.aborted || store.isOpen===false) return Promise.resolve(false)
     if (clock.snapshot().asleep || sleeping || sleepTask) return Promise.resolve(false)
-    sleeping = { reason:'manual' }
-    return sleepCycle({ reason: 'manual', stayAsleep: true, auxPermit })
+    sleeping = { reason:'manual',tidyDay:handoff?.day }
+    return sleepCycle({ reason: 'manual', stayAsleep: true, auxPermit:handoff?.signal })
       .catch((e) => {
         if (lifetime.signal.aborted || store.isOpen === false) return null
         audit.record('sleep_error', { payload: { message: String(e.message || e), reason: 'manual' } })
@@ -2324,13 +2328,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const material = [...direct, ...cares, ...needs, ...(direct.length || cares.length || needs.length ? habits : [])]
       const signature = material.join('\n')
       const reflect = material.length && (direct.length || signature !== lastSelfMaterial)
+      // 只有接手被打断闹钟的晚安继承原日。普通手动休息不预占当日定时任务。
+      const tidyDay=alarm?.day ?? sleeping?.tidyDay
       // 因果证据、衰减和完成日期一起提交。整批失败不能提前报完成，重试也不能再衰减一次。
       const { causeReflect, causeFade, consequenceFade, selfReflected } = memory.transaction(() => {
         const causeReflect = cause.reflect()
         const causeFade = cause.fade(1)
-        if (alarm) {
-          setMeta(store, completedDay, alarm.day)
-          if (getMeta(store, completedDay) !== alarm.day) throw new Error('整理日结回执未写入')
+        if (tidyDay) {
+          setMeta(store, completedDay, tidyDay)
+          if (getMeta(store, completedDay) !== tidyDay) throw new Error('整理日结回执未写入')
         }
         return { causeReflect, causeFade, consequenceFade:consequence.fade(), selfReflected:reflect ? reflectSelf(signature) : null }
       })
@@ -2338,7 +2344,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         lastSelfReflectAt = now()
         lastSelfMaterial = signature
       }
-      if (alarm) sleep.completeTidy(alarm.day)
+      if (tidyDay) sleep.completeTidy(tidyDay)
       finished = true
       return { generalized, reflected, retold, retoldNodes, reappraised, consolidated, offline, causeReflect, causeFade, consequenceFade, grown, indexed, selfReflected, automated }
     } finally {

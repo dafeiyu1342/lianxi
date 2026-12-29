@@ -81,6 +81,9 @@ export function createLLM({
   const used = Object.fromEntries(LLM_GATES.map((g) => [g, 0]))
   const bucketUsed = Object.fromEntries(LLM_BUCKETS.map((b) => [b, 0]))
   const auxUsed = {judge:0,sleep:0}
+  // 仅在读用量时核对其他连接是否提交。同一写者正常扣额已更新内存，无需重扫各桶。
+  const changes=store && routing ? store.prepare('PRAGMA data_version') : null
+  let observed
   let day = localDayKey(now(), resolveTimezone())
 
   function localDayKey(ts, tz = resolveTimezone()) {
@@ -121,8 +124,16 @@ export function createLLM({
     for (const b of LLM_BUCKETS) bucketUsed[b] = readCount(metaKey('bucket:' + b, day))
   }
 
-  function rollDay() {
+  function rollDay(reading=false) {
     const today = localDayKey(now())
+    if (reading && changes && store.isOpen!==false && !store.isTransaction) {
+      const version=changes.get().data_version
+      if (version!==observed) {
+        observed=version
+        loadDay(today)
+        return
+      }
+    }
     if (today !== day) loadDay(today)
   }
 
@@ -281,7 +292,7 @@ export function createLLM({
   }
 
   function usage() {
-    rollDay()
+    rollDay(true)
     const cap = currentCaps()
     const shares = currentShares()
     const gates = Object.fromEntries(LLM_GATES.map((g) => [g, {
@@ -313,7 +324,7 @@ export function createLLM({
 
   return {
     call, checkBudget, usage, hydrate, useProvider,
-    auxUsage() { rollDay(); return routing?.usage(day,auxUsed) },
+    auxUsage() { rollDay(true); return routing?.usage(day,auxUsed) },
     gates: LLM_GATES,
     get limits() { return currentCaps() },
     buckets: LLM_BUCKETS,

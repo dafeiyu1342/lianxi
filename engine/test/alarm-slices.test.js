@@ -698,3 +698,39 @@ for (const earlier of [false,true]) {
     }finally{next.stop()}
   })
 }
+
+test('晚安接管定时整理后在同一小时醒来并重启，原日只衰减一次',async t=>{
+  const ctx=setup(t,8)
+  const {b}=ctx
+  for (let i=0;i<3;i++) b.cause.retain({cause:'工坊',effect:'安静',value:-.8})
+  b.cause.reflect()
+  const initial=b.cause.edges()[0].value
+  const scheduled=b.maybeDeepTidy()
+  const bedtime=b.goToSleep()
+  assert.equal((await scheduled).interrupted,true)
+  assert.equal(await bedtime,true)
+  assert.ok(b.wakeUp())
+  const once=b.cause.edges()[0].value
+  assert.ok(Math.abs(once)<Math.abs(initial))
+  assert.equal(b.maybeDeepTidy(),null)
+  const restarted=ctx.restart()
+  assert.equal(restarted.sleep.state().lastDeepTidy,'2026-05-03')
+  assert.equal(restarted.maybeDeepTidy(),null)
+  assert.equal(restarted.cause.edges()[0].value,once)
+  assert.equal(restarted.memory.count({layer:'knowledge'}),2)
+  assert.ok(restarted.audit.verify().ok)
+})
+
+test('普通晚安不预占今日定时整理，接管中止不登记已完成',async t=>{
+  const plain=setup(t,4)
+  assert.equal(await plain.b.goToSleep(),true)
+  assert.equal(plain.b.sleep.state().lastDeepTidy,null)
+  const {b}=setup(t,4)
+  const scheduled=b.maybeDeepTidy()
+  const bedtime=b.goToSleep()
+  b.wakeUp()
+  assert.equal((await scheduled).interrupted,true)
+  assert.equal(await bedtime,false)
+  assert.equal(b.sleep.state().lastDeepTidy,null)
+  assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='alarm_completed_day'").get(),undefined)
+})

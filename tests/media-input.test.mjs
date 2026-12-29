@@ -510,3 +510,20 @@ test('旧桥自动标注不授予新权限，但确已撤回的原消息不能�
   assert.equal(f.rows().length,0)
   assert.deepEqual(f.primed,[])
 })
+
+test('已丢弃的同号图片克隆在同批预取时撤回，不能绕过最后一次交接核对',async t=>{
+  const f=fixture(t,{reboot:true})
+  const a=incoming('261',[raw,statement('已丢弃的配文')])
+  const b=incoming('262',[raw,statement('本批真实保留的配文')])
+  await f.emit(qq,'agent/inbox/spliced',{target:'next-turn',start:0,inserted:[a]})
+  f.listeners.get('agent/inbox/discarded')({agent:f.agent(qq),message:a})
+  let called=0
+  f.section.prime=(_id,caption)=>{called++;assert.equal(caption,'本批真实保留的配文');recall(f,261)}
+  const result=await f.send(qq,[structuredClone(a),b])
+  assert.equal(called,1)
+  assert.deepEqual(result,[b])
+  assert.ok(!f.seen(qq,'onebot:261'))
+  assert.ok(f.seen(qq,'onebot:262').memoryId)
+  f.restart()
+  assert.deepEqual(await f.send(qq,[structuredClone(a)]),[])
+})

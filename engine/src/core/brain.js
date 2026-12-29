@@ -695,8 +695,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         }
         if (!cited.has(id) && !field && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉/u.test(body)) continue
         if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
-        for (let i=0; i+5<=q.length; i++) {
-          if (body.includes(q.slice(i,i+5))) return true
+        const span=/保密|别说出去|不要公开|隐私/u.test(body) ? 2 : 5
+        for (let i=0; i+span<=q.length; i++) {
+          if (body.includes(q.slice(i,i+span))) return true
         }
       }
     }

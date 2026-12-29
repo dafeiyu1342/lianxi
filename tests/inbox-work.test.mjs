@@ -60,6 +60,23 @@ for (const restart of [false,true]) test('排队时的工作范围保留至准�
   assert.doesNotMatch(await f.read(f.b,'西河合同和北海预算编号是什么？'),/银杉晚霞|青梅冰/)
 })
 
+for (const restart of [false,true]) test('停用时入队的工作件不在重新开启后跨窗，重启='+restart,async t=>{
+  const f=setup(t)
+  f.brain.config.workModeEnabled=true
+  f.brain.config.engineEnabled=false
+  const item=message('held-disabled','西河合同编号是银杉晚霞。')
+  await f.insert(f.a,item)
+  assert.deepEqual(f.facts(),[])
+  assert.doesNotMatch(JSON.stringify(f.rows()),/held-disabled|西河|银杉|web:work/u)
+  if(restart) f.restart()
+  f.brain.config.engineEnabled=true
+  f.brain.config.workModeEnabled=false
+  await f.admit(f.a,[item])
+  assert.equal(f.rows().length,0)
+  assert.match(await f.read(f.a,'西河合同编号'),/银杉晚霞/u)
+  assert.doesNotMatch(await f.read(f.b,'西河合同编号'),/银杉晚霞/u)
+})
+
 test('QQ 排队、撤回、拒收和中断保留原工作范围，取消不产生记忆', async t=>{
   const f=setup(t)
   const make=mid=>message('host-'+mid,'[09:30] <user_message qq="123" nickname="A" mid="'+mid+'">\n北山合同编号是南风。\n</user_message>','plugin:dsh-onebot')

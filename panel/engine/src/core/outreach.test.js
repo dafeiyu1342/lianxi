@@ -279,6 +279,18 @@ test('按明确时段撤销也认等价的数字时间，保留别窗、仅日�
   assert.deepEqual(pending(),[dateOnly,bound,dusk])
 })
 
+test('撤回含逗号分隔的任务时按主题精确匹配其他时点和主题不变',async t=>{
+  for (const sep of ['，',', ']) {
+    const {brain}=fixture(t)
+    const add=async text=>(await receive(brain,'a',text)).memoryId
+    const other=await add('提醒我明天下午三点，吃饭')
+    const later=await add('提醒我明天下午四点，买票')
+    await add('提醒我明天下午三点'+sep+'买票')
+    await add('取消明天下午三点'+sep+'买票的提醒')
+    assert.deepEqual(brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id),[other,later])
+  }
+})
+
 test('无日期的钟点撤回只匹配本窗当天同一时分，保留通知与相邻日期',async t=>{
   const {brain,advance}=fixture(t,{privateSessionGroups:[['a','b']]})
   const add=async(text,sid='a')=>(await receive(brain,sid,text)).memoryId

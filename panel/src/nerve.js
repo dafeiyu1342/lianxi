@@ -14,6 +14,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
   const active = new Map()
   const disposed = new WeakSet()
+  const formerSessions = new WeakSet()
+  function retire(session) {
+    if (session && typeof session === 'object') formerSessions.add(session)
+  }
+  let generation = 0
   const ownerRef = owner => owner && typeof owner === 'object' ? new WeakRef(owner) : undefined
   const belongs = (item,agent) => !item.owner || item.owner.deref() === agent || item.owner.deref() === agent.session
   const handled = new WeakMap()
@@ -179,7 +184,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   }
 
   function markWork(windowId, messages) {
-    if (!enabled() || !windowId || brain.config?.workModeEnabled !== true) return
+    // 即使暂停也只保留原件编号的工作范围摘要，防止重启取件时扩大可见范围。
+    if (!windowId || brain.config?.workModeEnabled !== true || brain.store?.isOpen===false) return
     for (const m of messages) {
       if (inputFor(windowId, m)) brain.experience?.setQueuedWork?.(windowId, m.id, true)
     }
@@ -200,6 +206,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         brain.noteReply?.(completed.text,{windowId,eventId:completed.event.turnId,excludeId:turn.excludeId,intermediate:false})
       } catch { log?.warn?.('[nerve] 最终回复登记失败') }
     }
+    const owner = turn?.owner?.deref()
+    retire(owner?.session ?? owner)
     turn?.lifetime.abort()
     active.delete(windowId)
     workNote?.clear?.(windowId)
@@ -321,23 +329,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   }
 
   // 先让后续中间件完成准入检查。被拒绝的输入不会在记忆里凭空出现。
-  async function beforeStep(input, next) {
+  async function beforeStep(input, next, registered) {
+    const stale = () => stopped || registered !== generation || disposed.has(input.agent)
+    if (stale()) return {kind:'reject'}
     const id = sessionId(input.agent)
-    if (disposed.has(input.agent)) return {kind:'reject'}
     const turn = active.get(id)
     if (turn) turn.owner = ownerRef(input.agent)
-    try { return await admitStep(input,next) }
+    try { return await admitStep(input,next,stale) }
     finally {
-      if (waiting.size && !disposed.has(input.agent)) for (const msg of input.messages ?? []) waiting.delete(essayKey(id,msg))
+      if (waiting.size && !stale()) for (const msg of input.messages ?? []) waiting.delete(essayKey(id,msg))
     }
   }
 
-  async function admitStep(input, next) {
+  async function admitStep(input, next, stale) {
     const { agent, signal } = input
     const windowId = sessionId(agent)
     markWork(windowId, input.messages ?? [])
     const admission = await next()
-    if (disposed.has(agent)) return {kind:'reject'}
+    if (stale()) return {kind:'reject'}
     const decision = delivery.admit(input, admission)
     if (signal?.aborted) return decision
     if (decision?.kind !== 'enter' || !enabled()) {
@@ -353,7 +362,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     // 同一步仍按原顺序逐条入脑。回复只消费最后一个有效原件，后面的重放和拒收不替换它。
     const batch = section && (input.messages ?? messages).length > 1 ? {} : null
     for (const message of messages) {
-      if (disposed.has(agent)) return {kind:'reject'}
+      if (stale()) return {kind:'reject'}
       try {
         const parsed = inputFor(windowId, message)
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
@@ -371,7 +380,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         } catch { log?.warn?.('[nerve] 本轮参考预取失败，宿主继续') }
       }
     }
-    if (disposed.has(agent)) return {kind:'reject'}
+    if (stale()) return {kind:'reject'}
     // 中断后宿主可能退回原件，保留它的限制直到重新取件或明确丢弃。
     if (!signal?.aborted) for (const message of input.messages ?? messages) releaseWork(windowId, message)
     if (keep.length === messages.length) return decision
@@ -386,6 +395,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const type = event?.type
       if (type === 'assistant/message' || type === 'turn/end') {
         const turn = active.get(windowId)
+        const owner = turn?.owner?.deref()
+        const session = subject?.session ?? subject
+        // 已知旧实例或有事件日志的真实 Session 必须匹配。字符串与逐次新建的 {id} 沿用编号判定。
+        if (owner && session !== (owner.session ?? owner) &&
+            (formerSessions.has(session) || typeof session?.snapshotEvents === 'function')) return
         if (turn?.number != null && event.data?.turn != null && turn.number !== event.data.turn) return
         if (type==='assistant/message' && turn && Number.isSafeInteger(event.seq) && event.seq>=0) {
           if (turn.replySeq!==undefined && event.seq<=turn.replySeq) return
@@ -535,6 +549,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const id = sessionId(agent)
     if (!id || typeof agent !== 'object' || disposed.has(agent)) return
     disposed.add(agent)
+    retire(agent.session)
     delivery.disposed(agent)
     const current = ctx.agents?.get?.(id)
     const turn = active.get(id)
@@ -557,7 +572,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     try { offDisposed = ctx.on('agent/disposed', disposeAgent) }
     catch { /* 旧宿主没有此事件 */ }
     off = ctx.on('session/event', handleEvent) ?? (() => {})
-    try { offStep = ctx.on('agent/pre-step', beforeStep) }
+    const registered = generation
+    try { offStep = ctx.on('agent/pre-step', (input,next) => beforeStep(input,next,registered)) }
     catch { log?.warn?.('[nerve] 宿主没有请求前钩子，改用会话事件') }
     try {
       offDiscard = ctx.on('agent/inbox/discarded', item => {
@@ -593,6 +609,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
 
   function stop() {
     stopped = true
+    generation++
     waiting.clear()
     if (typeof offDisposed === 'function') offDisposed()
     offDisposed = null

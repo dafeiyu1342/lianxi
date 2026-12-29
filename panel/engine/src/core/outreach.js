@@ -124,12 +124,12 @@ export function reminderWithdrawal(text) {
   const [stamp, day, period, hh] = WHEN.exec(expanded)
   // “下周”没有指明哪一天，不擅自扩大为整周或缩小为周一。
   if ((day || hh) && day !== '下周') {
-    if (stamp === day) return { action,day,topic:topic.slice(day.length).trim() }
-    if (period && !hh) return { action,day,period,topic:expanded.slice(stamp.length).trim() }
-    const task = expanded.slice(stamp.length).trim()
+    const task=expanded.slice(stamp.length).replace(/^[,\s]+/u,'').trim()
+    if (stamp === day) return { action,day,topic:task }
+    if (period && !hh) return { action,day,period,topic:task }
     const time = contactTime(stamp + action + task)
     if (!time?.timed) return null
-    return { action,day,hour:time.hour,minute:time.minute,midnight:time.midnight,topic:task }
+    return { action,day,hour:time.hour,minute:time.minute,midnight:time.midnight,topic:time.topic }
   }
   return { action,topic }
 }

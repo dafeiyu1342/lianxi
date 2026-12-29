@@ -235,6 +235,33 @@ test('按日撤回覆盖跨午夜的半小时提醒，不撤同窗其他日期�
   assert.equal(brain.loop.status().promised,0)
 })
 
+test('撤回时段只影响本窗指定日期的相同时段，保留主题、提醒和通知的区别',async t=>{
+  const {brain,advance}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const add=async(text,sid='a')=>(await receive(brain,sid,text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const today=await add('明天下午提醒我买票')
+  advance(10*60*MINUTE)
+  const morning=await add('明天上午提醒我买票')
+  const afternoon=await add('明天下午提醒我买票')
+  const timed=await add('提醒我明天下午三点买票')
+  const other=await add('明天下午提醒我还书')
+  const later=await add('后天下午提醒我买票')
+  const notify=await add('明天下午通知我买票')
+  const bound=await add('明天下午提醒我买票','b')
+  await add('取消明天下午三四点的提醒')
+  assert.deepEqual(pending(),[today,morning,afternoon,timed,other,later,notify,bound])
+  await add('取消明天下午买票的提醒')
+  assert.deepEqual(pending(),[today,morning,other,later,notify,bound])
+  await add('取消明天下午的提醒')
+  assert.deepEqual(pending(),[today,morning,later,notify,bound])
+})
+
+test('相邻汉字数字不能截断成单个钟点或分钟',()=>{
+  for(const time of ['明天三四点','明天两三点','明天十二三点','明天零十点','明天下午三点四五分']) {
+    for(const s of [time+'提醒我买票','提醒我'+time+'买票']) assert.equal(isContactRequest(s),false,s)
+  }
+})
+
 test('时点必须完整解析。相对时间、跨年日期与汉字分秒不提前一毫秒', () => {
   const base=Date.parse('2026-12-31T14:00:00+08:00')
   const due=(s,ms)=>contactDue(s,base,base+ms,'Asia/Shanghai')
@@ -243,6 +270,7 @@ test('时点必须完整解析。相对时间、跨年日期与汉字分秒不�
     ['大后天下午三点半提醒我买票',3*1440+90],['请明天十五点三十分提醒我买票',1530],
     ['提醒我明天15:30买票',1530],['麻烦你明天下午三点半提醒我买票',1530],
     ['下周一14:00通知我',5760],['明天二十三点五十九分提醒我买票',2039],
+    ['明天十五点零一分提醒我买票',1501],['提醒我明天下午三点零九分买票',1509],
   ]) {
     assert.equal(due(s,minutes*MINUTE-1),false,s)
     assert.equal(due(s,minutes*MINUTE),true,s)

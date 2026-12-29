@@ -38,17 +38,18 @@ export function inSpeakWindow(config, at) {
 
 // 只为明确的联系请求设最早时间，避免把“明天提醒我”当成现在就要做的事。
 // 这仍受说话窗口、休息与预算约束，不承担精确定时任务。
-function numberOf(s) {
+function numberOf(s, minute = false) {
   if (!s) return 0
   if (s === '半') return 30
   if (/^\d+$/.test(s)) return Number(s)
-  const digit = (c) => '零一二三四五六七八九'.indexOf(c === '两' ? '二' : c)
+  const digit = c => c.length === 1 ? '零一二三四五六七八九'.indexOf(c === '两' ? '二' : c) : -1
+  if (minute && s.length === 2 && s[0] === '零') return digit(s[1])
   const parts = s.split('十')
   if (parts.length === 1) return digit(s)
   if (parts.length !== 2) return -1
   const a = parts[0] ? digit(parts[0]) : 1
   const b = parts[1] ? digit(parts[1]) : 0
-  return a < 0 || b < 0 ? -1 : a * 10 + b
+  return a < 1 || b < 0 || (parts[1] && b === 0) ? -1 : a * 10 + b
 }
 
 // 先辨认说话对象和句式。能登记具体事项，不表示能算出主动联系的时间。
@@ -92,10 +93,10 @@ function contactTime(text) {
   if (later) return { action, topic, delay: 30 * 60e3 }
   const [, day, period, hh, mm, half, cn] = m
   let hour = hh ? numberOf(hh) : ({ 早上: 6, 上午: 8, 中午: 12, 下午: 13, 傍晚: 17, 晚上: 18 })[period] ?? 0
-  const minute = numberOf(mm || half || cn)
+  const minute = numberOf(mm || half || cn, true)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
   if (hh && hour < 12 && /下午|傍晚|晚上|中午/u.test(period)) hour += 12
-  return { action, topic, day, hour, minute, timed: !!hh }
+  return { action, topic, day, period, hour, minute, timed: !!hh }
 }
 
 export function isContactRequest(text) { return !!contactTime(text) }
@@ -111,10 +112,11 @@ export function reminderWithdrawal(text) {
   const action = (m ? m[1] : suffix[2])+'我'
   const topic = (m ? m[2] : suffix[1]).trim()
   const expanded = expandTime(topic)
-  const [stamp, day] = WHEN.exec(expanded)
+  const [stamp, day, period, hh] = WHEN.exec(expanded)
   // “下周”没有指明哪一天，不擅自扩大为整周或缩小为周一。
   if (day && day !== '下周') {
     if (stamp === day) return { action,day,topic:topic.slice(day.length).trim() }
+    if (period && !hh) return { action,day,period,topic:expanded.slice(stamp.length).trim() }
     const time = contactTime(stamp + action)
     if (time?.timed) return { action,day,hour:time.hour,minute:time.minute,topic:expanded.slice(stamp.length).trim() }
     return { action,day,topic }
@@ -213,6 +215,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
         if (ACTION.exec(source)?.[0] !== stop.action) continue
         const rule = contactTime(source)
         if (day !== null && (!rule || targetDay(rule,row.created,zone) !== day)) continue
+        if (stop.period && rule.period !== stop.period) continue
         if (stop.hour !== undefined) {
           // 仅给日期的约定没有指定零点，不能被“取消零点的提醒”误撤。
           if (!rule.timed && !rule.delay) continue

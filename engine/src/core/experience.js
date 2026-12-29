@@ -125,10 +125,13 @@ export function createExperience({ store, config }) {
   // Repair once from the retained nodes and receipts; no schema-version bump is needed.
   repairContactsIfNeeded(store, config?.timezone)
   const addContact = store.prepare(ADD_CONTACT + ' RETURNING turns')
+  const relations = createRelationships(store)
   // 当天只选一次已经使用的标签，避免绑定的另一个窗口把同日算成两天。
   // 旧账混用时各会话优先沿用自己的键，不改写或合并已有来访。
   const hasDay = store.prepare('SELECT 1 FROM contact_days WHERE day=? LIMIT 1')
-  const sessionDay = store.prepare('SELECT day FROM contact_days WHERE session_hash=? AND day IN (?,?) ORDER BY day LIMIT 1')
+  // 只有旧轮数、没有真实来访时间的行按原值保留，不让新增轮次变成虚假的来访。
+  const sessionDay = store.prepare(`SELECT c.day FROM contact_days c LEFT JOIN relationship_days r USING(session_hash,day)
+    WHERE c.session_hash=? AND c.day IN (?,?) ORDER BY r.visit_at IS NULL, c.day LIMIT 1`)
   let chosenDay, otherDay
   function contactDay(at, session, windowId) {
     const today = dayKey(at, config.timezone)
@@ -150,7 +153,6 @@ export function createExperience({ store, config }) {
     }
     return chosenDay
   }
-  const relations = createRelationships(store)
   const find = store.prepare('SELECT revision, memory_id AS memoryId, source, at FROM experiences WHERE event_key = ?')
   const insert = store.prepare(`INSERT INTO experiences(event_key, at, session_hash, day, source, memory_id, tone)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -262,7 +264,8 @@ export function createExperience({ store, config }) {
     const revision = Number(insert.run(key, at, session, day, source, memoryId, tone ? JSON.stringify(tone) : null).lastInsertRowid)
     if (session && day) {
       const { turns } = addContact.get(session, day)
-      relations.record(session, day, at, turns, source === 'human' ? relationSignal : null, !groupSession(windowId))
+      relations.record(session, day, at, turns, source === 'human' ? relationSignal : null, !groupSession(windowId),
+        otherDay ? alternateDay(day) : null)
     }
     const safeNuances = Array.isArray(nuances) ? nuances.filter(x => typeof x === 'string' && x.length <= 20).slice(0, 3) : []
     const next = { revision, at, source, reason, expression, nuances: safeNuances }

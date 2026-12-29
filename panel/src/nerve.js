@@ -152,11 +152,18 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function finishInput(windowId, end) {
     const turn = active.get(windowId)
     const completed = end?.reason?.kind === 'completed' && end.turn === turn?.number ? turn?.final : undefined
+    // 带编号的宿主可能在完整正文后报告错误或取消。只学正常结束的最后一条。
+    if (completed) {
+      try {
+        brain.noteReply?.(completed.text,{windowId,eventId:completed.event.turnId,excludeId:turn.excludeId,intermediate:false})
+      } catch { log?.warn?.('[nerve] 最终回复登记失败') }
+    }
     turn?.lifetime.abort()
     active.delete(windowId)
+    workNote?.clear?.(windowId)
     section?.said?.delete(windowId)
     try {
-      if (brain.endTurn) brain.endTurn(windowId,completed)
+      if (brain.endTurn) brain.endTurn(windowId,completed?.event)
       else brain.cognition?.forgetEvidence?.(windowId)
     }
     catch { log?.warn?.('[nerve] 清理本轮参考失败') }
@@ -246,6 +253,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       return
     }
     turn.received = true
+    turn.final = null
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
     if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
@@ -334,7 +342,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const reset = type === 'turn/start' || type === 'turn/end' || !enabled()
       try { delivery.observe(windowId, event) }
       finally {
-        // 正常输出已经先交给 noteReply。中断、拒绝、错误和无输出的轮次也清空。
+        // 结算正常结束的输出。中断、拒绝、错误和无输出的轮次只清理。
         if (reset) {
           managed.delete(windowId)
           if (active.has(windowId)) finishInput(windowId,type==='turn/end' && enabled() ? event.data : undefined)
@@ -381,10 +389,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         if (text && (!msg?.source || msg.source.kind === 'model')) {
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
           if (turn.received) {
-            brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
-            if (!intermediate && msg.source?.kind === 'model' && typeof msg.id === 'string' &&
-                turn.number === event.data.turn && Number.isSafeInteger(turn.number) && Number.isSafeInteger(event.seq)) {
-              turn.final = {turnId:msg.id,turn:turn.number,seq:event.seq}
+            if (intermediate || !Number.isSafeInteger(turn.number)) {
+              brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
+            } else if (msg.source?.kind === 'model' && typeof msg.id === 'string' && msg.id.trim() &&
+                turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq>=0) {
+              turn.final = {text,event:{turnId:msg.id,turn:turn.number,seq:event.seq}}
             }
           } else if (!intermediate && msg.source?.kind === 'model' && msg.id) {
             // 上一轮权限已撤销。只记模型回复编号，不写正文，也不把输出当成传输回执。

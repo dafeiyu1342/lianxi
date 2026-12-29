@@ -1,4 +1,5 @@
 import { closeness, closenessText } from '../emotion/psyche.js'
+import { sameDay } from './day.js'
 
 // 关系调节熟悉程度、语气与感受，不授予读取权限。情绪效价、身份声明、模型标签或响应速度都不作证据。
 // 只认完整的直接表达。转述、否认、问句、普通纠错和要求不再联系都留作普通来往。
@@ -56,23 +57,31 @@ export function createRelationships(store) {
   const support = store.prepare('UPDATE relationship_days SET support_at=? WHERE session_hash=? AND day=? AND conflict_at IS NULL')
   const conflict = store.prepare('UPDATE relationship_days SET conflict_at=?, repair_at=NULL WHERE session_hash=? AND day=?')
   const repair = store.prepare('UPDATE relationship_days SET repair_at=? WHERE session_hash=? AND day=?')
+  const alternate = store.prepare(`SELECT min(?,coalesce(r.visits,c.turns)) AS visits,r.visit_at
+    FROM contact_days c LEFT JOIN relationship_days r USING(session_hash, day)
+    WHERE c.session_hash=? AND c.day=?`)
 
   // 只缓存已封存日期的计数。当前写入日始终从 SQLite 取，回滚不会遗留未提交的统计。
   const history = new Map()
   let writingDay = ''
   const version = store.prepare('PRAGMA data_version')
   let dataVersion = version.get().data_version
-  function record(session, day, at, turns, signal, privateSession) {
+  function record(session, day, at, turns, signal, privateSession, otherDay) {
     if (day !== writingDay) {
       writingDay = day
       history.clear()
     }
-    visit.run(session, day, Math.min(turns, DAILY_LIMIT), at, Number(privateSession), DAILY_LIMIT, CONTACT_GAP)
+    // 旧日期两行并存时，另一行也占用当天次数和最小间隔。不合并两行或改写旧间隔。
+    const other = otherDay ? alternate.get(DAILY_LIMIT, session, otherDay) : null
+    const cap = other ? DAILY_LIMIT - other.visits : DAILY_LIMIT
+    if (cap > 0 && (other?.visit_at == null || at - other.visit_at >= CONTACT_GAP)) {
+      visit.run(session, day, Math.min(turns, cap), at, Number(privateSession), cap, CONTACT_GAP)
+    }
     if (!privateSession || !signal) return
     const last = conflicts.get(session, 1)
     if (signal === 'support') {
       // 同来源当日的感谢不冲销冲突。过午夜也要与冲突或修复至少相隔一段时间。
-      if (last && (last.day === day || at - (last.repair_at ?? last.conflict_at) < EVIDENCE_GAP)) return
+      if (last && (sameDay(day, last.day) || at - (last.repair_at ?? last.conflict_at) < EVIDENCE_GAP)) return
       const prior = supports.get(session, 1)
       if (!prior || at - prior.support_at >= EVIDENCE_GAP) support.run(at, session, day)
       return

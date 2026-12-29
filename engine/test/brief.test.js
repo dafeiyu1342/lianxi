@@ -485,6 +485,26 @@ test('实际答复只续期最终入文的原件，诊断、重复渲染、中�
   assert.deepEqual(lastAccess(),times)
 })
 
+test('同轮工具续步追加消息不能清掉已经交给模型的跨窗引文来源',async t=>{
+  const {brain,say}=fixture(t)
+  await say('我生日是四月二日。',A)
+  const turnSignal=new AbortController().signal
+  const send=(payload,eventId)=>brain.receive({windowId:B,payload,eventId,turnSignal})
+  const question='我的生日是哪天？'
+  const first=await send(question,'first')
+  const req={windowId:B,message:question,excludeId:first.memoryId,turnSignal}
+  await brain.cognition.prime(question,req)
+  assert.match(brain.cognition.renderBrief(req),/四月二日/)
+  brain.noteReply('我先核对',{...req,eventId:'tools',intermediate:true})
+  const next=await send('那我们约好了','second')
+  const count=brain.memory.count()
+  brain.noteReply('我答应四月二日陪你去看展。',{windowId:B,excludeId:next.memoryId,eventId:'answer'})
+  brain.endTurn(B,{turnId:'answer',turn:1,seq:10})
+  brain.config.privateSessionGroups=[]
+  assert.equal(brain.memory.count(),count)
+  assert.equal(brain.memory.all().some(row=>row.session===B && row.content.includes('四月二日')),false)
+})
+
 test('收回记忆引用后仍禁止把其他私聊的引文另存成本窗回复',async t=>{
   const {brain,say}=fixture(t)
   await say('我生日是四月二日。',A)

@@ -307,3 +307,55 @@ test('fade：起点进快照，重启后接着算（关机那段也该淡）；�
     assert.deepEqual(e.fade(), { days: 0, faded: 0 }, `fadedAt=${String(bad)}：当没有，只记起点`)
   }
 })
+
+test('fade：逐日淡化、中途重启与一次跨过半衰期一致，小幅变化不会丢失', () => {
+  function run(sign, step) {
+    let t = 0
+    const make = () => createConsequence({ now: () => t })
+    let c = make()
+    c.act('好')
+    c.consequence(sign * .5)
+    assert.equal(c.expect(['short']), sign * .3)
+    c.fade()
+    while (t < LESSON.halfLifeDays * DAY) {
+      t += step * DAY
+      c.fade()
+      if (t === LESSON.halfLifeDays * DAY / 2) {
+        const saved = c.state()
+        c = make()
+        c.loadState(saved)
+      }
+    }
+    return c
+  }
+  for (const sign of [1, -1]) {
+    const daily = run(sign, 1)
+    const once = run(sign, LESSON.halfLifeDays)
+    assert.equal(daily.expect(['short']), sign * .15)
+    assert.deepEqual(daily.snapshot(), once.snapshot())
+    assert.ok(Math.abs(daily.state().acts.short.v - once.state().acts.short.v) < 1e-12)
+    assert.equal(daily.act('好').expected, sign * .15)
+  }
+})
+
+test('fade：小数留在快照，习惯、心得和下一句预期仍显示两位精度', () => {
+  const [c, setNow, nowOf] = learnedSorry(5)
+  c.fade()
+  setNow(nowOf() + DAY)
+  c.fade()
+  const expected = c.expect(['sorry'])
+  assert.notEqual(c.state().acts.sorry.v, expected)
+  assert.equal(c.habits().find(h => h.tag === 'sorry').expect, expected)
+  assert.equal(c.lessons().find(l => l.tag === 'sorry').value, expected)
+  assert.equal(c.act('抱歉').expected, expected)
+})
+
+test('fade：显示为 0.50 的门槛下方预期不能获得心得资格', () => {
+  const [c, setNow, nowOf] = learnedSorry(5)
+  c.fade()
+  const days = LESSON.halfLifeDays * Math.log2(c.expect(['sorry']) / (LESSON.at - .001))
+  setNow(nowOf() + days * DAY)
+  c.fade()
+  assert.equal(c.expect(['sorry']), LESSON.at)
+  assert.equal(c.lessons().some(l => l.tag === 'sorry'), false)
+})

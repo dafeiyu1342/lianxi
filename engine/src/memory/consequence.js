@@ -172,7 +172,8 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
     let faded = 0
     for (const st of Object.values(acts)) {
       if (!st.n || !st.v) continue
-      const v = round(st.v * keep)
+      // 保留不足一分的变化，否则逐日淡化可能永远停在同一个值。
+      const v = st.v * keep
       if (v !== st.v) { st.v = v; faded++ }
       // 不动 n 和 days：「试过几回、分在几天」是事实，不会因为时间过去而变；只有预期会淡
     }
@@ -200,7 +201,7 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
         tag,
         name: spec ? spec.name : tag,
         sign: Math.sign(st.v),
-        value: st.v,
+        value: round(st.v),
         times: st.n,
         days: st.days.length,
         text: `${spec ? spec.name : tag}${st.v > 0 ? '多半让人满意' : '多半惹人不快'}（试过 ${st.n} 回，${st.days.length} 天）`,
@@ -215,7 +216,7 @@ export function createConsequence({ now = Date.now, onSurprise = () => {}, onShi
       .filter(([, st]) => st.used)
       .map(([tag, st]) => {
         const spec = ACTS.find((a) => a.tag === tag)
-        return { tag, name: spec ? spec.name : tag, used: st.used, expect: st.n ? st.v : null }
+        return { tag, name: spec ? spec.name : tag, used: st.used, expect: st.n ? round(st.v) : null }
       })
       .sort((a, b) => b.used - a.used)
   }

@@ -138,6 +138,16 @@ test('旧宿主新一轮命中历史重复件时收回上一轮全部工具权�
   assert.equal(brain.jotIdea(windowId,{kind:'note',text:'不应继续写入'}),'unavailable')
 })
 
+test('提取公开长关键词不受长度误拦',async t=>{
+  const {admit,exec,calls}=setup(t)
+  for(const query of ['北京故宫博物院开放时间','Node.js AbortSignal timeout examples']){
+    await admit('public','帮我查一下'+query)
+    const before=calls()
+    await exec('public',{query})
+    assert.ok(calls()>before)
+  }
+})
+
 test('搜索拦截私聊原话与本轮引用，保留普通公开查询和本轮证据',async t=>{
   const {brain,admit,exec,calls}=setup(t)
   const sid='private'
@@ -145,6 +155,9 @@ test('搜索拦截私聊原话与本轮引用，保留普通公开查询和本�
   await admit(sid,privateText)
   assert.equal(await exec(sid,{query:privateText}),'Invalid search query')
   assert.equal(await exec(sid,{query:'合成街海棠小区三号楼'}),'Invalid search query')
+  for (const query of ['合成街海棠小区三号楼附近医院','医院 海棠小区三号楼 公交']) {
+    assert.equal(await exec(sid,{query}),'Invalid search query')
+  }
   await admit(sid,'我生日是四月二日。')
   const request=await brain.receive({windowId:sid,eventId:'birthday',payload:'我的生日是哪天？'})
   const turn={windowId:sid,excludeId:request.memoryId,message:'我的生日是哪天？'}

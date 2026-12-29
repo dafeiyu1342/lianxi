@@ -167,7 +167,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const mappedIds = new Set()
       for (const w of invalid) if (w !== undefined) affectedWindows.add(w)
       for (const [windowId,turn] of activeTurns) {
-        if (ids.has(turn.id) || invalid.has(windowId)) {
+        if (ids.has(turn.id) || invalid.has(windowId) || turn.priorRead.some(row=>ids.has(row.id))) {
           turn.blocked = true
           affectedWindows.add(windowId)
           if (ids.has(turn.id)) mappedIds.add(turn.id)
@@ -623,7 +623,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     referenceEpoch=Symbol()
     for (const [windowId,turn] of activeTurns) {
       // 已经递交过的引文不能因清掉候选而变成无来源的独立摘记。
-      if (cognition.citedIds(windowId).length) turn.blocked=true
+      if (turn.priorRead.length || cognition.citedIds(windowId).length) turn.blocked=true
       cognition.forgetEvidence(windowId)
     }
   }
@@ -647,7 +647,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const q=compact(query)
     if (!q) return false
     const sessions=visibleSessions(config,windowId)
-    const cited=new Set(cognition.citedIds(windowId))
+    const cited=new Set([...turn.priorRead.map(row=>row.id),...cognition.citedIds(windowId)])
     for (const id of new Set([...turn.wrote,...cited])) {
       const row=memory.getForReply(id,sessions)
       if (!row) {
@@ -657,9 +657,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const prefix='['+row.session+'] '
       const body=compact(row.content.startsWith(prefix) ? row.content.slice(prefix.length) : row.content)
       if (!body) continue
-      const personal=/我家|我叫|我的|我住|住在|家庭住址|手机号|身份证|病历|病情|我被诊断|隐私|保密|别告诉/u.test(body)
-      if (q.includes(body) && (body.length>=8 || personal || cited.has(id))) return true
-      if (body.includes(q) && (q.length>=8 || (q.length>=3 && (cited.has(id) || personal)))) return true
+      const personal=/我家|我叫|我的|我住|住在|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉|my(?:address|name|phone|diagnosis)|iliveat/u.test(body)
+      if (!cited.has(id) && !personal) continue
+      // 不因公开关键词长而误拦。带前后缀的检索也不能夹带连续的私密片段。
+      if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
+      for (let i=0; i+5<=q.length; i++) {
+        if (body.includes(q.slice(i,i+5))) return true
+      }
     }
     return false
   }
@@ -1338,12 +1342,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     experience.loadState(next)
     experience.setProcessing(false)
     for (const apply of afterCommit) apply()
+    // 工具续步中追加真人消息只替换问题，之前已交付的引文仍约束最终回写。
+    const priorRead=sameTurn ? [...previous.priorRead,...cognition.takeReplyEvidence(windowId,previous.id)] : []
     cognition.forgetEvidence(windowId)
     activeTurns.delete(windowId)
     const wrote = sameTurn ? previous.wrote : []
     if (memoryId) wrote.push(memoryId)
     if (retained) wrote.push(retained.id)
-    activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,
+    activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,priorRead,
       embedPermit:sameTurn && previous.embedPermit!==input.embedPermit ? null : input.embedPermit,
       id:memoryId,skillRevision:skillEligible ? next.head.revision : null,
       skillQuestion:skillEligible ? payload.slice(0,2001) : '',
@@ -2228,7 +2234,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!expressionStyle.reply(options.windowId, text, accept, turn?.localReply)) return null
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')
-    const evidence = cognition.takeReplyEvidence(windowId,options.excludeId)
+    const current = cognition.takeReplyEvidence(windowId,options.excludeId)
+    const evidence = turn?.priorRead.length
+      ? [...new Map([...turn.priorRead,...current].map(row=>[row.id,row])).values()] : current
     // 暂存编号直到宿主确认本轮正常结束。中间步骤不消费证据，也不产生回执。
     const receipt = turn && eventId && !groupSession(windowId)
       ? {id:eventId,read:evidence,wrote:[...turn.wrote],touched:[]} : null

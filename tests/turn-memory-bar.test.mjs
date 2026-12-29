@@ -30,8 +30,8 @@ function flow(emit,address=scope){
   return {
     start:()=>event('turn/start',{turn:address.turn},1),
     input:(text,id='incoming')=>event('user/message',{id,role:'user',source:{kind:'user'},content:[{type:'text',text}]},2),
-    answer:(changes={})=>event('assistant/message',{turn:address.turn,
-      message:{id:address.turnId,role:'assistant',source:{kind:'model'},content:[{type:'text',text:'我在听。'}]},...changes},address.seq),
+    answer:(changes={},seq=address.seq)=>event('assistant/message',{turn:address.turn,
+      message:{id:address.turnId,role:'assistant',source:{kind:'model'},content:[{type:'text',text:'我在听。'}]},...changes},seq),
     end:(kind='completed',turn=address.turn)=>event('turn/end',{turn,reason:{kind}},address.seq+2),
   }
 }
@@ -103,9 +103,11 @@ test('只记录真正进入最终参考的节点、实际写入和触达；详�
 test('诊断与预取不算使用；工具中间正文不单列，只有最终回复能领回执',async t=>{
   const {brain,seed,enter}=fixture(t)
   const old=seed(),step=await enter()
-  await step.answer({message:{id:'tool-step',source:{kind:'model'},
-    content:[{type:'text',text:'我喜欢雨后的竹叶。'},{type:'tool-call'}]}})
+  const tool={message:{id:'tool-step',source:{kind:'model'},
+    content:[{type:'text',text:'我喜欢雨后的竹叶。'},{type:'tool-call'}]}}
+  await step.answer(tool,scope.seq-1)
   await step.answer()
+  await step.answer(tool,scope.seq-1)
   await step.end()
   assert.equal(brain.turnMemory.lookup({...scope,turnId:'tool-step'}),null)
   const receipt=brain.turnMemory.lookup(scope)
@@ -114,6 +116,31 @@ test('诊断与预取不算使用；工具中间正文不单列，只有最终�
   assert.deepEqual(receipt.wrote,[{id:step.id,layer:'recent'}])
   assert.equal(brain.memory.get(old).access_count,0)
 })
+
+for(const reason of ['aborted','error','completed']) {
+  test('工具步骤后只有正常交付的最后一份正文可学习 '+reason,async t=>{
+    const {brain,seed,enter}=fixture(t)
+    const old=seed()
+    const step=await enter()
+    assert.match(step.render(),/青枝风铃/)
+    const count=brain.memory.count()
+    const before=brain.psyche.habits()
+    const answer=(id,seq,text)=>step.answer({message:{id,source:{kind:'model'},content:[{type:'text',text}]}},seq)
+    await answer('earlier',scope.seq-1,'抱歉，我答应下周三陪你去看展。')
+    await answer(scope.turnId,scope.seq,'我答应下周四陪你去看海。')
+    assert.equal(brain.memory.count(),count)
+    assert.equal(brain.memory.get(old).access_count,0)
+    assert.equal(brain.consequence.pending(),false)
+    await step.end(reason)
+    const ok=reason==='completed'
+    assert.equal(brain.memory.get(old).access_count,Number(ok))
+    assert.equal(brain.consequence.pending(),ok)
+    assert.equal(brain.memory.count(),count+Number(ok))
+    if (!ok) assert.deepEqual(brain.psyche.habits(),before)
+    assert.equal(brain.memory.all().some(n=>n.content.includes('看展')),false)
+    assert.equal(brain.memory.all().some(n=>n.content.includes('看海')),ok)
+  })
+}
 
 for(const reason of ['aborted','error','wrong-turn','different-end','interrupted','no-id','other-source','tool-only']){
   test('无可信的已完成回复就不发回执 '+reason,async t=>{

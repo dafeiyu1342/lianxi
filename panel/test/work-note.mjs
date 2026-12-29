@@ -197,3 +197,36 @@ test('noteWork 抛错也不连累事件处理', () => {
   assert.equal(warnings.length, 1)
   assert.doesNotMatch(warnings[0], /sensitive token error/)
 })
+
+test('回合结束仅移除本窗未完成的意图，重用调用编号不能误报上一轮成功', () => {
+  const brain = mockBrain()
+  const wn = createWorkNote({ brain })
+  wn.onEvent(call('edit', { file_path: 'old.js' }), 'a')
+  wn.onEvent(call('write', { file_path: 'other.js' }), 'b')
+  wn.clear({ id: 'a' })
+  wn.onEvent(result(), 'a')
+  wn.onEvent(result(), 'b')
+  wn.onEvent(call('edit', { file_path: 'new.js' }), 'a')
+  wn.onEvent(result(), 'a')
+  assert.deepEqual(noted(brain).map(item => item.summary), ['写入文件：other.js', '修改文件：new.js'])
+})
+
+test('同窗复用编号调用只读工具，旧操作的结果仍缺失', () => {
+  const brain = mockBrain()
+  const wn = createWorkNote({ brain })
+  wn.onEvent(call('edit', { file_path: 'old.js' }), 'a')
+  wn.onEvent(call('read', { file_path: 'new.js' }), 'a')
+  wn.onEvent(result(), 'a')
+  assert.deepEqual(brain.calls, [])
+})
+
+test('清理未完成的意图保留已完成事件的去重记录', () => {
+  const brain = mockBrain()
+  const wn = createWorkNote({ brain })
+  for (let i = 0; i < 2; i++) {
+    wn.onEvent(call('edit', { file_path: 'done.js' }), 'a')
+    wn.onEvent(result(), 'a')
+    wn.clear('a')
+  }
+  assert.equal(noted(brain).length, 1)
+})

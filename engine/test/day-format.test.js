@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {boot} from '../src/index.js'
 import {openStore} from '../src/core/store.js'
 import {dayKey} from '../src/core/day.js'
-import {sessionKey} from '../src/core/experience.js'
+import {createExperience,sessionKey} from '../src/core/experience.js'
 import {createWillpower} from '../src/core/willpower.js'
 import {createPsyche} from '../src/emotion/psyche.js'
 import {createLoop} from '../src/loop/loop.js'
@@ -147,6 +147,28 @@ test('不同会话旧日期格式混用只沿用各自的键，不改历史值',
   assert.equal(b.store.prepare('SELECT day FROM contact_days WHERE session_hash=?').get(sessionKey('c')).day,dayKey(start))
 })
 
+test('同窗已有两份日期键时，当天的感谢不冲掉另一键的冲突',t=>{
+  const store=openStore(root(t))
+  t.after(()=>store.close())
+  const x=createExperience({store,config:{timezone:'UTC',feelEnabled:false}})
+  const scope=sessionKey('a'), at=Date.UTC(2026,1,3,1)
+  for (const [label,conflict] of [['Tue Feb 03 2026',at],['2026-02-03',null]]) {
+    store.prepare('INSERT INTO contact_days(session_hash,day,turns) VALUES(?,?,?)').run(scope,label,1)
+    store.prepare('INSERT INTO relationship_days(session_hash,day,visits,visit_at,conflict_at) VALUES(?,?,?,?,?)')
+      .run(scope,label,1,at,conflict)
+  }
+  const legacy=store.prepare('SELECT * FROM relationship_days WHERE day=?')
+  const prior=legacy.get('Tue Feb 03 2026')
+  const thanks=hours=>x.loadState(x.commit({key:'t'+hours,at:at+hours*3600e3,windowId:'a',
+    source:'human',memoryId:null,relationSignal:'support'},{}))
+  thanks(7)
+  assert.equal(store.prepare('SELECT count(*) n FROM relationship_days').get().n,2)
+  assert.deepEqual(legacy.get('Tue Feb 03 2026'),prior)
+  assert.equal(legacy.get('2026-02-03').support_at,null)
+  thanks(24)
+  assert.equal(legacy.get('2026-02-04').support_at,at+day)
+})
+
 test('前一天的两份旧账不会被选为今天的余额，也不会被改写',t=>{
   const db=openStore(root(t))
   t.after(()=>db.close())
@@ -158,6 +180,46 @@ test('前一天的两份旧账不会被选为今天的余额，也不会被改�
   assert.equal(w.spend().ok,true)
   assert.equal(w.spend().ok,false)
   for (const row of before) assert.equal(db.prepare('SELECT value FROM meta WHERE key=?').get(row.key).value,row.value)
+})
+
+for(const prior of [1,11]) test('同日两行按最近有效来访和合计上限判定新增，原访次 '+(prior+1),t=>{
+  const store=openStore(root(t))
+  t.after(()=>store.close())
+  const x=createExperience({store,config:{timezone:'UTC',feelEnabled:false}})
+  const scope=sessionKey('a'), at=Date.UTC(2026,1,3,8), minute=60_000
+  for(const [label,count,last] of [['Tue Feb 03 2026',prior,at],['2026-02-03',1,at-60*minute]]) {
+    store.prepare('INSERT INTO contact_days(session_hash,day,turns) VALUES(?,?,?)').run(scope,label,count)
+    store.prepare('INSERT INTO relationship_days(session_hash,day,visits,visit_at) VALUES(?,?,?,?)')
+      .run(scope,label,count,last)
+  }
+  const receive=delay=>x.loadState(x.commit({key:'msg'+delay,at:at+delay,windowId:'a',source:'human',memoryId:null},{}))
+  receive(30*minute-1)
+  assert.equal(x.summary().visits,prior+1)
+  receive(30*minute)
+  assert.equal(x.summary().visits,prior===11 ? 12 : 3)
+  assert.equal(x.summary().turns,prior+3)
+  assert.equal(store.prepare('SELECT count(*) n FROM relationship_days').get().n,2)
+  assert.equal(store.prepare('SELECT visits FROM relationship_days WHERE day=?').get('Tue Feb 03 2026').visits,prior)
+})
+
+test('两份旧联系只有一行有真实到访时间，不能靠另一行的轮次回退增加访次',t=>{
+  const store=openStore(root(t))
+  t.after(()=>store.close())
+  const x=createExperience({store,config:{timezone:'UTC',feelEnabled:false}})
+  const session=sessionKey('a'), at=Date.UTC(2026,1,3,8)
+  const old='Tue Feb 03 2026', iso='2026-02-03'
+  for (const [key,turns] of [[old,11],[iso,1]]) {
+    store.prepare('INSERT INTO contact_days(session_hash,day,turns) VALUES(?,?,?)').run(session,key,turns)
+  }
+  store.prepare('INSERT INTO relationship_days(session_hash,day,visits,visit_at) VALUES(?,?,?,?)').run(session,old,11,at)
+  const visits=()=>store.prepare('SELECT day,visits,visit_at FROM relationship_days').all()
+  const saved=visits()
+  for (const delay of [1,3600e3]) {
+    x.loadState(x.commit({key:'t'+delay,at:at+delay,windowId:'a',source:'human',memoryId:null},{}))
+    assert.equal(x.summary().visits,12)
+    assert.deepEqual(visits(),saved)
+  }
+  assert.equal(x.summary().turns,14)
 })
 
 test('不同机器时区从旧的同日标签恢复到 UTC，按原日历定位，不按新机器午夜解析',t=>{

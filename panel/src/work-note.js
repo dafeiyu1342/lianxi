@@ -128,6 +128,12 @@ export function createWorkNote({ brain = null, logger = null } = {}) {
     }
   }
 
+  // 结束本轮时只丢弃本窗尚未配对的意图，已记账的事件继续去重。
+  function clear(windowId) {
+    const session = sessionKey(windowId)
+    for (const [key, entry] of pending) if (entry.session === session) pending.delete(key)
+  }
+
   /** Process a DSH Session event, optionally scoped to its session/window. */
   function onEvent(event, windowId) {
     if (!brain) return 0
@@ -139,13 +145,13 @@ export function createWorkNote({ brain = null, logger = null } = {}) {
 
     const session = sessionKey(windowId)
     if (event.type === 'tool/call') {
-      const name = event.data.name
-      const summarize = typeof name === 'string' && Object.hasOwn(TOOL_SUMMARIES, name) ? TOOL_SUMMARIES[name] : null
-      const callId = event.data.callId
-      if (!summarize || typeof callId !== 'string' || !callId.trim()) return 0
-      const summary = summarize(parseArgs(event.data.arguments))
-      if (typeof summary !== 'string' || !summary) return 0
+      const { name, callId } = event.data
+      if (typeof callId !== 'string' || !callId.trim()) return 0
       const key = callKey(session, callId)
+      pending.delete(key)
+      if (typeof name !== 'string' || !Object.hasOwn(TOOL_SUMMARIES, name)) return 0
+      const summary = TOOL_SUMMARIES[name](parseArgs(event.data.arguments))
+      if (typeof summary !== 'string' || !summary) return 0
       pending.set(key, { summary, session, callId, at: Date.now() })
       if (pending.size > CAP) pending.delete(pending.keys().next().value)
       return 0
@@ -176,5 +182,5 @@ export function createWorkNote({ brain = null, logger = null } = {}) {
     return remember(entry.summary, session, entry.callId) ? 1 : 0
   }
 
-  return { onEvent, pending, seen }
+  return { onEvent, clear, pending, seen }
 }

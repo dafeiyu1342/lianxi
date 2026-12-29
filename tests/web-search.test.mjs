@@ -209,6 +209,20 @@ test('明示保密的短地址和其他字段只保护实际值，单独的字�
   assert.equal(calls(),before)
 })
 
+test('只问公开字段的定义不属于赋值，混合实际短值仍需拦截',async t=>{
+  const {admit,exec,calls}=setup(t)
+  for (const text of ['住址是什么意思','家庭住址是指什么？','姓名是什么','请问病历是什么意思？']) {
+    await admit('terms',text)
+    const before=calls()
+    await exec('terms',{query:text})
+    assert.ok(calls()>before,text)
+  }
+  await admit('terms','家庭住址是什么意思？我住在柳巷。')
+  const before=calls()
+  assert.equal(await exec('terms',{query:'柳巷 附近'}),'Invalid search query')
+  assert.equal(calls(),before)
+})
+
 test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{
   const {admit,exec,calls}=setup(t)
   await admit('mixed','我家住在合成街海棠小区三号楼。请查一下北京故宫博物院开放时间。')

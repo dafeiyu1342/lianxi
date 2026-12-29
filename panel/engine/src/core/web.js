@@ -18,11 +18,19 @@ import { blockedAddress } from './ip-guard.js'
 // 只拦有值的凭据、认证头和带口令的网址，保留“如何修改密码”等公开问题。
 export function containsSearchCredential(query) {
   const text = query.normalize('NFKC')
+  // 验证码常直接跟在名称后，也可能由空格或连字符分成两组。
+  if (/(?:验证码|校验码|动态码|短信码|门禁码|\b(?:otp|pin|verification code)\b)["']?\s*(?:[:=]|是|为|is\b)?\s*["']?(?:\p{Nd}[ -]?){4,}/iu.test(text)) return true
+  // 同一组名称用于字段赋值、JSON 和自然语言，避免不同分隔符产生不同权限。
+  const fields=/(?:密码|口令|密钥|私钥|验证码|校验码|动态码|短信码|门禁码|助记词|令牌|password|passcode|passwd|secret|token|(?:api|access)[ _-]?key|authorization|\b(?:otp|pin|verification code)\b)["']?\s*([:=是为]|\b(?:is|equals)\b)\s*(?=(\S+))/giu
+  for (const [,op,value] of text.matchAll(fields)) {
+    if ((op==='是'||op==='为') && /^(?:什么|啥|哪|如何|怎么|怎样|干什么|干嘛|否|几位|何)/u.test(value)) continue
+    if (/^is$/iu.test(op) && /^(?:too|not|secure|strong|weak|valid|invalid|expired|missing|required|safe)[.?!]?$/iu.test(value)) continue
+    return true
+  }
   for (const basic of text.matchAll(/\bbasic\s+([a-z0-9+/]{4,}={0,2})/giu)) {
     if (Buffer.from(basic[1],'base64').includes(58)) return true
   }
-  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|[是为](?!\s*(?:什么|啥|哪|如何|怎么|怎样|干什么|干嘛|否|几位|何)))\s*\S/iu.test(text)
-    || /\bbearer\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/?#@]*:[^\s/?#@]+@/iu.test(text)
+  return /\bbearer\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/?#@]*:[^\s/?#@]+@/iu.test(text)
 }
 
 const MAX_BYTES = 2 * 1024 * 1024

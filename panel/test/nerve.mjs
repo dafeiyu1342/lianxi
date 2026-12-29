@@ -701,6 +701,30 @@ const engineRoot = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const { createBrain } = await import(pathToFileURL(join(engineRoot, 'src/core/brain.js')))
 const liveRoute = await import(pathToFileURL(join(engineRoot, 'src/core/nerve-route.js')))
 
+test('正式睡前路由只为私聊即时晚安入睡，提醒、否定与群聊照常收件',async t=>{
+  const ctx=mockCtx(), brain=mockBrain()
+  const nerve=createNerve({ctx,brain,route:liveRoute})
+  nerve.start()
+  t.after(()=>nerve.stop())
+  const emit=ctx.listeners['session/event']
+  const session={id:'web:bedtime'}
+  const messages=['今晚十点提醒我睡觉','半小时后通知我去睡觉'].map((s,i)=>({...userMsg(s).data,role:'user',id:'bed-'+i}))
+  await emit(session,{type:'agent/inbox/spliced',data:{inserted:messages}})
+  await emit(session,{type:'turn/start',data:{turn:1}})
+  await ctx.listeners['agent/pre-step']({agent:{session},turn:1,step:1,messages},async()=>({kind:'enter',messages}))
+  for(const data of messages) await emit(session,{type:'user/message',data})
+  await emit(session,{type:'turn/end',data:{turn:1}})
+  assert.equal(brain.received.length,2)
+  assert.equal(brain.slept,0)
+  await emit(session,userMsg('现在不要睡觉'))
+  await emit(session,userMsg('他说晚安'))
+  await emit('group:bedtime',userMsg('我去睡了'))
+  assert.equal(brain.received.length,5)
+  assert.equal(brain.slept,0)
+  await emit(session,userMsg('晚安'))
+  assert.equal(brain.slept,1)
+})
+
 test('网页只跳过同号同文且有完整答复的重放，保留中断和新请求', async t => {
   const ctx = mockCtx(), brain = mockBrain()
   brain.receive = async () => ({ ok: true, duplicate: true })
@@ -1027,4 +1051,46 @@ test('合批期间更改参考授权，未授权的原件不能追认，已撤�
       assert.deepEqual(seen,[['early',false]])
     } finally { nerve.stop() }
   }
+})
+
+test('主动回合的预检与准入后都允许宿主压缩摘要，完成仅算生成正文',async t=>{
+  const {nerve,inbox,state,admit,emit}=await deliveryFixture(t)
+  await nerve.drainSpeak()
+  const checkpoint={id:'compact',role:'user',source:{kind:'compact-checkpoint'},content:'合成摘要'}
+  await emit('turn/start',{turn:1})
+  const messages=[...inbox,checkpoint]
+  assert.deepEqual((await admit(messages)).messages,messages)
+  await emit('user/message',inbox[0])
+  await emit('user/message',checkpoint)
+  await emit('assistant/message',{turn:1,message:{source:{kind:'model'},content:[{type:'text',text:'合成输出'}]}})
+  await emit('turn/end',{turn:1,reason:{kind:'completed'}})
+  assert.equal(state().state,'output')
+  assert.equal(state().sentAt,null)
+})
+
+for (const message of [{role:'user',source:{kind:'user'}},{role:'tool',source:{kind:'compact-checkpoint'}}]) {
+  test('混入'+message.role+'消息时只移除主动原件，其他内容保持原顺序',async t=>{
+    const {nerve,inbox,state,admit}=await deliveryFixture(t)
+    await nerve.drainSpeak()
+    const items=[{role:'user',source:{kind:'compact-checkpoint'}},message]
+    assert.deepEqual((await admit([...inbox,...items])).messages,items)
+    assert.equal(state().state,'failed')
+  })
+}
+
+test('主动回合销毁但没有结束通知，仅原实例结为未知，同名实例无权结算',async t=>{
+  const {nerve,inbox,state,admit,emit,agent,ctx}=await deliveryFixture(t)
+  await nerve.drainSpeak()
+  await emit('turn/start',{turn:1})
+  await admit()
+  await emit('user/message',inbox[0])
+  const disposed=ctx.listeners['agent/disposed']
+  disposed({agent:{session:agent.session}})
+  assert.equal(state().state,'processing')
+  disposed({agent})
+  assert.equal(state().state,'unknown')
+  disposed({agent})
+  await emit('turn/end',{turn:1,reason:{kind:'completed'}})
+  assert.equal(state().state,'unknown')
+  assert.equal(state().sentAt,null)
 })

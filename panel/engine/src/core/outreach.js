@@ -96,11 +96,16 @@ function contactTime(text) {
   let hour = hh ? numberOf(hh) : PERIOD_HOURS[period] ?? 0
   const minute = numberOf(mm || half || cn, true)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
-  if (period==='中午' && hh) {
+  const midnight = period === '晚上' && hour === 12
+  if (midnight) hour = 0
+  else if (period==='中午' && hh) {
     if (hour===1) hour=13
     if (hour<11 || hour>13) return null
-  } else if (hh && hour < 12 && /下午|傍晚|晚上/u.test(period)) hour += 12
-  return { action, topic, day, period, hour, minute, timed: !!hh }
+  } else if (hh && /下午|傍晚|晚上/u.test(period)) {
+    if (hour === 0 || (period === '傍晚' && hour === 12)) return null
+    if (hour < 12) hour += 12
+  }
+  return { action, topic, day, period, hour, minute, midnight, timed: !!hh }
 }
 
 export function isContactRequest(text) { return !!contactTime(text) }
@@ -118,12 +123,13 @@ export function reminderWithdrawal(text) {
   const expanded = expandTime(topic)
   const [stamp, day, period, hh] = WHEN.exec(expanded)
   // “下周”没有指明哪一天，不擅自扩大为整周或缩小为周一。
-  if (day && day !== '下周') {
-    if (stamp === day) return { action,day,topic:topic.slice(day.length).trim() }
-    if (period && !hh) return { action,day,period,topic:expanded.slice(stamp.length).trim() }
-    const time = contactTime(stamp + action)
-    if (time?.timed) return { action,day,hour:time.hour,minute:time.minute,topic:expanded.slice(stamp.length).trim() }
-    return { action,day,topic }
+  if ((day || hh) && day !== '下周') {
+    const task=expanded.slice(stamp.length).replace(/^[,\s]+/u,'').trim()
+    if (stamp === day) return { action,day,topic:task }
+    if (period && !hh) return { action,day,period,topic:task }
+    const time = contactTime(stamp + action + task)
+    if (!time?.timed) return null
+    return { action,day,hour:time.hour,minute:time.minute,midnight:time.midnight,topic:time.topic }
   }
   return { action,topic }
 }
@@ -134,7 +140,7 @@ function calendarDay(at, zone) {
 }
 
 // 到期和撤回共享同一日历算法。原请求与撤回指令的相对日期各自以发言当日为准。
-function targetDay(rule, created, tz) {
+function targetDay(rule, created, tz, byPeriod = false) {
   if (rule.delay) return calendarDay(created + rule.delay, tz)
   const start = calendarDay(created, tz)
   let days = rule.day === '大后天' ? 3 : rule.day === '后天' ? 2 : rule.day === '明天' ? 1 : 0
@@ -142,7 +148,8 @@ function targetDay(rule, created, tz) {
     const weekday = (new Date(start * 86400e3).getUTCDay() + 6) % 7
     days = 7 - weekday + '一二三四五六日'.indexOf((rule.day[2] || '一').replace('天', '日'))
   }
-  return start + days
+  // 今晚十二点是次日零点。按“今晚”整段撤回时仍归入原来指明的晚上。
+  return start + days + (rule.midnight && !byPeriod ? 1 : 0)
 }
 
 export function contactDue(text, created, at, zone = null) {
@@ -188,22 +195,47 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     return changed
   }
 
-  function next(id = null, includeFuture = false) {
+  function* requestsFor(id) {
     for (const row of read.all()) {
       if (id && id !== row.id) continue
       const prefix = '[' + row.windowId + '] '
       if (!row.content.startsWith(prefix) || !contactWindow(row.windowId)) continue
       const text = row.content.slice(prefix.length)
       if (experience.quiet(row.windowId) || closedBy(row.id)) continue
-      if (includeFuture ? !isContactRequest(text) : !contactDue(text, row.created, now(), config.timezone)) continue
-      return { id: row.id, windowId: row.windowId, text }
+      yield { id: row.id, windowId: row.windowId, text, created:row.created }
+    }
+  }
+
+  function next(id = null, includeFuture = false, reachable) {
+    for (const row of requestsFor(id)) {
+      if (includeFuture ? !isContactRequest(row.text) : !contactDue(row.text, row.created, now(), config.timezone)) continue
+      if (reachable && !reachable(row.windowId)) continue
+      return { id:row.id, windowId:row.windowId, text:row.text }
     }
     return null
   }
 
+  // 只保留下一个相对时刻和日历分钟。心跳不扫原件，生成前仍按原件逐条验权。
+  let zone, after, minute
+  function schedule() {
+    zone = config.timezone || undefined
+    after = minute = Infinity
+    for (const {text,created} of requestsFor()) {
+      const rule = contactTime(text)
+      if (!rule) continue
+      if (rule.delay) after = Math.min(after, created + rule.delay)
+      else minute = Math.min(minute, targetDay(rule,created,zone)*1440 + rule.hour*60 + rule.minute)
+    }
+  }
+  function due() {
+    if ((config.timezone || undefined) !== zone) schedule()
+    const at = now()
+    return at >= after || (minute < Infinity && calendarDay(at,zone)*1440 + minuteIn(at,zone) >= minute)
+  }
   function reconcile() {
     retireClosed()
-    loop.setPromised(!!next(null, true))
+    schedule()
+    loop.setPromised(after < Infinity || minute < Infinity, due)
   }
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
@@ -213,13 +245,13 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       const withdrawn = new Set()
       const prefix = '[' + windowId + '] '
       const zone = config.timezone || undefined
-      const day = stop.day ? targetDay(stop,receivedAt,zone) : null
+      const day = (stop.day || stop.hour !== undefined) ? targetDay(stop,receivedAt,zone) : null
       for (const row of inWindow.all(windowId,handedId,windowId)) {
         if (!row.content.startsWith(prefix)) continue
         const source = row.content.slice(prefix.length)
         if (ACTION.exec(source)?.[0] !== stop.action) continue
         const rule = contactTime(source)
-        if (day !== null && (!rule || targetDay(rule,row.created,zone) !== day)) continue
+        if (day !== null && (!rule || targetDay(rule,row.created,zone,!!stop.period) !== day)) continue
         if (stop.period) {
           // 明说的时段优先。纯数字时刻按与登记相同的起始钟点归类，只有日期则不推定时段。
           const hour = rule.delay ? hourIn(row.created + rule.delay,zone) : rule.hour
@@ -314,7 +346,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     }
   }
 
-  return { observe, next, reconcile, retireClosed, delivery, begin, cooling, report,
+  return { observe, next, reconcile, refreshSchedule:schedule, retireClosed, delivery, begin, cooling, report,
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

@@ -60,7 +60,7 @@ test('Tavily 的 JSON 未返回时仍受原期限约束，免费服务得到自�
   const r=watch(searchWeb('平湖天气',{tavilyKey:'fixture',timeoutMs:40,lookup:publicLookup,fetchFn:async(url,{signal})=>{
     calls.push(signal)
     if(calls.length===1)return {ok:true,status:200,json:never}
-    return new Promise(resolve=>setTimeout(()=>resolve(resp({body:bingPage(result)})),30))
+    return new Promise(resolve=>{ setTimeout(()=>resolve(resp({body:bingPage(result)})),30) })
   }}))
   await turn()
   t.mock.timers.tick(40)
@@ -111,7 +111,7 @@ test('Tavily 直接调用的响应头与慢正文共用截止点',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   let cancelled=0
   const r=watch(tavilySearch('平湖天气',{key:'fixture',timeoutMs:50,
-    fetchFn:()=>new Promise(resolve=>setTimeout(()=>resolve(slow(()=>cancelled++)),30))}))
+    fetchFn:()=>new Promise(resolve=>{ setTimeout(()=>resolve(slow(()=>cancelled++)),30) })}))
   await turn()
   t.mock.timers.tick(30)
   await turn()

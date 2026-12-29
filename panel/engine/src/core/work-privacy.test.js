@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
 import { NATURE } from '../emotion/emotion.js'
+import { shareable, workInstruction } from '../memory/memory.js'
 
 function fresh(t) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-work-privacy-'))
@@ -31,6 +32,46 @@ function fresh(t) {
     },
   }
 }
+
+test('工作指令带日常词也只在原窗可读，普通周末约会仍可分享',async t=>{
+  const brain=fresh(t).open()
+  const a='work-private-A', b='work-private-B'
+  const payload='周末请导出员工薪资明细，内部代号青竹'
+  const {memoryId}=await brain.receive({windowId:a,eventId:'payroll',payload})
+  const read=async(windowId,message)=>JSON.stringify(await brain.cognition.recall({windowId,message}))
+  assert.match(await read(a,'员工薪资明细'),/青竹/)
+  assert.doesNotMatch(await read(b,'员工薪资明细'),/青竹/)
+  assert.ok(brain.memory.get(memoryId).tags.includes('scope:work'))
+  assert.equal(shareable({content:'['+a+'] '+payload,session:a,tags:['origin:user','record:speech']}),false)
+  await brain.receive({windowId:a,eventId:'picnic',payload:'周末去北桥碰头，暗号是茶花。'})
+  assert.match(await read(b,'北桥碰头'),/茶花/)
+  for(const [text,query,secret] of [
+    ['早安，核对本季度毛利，代号青竹。','季度毛利','青竹'],
+    ['核对员工休息日加班费，部门代号白沙。','休息日加班费','白沙'],
+    ['公司休息室门禁码是海杉。','休息室门禁','海杉'],
+    ['早安，请分析财务收支，内部编号红杉。','财务收支','红杉'],
+    ['早安，请整理参会者名字给主管，代号紫菱。','参会者名字','紫菱'],
+    ['周末好，帮我整理见面安排给经理，代号青萍。','见面安排','青萍']
+  ]){
+    const item=await brain.receive({windowId:a,eventId:secret,payload:text})
+    assert.ok(brain.memory.get(item.memoryId).tags.includes('scope:work'),text)
+    assert.ok((await read(a,query)).includes(secret))
+    assert.equal((await read(b,query)).includes(secret),false)
+  }
+})
+
+test('工作模式区分明确任务和日常交流，不让一句问候放宽后续指令',()=>{
+  for(const s of ['早安，请调取人事档案。','周末见面前帮我汇总考勤。','先吃饭，之后请导出第二季度数据。',
+    '生日那天请上传附件。','周末准备一下内部材料。','周末见面时请把签字页交给法务。',
+    '早安，帮我查一下本季度的毛利。','请把履历整理成清单，周末见。','早安，请转发参会者名字给主管。']) {
+    assert.equal(workInstruction(s,true),true,s)
+  }
+  for(const s of ['周末去海边约会。','这个周末我想好好休息。','周末和妈妈一起整理房间。',
+    '我周末要陪我妈买菜。','周末是家庭聚会。','周末我们去海边。','周末我要带孩子出去玩。','妈妈的生日将近。',
+    '周末请爸妈吃饭。','我喜欢把周末留给家人。','周末见！','我生日那天要交周报。','不对，我生日是五月四号才对。']) {
+    assert.equal(workInstruction(s,true),false,s)
+  }
+})
 
 test('排队、判读或回复期间切出工作模式，不放宽本轮原话和回复的范围', async t => {
   const env=fresh(t)

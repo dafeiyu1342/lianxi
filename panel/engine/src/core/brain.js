@@ -670,6 +670,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const compact = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
     const q=compact(query)
     if (!q) return false
+    const overlaps=(text,size)=>{
+      for (let i=0; i+size<=q.length; i++) if (text.includes(q.slice(i,i+size))) return true
+      return false
+    }
     const sessions=visibleSessions(config,windowId)
     const cited=new Set([...turn.priorRead.map(row=>row.id),...cognition.citedIds(windowId)])
     for (const id of new Set([...turn.wrote,...cited])) {
@@ -684,16 +688,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!raw) continue
       if (q.includes(raw) && (cited.has(id) || /^(?:我|本人|俺|my)/u.test(raw))) return true
       // 在原句中比对敏感片段。相邻的公开提问不因一段地址或“我的问题”而被拦。
-      for (const part of source.split(/[，。！？；,\n!?;]/u)) {
+      for (const part of source.normalize('NFKC').split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body) continue
-        const field=/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|手机(?:号)?|电话|收入)|我叫做?|(?:我家?|居)?住在?|叫我|喊我|my(?:address|name|phone|diagnosis|birthday)|iliveat)(?:是|为|叫做?|is)?(.+)/u.exec(body)
-        if (field && q.includes(field[1])) return true
-        if (!cited.has(id) && !field && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉/u.test(body)) continue
-        if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
-        for (let i=0; i+5<=q.length; i++) {
-          if (body.includes(q.slice(i,i+5))) return true
+        const fields=[...part.matchAll(/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*/giu)]
+        const confidential=/保密|别说出去|不要公开|隐私/u.test(body)
+        if (!fields.length && !cited.has(id) && !confidential && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|别告诉/u.test(body)) continue
+        // 同一句可有多个字段。短片段只在字段值内核对，附注与其他内容仍保留长片段保护。
+        for (let i=0; i<fields.length; i++) {
+          const field=fields[i]
+          const rest=part.slice(field.index+field[0].length,fields[i+1]?.index)
+          const rawValue=compact(rest.split(/[()[\]【】]/u,1)[0])
+          const value=rawValue.replace(/(?:请|千万|一定要|这是)?(?:保密|别说出去|不要说出去|别告诉|不要告诉|不要公开|隐私).*$/u,'')
+            .replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
+          if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
+          if (confidential && overlaps(rawValue,2)) return true
         }
+        if (q.includes(body) || (q.length>=3 && body.includes(q)) ||
+            overlaps(body,confidential && !fields.length ? 2 : 5)) return true
       }
     }
     return false
@@ -1379,6 +1391,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       store.exec('ROLLBACK TO receive_human; RELEASE receive_human')
       restoreCore(before)
       willpower.loadState(will)
+      outreach.refreshSchedule()
       throw error
     }
     finishCapture(true)
@@ -1869,16 +1882,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       '仅输出话语本身，勿解释或复述状态。',
     ].filter(Boolean).join('\n')
   }
+  let speakTargets
+  function watchSpeakTargets(read) {
+    speakTargets = read
+    return () => { if (speakTargets===read) speakTargets = undefined }
+  }
   /**
    * 试主动开口。同步过闸（开关/工作模式/睡着/模型/冷却/窗口/预算），过了才异步生成。
    * @returns {boolean} 是否接下了这次 urge（接下了就不必再退回去走神）
    */
   function maybeSpeak(action) {
-    if (lifetime.signal.aborted || generating || speakQueue.length || model.autoPaused || !model.connected() || !canSpeak() || outreach.cooling()) return false
+    if (lifetime.signal.aborted || generating || model.autoPaused || !model.connected() || !canSpeak() || outreach.cooling()) return false
+    // 一次生成只看一次宿主名册。直连引擎仍可自行接管交付。
+    let reachable
+    try { reachable = speakTargets?.() } catch { return false }
+    // 只绕过已经失效的离线稿。在线或独立宿主还没取走时不重复付费重写。
+    if (speakQueue.length && reachable && !reachable(speakQueue[0].windowId)) expireIntents()
+    if (speakQueue.length) return false
     const reason = action?.type === 'promised' ? 'promised' : 'desire'
-    const request = reason === 'promised' ? outreach.next() : null
+    const request = reason === 'promised' ? outreach.next(null,false,reachable) : null
     if (reason === 'promised' && !request) { outreach.reconcile(); return false }
     const targetWindow = request?.windowId ?? lastHumanWindow
+    if (!request && reachable && !reachable(targetWindow)) return false
     if (!targetWindow || !canSpeak(targetWindow) || !llm.checkBudget('daily')) return false
     const bucket = llm.usage().buckets.speak
     if (bucket.used === null || (bucket.limit !== null && bucket.used >= bucket.limit)) return false
@@ -2236,6 +2261,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return true
   }
 
+  function expireIntents() {
+    // 已拒绝的意图直接作废，不能等开关重开再补发。否决配额不覆盖用户偏好。
+    while (speakQueue.length && staleIntent(speakQueue[0])) {
+      const stale = speakQueue.shift()
+      outreach.delivery.move(stale.id, stale.windowId, 'cancelled')
+    }
+  }
   /**
    * 取出一条说话意图，经否决闸（G6 + §3.4 三铁律）决定放不放行。
    * 放行后由神经层尝试交给 followup，否决则不发出且消耗意志力。
@@ -2244,11 +2276,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * @returns {{ ok: boolean, intent?: object, vetoed?: boolean, reason?: string, remaining?: number }}
    */
   function speakIntent({ veto = null } = {}) {
-    // 已拒绝的意图直接作废，不能等开关重开再补发。否决配额不覆盖用户偏好。
-    while (speakQueue.length && staleIntent(speakQueue[0])) {
-      const stale = speakQueue.shift()
-      outreach.delivery.move(stale.id, stale.windowId, 'cancelled')
-    }
+    expireIntents()
     if (speakQueue.length === 0) return { ok: false, reason: 'empty' }
     // 铁律③：连续否决 2 次，第 3 次强制放行（不能一直憋着不说）
     if (consecutiveSpeakVetos >= 2) {
@@ -2615,7 +2643,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const brain = {
     embedInputPermit, interruptEmbedding, interruptSleep,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
-    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
+    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,referencePermit,revokeReferences,canReference,
     cognition, promptState, moodState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, mainKeyFor, secretFor, bindPendingSecrets, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,

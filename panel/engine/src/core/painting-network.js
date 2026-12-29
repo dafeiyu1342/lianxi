@@ -81,7 +81,14 @@ async function limitedBytes(res, limit, signal) {
 
 export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024) {
   signal.throwIfAborted()
-  const res=await fetchFn(url,{...init,signal,redirect:'manual',credentials:'omit'})
+  let res
+  try {
+    res=await fetchFn(url,{...init,signal,redirect:'manual',credentials:'omit'})
+  } catch {
+    // 已交给传输层但没收到响应头，无法从本机判断服务是否接受了任务。
+    signal.throwIfAborted()
+    throw new PaintError('无法取得画图结果，请核对服务记录','unknown')
+  }
   signal.throwIfAborted()
   if (!res?.ok || res.redirected || res.status>=300) {
     cancel(res?.body)
@@ -90,7 +97,7 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
   }
   if (Number(header(res,'content-length'))>limit) {
     cancel(res.body)
-    throw new PaintError('画图响应过大')
+    throw new PaintError('画图响应过大','unknown')
   }
   let data
   try {
@@ -103,11 +110,13 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
       if (Buffer.byteLength(JSON.stringify(data))>limit) throw new PaintError('画图响应过大')
     }
   } catch (err) {
-    if (err instanceof PaintError) throw err
-    throw new PaintError('画图服务没有返回有效的 JSON')
+    // 成功响应的正文可能在途丢失。保留取消和超时，不把断流当成服务拒绝。
+    signal.throwIfAborted()
+    throw new PaintError(err instanceof PaintError ? err.message : '画图服务没有返回有效的 JSON','unknown')
   }
   signal.throwIfAborted()
-  if (!data || typeof data!=='object' || Array.isArray(data) || data.error) throw new PaintError('画图服务返回异常')
+  if (!data || typeof data!=='object' || Array.isArray(data)) throw new PaintError('画图服务返回异常','unknown')
+  if (data.error) throw new PaintError('画图服务返回异常')
   return data
 }
 

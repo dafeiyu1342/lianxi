@@ -279,6 +279,90 @@ test('按明确时段撤销也认等价的数字时间，保留别窗、仅日�
   assert.deepEqual(pending(),[dateOnly,bound,dusk])
 })
 
+test('撤回含逗号分隔的任务时按主题精确匹配其他时点和主题不变',async t=>{
+  for (const sep of ['，',', ']) {
+    const {brain}=fixture(t)
+    const add=async text=>(await receive(brain,'a',text)).memoryId
+    const other=await add('提醒我明天下午三点，吃饭')
+    const later=await add('提醒我明天下午四点，买票')
+    await add('提醒我明天下午三点'+sep+'买票')
+    await add('取消明天下午三点'+sep+'买票的提醒')
+    assert.deepEqual(brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id),[other,later])
+  }
+})
+
+test('无日期的钟点撤回只匹配本窗当天同一时分，保留通知与相邻日期',async t=>{
+  const {brain,advance}=fixture(t,{privateSessionGroups:[['a','b']]})
+  const add=async(text,sid='a')=>(await receive(brain,sid,text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const old=await add('下午三点提醒我买票')
+  advance(10*60*MINUTE)
+  const today=await add('下午三点提醒我买票')
+  const half=await add('提醒我下午三点半买票')
+  const later=await add('下午四点提醒我买票')
+  const next=await add('明天下午三点提醒我买票')
+  const notify=await add('下午三点通知我买票')
+  const other=await add('下午三点提醒我买票','b')
+  const untimed=await add('今天下午提醒我买票')
+  for (const text of ['取消下午三四点的提醒','取消15:300的提醒','取消下午三点半分的提醒','取消下午三点还书的提醒']) await add(text)
+  assert.deepEqual(pending(),[old,today,half,later,next,notify,other,untimed])
+  await add('取消下午三点的提醒')
+  assert.deepEqual(pending(),[old,half,later,next,notify,other,untimed])
+  await add('不用提醒我15:30买票了')
+  assert.deepEqual(pending(),[old,later,next,notify,other,untimed])
+})
+
+test('晚间十二点按下一自然日零点到期，分钟、跨年和正午各自独立',()=>{
+  const start=Date.parse('2026-12-31T09:00:00+08:00')
+  for (const [text,when] of [
+    ['中午十二点提醒我吃饭','2026-12-31T12:00'],
+    ['今晚十二点提醒我关灯','2027-01-01T00:00'],
+    ['提醒我今晚十二点零五分关灯','2027-01-01T00:05'],
+    ['晚上12:15通知我关灯','2027-01-01T00:15'],
+    ['明晚十二点半提醒我关灯','2027-01-02T00:30'],
+  ]) {
+    const at=Date.parse(when+':00+08:00')
+    assert.equal(contactDue(text,start,at-1,'Asia/Shanghai'),false,text)
+    assert.equal(contactDue(text,start,at,'Asia/Shanghai'),true,text)
+  }
+  assert.equal(contactDue('今晚十二点提醒我关灯',start,start+3*60*MINUTE,'Asia/Shanghai'),false)
+  for (const time of ['今晚十二三点','今晚十二点六十分','今晚12:300','今晚二十四点','今晚零点','傍晚十二点','下午零点']) {
+    assert.equal(isContactRequest(time+'提醒我关灯'),false,time)
+  }
+})
+
+test('十二点撤回按实际日期和分钟匹配，明晚不撤今晚午夜的约定',async t=>{
+  const {brain}=fixture(t)
+  const add=async text=>(await receive(brain,'a',text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const midnight=await add('今晚十二点提醒我关灯')
+  const half=await add('今晚十二点半提醒我关灯')
+  const noon=await add('中午十二点提醒我关灯')
+  const tomorrow=await add('明晚十二点提醒我关灯')
+  await add('取消今晚零点的提醒')
+  assert.deepEqual(pending(),[midnight,half,noon,tomorrow])
+  await add('取消明晚的提醒')
+  assert.deepEqual(pending(),[midnight,half,noon])
+  await add('取消今晚十二点的提醒')
+  assert.deepEqual(pending(),[half,noon])
+  await add('取消明天00:30关灯的提醒')
+  assert.deepEqual(pending(),[noon])
+})
+
+test('跨年午夜仅按实际到期日撤销，不把无日期零点解释成今晚',async t=>{
+  const {brain,advance}=fixture(t)
+  advance(21*86400e3)
+  const add=async text=>(await receive(brain,'a',text)).memoryId
+  const pending=()=>brain.store.prepare('SELECT memory_id FROM contact_requests ORDER BY rowid').all().map(r=>r.memory_id)
+  const midnight=await add('今晚十二点提醒我关灯')
+  const next=await add('明晚十二点提醒我关灯')
+  await add('取消零点的提醒')
+  await add('取消今天的提醒')
+  assert.deepEqual(pending(),[midnight,next])
+  await add('取消明天的提醒')
+  assert.deepEqual(pending(),[next])
+})
+
 test('相邻汉字数字不能截断成单个钟点或分钟',()=>{
   for(const time of ['明天三四点','明天两三点','明天十二三点','明天零十点','明天下午三点四五分']) {
     for(const s of [time+'提醒我买票','提醒我'+time+'买票']) assert.equal(isContactRequest(s),false,s)

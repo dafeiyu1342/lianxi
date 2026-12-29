@@ -57,6 +57,12 @@ async function resultImage(value, cfg, opts, signal) {
   return {url:url.href,ephemeral:true}
 }
 
+// 上游已受理。查询或取图中断不代表绘制失败，重提之前必须先核对计费记录。
+function uncertain(error) {
+  if (error instanceof PaintError && error.code!=='failed') throw error
+  throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown')
+}
+
 async function paintOpenAI(cfg,prompt,opts,signal) {
   const data=await paintJson(opts.fetchFn || fetch,endpoint(cfg.baseUrl,IMAGE_ENDPOINT_SUFFIX),{
     method:'POST',
@@ -66,7 +72,8 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
   if (data.code!=null && ![0,200,'0','200','success','OK'].includes(data.code)) throw badImage()
   const items=data.data ?? data.images
   const item=Array.isArray(items) && items[0]
-  if (!item || typeof item!=='object' || item.error || item.code) throw badImage()
+  if (item?.error) throw new PaintError('画图服务返回异常')
+  if (!item || typeof item!=='object' || item.code) throw badImage()
   const raw=item.b64_json ?? item.b64 ?? item.base64 ?? (typeof item.url==='string' && item.url.startsWith('data:') ? item.url : null)
   if (raw!=null) {
     if (typeof raw!=='string') throw badImage()
@@ -77,7 +84,7 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
     return {b64:bytes.toString('base64'),ext}
   }
   if (typeof item.url!=='string') throw badImage()
-  return resultImage(item.url,cfg,opts,signal)
+  return resultImage(item.url,cfg,opts,signal).catch(uncertain)
 }
 
 function taskStatus(status) {
@@ -98,13 +105,9 @@ async function paintDashscope(cfg,prompt,opts,signal) {
     body:JSON.stringify({model:cfg.model,input:{prompt},parameters:{size:cfg.size,n:1}}),
   },'通义万相提交失败')
   const id=data.output?.task_id
-  if (data.code || typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id')
-  // 上游已受理。查询或取图中断不代表绘制失败，重提之前必须先核对计费记录。
-  function uncertain(error) {
-    if (error instanceof PaintError && error.code!=='failed') throw error
-    throw new PaintError(error instanceof PaintError ? error.message : '无法核实通义万相绘图结果','unknown')
-  }
-  if (data.output.task_status!=null) taskStatus(data.output.task_status)
+  if (data.code || data.output?.error) throw new PaintError('通义万相提交失败')
+  if (data.output?.task_status!=null) taskStatus(data.output.task_status)
+  if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id','unknown')
   const poll=new URL(submit)
   poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
   const pause=opts.pollMs===0 ? 1 : delay(opts.pollMs ?? 2000,30_000)

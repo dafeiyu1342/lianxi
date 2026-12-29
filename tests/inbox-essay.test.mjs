@@ -40,7 +40,7 @@ function fixture(t) {
     assert.equal(brain.notebook.count(),0)
     assert.deepEqual(calls,[])
   }
-  return {brain,hooks,agents,agent,calls,nerve,send,insert,admit,write,busy,
+  return {brain,hooks,agents,agent,calls,nerve,send,insert,admit,write,busy,ctx,
     async idle(){at+=25*60e3;await brain.tickAll();await setImmediate()}}
 }
 const msg=(id='human',kind='user',content='合成来信')=>({id,role:'user',source:{kind},content})
@@ -168,3 +168,178 @@ test('相同编号的已处理重投和自动事件不重新封笔，停用期�
   agents.push(agent)
   assert.ok((await write()).ok)
 })
+
+test('Agent 销毁无需等待 turn/end，取消当前工具权限并释放随笔',async t=>{
+  const {send,agent,hooks,brain,admit,busy,write}=fixture(t)
+  await send('turn/start',{turn:1})
+  await admit([msg()])
+  const {signal}=brain.claimSearch(agent.session.id)
+  assert.ok(signal && !signal.aborted)
+  await busy()
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.equal(brain.claimSearch(agent.session.id).reason,'unavailable')
+  hooks['agent/disposed']({agent})
+  assert.ok((await write()).ok)
+})
+
+test('同名新 Agent 已注册但未收件，仍按实际回合归属清理旧实例',async t=>{
+  const {ctx,agent,send,admit,brain,hooks,write}=fixture(t)
+  await send('turn/start',{turn:1})
+  await admit([msg('old')])
+  const {signal}=brain.claimSearch(agent.session.id)
+  const replacement={session:{id:agent.session.id}}
+  ctx.agents.get=()=>replacement
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.ok((await write()).ok)
+})
+
+test('同名新 Agent 不受旧实例迟到的销毁通知影响，正常结束只生效一次',async t=>{
+  const {send,agent,hooks,brain,admit,busy,write}=fixture(t)
+  const renewed={session:agent.session}
+  const closed=[]
+  const end=brain.endTurn
+  brain.endTurn=(...args)=>{closed.push(args[0]);return end(...args)}
+  await send('turn/start',{turn:1})
+  await admit([msg('new')],undefined,renewed)
+  const {signal}=brain.claimSearch(agent.session.id)
+  hooks['agent/disposed']({agent})
+  await busy()
+  assert.equal(signal.aborted,false)
+  await send('turn/end',{turn:1,reason:{kind:'completed'}})
+  hooks['agent/disposed']({agent:renewed})
+  hooks['agent/disposed']({agent:renewed})
+  assert.deepEqual(closed,[agent.session.id])
+  assert.ok(signal.aborted)
+  assert.ok((await write()).ok)
+})
+
+test('销毁时预检尚未放行，迟到准入不能重开旧轮',async t=>{
+  const {send,agent,hooks,brain,admit,write}=fixture(t)
+  const m=msg()
+  const hold=Promise.withResolvers()
+  await send('turn/start',{turn:1})
+  const pre=admit([m],()=>hold.promise)
+  hooks['agent/disposed']({agent})
+  hold.resolve({kind:'enter',messages:[m]})
+  await pre
+  assert.equal(brain.view().revision,0)
+  assert.ok((await write()).ok)
+})
+
+test('旧宿主以 Session 认回合，注册表已切换到同名新会话也要释放旧回合',async t=>{
+  const {ctx,send,agent,hooks,brain,write}=fixture(t)
+  await send('user/message',msg('legacy-old'))
+  const {signal}=brain.claimSearch(agent.session.id)
+  ctx.agents.get=()=>({session:{id:agent.session.id}})
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.ok((await write()).ok)
+})
+
+test('无预检的原宿主以原 Session 识别销毁，不撤回同名其他会话',async t=>{
+  const {send,agent,hooks,brain,write}=fixture(t)
+  await send('user/message',msg('legacy'))
+  const {signal}=brain.claimSearch(agent.session.id)
+  hooks['agent/disposed']({agent:{session:{id:agent.session.id}}})
+  assert.equal(signal.aborted,false)
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.ok((await write()).ok)
+})
+
+test('销毁时正在收件，旧异步结果不再准入，也不清理同名新回合',async t=>{
+  const {send,agent,hooks,brain,admit}=fixture(t)
+  const original=brain.receive
+  const pending=Promise.withResolvers()
+  let oldSignal
+  brain.receive=opts=>{
+    if (opts.eventId!=='old') return original(opts)
+    oldSignal=opts.turnSignal
+    return pending.promise
+  }
+  await send('turn/start',{turn:1})
+  const old=admit([msg('old')])
+  await setImmediate()
+  hooks['agent/disposed']({agent})
+  assert.ok(oldSignal.aborted)
+  const renewed={session:{id:agent.session.id}}
+  await send('turn/start',{turn:1},renewed.session)
+  await admit([msg('new')],undefined,renewed)
+  const claim=brain.claimSearch(renewed.session.id)
+  pending.resolve({ok:true})
+  assert.equal((await old).kind,'reject')
+  assert.equal(claim.signal.aborted,false)
+  hooks['agent/disposed']({agent:renewed})
+})
+
+const finalReply=(id,seq)=>({type:'assistant/message',seq,data:{turn:1,usage:{id},
+  message:{id,source:{kind:'model'},content:[{type:'text',text:id}]}}})
+const completed={turn:1,reason:{kind:'completed'}}
+
+for (const end of ['disposed','completed']) test('同名同编号旧 Session 的迟到正文与结束不占新序号、不结算新轮 · '+end,async t=>{
+  const {send,hooks,agent,brain,admit,nerve}=fixture(t)
+  const id=agent.session.id, current={session:{id}}
+  await send('turn/start',{turn:1})
+  await admit([msg('old')])
+  if(end==='disposed') hooks['agent/disposed']({agent})
+  else await send('turn/end',completed,agent.session)
+  await send('turn/start',{turn:1},current.session)
+  await admit([msg('fresh')],undefined,current)
+  const {signal}=brain.claimSearch(id)
+  const usage=[], replies=[]
+  brain.noteDialogueUsage=(_,v)=>usage.push(v.id)
+  brain.noteReply=text=>replies.push(text)
+  await nerve.handleEvent(current.session,finalReply('new-1',4))
+  await nerve.handleEvent(agent.session,finalReply('late',99))
+  await send('turn/end',completed,agent.session)
+  assert.equal(signal.aborted,false)
+  assert.deepEqual(replies,[])
+  await nerve.handleEvent(current.session,finalReply('new-2',5))
+  await send('turn/end',completed,current.session)
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(usage,['new-1','new-2'])
+  assert.deepEqual(replies,['new-2'])
+})
+
+for (const [name,subject] of [['字符串',id=>id],['逐次新建对象',id=>({id})]]) {
+  test('保留旧宿主按'+name+'通知的回合',async t=>{
+    const {agent,send,admit,nerve,brain}=fixture(t)
+    const id=agent.session.id, replies=[]
+    brain.noteReply=text=>replies.push(text)
+    await send('turn/start',{turn:1},subject(id))
+    await admit([msg()])
+    const {signal}=brain.claimSearch(id)
+    await nerve.handleEvent(subject(id),finalReply('fresh',2))
+    await send('turn/end',completed,subject(id))
+    assert.equal(signal.aborted,true)
+    assert.deepEqual(replies,['fresh'])
+  })
+}
+
+for(const restart of [false,true]){
+  test('旧预检在停止后放行，不能入脑或取得新会话工具权限，重挂='+restart,async t=>{
+    const {send,admit,insert,nerve,brain,agent,busy,hooks}=fixture(t)
+    const hold=Promise.withResolvers(), incoming=msg()
+    const oldPre=hooks['agent/pre-step']
+    await send('turn/start',{turn:1})
+    const prior=admit([incoming],()=>hold.promise)
+    nerve.stop()
+    if(restart){
+      nerve.start()
+      await insert(incoming)
+    }
+    hold.resolve({kind:'enter',messages:[incoming]})
+    assert.equal((await prior).kind,'reject')
+    assert.equal(brain.view().revision,0)
+    assert.equal(brain.claimSearch(agent.session.id).reason,'unavailable')
+    if(!restart)return
+    assert.equal((await oldPre({agent,messages:[incoming]},()=>assert.fail('stale hook'))).kind,'reject')
+    await busy()
+    await send('turn/start',{turn:1})
+    assert.deepEqual((await admit([incoming])).messages,[incoming])
+    assert.equal(brain.view().revision,1)
+    assert.ok(brain.claimSearch(agent.session.id).ok)
+  })
+}

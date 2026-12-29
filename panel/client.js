@@ -985,6 +985,40 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.skill-evolution': '技能进化',
       'prefs.governance': '权限与审计',
       'prefs.archive': '记忆沉淀',
+      'prefs.portable': '留念与迁移',
+      'portable.keepsake': '留念 HTML',
+      'portable.transfer': '迁移 JSON',
+      'portable.keepsakeHint': '挑选想留存的条目，下载后可用浏览器离线阅读。',
+      'portable.transferHint': '恢复前必须停机。目标目录必须尚未创建，已有空目录也会被拒绝。作品按资料导入，不继承原作者权限。',
+      'portable.restore': '如何在新设备恢复',
+      'portable.guide': '在插件目录先检查迁移包，再指定新目录名，由恢复工具创建。面板不提供上传或在线覆盖。',
+      'portable.folder': '全新目录',
+      'portable.profile': '档案',
+      'portable.note': '随笔',
+      'portable.painting': '画作',
+      'portable.categories': '条目类型',
+      'portable.scope': '仅列出合格的本机手填档案、署名随笔和在册 PNG 画作。默认排除聊天、凭据、姓名等隐私字段、画稿、提示词和授权。',
+      'portable.privacy': '文件为明文，自动筛选无法识别所有隐私。请逐项核对并妥善保管。',
+      'portable.count': '已选 {n} 项 · 估计 {size} · 单包上限 32 MiB',
+      'portable.excluded': '已排除 {n} 项',
+      'portable.preview': '预览清单',
+      'portable.confirm': '确认下载',
+      'portable.refresh': '刷新清单',
+      'portable.clear': '清空选择',
+      'portable.prev': '上一页',
+      'portable.next': '下一页',
+      'portable.limit': '这类已选满 200 项，请分批导出。',
+      'portable.busy': '另一个导出请求正在处理，请稍后重试。',
+      'portable.list': '正在读取可选清单…',
+      'portable.export': '正在准备文件…',
+      'portable.download': '已请求下载，请在浏览器中核对文件。',
+      'portable.empty': '当前没有可导出的条目。',
+      'portable.stale': '条目有变化，已清空选择。请刷新清单后重新核对。',
+      'portable.too-large': '文件超过 32 MiB，请减少选择后分批导出。',
+      'portable.invalid': '清单或文件未通过检查，请刷新后重试。',
+      'portable.unavailable': '当前版本或浏览器暂不支持导出。',
+      'portable.storage': '本地资料暂时无法读取，请稍后刷新。',
+      'portable.failed': '没有取得完整结果，请检查连接后重试。',
       'prefs.backup': '自动备份',
       'prefs.aux': '辅助模型',
       'aux.scope': '按需把判读或睡眠整理交给一个 DSH 模型。主聊、随笔、技能复盘和主动拟稿照旧。',
@@ -2262,6 +2296,40 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.skill-evolution': 'Skill evolution',
       'prefs.governance': 'Permissions & audit',
       'prefs.archive': 'Memory archive',
+      'prefs.portable': 'Keepsakes & transfer',
+      'portable.keepsake': 'Keepsake HTML',
+      'portable.transfer': 'Transfer JSON',
+      'portable.keepsakeHint': 'Choose what to keep. Open the downloaded file offline in your browser.',
+      'portable.transferHint': 'Stop the service before restoring. The destination must not exist, even as an empty folder. Works become reference material without authorship permissions.',
+      'portable.restore': 'Restore on a new device',
+      'portable.guide': 'In the plugin folder, inspect the file first. Give the restore tool a new folder name to create. This panel cannot upload files or overwrite live data.',
+      'portable.folder': 'new-folder',
+      'portable.profile': 'Profiles',
+      'portable.note': 'Essays',
+      'portable.painting': 'Artwork',
+      'portable.categories': 'Item type',
+      'portable.scope': 'Only eligible manual local profile entries, signed essays and verified PNG artwork are listed. Chats, credentials, private fields such as names, drafts, prompts and permissions are excluded by default.',
+      'portable.privacy': 'Files are unencrypted. Automated checks can miss private details. Review each item and store the file safely.',
+      'portable.count': '{n} selected · About {size} · 32 MiB per file',
+      'portable.excluded': '{n} excluded',
+      'portable.preview': 'Preview list',
+      'portable.confirm': 'Download',
+      'portable.refresh': 'Refresh list',
+      'portable.clear': 'Clear selection',
+      'portable.prev': 'Prev',
+      'portable.next': 'Next',
+      'portable.limit': '200 items selected in this category. Export in batches.',
+      'portable.busy': 'Another export request is in progress. Try again later.',
+      'portable.list': 'Loading eligible items…',
+      'portable.export': 'Preparing file…',
+      'portable.download': 'Download requested. Check your browser for the file.',
+      'portable.empty': 'There are no eligible items.',
+      'portable.stale': 'Items changed. Refresh and review your selection again.',
+      'portable.too-large': 'The file exceeds 32 MiB. Select fewer items per download.',
+      'portable.invalid': 'The list or file failed validation. Refresh and try again.',
+      'portable.unavailable': 'Export is unavailable in this version or browser.',
+      'portable.storage': 'Local data cannot be read right now. Refresh later.',
+      'portable.failed': 'Incomplete response. Check your connection and try again.',
       'prefs.backup': 'Backups',
       'prefs.aux': 'Auxiliary model',
       'aux.scope': 'Route assessment or sleep processing to a DSH model. Chat, writing, skill review and outreach drafts keep their existing models.',
@@ -3776,7 +3844,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-page .lx-presets .lx-dialog-body{white-space:pre-line;font-size:14px;overflow-wrap:anywhere;max-height:48dvh;overflow:auto}
 .lx-page .lx-presets .lx-dialog-actions{flex-wrap:wrap}
 .lx-page .lx-presets .lx-button-danger{color:var(--lx-accent);background:var(--lx-accent-soft);border-color:var(--lx-accent)}
+.lx-portable .lx-preset-options[data-types]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.lx-portable button:disabled{opacity:.55}
+.lx-portable nav{justify-content:space-between;font-size:13px}
+.lx-portable [data-types] small{display:block;font-size:12px;font-weight:400}
+.lx-portable-list{max-height:min(38dvh,340px);overflow:auto;overscroll-behavior:contain}
+.lx-page .lx-portable-list button{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:10px 6px;text-align:start;color:var(--lx-ink);background:transparent;border:none;border-bottom:1px solid var(--lx-line);font:inherit;font-size:14px}
+.lx-page .lx-portable-list [aria-pressed=true]{background:var(--lx-accent-soft);color:var(--lx-accent)}
+.lx-portable-list small{color:var(--lx-muted);font-size:12px}
+.lx-portable-mark{display:grid;place-items:center;box-sizing:border-box;width:20px;height:20px;border:1px solid currentColor;border-radius:6px}
+.lx-portable .lx-preset-actions button{font-size:14px;padding:8px 12px}
+.lx-portable summary{min-height:44px;padding-block:12px;cursor:pointer;color:var(--lx-accent);font-size:14px}
+.lx-portable code{display:block;padding:10px;margin-block:8px;border-radius:10px;overflow-wrap:anywhere;font-size:13px;user-select:text;background:var(--lx-bg)}
 @media(prefers-reduced-motion:no-preference){
+  .lx-portable-list,.lx-portable-mark .lx-glyph{animation:lxStatusReveal .16s ease-out}
   .lx-presets,.lx-preset-limits,.lx-presets .lx-notice,.lx-presets .lx-dialog{animation:lxStatusReveal .18s ease-out}
   .lx-presets button{transition:transform .14s,opacity .14s}
   .lx-presets button:not(:disabled):active{transform:scale(.98)}
@@ -9942,6 +10023,194 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }))
     }
 
+    const portableTypes=['profile','note','painting']
+    const packageSizeLimit=32*1024*1024
+    const portablePageSize=40
+
+    function validPortableList(value) {
+      if (value?.ok!==true || !Number.isSafeInteger(value.excluded) || value.excluded<0 ||
+          !Array.isArray(value.items)) return false
+      const keys=new Set()
+      for (const item of value.items) {
+        if (!portableTypes.includes(item?.type) ||
+            typeof item.key!=='string' || !/^[a-f0-9]{64}$/.test(item.key) || keys.has(item.key) ||
+            !Number.isSafeInteger(item.size) || item.size<=0 || typeof item.label!=='string' ||
+            !item.label.trim() || /[\r\n]/.test(item.label)) return false
+        keys.add(item.key)
+      }
+      return true
+    }
+
+    function PortablePanel({t,active,lastOwner}) {
+      const tr=(key,args)=>t('portable.'+key,args)
+      const [format,setFormat]=useState('keepsake')
+      const [type,setType]=useState(null)
+      const [offset,setOffset]=useState(0)
+      const [list,setList]=useState(null)
+      const [picked,setPicked]=useState(()=>new Set())
+      const [busy,setBusy]=useState(null)
+      const [notice,setNotice]=useState(null)
+      const [confirm,setConfirm]=useState(null)
+      const page=useRef(null)
+      const epoch=statusHub.accessEpoch()
+      const current=p=>p && p===page.current && p.epoch===statusHub.accessEpoch() &&
+        lastOwner.current!==false && lastOwner.current!=='denied'
+      const dismiss=()=>{if (page.current) page.current.ticket=null;setConfirm(null)}
+      const reset=()=>{dismiss();setList(null);setPicked(new Set());setType(null);setOffset(0)}
+
+      // 页面关闭、撤权、重复确认都不能令旧清单再次发起下载。
+      useEffect(()=>{
+        if (!active) {
+          if (list || confirm) reset()
+          return
+        }
+        const p={epoch}
+        page.current=p
+        const close=()=>{
+          if (p!==page.current) return
+          page.current=null
+          clearTimeout(p.timeout)
+          p.controller?.abort()
+          p.release?.()
+        }
+        const off=statusHub.subscribe(()=>{if (!current(p)) close()},()=>{})
+        setFormat('keepsake')
+        request(p)
+        return ()=>{off();close()}
+      },[active,epoch])
+
+      async function request(p,ticket) {
+        if (!current(p) || p.controller || (ticket && ticket!==p.ticket)) return
+        const action=ticket?'export':'list'
+        const controller=new AbortController()
+        p.controller=controller
+        if (ticket) dismiss()
+        else reset()
+        setBusy(action)
+        setNotice(null)
+        p.timeout=setTimeout(()=>controller.abort(),ticket?120000:15000)
+        const live=()=>current(p) && !controller.signal.aborted
+        try {
+          const body=ticket ? {action,format:ticket.format,keys:ticket.keys,confirmed:true} : {action}
+          const res=await fetch(API_BASE+'/portable',{
+            method:'POST',cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error',
+            headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:controller.signal,
+          })
+          if (!live()) return
+          if (res.status===401 || res.status===403) return statusHub.revoke()
+          if (res.status===404) return setNotice('unavailable')
+          if (res.status!==200) {
+            const {reason}=await res.json()
+            if (!live()) return
+            if (reason==='stale') reset()
+            return setNotice(['stale','too-large','invalid','storage','unavailable','busy'].includes(reason)?reason:'failed')
+          }
+          if (!ticket) {
+            const data=await res.json()
+            if (!live()) return
+            if (!validPortableList(data)) return setNotice('invalid')
+            setList(data)
+            if (data.items.length) setType(data.items[0].type)
+            else setNotice('empty')
+            return
+          }
+          // 不把登录页、JSON 错误或其他格式保存成主人选择的文件。
+          const mime=ticket.format==='transfer'?'application/json':'text/html'
+          if (res.headers.get('content-type')?.split(';')[0].trim()!==mime ||
+              res.headers.get('content-disposition')!=='attachment; filename="'+ticket.name+'"') return setNotice('invalid')
+          if (Number(res.headers.get('content-length'))>packageSizeLimit) {
+            controller.abort()
+            return setNotice('too-large')
+          }
+          const blob=await res.blob()
+          if (!live()) return
+          if (!blob.size) return setNotice('invalid')
+          if (blob.size>packageSizeLimit) return setNotice('too-large')
+          const a=document.createElement('a')
+          if (!('download' in a) || typeof URL.createObjectURL!=='function') return setNotice('unavailable')
+          p.release?.()
+          const url=URL.createObjectURL(blob)
+          const release=()=>{clearTimeout(timer);URL.revokeObjectURL(url);p.release=null}
+          const timer=setTimeout(release,30000)
+          p.release=release
+          a.download=ticket.name
+          a.href=url
+          a.click()
+          setNotice('download')
+          setPicked(new Set())
+        } catch {
+          if (current(p)) setNotice('failed')
+        } finally {
+          clearTimeout(p.timeout)
+          p.controller=null
+          if (current(p)) setBusy(null)
+        }
+      }
+
+      if (!active || page.current?.epoch!==epoch) return null
+      const rows=list ? list.items.filter(item=>item.type===type) : []
+      const chosen=list ? list.items.filter(item=>picked.has(item.key)) : []
+      const selected=id=>chosen.filter(item=>item.type===id).length
+      const full=selected(type)>=200
+      const summary=tr('count',{n:chosen.length,size:formatBytes(chosen.reduce((n,item)=>n+item.size,0))})
+      function preview() {
+        const p=page.current
+        if (!current(p) || p.controller || !chosen.length) return
+        const name=format==='transfer'?'lianxi-transfer.json':'lianxi-keepsake.html'
+        const lines=chosen.map(item=>tr(item.type)+' · '+item.label+' · '+formatBytes(item.size))
+        p.ticket={format,name,keys:chosen.map(item=>item.key),body:[summary,tr('privacy'),'',...lines].join('\n')}
+        setConfirm(p.ticket)
+      }
+      const button=(id,onClick,disabled=false,style='lx-light-act')=>h('button',{
+        type:'button',className:style,'data-lianxi-portable':id,onClick,disabled:!!busy || disabled,
+      },tr(id))
+      return h('section',{className:'lx-section lx-presets lx-portable','data-lianxi-group':'portable'},
+        h('h3',{className:'lx-section-title'},t('prefs.portable')),
+        h('div',{className:'lx-preset-options',role:'group','aria-label':t('prefs.portable')},
+          ['keepsake','transfer'].map(id=>h('button',{type:'button',key:id,'data-lianxi-portable':id,
+            'aria-pressed':id===format,disabled:!!busy,onClick:()=>{dismiss();setFormat(id)}},tr(id)))),
+        h('p',{className:'lx-sub'},tr(format+'Hint')),
+        format==='transfer' && h('details',null,h('summary',null,tr('restore')),
+          h('p',{className:'lx-sub'},tr('guide')),
+          h('code',null,'node src/restore-transfer.mjs inspect lianxi-transfer.json'),
+          h('code',null,'node src/restore-transfer.mjs restore lianxi-transfer.json '+tr('folder')+' --confirm')),
+        list && type && h('div',null,
+          h('div',{className:'lx-preset-options','data-types':true,role:'group','aria-label':tr('categories')},
+            portableTypes.map(id=>{
+              const count=list.items.filter(item=>item.type===id).length
+              return h('button',{type:'button',key:id,'data-lianxi-portable-type':id,'aria-pressed':id===type,
+                disabled:!!busy || !count,onClick:()=>{setType(id);setOffset(0)}},tr(id),h('small',null,selected(id)+' / '+count))
+            })),
+          h('div',{className:'lx-portable-list',key:type+offset},rows.slice(offset,offset+portablePageSize).map((item,i)=>
+            h('button',{type:'button',key:item.key,'data-lianxi-portable-item':i,'aria-pressed':picked.has(item.key),
+              disabled:!!busy || (full && !picked.has(item.key)),onClick:()=>{
+                dismiss()
+                setNotice(null)
+                const next=new Set(picked)
+                if (next.has(item.key)) next.delete(item.key)
+                else next.add(item.key)
+                setPicked(next)
+              }},
+              h('span',{className:'lx-portable-mark'},picked.has(item.key) && h(Glyph,{name:'check',size:16})),
+              h('span',null,item.label),h('small',null,formatBytes(item.size))))),
+          rows.length>portablePageSize && h('nav',{className:'lx-preset-actions','aria-label':tr(type)},
+            button('prev',()=>setOffset(offset-portablePageSize),!offset),
+            h('span',{'aria-live':'polite'},(offset/portablePageSize+1)+' / '+Math.ceil(rows.length/portablePageSize)),
+            button('next',()=>setOffset(offset+portablePageSize),offset+portablePageSize>=rows.length)),
+          full && h('p',{className:'lx-sub'},tr('limit')),
+          h('p',{className:'lx-sub','aria-live':'polite'},summary)),
+        (busy || notice) && h('p',{className:'lx-notice',role:'status','data-lianxi-portable-notice':busy || notice},tr(busy || notice)),
+        h('div',{className:'lx-preset-actions'},
+          type && button('preview',preview,!chosen.length,'lx-primary'),
+          chosen.length>0 ? button('clear',()=>{dismiss();setPicked(new Set());setNotice(null)}) :
+            button('refresh',()=>request(page.current))),
+        h('div',{className:'lx-ops-block'},
+          list && h('p',{className:'lx-sub'},tr('excluded',{n:list.excluded})),
+          h('p',{className:'lx-sub'},tr('scope')),h('p',{className:'lx-sub'},tr('privacy'))),
+        confirm && h(ConfirmDialog,{title:confirm.name,body:confirm.body,confirmLabel:tr('confirm'),
+          cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>request(page.current,confirm)}))
+    }
+
     // 仅允许预设和撤销触碰这三个预算值。模型、凭据和授权都不进入预览快照。
     function presetPatch(before,after) {
       const patch={}
@@ -10632,7 +10901,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const icons = {
         model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
         image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
-        archive:'storage', backup:'restore', retention:'time', diagnostics:'pulse', aux:'cloud', presets:'sliders',
+        archive:'storage', portable:'book', backup:'restore', retention:'time', diagnostics:'pulse', aux:'cloud', presets:'sliders',
       }
       const showAux=owner && auxFields.every(key=>Object.hasOwn(config,key))
       const showPresets=owner && Number.isSafeInteger(checkedRevision) && config.llmLimits?.sleep!==undefined
@@ -10655,6 +10924,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'write gate 写闸 写入 闸门 review audit encryption governance approval 审批 审计 加密 治理' },
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
+        { id:'portable',pane:'gov',title:t('prefs.portable'),hints:'export keepsake transfer download offline restore html json 导出 下载 迁移 留念 换机 档案 随笔 画作' },
         { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval 备份 滚动 槽位 间隔' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ].filter(item => owner || (item.pane === 'core' && item.id !== 'budget'))
@@ -11189,6 +11459,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled:pending, onChange:next => toggle('archiveRecallEnabled',next) }),
             h('p', { className:'lx-sub' }, t('settings.archive.example')),
           ),
+
+          h(PortablePanel,{t,active:owner && current.id==='portable',lastOwner}),
 
           // 自动全量备份：定时滚动备份整个数据目录（含 sqlite）
           h('section', { className: 'lx-section', 'data-lianxi-group': 'backup', hidden: current.id !== 'backup' },

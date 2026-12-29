@@ -67,7 +67,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
 
   // 主循环一步：判断要不要醒来、醒来做什么。
   // asleep：睡着只推进时间（无聊不长、欲望的求不得/放下照常），不掷骰子、不选动作、不累加 museCalls。
-  function tick({ asleep = false } = {}) {
+  function tick({ asleep = false, pauseActions = false } = {}) {
     // 每日 musing 计数（对齐虚穹枢 noteMuse）
     const today = dayKey(now(), resolveTimezone())
     if (today !== lastMuseDay) { lastMuseDay = today; museCalls = 0 }
@@ -78,6 +78,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
 
     // 睡着：到此为止。原来睡着也掷 urge 骰子，museCalls 空转狂涨还返回 awake/urge。
     if (asleep) return { state: 'asleep', urge: urge() }
+    if (pauseActions) return { state:'resting', urge:urge() }
 
     // 「找点新鲜的」闭环：被抓住（engagement 够高）或无聊退到阈值以下 → 这欲望算满足了，
     // 别留着虚抬 desire.level/urge（原来只生不满足，无聊退了欲望还挂着、甚至在求不得窗口越长越高）。

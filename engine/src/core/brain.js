@@ -1088,8 +1088,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (first) return { ok: true, revision: first.revision, duplicate: true }
     if (config.engineEnabled === false) return { ok: false, reason: 'engine-disabled' }
     if (config.feelEnabled === false) return { ok: false, reason: 'feeling-disabled' }
+    if (clock.snapshot().asleep) return { ok:false, reason:'asleep' }
     if (activeTidy || sleeping?.reason === 'alarm') return { ok:false, reason:'tidying' }
-    if (sleeping || clock.snapshot().asleep) return { ok: false, reason: 'asleep' }
+    if (sleeping) return { ok:false, reason:'asleep' }
     const at = now()
     const lastAt = experience.lastInteractionAt()
     if (lastAt !== null && at - lastAt < INTERACTION_COOLDOWN_MS) {
@@ -1329,17 +1330,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   async function tickAll(opts = {}) {
     return serial.run(() => store.isOpen === false ? null : _tickAll(opts))
   }
-  function advanceBody(dtMin, clk) {
-    emotion.tick(dtMin, { asleep: clk.asleep, load: clk.load })
-    psyche.step(dtMin / 60)
-    // 真正长时间离线才按自然恢复处理。
-    neurochem.tick(dtMin, { asleep: clk.asleep, pressure: dtMin <= 2 ? clk.pressure : 0 })
-    clock.tick()
-  }
-  function ageMemories(dtMin, nowMs) {
-    tunnel.fade(dtMin)
-    tunnel.fadeAffect(nowMs, { isNegative: (n) => (emotion.NATURE[n]?.v ?? 0) < 0, ...AFFECT, settle: (n) => settleIfLight(n, emotion.NATURE) })
-  }
   function _tickAll({ at = now() } = {}) {
     const nowMs = at
     if (activeTidy && (!config.sleepEnabled || config.engineEnabled === false)) leaveTidy()
@@ -1350,21 +1340,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
     if (generating && !canSpeak()) interruptSpeak()
     if (config.engineEnabled === false) return null
-    // 等待时照常按真实时间流逝。暂停的是新冲动与整理收尾，不将旧间隔追扣到下一条输入。
-    if (activeTidy) {
-      if (dtMin > 0) {
-        advanceBody(dtMin, clock.snapshot())
-        ageMemories(dtMin, nowMs)
-      }
-      return null
-    }
-    model.resumeAutoConnect()
+    // 整理期间保留正常的状态演化与计时，仅暂停新冲动和重入整理。
+    if (!activeTidy) model.resumeAutoConnect()
     // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：
     // 否则同一毫秒内被调用（进程刚起、测试紧贴创建）整段跳过，restless 永远停在旧值——面板和走神节奏都会拿到脏值。
     // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
     const emoMax = Math.max(0, ...Object.values(emotion.snapshot().dims))
     const needPull = Math.max(0, ...self.needCandidates().map((c) => c.pull))
-    const canReflect = !clock.snapshot().asleep && config.museEnabled !== false
+    const canReflect = !activeTidy && !clock.snapshot().asleep && config.museEnabled !== false
     const reflected = self.advanceConflicts(nowMs, { reflect: canReflect })
     // 一拍最多一次联想。其余冲突也独立消解，不比较优先级，不触发新发言。
     if (reflected.length) {
@@ -1377,7 +1360,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
     if (dtMin <= 0) return null
     const clk = clock.snapshot()
-    advanceBody(dtMin, clk)
+    emotion.tick(dtMin, { asleep: clk.asleep, load: clk.load })
+    psyche.step(dtMin / 60)                          // 在乎慢慢淡，习惯化的次数淡忘
+    // 长时间离线按自然恢复处理，避免把停机时间全部计作熬夜。
+    neurochem.tick(dtMin, { asleep: clk.asleep, pressure: dtMin <= 2 ? clk.pressure : 0 })
+    clock.tick(dtMin)
     maybeWake(nowMs)                                 // 睡着的：睡够了 / 睡满了就醒
     // 挡睡计时：困了却睡不着时记下起点。clock 自己算不出唤醒度和去甲水平，所以每跳从外面喂进去
     clock.noteSleepPressure({ arousal: emotionArousal(emotion.snapshot().dims), ne: neurochem.level('ne') })
@@ -1392,8 +1379,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const busy = Math.min(0.6, conflictPull)
     const daLift = Math.max(0, neurochem.level('da') - 0.5) * 2
     loop.boredom.setEngagement(Math.min(1, Math.max(contact, busy, daLift)))
-    const r = loop.tick({ asleep: clock.snapshot().asleep })   // 欲望按真实时间：求不得/放下/长回来；睡着不长无聊
-    if (r && r.reason === 'urge' && !clock.snapshot().asleep && r.action) {
+    const r = loop.tick({ asleep: clock.snapshot().asleep, pauseActions:!!activeTidy })   // 欲望按真实时间：求不得/放下/长回来；睡着不长无聊
+    if (!activeTidy && r && r.reason === 'urge' && !clock.snapshot().asleep && r.action) {
       // 无聊驱动的「找点新鲜的」走 drift 的找新鲜路径：只从非负面活节点里挑新鲜的想，不翻负面旧账。
       // 没有非负面活节点可想时 drift 返回 null → 安静待着（不然无聊会一直把难受记忆翻出来，
       // 情绪被自己的回想顶住落不下去，stability 回归守护的回路）。心绪乱的走神不在此限。
@@ -1417,9 +1404,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         loop.rest(5)   // 没什么可做 / 走神关着：安静待一会儿，别每秒都掷一次骰子
       }
     }
-    settleOldMemories()
-    try { retention.maybeRun() } catch (cause) { console.error('[retention] 清理失败（不影响主循环）：', cause) }   // 到点（一天一次）才真的跑
-    ageMemories(dtMin, nowMs)
+    if (!activeTidy) {
+      settleOldMemories()
+      try { retention.maybeRun() } catch (cause) { console.error('[retention] 清理失败（不影响主循环）：', cause) }
+    }
+    tunnel.fade(dtMin)
+    tunnel.fadeAffect(nowMs, { isNegative: (n) => (emotion.NATURE[n]?.v ?? 0) < 0, ...AFFECT, settle: (n) => settleIfLight(n, emotion.NATURE) })
     // 预料自己（规格 2.4）：到点的判断按真实状态核对，对了强化准头，错了会吃惊。
     // 「有没有去做」按经历流核对：那之后种下的神经元里，有一件和它说的事够像，就算做了（对齐原版 stream.since）。
     self.checkForesee({
@@ -1433,9 +1423,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           && similarity({ text: probe }, tokenize(n.text)) >= FORESEE.sameAt)
       },
     })
-    maybeForesee(nowMs)   // 有信号才下新的判断（节流），不是每拍都预料
-    maybeSleep()        // 困了撑不住就睡（主要驱动）
-    maybeDeepTidy()     // 一整天都没睡成，按闹钟兜底整理一次
+    if (!activeTidy) {
+      maybeForesee(nowMs)
+      maybeSleep()
+      maybeDeepTidy()
+    }
     const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
     const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
       nowMs-lastBackupAt>=config.backupIntervalHours*3600e3

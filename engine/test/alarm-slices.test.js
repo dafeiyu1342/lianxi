@@ -559,3 +559,45 @@ test('整理和同样时长的清醒等待消耗相同的真实时间，疲劳�
   const after=primary.restart().clock.state()
   for (const key of keys) assert.equal(after[key],expected[key],key)
 })
+
+test('等待中的心跳照常推进需要和无聊，不在收到新话后补算',async t=>{
+  const a=setup(t),control=setup(t)
+  const gate=Promise.withResolvers()
+  control.b.config.sleepEnabled=false
+  a.b.config.embedMode='local'
+  a.b.embedder.index=()=>gate.promise
+  for(const {b} of [a,control]){
+    b.self.needsStep({asleep:false})
+    b.loop.boredom.loadState({bored:.27,engagement:0})
+    b.loop.rest(20)
+    b.clock.loadState({...b.clock.state(),lastSeen:Date.UTC(2026,4,3,2)})
+  }
+  const job=a.b.maybeDeepTidy()
+  for(let i=0;i<125;i++){
+    for(const ctx of [a,control]){ctx.advance(1000);await ctx.b.tickAll()}
+  }
+  const snapshot=b=>({needsAt:b.self.state().me.needsAt,bored:b.loop.boredom.level(),needs:b.self.state().me.setpoints})
+  const atArrival=[snapshot(a.b),snapshot(control.b)]
+  for (const {b} of [a,control]){
+    await b.receive({windowId:'session',eventId:'next',payload:'今天还好吗',judged:{feelings:{}},meaning:new Map()})
+  }
+  gate.resolve(0)
+  assert.ok((await job).interrupted)
+  for(const ctx of [a,control]){ctx.advance(1000);await ctx.b.tickAll()}
+  assert.deepEqual(atArrival[0],atArrival[1])
+  assert.deepEqual(snapshot(a.b),snapshot(control.b))
+})
+
+test('强制入睡后未释放的整理任务不能遮盖真实睡态',async t=>{
+  const {b}=setup(t)
+  const gate=Promise.withResolvers()
+  b.config.embedMode='local'
+  b.embedder.index=()=>gate.promise
+  const job=b.maybeDeepTidy()
+  assert.ok(b.forceAsleep())
+  const response=await b.interact('pat',{eventId:'sleepnow'})
+  assert.ok(b.status().sleeping.asleep)
+  gate.resolve(0)
+  assert.ok((await job).interrupted)
+  assert.deepEqual(response,{ok:false,reason:'asleep'})
+})

@@ -15,6 +15,7 @@ for (const root of [source, project]) {
   if (dest === root || dest.startsWith(root + sep)) throw Error('目标须在安装和仓库之外')
 }
 const hashes = {
+  cq: '130b63e554b10244fc2e2a39be6cbd4b20f72df2b73c818a5c5eba2b34db5056',
   'inbound-queue': '93994113e65cc4250a74211ccc85232aa78c92b0a41dc12bb93719a03c2f1e39',
   inbound: '81dfcbf223773076803bdc57859ec959c30778800ce022a1c84c291b5a226bad',
   bridge: '73e38170c975640bed471c13e14a990220f81ff45e25e67ad07168db1c170cb3',
@@ -56,6 +57,8 @@ for (const entry of ['package.json', 'LICENSE', 'lib', 'cordis.patch.yml']) {
 verify(dest)
 writeFileSync(join(dest, 'lib/lianxi-contact.mjs'), readFileSync(new URL('./contact.mjs', import.meta.url)), { flag: 'wx' })
 edit('bridge', "import { connect } from './lianxi-contact.mjs';", [
+  ["content: [{ type: 'text', text: final }],\n            source: { kind: 'plugin:dsh-onebot' },",
+   "content: [{ type: 'text', text: final }],\n            source: { kind: 'plugin:dsh-onebot', ...(options?.message?.lianxiMedia && { lianxiMedia: options.message.lianxiMedia }) },"],
   ['const { connection, ctx: sessionEvents } = this.deps;', 'const { connection, ctx: sessionEvents } = this.deps;\n        this.lianxi = connect(this);'],
   ['connection.onStatus = (connected) => {', 'connection.onStatus = (connected) => {\n            if (!connected) this.lianxi.disconnected();'],
   ['async stop() {', 'async stop() {\n        this.lianxi?.stop();'],
@@ -66,6 +69,23 @@ edit('bridge', "import { connect } from './lianxi-contact.mjs';", [
   ["if (event.type === 'user/message') {", "const contact = this.lianxi.observe(session, chat, event);\n        if (contact && event.type === 'assistant/message') return;\n        if (event.type === 'user/message') {"],
   ['const deferredTracked = this.deferred.onTurnEnd(', 'const deferredTracked = contact || this.deferred.onTurnEnd('],
 ])
+// 只向通过原有门禁的收件附加来源。纯文本无法区分手打标签和真实表情。
+edit('inbound', "import { oneBotMediaSource } from '@local/lianxi-panel';\nimport { parseCqString } from './cq.js';", [
+  ["import { describeImage } from './image-describer.js';", ''],
+  ['const described = await describeImage(resolved.path);', "const described = '[图片]';"],
+  ["messageId: inbound.messageId ?? '',",
+   "messageId: inbound.messageId ?? '',\n            lianxiMedia: oneBotMediaSource(inbound, inbound.segments?.length ? inbound.segments : parseCqString(inbound.raw)),"],
+  ['const plain = inbound.media.length', 'const plain = !message.lianxiMedia && inbound.media.length'],
+  ['async resolveMediaRef(ref, chatId) {',
+   "async resolveMediaRef(ref, chatId) {\n        if (ref.kind === 'image') return ref.stickerLabel ? '[表情包]' : '[图片]';"],
+  ['async quoteImageNote(url, file) {',
+   "async quoteImageNote(url, file) {\n        if (url !== undefined || file !== undefined) return '[引用图片]';"],
+])
+edit('cq', '', [
+  ['const label = data.file || data.url;', ''],
+  ['ref.stickerLabel = label ? `[表情包:${label}]` : \'[表情包]\';', "ref.stickerLabel = '[表情包]';"],
+  ['const stickerLabel = `[表情包:${seg.data.url}]`;', "const stickerLabel = '[表情包]';"],
+])
 // 保留调度器的延迟、顺序与队列上限。合并带编号的原件会丢失除末条外的所有 mid。
 edit('inbound-queue', '', [
   ['const merged = slot.events.length === 1 ? slot.events[0] : mergeInboundEvents(slot.events);',
@@ -75,6 +95,8 @@ edit('inbound-queue', '', [
 ])
 // Symbol 不随 JSON 发出，且不能由工具参数指定。只把本次 send_msg 的原始响应交给专用接线。
 edit('connection', "export const contactFrame = Symbol('lianxi');", [
+  ["if (noticeType === 'poke' || (noticeType === 'notify' && subType === 'poke')) {",
+   "if (noticeType === 'friend_recall' || noticeType === 'group_recall') this.onLianxiRecall?.(event);\n                if (noticeType === 'poke' || (noticeType === 'notify' && subType === 'poke')) {"],
   ['this.pending.set(echo, { resolve, reject, timer });',
    "this.pending.set(echo, { resolve, reject, timer, contact: action === 'send_msg' && params?.[contactFrame] === true });"],
   ["if (frame.status === 'ok') {", "if (pending.contact) { pending.resolve(frame); return; }\n            if (frame.status === 'ok') {"],

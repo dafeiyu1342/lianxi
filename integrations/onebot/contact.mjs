@@ -30,6 +30,14 @@ export function connect(bridge) {
   const turns = new WeakMap()
   const arrivals = new WeakMap()
   let epoch = 0
+  connection.onLianxiRecall = event => {
+    if (config.botQQ && event.self_id!=null && String(event.self_id)!==String(config.botQQ)) return
+    const chatId = event.notice_type === 'group_recall' ? 'group:'+event.group_id : 'private:'+event.user_id
+    const agent = bridge.chats.get(chatId)?.agent
+    if (agent && !bridge.stopping && bridge.bySession.get(agent.session.id) === chatId) {
+      bridge.deps.ctx.emit('lianxi/media-recall',{agent,event})
+    }
+  }
 
   // 只索引宿主已经接收的可信编号。重放既不触发忙碌提示，也不作废在途主动稿。
   function arrivalsFor(session) {
@@ -137,5 +145,5 @@ export function connect(bridge) {
     return true
   }
   return { observe, incoming, active: session => turns.has(session),
-    stop() { unregister(); unguard() }, disconnected() { epoch++ } }
+    stop() { connection.onLianxiRecall=undefined; unregister(); unguard() }, disconnected() { epoch++ } }
 }

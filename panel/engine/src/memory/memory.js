@@ -377,16 +377,17 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       if (result.ok) bump()
       return result
     },
-    withdraw(id) {
+    withdraw(id,actor='owner') {
+      if (actor!=='owner' && actor!=='onebot') return {ok:false,reason:'invalid-input'}
       if (typeof id !== 'string' || !id.trim()) return {ok:false, reason:'not-found'}
-      if (get(id)?.archived) return cold.withdrawArchived(id)
+      if (get(id)?.archived) return cold.withdrawArchived(id,actor)
       let affected
       const result = transaction(() => {
         const m = get(id)
         if (!m || m.archived || (m.silenced && !wasSettled.get(id))) return {ok:false, reason:'not-found'}
         if (m.layer === 'anchor' || m.protected) return {ok:false, reason:'protected'}
         affected = cold.invalidate(id)
-        audit?.record('memory_withdraw', {nodeId:id, payload:{layer:m.layer, actor:'owner'}})
+        audit?.record('memory_withdraw', {nodeId:id, payload:{layer:m.layer, actor}})
         return {ok:true, id}
       })
       if (result.ok) detach(affected)

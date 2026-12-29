@@ -6,7 +6,8 @@
 //
 // 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
-import { groupSessionFallback, oneBotInput } from './onebot.js'
+import { groupSessionFallback } from './onebot.js'
+import { humanInput, recalledMedia } from './media.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff, hostContext } from './nerve-delivery.js'
 
@@ -25,6 +26,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   // 新宿主 append 时可能复制对象或补发 ID。以当前回合是否走过准入钩子选择唯一入口。
   const managed = new Set()
   const delivered = new Map()
+  const recalled = new Set()
+  const discarded = new WeakSet()
+  const droppedMedia = new Map()
+  const receivingMedia = new Map()
+  let offRecall
   // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不拿旧件学习或复盘。
   const reviewTickets=new Map()
   // 原生 followup 允许省略编号，取件前沿用同一冻结对象。只凭对象、原 Session 和原文校验一次。
@@ -32,7 +38,16 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const witnessedInboxes=new Map()
   const legacySessions=new WeakSet()
   let lostWindow=false
-  const fingerprint=(msg,input)=>createHash('sha256').update(JSON.stringify([msg.source?.kind,input.eventId,input.text])).digest('hex')
+  const fingerprint=(msg,input)=>{
+    const proof=[msg.source?.kind,input.eventId,input.text]
+    if (input.media) {
+      proof.push(input.media)
+      if (Array.isArray(msg.content)) for (const block of msg.content) {
+        if (block?.type==='image' && typeof block.attachment?.attachmentId==='string') proof.push(block.attachment.attachmentId)
+      }
+    }
+    return createHash('sha256').update(JSON.stringify(proof)).digest('hex')
+  }
   function saveTicket(key,ticket) {
     reviewTickets.set(key,ticket)
     if (reviewTickets.size>512) {
@@ -134,9 +149,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const seen=uncertain || priorKeys.has(pending) || reviewTickets.has(pending) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
       if (!seen) { waitForHuman(windowId,msg,undefined,session); interrupt=true }
       const issue=()=>({
-        proof:fingerprint(msg,input),skill:key ? brain.skillInputPermit?.() : null,
-        judge:brain.judgeInputPermit?.(windowId),embed:brain.embedInputPermit?.(),
-        reference:brain.referencePermit?.(windowId,input.text),
+        proof:fingerprint(msg,input),skill:key && input.text ? brain.skillInputPermit?.() : null,
+        judge:input.text ? brain.judgeInputPermit?.(windowId) : null,
+        embed:input.text ? brain.embedInputPermit?.() : null,
+        reference:input.text ? brain.referencePermit?.(windowId,input.text) : null,
       })
       if (key) saveTicket(key,seen ? null : issue())
       else if (Object.isFrozen(msg) && session && typeof session==='object') {
@@ -188,13 +204,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
 
   // 收件人由宿主事件提供。不使用昵称或正文推断身份，也不将空 ID 归给最近用户。
   function inputFor(windowId, msg) {
-    if (!msg || (msg.role && msg.role !== 'user')) return null
-    const kind = msg.source?.kind
-    const text = textOf(msg).trim()
-    if (!text) return null
-    // 同一个桥还会发自动问候、旁听回顾。只接收宿主标记且符合真人消息格式的输入。
-    if (kind === 'plugin:dsh-onebot') return oneBotInput(windowId, text)
-    return route.routeIncoming(kind) === 'receive' ? { text, eventId: msg.id } : null
+    if (!msg || discarded.has(msg) || (msg.role && msg.role !== 'user')) return null
+    const input=humanInput(windowId,msg,route,textOf(msg).trim())
+    if (input?.media && droppedMedia.size) {
+      const old=droppedMedia.get(ticketKey(windowId,msg))
+      if (old && old===fingerprint(msg,input)) return null
+    }
+    return input
   }
 
   function markWork(windowId, messages) {
@@ -264,11 +280,27 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!entered && insertions > 1) return 'returned'
   }
 
+  function recallMedia({agent,event}) {
+    if (stopped || disposed.has(agent) || !ctx.agents?.list?.().includes(agent)) return
+    try {
+      const eventId=recalledMedia(agent,event)
+      if (!eventId) return
+      const id=sessionId(agent)
+      const key=JSON.stringify([id,eventId])
+      recalled.add(key)
+      if (recalled.size>1024) recalled.delete(recalled.values().next().value)
+      receivingMedia.get(key)?.abort()
+      if (active.get(id)?.mediaKey===key) finishInput(id)
+      brain.withdrawMedia(id,eventId)
+    } catch { log?.warn?.('[nerve] 媒体撤回未完成') }
+  }
+
   async function receive(windowId, msg, input, signal, session, batch, agent) {
     if (!windowId || signal?.aborted || !enabled()) return
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
     const key = eventId == null ? null : JSON.stringify([windowId, eventId])
+    if (input.media && recalled.has(key)) return true
     // QQ 用可信信封的 mid，网页还要核对宿主的完整答复。没有编号时不能按正文合并。
     const hasMid = msg.source?.kind === 'plugin:dsh-onebot' && input.eventId != null
     const cached = handled.get(msg) === windowId || (key && delivered.has(key))
@@ -286,13 +318,22 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!inboxKey && saved) unnumbered.set(msg,null)
     const ticket=saved && (saved.proof!==fingerprint(msg,input) ||
       (!inboxKey && saved.owner.deref()!==session)) ? null : saved
-    const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
+    const write = signal => brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
+      ...(input.media ? {media:input.media} : {}),
       workAtEnqueue:ticket?.work===true || brain.experience?.queuedWork?.(windowId, msg.id),
       skillAtEnqueue:ticket?.skill,
       ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
         judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
       } : {}),
       turnSignal:turn.lifetime.signal })
+    let result
+    if (input.media && key && hasMid) {
+      const pending=new AbortController()
+      receivingMedia.set(key,pending)
+      try { result=await write(signal ? AbortSignal.any([signal,pending.signal]) : pending.signal) }
+      finally { if (receivingMedia.get(key)===pending) receivingMedia.delete(key) }
+      if (pending.signal.aborted || recalled.has(key)) return true
+    } else result=await write(signal)
     if (inboxKey && result?.ok && !result.disabled && !result.ignored && reviewTickets.get(inboxKey)===saved) {
       reviewTickets.delete(inboxKey)
     }
@@ -320,6 +361,19 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       if (result.ok === true) turn.returnedId = msg.id
       return
     }
+    // 纯媒体不挤掉本回合已有的文字配文，也不拿占位符查档或触发睡眠。
+    if (input.media && !text) {
+      if (!turn.received) {
+        turn.received=true
+        turn.mediaOnly=true
+        turn.mediaKey=key
+        turn.excludeId=null
+        section?.said?.delete(windowId)
+      }
+      return
+    }
+    turn.mediaOnly = false
+    turn.mediaKey = input.media ? key : null
     turn.received = true
     turn.final = null
     turn.excludeId = result?.memoryId
@@ -494,7 +548,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           }
           if (!turn.framed && !intermediate) finishInput(windowId)
         }
-      } else if (turn.received && (type === 'tool/call' || type === 'tool/result')) {
+      } else if (turn.received && !turn.mediaOnly && (type === 'tool/call' || type === 'tool/result')) {
         workNote?.onEvent(event, windowId)
       }
     } catch { log?.warn?.('[nerve] 会话事件处理失败') }
@@ -604,12 +658,23 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     try { offDisposed = ctx.on('agent/disposed', disposeAgent) }
     catch { /* 旧宿主没有此事件 */ }
     off = ctx.on('session/event', handleEvent) ?? (() => {})
+    if (brain.withdrawMedia) {
+      try { offRecall=ctx.on('lianxi/media-recall',recallMedia) }
+      catch { /* 旧宿主无桥接通知，仍可从所有者面板撤回原件。 */ }
+    }
     const registered = generation
     try { offStep = ctx.on('agent/pre-step', (input,next) => beforeStep(input,next,registered)) }
     catch { log?.warn?.('[nerve] 宿主没有请求前钩子，改用会话事件') }
     try {
       offDiscard = ctx.on('agent/inbox/discarded', item => {
         if (disposed.has(item.agent)) return
+        const id=sessionId(item.agent)
+        const input=inputFor(id,item.message)
+        if (input?.media) {
+          discarded.add(item.message)
+          if (item.message.id) droppedMedia.set(ticketKey(id,item.message),fingerprint(item.message,input))
+          if (droppedMedia.size>512) droppedMedia.delete(droppedMedia.keys().next().value)
+        }
         waiting.delete(pendingKey(sessionId(item.agent),item.message))
         reviewTickets.delete(pendingKey(sessionId(item.agent),item.message))
         if (unnumbered.has(item.message)) unnumbered.set(item.message,null)
@@ -644,6 +709,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     stopped = true
     generation++
     waiting.clear()
+    offRecall?.()
+    offRecall=null
+    for (const controller of receivingMedia.values()) controller.abort()
+    receivingMedia.clear()
+    recalled.clear()
+    droppedMedia.clear()
     if (typeof offDisposed === 'function') offDisposed()
     offDisposed = null
     offEssay?.()

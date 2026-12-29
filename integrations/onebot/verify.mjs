@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
+import { eventKey } from '../../engine/src/core/experience.js'
 
 export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture, advance }) {
   const load = name => import(pathToFileURL(resolve(root, 'lib', name + '.js')))
@@ -125,7 +126,42 @@ export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture,
     assert.equal(brain.speakStatus(id,windowId).state, 'cancelled')
     assert.equal(bridge.outbound.pendingSends.size, 0)
     assert.equal(frames.length, before)
-    return { states, races, frames:frames.length, reconnectAfterRefusal:frames.length - before }
+    const reconnectAfterRefusal=frames.length-before
+    if (process.argv.includes('--media')) {
+      const image={type:'image',data:{file:'sensitive-image.png',url:'https://fixture.invalid/secret',summary:'晚安'}}
+      for (const [idx,block,caption] of [[101,image,''],[102,image,'湖边的日落'],
+          [103,{type:'face',data:{id:'14'}},''],[104,{type:'mface',data:{url:image.data.url}},'']]) {
+        config.promptStyle=idx%2 ? 'plain':'tag'
+        const event={post_type:'message',message_type:'private',user_id:123,message_id:idx,time:1767272400,
+          sender:{nickname:'Fixture'},message:[block,...(caption?[{type:'text',data:{text:caption}}]:[])]}
+        const copy=structuredClone(event)
+        await bridge.handleInbound(event)
+        await idle()
+        assert.deepEqual(event,copy)
+        const receipt=brain.experience.seen(eventKey(windowId,'onebot:'+idx))
+        assert.ok(receipt,'未登记媒体 '+idx)
+        if (caption) assert.equal(brain.memory.get(receipt.memoryId).content,'['+windowId+'] '+caption)
+        else assert.equal(receipt.memoryId,null)
+        assert.equal(brain.clock.snapshot().asleep,false)
+        const prior=brain.experience.snapshot().revision
+        await bridge.handleInbound(event)
+        await idle()
+        assert.equal(brain.experience.snapshot().revision,prior)
+        if (caption) {
+          const recall=user_id=>connection.onFrame(Buffer.from(JSON.stringify({
+            post_type:'notice',notice_type:'friend_recall',user_id,message_id:idx,
+          })))
+          recall(456)
+          assert.equal(brain.memory.isDetached(receipt.memoryId),false)
+          recall(123)
+          assert.ok(brain.memory.isDetached(receipt.memoryId),'已验证的原窗撤回应收回配文')
+          await bridge.handleInbound(event)
+          await idle()
+          assert.equal(brain.experience.snapshot().revision,prior)
+        }
+      }
+    }
+    return { states, races, frames:frames.length, reconnectAfterRefusal }
   } finally {
     await bridge.stop()
     await bridge.outbound.auditChain

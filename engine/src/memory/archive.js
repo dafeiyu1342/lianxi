@@ -378,12 +378,12 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
     })
   }
 
-  function withdrawArchived(id) {
+  function withdrawArchived(id,actor='owner') {
     if (typeof id !== 'string' || !id.trim()) return { ok: false, reason: 'not-found' }
     const ids = transaction(() => {
       if (!archivedById.get(id)) return null
       const affected = invalidate(id)
-      audit?.record('archive_withdraw', { nodeId: id, payload: { actor: 'owner' } })
+      audit?.record('archive_withdraw', { nodeId: id, payload: { actor } })
       return affected
     })
     if (!ids) return { ok:false, reason:'not-found' }

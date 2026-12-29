@@ -8,7 +8,7 @@ export function groupSessionFallback(id) {
   return /^(?:[a-z0-9_]+[-:])*group(?:[-:]|$)/i.test(id.trim())
 }
 
-function parseTag(text, kind, target) {
+function parseTag(text, kind, target, sender) {
   let rest = text
   if (kind === 'private') {
     const prefix = rest.match(/^\[\d{2}:\d{2}\] /)
@@ -21,7 +21,7 @@ function parseTag(text, kind, target) {
     rest = rest.slice(prefix[0].length)
   }
   const opening = rest.match(TAG_OPEN)
-  if (!opening || (kind === 'private' && opening[1] !== target)) return null
+  if (!opening || (kind === 'private' && opening[1] !== target) || (sender && opening[1]!==sender)) return null
   const close = '\n</user_message>'
   if (!rest.endsWith(close)) return null
   const body = rest.slice(opening[0].length, -close.length)
@@ -29,11 +29,11 @@ function parseTag(text, kind, target) {
   return { text: body, eventId: opening[3] ? `onebot:${opening[3]}` : null }
 }
 
-function parsePlain(text, kind, target) {
+function parsePlain(text, kind, target, sender) {
   const lines = text.split('\n')
   if (lines.length < 2) return null
   const header = lines[0].match(PLAIN_HEADER)
-  if (!header) return null
+  if (!header || (sender && header[3]!==sender)) return null
   const isPrivate = header[4] === '私聊你'
   if ((kind === 'private') !== isPrivate || (kind === 'private' && header[3] !== target)) return null
   const indented = lines.slice(1)
@@ -44,13 +44,13 @@ function parsePlain(text, kind, target) {
 }
 
 /** Parse only framework-wrapped OneBot human input for a trusted host session. */
-export function oneBotInput(windowId, text) {
+export function oneBotInput(windowId, text, sender) {
   if (typeof windowId !== 'string' || typeof text !== 'string') return null
   const session = windowId.match(SESSION)
   if (!session) return null
   const kind = session[1]
   const target = session[2]
-  const parse = (input) => parseTag(input, kind, target) ?? parsePlain(input, kind, target)
+  const parse = (input) => parseTag(input, kind, target, sender) ?? parsePlain(input, kind, target, sender)
   if (!text.startsWith('【当前目标】')) return parse(text)
   let offset = 0
   while ((offset = text.indexOf('\n', offset)) !== -1) {

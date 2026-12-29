@@ -93,7 +93,7 @@ test('扣带回：第一次「不对劲」时从海马旁边长出来（不存�
 test('腹侧视觉区：图片描述消息种成「看到的」，巩固够了睡觉搬去视觉区', async () => {
   const { root, brain } = freshBrain()
   try {
-    await brain.receive({ windowId: 'A', payload: '[图片内容：一只橘猫趴在窗台上]' })
+    await brain.receive({ windowId: 'A', payload: '一只橘猫趴在窗台上', media: { kind:'image' } })
     const img = brain.tunnel.nodes.find((n) => n.origin === 'image')
     assert.ok(img, '图片消息应种成 origin=image')
     assert.equal(img.region, 'hippocampus', '新经历先进海马')

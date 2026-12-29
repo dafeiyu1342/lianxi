@@ -18,6 +18,7 @@ import { createExperience, visibleSessions, eventKey, sessionKey, groupSession }
 import { relationshipSignal } from './relationship.js'
 import { createExpressionStyle, containsExpressionCue } from './expression.js'
 import { currentFeeling } from './self-state.js'
+import { mediaInfo, mediaText } from './media.js'
 import { createTurnMemory } from './turn-memory.js'
 import { createOutreach, contactWindow, inSpeakWindow } from './outreach.js'
 import { SPEAK_TTL } from './contact-delivery.js'
@@ -76,12 +77,6 @@ import { createSerial } from './serial.js'
 import { createWillpower } from './willpower.js'
 import { createRollingBackup } from './rolling-backup.js'
 import { createDiagnostics, diagnosticFailure } from './diagnostics.js'
-
-// 图片消息（宿主/QQ 把图片转成文字描述放进 payload）：这类经历算「看到的」，巩固后去腹侧视觉区
-const IMAGE_TEXT = /\[图片(?:内容)?[：:]|\[图片\]/
-function isImagePayload(text) {
-  return IMAGE_TEXT.test(String(text || ''))
-}
 
 function destination(name,config,endpoint) {
   switch (name) {
@@ -638,7 +633,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 只对当前已准入的人类私聊开放。读取时不访问记忆库、联系记录或上一轮会话。
   function senseState(windowId) {
     if (!config.engineEnabled || !config.selfSenseEnabled || store.isOpen === false ||
-        !contactWindow(windowId) || !activeTurns.has(windowId) || activeTurns.get(windowId).turnSignal?.aborted) return ''
+        !contactWindow(windowId) || !activeTurns.has(windowId) || activeTurns.get(windowId).mediaOnly || activeTurns.get(windowId).turnSignal?.aborted) return ''
     return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
   }
   // 只把固定表达约束用于本轮原私聊。不会加载导出文件或把纠正原文交回模型。
@@ -747,7 +742,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (config.engineEnabled === false || store.isOpen === false ||
         typeof windowId !== 'string' || !windowId.trim()) return { ok: false, reason: 'unavailable' }
     const turn = activeTurns.get(windowId)
-    if (!turn || turn.turnSignal?.aborted) return { ok: false, reason: 'unavailable' }
+    if (!turn || turn.mediaOnly || turn.turnSignal?.aborted) return { ok: false, reason: 'unavailable' }
     if (query !== undefined && (containsSearchCredential(query) || copiesPrivateText(windowId,turn,query))) return { ok: false, reason: 'invalid' }
     const used = turn.searches || 0
     if (used >= MAX_TURN_SEARCHES) return { ok: false, reason: 'limit' }
@@ -759,6 +754,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (expectedSignal && turn?.turnSignal !== expectedSignal) return
     activeTurns.delete(windowId)
     cognition.forgetEvidence(windowId)
+    if (turn?.mediaOnly) return
     if (completed && turn?.receipt) turnMemory.finish(windowId,completed,turn.receipt)
     const accepted=!!turn?.receipt && (completed ? completed.turnId===turn.receipt.id : !turn.turnSignal)
     if (accepted && turn.skillReply && turn.skillEpoch===skills.epoch) {
@@ -1140,7 +1136,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const text = saved.content.startsWith(prefix) ? saved.content.slice(prefix.length) : saved.content
         const metadata = memoryMetadata(saved)
         const origin = metadata.recordType === 'work' || metadata.origin === 'self'
-          ? 'self' : isImagePayload(text) ? 'image' : 'user'
+          ? 'self' : saved.tags.some(tag=>tag.startsWith('media:')) ? 'image' : 'user'
         const recordType = metadata.recordType === 'work' ? 'work' : 'speech'
         const node = tunnel.plant(text, { id: memoryId, at, origin, recordType, emotion: tone ? JSON.parse(tone) : null })
         if (superseded(saved)) node.superseded = true
@@ -1228,20 +1224,23 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       bus.emit('automation:input', { windowId, invalid })
       return Promise.resolve({ ok: true, source: 'automation', routed: 'automation', ...(invalid ? { invalid: true } : {}) })
     }
-    if (!String(payload ?? '').trim()) return Promise.resolve({ ok: true, ignored: true })
+    const media = mediaInfo(opts.media)
+    const text = media ? mediaText(payload) : String(payload ?? '')
+    if (!media && !text.trim()) return Promise.resolve({ ok: true, ignored: true })
     // 先固定收件时的授权，排队、判读和回复期间重新打开开关也不能溯及这条消息。
-    const permit=skillInputPermit()
+    const mediaOnly=!!media && !text
+    const permit=mediaOnly ? null : skillInputPermit()
     const queued=Object.hasOwn(opts,'skillAtEnqueue') ? opts.skillAtEnqueue : permit
     const skillEpoch=permit && queued?.epoch===permit.epoch ? permit.epoch : null
-    const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload: String(payload ?? ''),
+    const input = { ...opts, windowId: windowId == null ? null : String(windowId), payload:text, media, mediaOnly,
       skillEpoch, modelConsent:skillEpoch!==null && permit.model && queued.model===true,
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     if (cancelled(input)) return Promise.resolve({ok:true,disabled:true})
     input.inputKey=eventKey(input.windowId,input.eventId)
-    input.reference=Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
-    const cloud=embedInputPermit()
+    input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
+    const cloud=mediaOnly ? null : embedInputPermit()
     input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===cloud ? cloud : null
-    const current=judgeInputPermit(input.windowId)
+    const current=mediaOnly ? null : judgeInputPermit(input.windowId)
     const seen=Object.hasOwn(opts,'judgeAtEnqueue') ? opts.judgeAtEnqueue : current
     input.judgeSignal=current && seen?.judge===current.judge ? current.judge : null
     if (input.judgeSignal) judgeHistory.set(input,intersectJudge(judgeHistory.get(current),judgeHistory.get(seen)))
@@ -1271,6 +1270,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (cancelled(input)) return { ok:true, disabled:true }
     const first=experience.seen(key)
     if (first) return duplicate(first)
+    if (input.mediaOnly) return commitMedia(input,key)
     experience.setProcessing(true)
     bus.emit('experience:processing', { processing: true })
     try {
@@ -1360,6 +1360,66 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return { ok: true, revision: next.head.revision }
   }
 
+  // 接线已核对原消息的发送者、号码及实际宿主会话。只撤同窗媒体配文，保留防重回执。
+  function withdrawMedia(windowId,eventId) {
+    if (store.isOpen===false || !/^onebot:-?\d{1,20}$/u.test(eventId)) return false
+    const id=experience.seen(eventKey(windowId,eventId))?.memoryId
+    if (!id) return false
+    const row=memory.get(id)
+    const source=row?.archived ? memory.vault.archivedItem(id,windowId) : row
+    if (source?.session!==windowId || !source.tags.some(tag=>tag.startsWith('media:'))) return false
+    return memory.vault.withdraw(id,'onebot').ok
+  }
+
+  // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
+  function acceptContact(windowId,withdrawnReminders,declined) {
+    if (handed && withdrawnReminders?.has(handed.requestId)) handed=null
+    const sessions = visibleSessions(config, windowId)
+    for (let i = speakQueue.length - 1; i >= 0; i--) {
+      const intent = speakQueue[i]
+      if (withdrawnReminders ? intent.windowId === windowId && withdrawnReminders.has(intent.requestId) :
+        sessions.includes(intent.windowId) && (declined || intent.kind === 'spontaneous')) speakQueue.splice(i, 1)
+    }
+    lastHumanWindow = windowId
+    firstUnscopedReply = false
+  }
+
+  // 无配文时只确认来信，不把占位符伪装成原话，不判读、查档、学习或调用云端。
+  function commitMedia(input,key) {
+    const {windowId,receivedAt:at,media,turnSignal}=input
+    const source=input.work || config.workModeEnabled ? 'work' : 'human'
+    const reason={image:'收到图片',sticker:'收到表情包',face:'收到表情'}[media.kind]
+    const before=coreState()
+    let next
+    store.exec('SAVEPOINT receive_media')
+    try {
+      wakeUpNow('called')
+      psyche.meet(at)
+      clock.meet()
+      outreach.observe(windowId,null,'',false,at)
+      next=experience.commit({key,at,windowId,source,memoryId:null,reason,expression:''},coreState())
+      store.exec('RELEASE receive_media')
+    } catch (error) {
+      store.exec('ROLLBACK TO receive_media; RELEASE receive_media')
+      restoreCore(before)
+      throw error
+    }
+    experience.loadState(next)
+    acceptContact(windowId)
+    const previous=activeTurns.get(windowId)
+    if (turnSignal && previous?.turnSignal===turnSignal) previous.media=true
+    else {
+      cognition.forgetEvidence(windowId)
+      activeTurns.delete(windowId)
+      activeTurns.set(windowId,{turnSignal,media:true,mediaOnly:true,blocked:true,priorRead:[],wrote:[]})
+      if (activeTurns.size>100) activeTurns.delete(activeTurns.keys().next().value)
+    }
+    const revision=next.head.revision
+    bus.emit('window:message',{windowId,payload:'',media})
+    bus.emit('experience:committed',{windowId,revision,memoryId:null,source,at})
+    return {ok:true,source:'human',routed:'human',revision,memoryId:null,mediaOnly:true}
+  }
+
   // SQLite 事务内不等待模型或 IO；原话、审计、回执和感受检查点共同提交。
   function commitHuman(input, key, judged, semantic, ticket) {
     const { windowId, payload, receivedAt: at, vetoFeel, userFeels, type = 'window:message' } = input
@@ -1367,7 +1427,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const work = input.work || config.workModeEnabled === true
     // 同一宿主回合可能连续收到多条真人消息，共用原有工具额度与最严格的回写范围。
     const previous=activeTurns.get(windowId)
-    const sameTurn=input.turnSignal && previous?.turnSignal===input.turnSignal
+    const sameFrame=input.turnSignal && previous?.turnSignal===input.turnSignal
+    const sameTurn=sameFrame && !previous.mediaOnly
     const workLocal = (sameTurn && previous.localReply) || workInstruction(payload, work)
     const source = work ? 'work' : 'human'
     const before = coreState()
@@ -1392,6 +1453,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         }
         memoryId = memory.add({ layer: 'contextual', content: '[' + windowId + '] ' + payload,
           session: windowId, createdAt: at, tags: ['origin:user', 'record:speech',
+            ...(input.media ? ['media:'+input.media.kind] : []),
             ...(workLocal ? ['scope:work'] : []),
             ...(correction?.bound ? ['bound-correction'] : []),
             ...(correction?.bound && correction.bareDate ? ['bound-ellipsis'] : []),
@@ -1493,21 +1555,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       irony:result.judged.feedback==='irony',
       mood:personal && !lookingBack ? {at,revision:next.head.revision,nuances:next.head.nuances,
         dims:{...result.gains},companion:result.companion} : null,
-      blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
+      media:!!input.media || !!(sameFrame && previous.media),blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
     if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
     const grant=judgeHistory.get(input)
     judgeHistory.set(activeTurns.get(windowId),sameTurn ? intersectJudge(grant,judgeHistory.get(previous)) : grant)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal, input, undefined, result.companion)
-    // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
-    if (handed && withdrawnReminders?.has(handed.requestId)) handed=null
-    const sessions = visibleSessions(config, windowId)
-    for (let i = speakQueue.length - 1; i >= 0; i--) {
-      const intent = speakQueue[i]
-      if (withdrawnReminders ? intent.windowId === windowId && withdrawnReminders.has(intent.requestId) :
-        sessions.includes(intent.windowId) && (declined || intent.kind === 'spontaneous')) speakQueue.splice(i, 1)
-    }
-    lastHumanWindow = windowId
-    firstUnscopedReply = false
+    acceptContact(windowId,withdrawnReminders,declined)
     // 先联想旧事，再把新经历种进网里，避免把刚收到的话当成已经想起的旧事。
     tunnel.clearUsed()
     let recalled = [], recalledState = null, novel = false
@@ -1522,7 +1575,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     if (memoryId) {
       const node = tunnel.plant(payload, {
-        id: memoryId, at, origin: isImagePayload(payload) ? 'image' : 'user', emotion: result.tone,
+        id: memoryId, at, origin: input.media ? 'image' : 'user', emotion: result.tone,
         joinAt: Math.min(0.95, 0.5 + 0.4 * (emotion.snapshot().dims.惊 || 0)),
       })
       if (correction && !correction.bound) {
@@ -1547,7 +1600,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const speech = { id: memoryId, content: '[' + windowId + '] ' + payload }
       void indexMemories(retained ? [speech, retained] : [speech],input.embedPermit)
     }
-    bus.emit(type, { windowId, payload })
+    bus.emit(type, { windowId, payload, ...(input.media ? {media:input.media} : {}) })
     const revision = next.head.revision
     bus.emit('experience:committed', { windowId, revision, memoryId, source, at })
     return { ok: true, source: 'human', routed: 'human', revision, memoryId }
@@ -2482,7 +2535,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (config.engineEnabled === false || turn?.turnSignal?.aborted) return null
     const accept = () => experience.acceptReply(windowId, eventId)
     // 工具前的过渡文本只登记事件编号，不作为最终回答参与习惯、偏好或后果学习。
-    if (options.intermediate) { accept(); return null }
+    if (options.intermediate || turn?.media) { accept(); return null }
     if (!expressionStyle.reply(options.windowId, text, accept, turn?.localReply)) return null
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')
@@ -2813,6 +2866,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const brain = {
     auxAvailable:auxiliary.available, interruptAux, auxCatalogChanged,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
+    withdrawMedia,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

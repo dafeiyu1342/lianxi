@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createNerve } from '../src/nerve.js'
 import { createBrain } from '../../engine/src/core/brain.js'
+import { eventKey } from '../../engine/src/core/experience.js'
 import * as route from '../../engine/src/core/nerve-route.js'
 
 if (process.argv[2] !== '--root' || !process.argv[3]) throw new Error('expected --root <DSH package directory>')
@@ -95,6 +96,22 @@ try {
   assert.equal(second.sentAt, null)
   assert.equal(requests, 1)
   offReject()
+  if (process.argv.includes('--media')) {
+    const image = {type:'image',attachment:{attachmentId:'b'.repeat(64),mediaType:'image/png',
+      width:2,height:2,bytes:128,name:'private-fixture.png'}}
+    for (const [id,caption] of [['image-only',''],['with-caption','窗台的花开了']]) {
+      const input={id,role:'user',source:{kind:'user'},content:[image,...(caption?[{type:'text',text:caption}]:[])]}
+      const before=structuredClone(input)
+      handle.agent.followup(input)
+      await handle.agent.whenIdle()
+      assert.deepEqual(input,before)
+      const receipt=brain.experience.seen(eventKey(windowId,id))
+      assert.ok(receipt)
+      if (caption) assert.equal(brain.memory.get(receipt.memoryId).content,'['+windowId+'] '+caption)
+      else assert.equal(receipt.memoryId,null)
+      assert.deepEqual(handle.agent.session.snapshotEvents().find(e=>e.type==='user/message' && e.data.id===id).data.content,input.content)
+    }
+  }
   let onebot
   if (process.argv[4] === '--onebot') {
     const { verifyOneBot } = await import('../../integrations/onebot/verify.mjs')

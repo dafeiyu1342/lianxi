@@ -189,6 +189,22 @@ test('保密约束只保护真实短字段，不误拦字段名称对应的公�
   assert.ok(calls()>before)
 })
 
+test('明示保密的短地址和其他字段只保护实际值，单独的字段名称仍可检索', async t=>{
+  const {admit,exec,calls}=setup(t)
+  for(const key of ['家庭住址','家庭地址','住址','地址','昵称','姓名','病历','病史','名字']) {
+    await admit('private','我的'+key+'是柳巷（请保密）。')
+    const before=calls()
+    assert.equal(await exec('private',{query:'柳巷 附近咖啡馆'}),'Invalid search query',key)
+    assert.equal(calls(),before)
+    await exec('private',{query:key+'的英文怎么说'})
+    assert.ok(calls()>before,key)
+  }
+  await admit('private','柳巷请保密')
+  const before=calls()
+  assert.equal(await exec('private',{query:'柳巷 地图'}),'Invalid search query')
+  assert.equal(calls(),before)
+})
+
 test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{
   const {admit,exec,calls}=setup(t)
   await admit('mixed','我家住在合成街海棠小区三号楼。请查一下北京故宫博物院开放时间。')

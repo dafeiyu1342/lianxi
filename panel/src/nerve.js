@@ -27,6 +27,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const delivered = new Map()
   // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不拿旧件学习或复盘。
   const reviewTickets=new Map()
+  // 原生 followup 允许省略编号，取件前沿用同一冻结对象。只凭对象、原 Session 和原文校验一次。
+  let unnumbered=new WeakMap()
   const witnessedInboxes=new Map()
   const legacySessions=new WeakSet()
   let lostWindow=false
@@ -44,7 +46,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   // 只在起笔时查看宿主公开队列。旧授权票据可能长期保留，不能把它们当成在排队。
   const waiting = new Map()
   let offEssay, offDisposed, offTargets
-  function essayKey(id, msg) {
+  function pendingKey(id, msg) {
     if (msg?.id) return ticketKey(id,msg)
     const input = inputFor(id,msg)
     return input && JSON.stringify([id,null,fingerprint(msg,input)])
@@ -52,7 +54,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function waitForHuman(id, msg, claim, owner) {
     if (stopped || !brain.watchEssayInbox) return
     offEssay ??= brain.watchEssayInbox(hasWaitingHuman)
-    waiting.set(essayKey(id,msg), { id, claim, owner:ownerRef(owner), at:performance.now() })
+    waiting.set(pendingKey(id,msg), { id, claim, owner:ownerRef(owner), at:performance.now() })
     if (waiting.size > 512) waiting.delete(waiting.keys().next().value)
   }
   function freshHuman(id, msg) {
@@ -92,20 +94,22 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
     // 首次见到宿主或有未处理的凭据被挤出时才核对历史，不在普通收件热路径扫描会话。
     const lost=witnessedInboxes.get(windowId)
-    const priorIds=new Set()
+    const priorKeys=new Set()
     let uncertain=lost
     if ((first || lost) && typeof session?.snapshotEvents==='function') {
       try {
         for (const prior of session.snapshotEvents()) {
           if (prior===event || (event.seq!=null && prior.seq===event.seq)) break
-          if (prior.type==='user/message') priorIds.delete(prior.data.id)
+          if (prior.type==='user/message') priorKeys.delete(pendingKey(windowId,prior.data))
           if (prior.type!=='agent/inbox/spliced') continue
-          for (const msg of prior.data.inserted) if (msg.id) priorIds.add(msg.id)
+          for (const msg of prior.data.inserted) {
+            const key=pendingKey(windowId,msg)
+            if (key) priorKeys.add(key)
+          }
         }
         uncertain=false
         witnessedInboxes.set(windowId,false)
-        for (const id of priorIds) {
-          const key=ticketKey(windowId,{id})
+        for (const key of priorKeys) {
           if (!reviewTickets.has(key)) saveTicket(key,null)
         }
       } catch {
@@ -126,12 +130,22 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         ticket.claimed=false
         continue
       }
-      const seen=uncertain || priorIds.has(msg.id) || reviewTickets.has(key) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
+      const pending=key || pendingKey(windowId,msg)
+      const seen=uncertain || priorKeys.has(pending) || reviewTickets.has(pending) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
       if (!seen) { waitForHuman(windowId,msg,undefined,session); interrupt=true }
-      if (key) saveTicket(key,seen ? null : {
-        proof:fingerprint(msg,input),skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.(windowId),embed:brain.embedInputPermit?.(),
+      const issue=()=>({
+        proof:fingerprint(msg,input),skill:key ? brain.skillInputPermit?.() : null,
+        judge:brain.judgeInputPermit?.(windowId),embed:brain.embedInputPermit?.(),
         reference:brain.referencePermit?.(windowId,input.text),
       })
+      if (key) saveTicket(key,seen ? null : issue())
+      else if (Object.isFrozen(msg) && session && typeof session==='object') {
+        // 唯一的正向凭据是原对象。摘要只阻止中止后复制退回的旧件领取新权限。
+        saveTicket(pending,null)
+        unnumbered.set(msg,seen || unnumbered.has(msg) ? null : {
+          ...issue(),owner:ownerRef(session),work:brain.config?.workModeEnabled===true,
+        })
+      }
     }
     if (interrupt && enabled()) brain.interruptEssay?.()
   }
@@ -268,16 +282,21 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (current && !current.framed && current.received) finishInput(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId),agent ?? session)
     const inboxKey=ticketKey(windowId,msg)
-    const saved=reviewTickets.get(inboxKey)
-    const ticket=saved && saved.proof!==fingerprint(msg,input) ? null : saved
+    const saved=inboxKey ? reviewTickets.get(inboxKey) : unnumbered.get(msg)
+    if (!inboxKey && saved) unnumbered.set(msg,null)
+    const ticket=saved && (saved.proof!==fingerprint(msg,input) ||
+      (!inboxKey && saved.owner.deref()!==session)) ? null : saved
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
-      workAtEnqueue:brain.experience?.queuedWork?.(windowId, msg.id),
+      workAtEnqueue:ticket?.work===true || brain.experience?.queuedWork?.(windowId, msg.id),
       skillAtEnqueue:ticket?.skill,
       ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
         judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
       } : {}),
       turnSignal:turn.lifetime.signal })
-    if (result?.ok && !result.disabled && !result.ignored && reviewTickets.get(inboxKey)===saved) reviewTickets.delete(inboxKey)
+    if (result?.ok && !result.disabled && !result.ignored) {
+      if (!inboxKey) reviewTickets.delete(pendingKey(windowId,msg))
+      else if (reviewTickets.get(inboxKey)===saved) reviewTickets.delete(inboxKey)
+    }
     // 旧宿主可能连续投递。前件仍按序入账，不能在后件到达后继续持有本轮工具权限。
     if (turn !== active.get(windowId)) {
       if (!turn.framed && !turn.lifetime.signal.aborted) {
@@ -337,7 +356,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (turn) turn.owner = ownerRef(input.agent)
     try { return await admitStep(input,next,stale) }
     finally {
-      if (waiting.size && !stale()) for (const msg of input.messages ?? []) waiting.delete(essayKey(id,msg))
+      if (waiting.size && !stale()) for (const msg of input.messages ?? []) waiting.delete(pendingKey(id,msg))
     }
   }
 
@@ -407,7 +426,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         }
       }
       if (type === 'turn/end' && event.data?.turn !== undefined) clearWaiting(windowId,event.data.turn)
-      if (type === 'user/message') waiting.delete(essayKey(windowId,event.data))
+      if (type === 'user/message') waiting.delete(pendingKey(windowId,event.data))
       if (type === 'agent/inbox/spliced') {
         markWork(windowId, event.data.inserted)
         recordTickets(windowId,event,subject?.session ?? subject)
@@ -590,8 +609,9 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     try {
       offDiscard = ctx.on('agent/inbox/discarded', item => {
         if (disposed.has(item.agent)) return
-        waiting.delete(essayKey(sessionId(item.agent),item.message))
-        reviewTickets.delete(ticketKey(sessionId(item.agent),item.message))
+        waiting.delete(pendingKey(sessionId(item.agent),item.message))
+        reviewTickets.delete(pendingKey(sessionId(item.agent),item.message))
+        if (unnumbered.has(item.message)) unnumbered.set(item.message,null)
         delivery.discarded(item)
         releaseWork(sessionId(item.agent), item.message)
       })
@@ -630,6 +650,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     offTargets?.()
     offTargets = null
     reviewTickets.clear()
+    unnumbered=new WeakMap()
     witnessedInboxes.clear()
     if (typeof off === 'function') off()
     off = null

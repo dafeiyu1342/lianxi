@@ -21,6 +21,7 @@
 //   POST /api/lianxi/config   → 精确字段合并写配置
 //   GET/POST /api/lianxi/evolution → 仅宿主所有者可读写回复参数审批
 //   GET/POST /api/lianxi/skill-evolution → 仅同源所有者可审阅技能草案
+//   POST /api/lianxi/portable → 同源所有者按条目导出留念或离线迁移包
 //   POST /api/lianxi/secret   → 写密钥明文（响应只回掩码）；body 可带 name：main（默认）| image | search
 
 import { readFile } from 'node:fs/promises'
@@ -39,6 +40,7 @@ import { registerSkillEvolution } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { studioAction, paintingResource } from './studio.js'
+import { portableAction } from './portable.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
 
@@ -653,6 +655,10 @@ export async function apply(ctx, config) {
     kind:'exact',path:API_BASE+'/studio',auth:'required',
     handler:ownerPost(engine,studioAction(engine,sendJson)),
   }),'lianxi-panel: 本子和画室')
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact',path:API_BASE+'/portable',auth:'required',
+    handler:ownerPost(engine,portableAction(engine,owner,sendJson)),
+  }),'lianxi-panel: 留念与迁移')
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/painting',auth:'required',
     resource:paintingResource(engine,owner),

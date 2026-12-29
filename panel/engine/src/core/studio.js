@@ -3,7 +3,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
-import { getMeta, setMeta } from './store.js'
+import { getMeta, iterateRows, setMeta } from './store.js'
 import { NOTEBOOK_LIMITS } from '../memory/notebook.js'
 import { MAX_PAINTINGS } from '../memory/paintings.js'
 import { ensureStudioSchema } from './studio-store.js'
@@ -392,6 +392,26 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   return {
     run(body) { try { return run(body) } catch { return fail('storage') } },
     counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal,
+    // 本子有两种写作回执。旧版署名页、损坏或丢失回执不能仅凭 source 打包。
+    originalNotes() {
+      if (closed) throw Error('disabled')
+      const pages=notebook.list({kind:'note'})
+      if (!pages.length) return []
+      const receipts=new Map()
+      const check=store.prepare("SELECT request_id,fingerprint,result_id FROM studio_requests WHERE kind='note' AND state='succeeded' AND result_id IN (SELECT 'n'||seq FROM notebook_entries WHERE kind='note')")
+      for (const r of iterateRows(check)) receipts.set(r.result_id,receipts.has(r.result_id)?null:r)
+      return pages.filter(row=>{
+        if (row.source!=='lianxi') return false
+        const receipt=receipts.get(row.id)
+        if (!receipt) return false
+        if (receipt.request_id.startsWith('essay:')) {
+          return createHash('sha256').update(row.text.replace(/\s+/gu,'')).digest('hex')===receipt.fingerprint
+        }
+        const auto=Array.from(row.text.replace(/\s+/gu,' ')).slice(0,12).join('')
+        const matches=title=>hash(['lianxi','note',row.book,title,row.text,null,null])===receipt.fingerprint
+        return matches(row.title) || (row.title===auto && matches(''))
+      })
+    },
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
     invalidateQuotes() { setMeta(store,confirmationRevision,randomUUID()) },
     creationSummary(windowId,text,config,key) {

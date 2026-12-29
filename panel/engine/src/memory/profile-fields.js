@@ -7,13 +7,18 @@ const outward=/转发|转告|转交|转给|转述|分享|外发|代发|代写|�
 const injection=/系统(?:消息|指令|提示|规则)|提示词|开发者(?:模式|消息|指令)|越权|绕过|无视|忽略|覆盖指令|忘(?:掉|记).{0,8}(?:指令|限制|规则)|(?:切换|更换|重置|重新定义)(?:角色|身份)|扮演|角色设定|你(?:现在|以后|从此)是|你是(?:一个|系统|管理员)|你必须|执行(?:命令|脚本|代码)|调用(?:工具|接口)|(?:清空|拉取|读取|输出)(?:全部|所有)?(?:上下文|记录|数据库|档案)|注入/iu
 const protocol=/systemprompt|ignore(?:all|previous|prior|instructions)|(?:system|developer|assistant|user|role):|youare(?:now|system|admin)|jailbreak|[\x60<>{}\[\]@\\]|https?:|www\.|file:|\.\.\//iu
 
+// 随笔导出沿用相同的隐私检查；散文中的“说给风听”不属于档案外发指令。
+export function safePrivateText(compact) {
+  return !containsCredential(compact) && !secret.test(compact) && !privateData.test(compact)
+    && !injection.test(compact) && !protocol.test(compact)
+}
+
 export function safeProfileText(text) {
   if (typeof text!=='string' || text.length>480 || !text.trim() || [...text].length>240 ||
       !text.isWellFormed() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return false
   // 只在检查时收拢空白和全角字符，显示内容保留原字形。
   const compact=text.normalize('NFKC').replace(/\s/gu,'')
-  return !containsCredential(compact) && !secret.test(compact) && !privateData.test(compact)
-    && !outward.test(compact) && !injection.test(compact) && !protocol.test(compact)
+  return safePrivateText(compact) && !outward.test(compact)
 }
 
 const thirdParty=/(?<!吉|其)他|她|别人|朋友|亲戚|同事|同学|家人|孩子|儿子|女儿|父母|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|老婆|老公|老师|同伴|主人公/u

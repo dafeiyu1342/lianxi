@@ -154,7 +154,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
     return get(id)
   }
 
-  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}, reply = false) {
+  function list({ layer = null, limit = 100, filter = null, sessions, containsAny = [], tagAny = [] } = {}, reply = false, start = 0) {
     const unlimited = limit === null || limit === Infinity
     if (!unlimited && (!Number.isFinite(limit) || limit <= 0)) return []
     const clauses = [reply && sessions ? `(silenced = 0 OR (layer='contextual' AND id IN
@@ -193,7 +193,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?')
     const result = []
     const batch = (filter || unlimited) ? 200 : limit
-    for (let offset = 0; ; offset += batch) {
+    for (let offset = start; ; offset += batch) {
       const rows = stmt.all(...args, batch, offset)
       for (const row of rows) {
         const item = hydrate(row)
@@ -202,6 +202,21 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
         if (!unlimited && result.length === limit) return result
       }
       if (rows.length < batch) return result
+    }
+  }
+
+  // 夜间分段扫描复用 list 的排序，每次让步前都已取完当前页，不跨轮持有游标。
+  async function contextualInTurns(filter, pause, limit = null) {
+    const result = []
+    const size = 96
+    for (let start = 0; ; start += size) {
+      if (!await pause()) return null
+      const page = list({layer:'contextual', limit:size}, false, start)
+      for (const item of page) {
+        if (filter(item)) result.push(item)
+        if (result.length === limit) return result
+      }
+      if (page.length < size) return result
     }
   }
 
@@ -417,7 +432,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   }
 
   return { add, get, getForSessions, getForReply, update, list, listForReply: opts => list(opts,true),
-    all, silence, reactivate, touch, count, version, transaction, validParents, isDetached,
+    all, contextualInTurns, silence, reactivate, touch, count, version, transaction, validParents, isDetached,
     affairs, affairState, held, tiers: cold.tiers, vault,
     archiveDue: cold.sweep, archiveDecision: cold.decision, archiveMatches: cold.find, archivedForReply: cold.archivedForReply }
 }

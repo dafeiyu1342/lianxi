@@ -67,7 +67,7 @@ const round = (v) => Math.round(v * 100) / 100
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
 
 // 旧版 tokens（保留原接口：chars + 整段词，确保已有测试不变）
-// 纯函数、每次 plant 要对全部已有节点各算一遍：按文本记下来（返回只读数组，调用方只遍历 / includes）
+// 按文本记住去重后的只读数组。种植时只为本次新文本建立一份查询集合。
 const tokenMemo = new Map()
 function tokens_old(text) {
   const key = String(text || '')
@@ -89,12 +89,14 @@ function tokens_old_raw(text) {
 
 // 亲和度：共享 token 越多越亲（对齐虚穹枢 affinity link 分）
 function affinityScore(a, b) {
-  const ta = tokens_old(a)
+  return affinityWith(new Set(tokens_old(a)), b)
+}
+function affinityWith(ta, b) {
   const tb = tokens_old(b)
-  if (ta.length === 0 || tb.length === 0) return 0
+  if (!ta.size || !tb.length) return 0
   let shared = 0
-  for (const t of ta) if (tb.includes(t)) shared++
-  return shared / Math.min(ta.length, tb.length)
+  for (const t of tb) if (ta.has(t)) shared++
+  return shared / Math.min(ta.size, tb.length)
 }
 
 // 亲和度 → 隧道长度（越亲越短）
@@ -151,7 +153,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   // 贴合（contacts）：贴在一起的两个神经元，激活传过去不损耗（长度 0、宽度无限），彼此不再长隧道；
   // 连成一片的就是一「团」（group），同一团里的互为对手（竞争抑制时先压相似的重复）。
   let contacts = []                        // [[a, b], …]
-  let contactIndex = null                  // 懒建的索引：{ keys: Set, adj: Map }；contacts 变了置空
+  let contactIndex = null                  // 追加只更新两端，删除或整批替换时重建
   let scars = []                           // 疤：隧道褪断的地方留下的记录 {a,b,length,width,uses,at}；再连上时照着疤找回一部分原来的强度
   const detours = {}                       // pairKey → 从一头绕道读到另一头的次数；绕够了两头之间直接长出捷径（对齐原版 detours）
   let usedTunnels = new Set()
@@ -222,11 +224,20 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   // ---- 贴合 ----
   function contactIdx() {
-    if (contactIndex) return contactIndex
+    // contacts 仍是旧接口暴露的数组，外部清空后不能沿用原有贴合。
+    if (contactIndex && contactIndex.keys.size === contacts.length) return contactIndex
     const keys = new Set()
     const adj = new Map()
     const link = (x, y) => { const l = adj.get(x); if (l) l.push(y); else adj.set(x, [y]) }
-    for (const [a, b] of contacts) { keys.add(pairKey(a, b)); link(a, b); link(b, a) }
+    const add = (a, b) => { keys.add(pairKey(a, b)); link(a, b); link(b, a) }
+    for (const [a, b] of contacts) add(a, b)
+    contactIndex = { keys, adj, add, comp: null }
+    return contactIndex
+  }
+  function contactGroups() {
+    const index = contactIdx()
+    if (index.comp) return index.comp
+    const { adj } = index
     // 连通分量一次算好：id → 这一团（排好序的成员数组，同一团共用同一个数组）；竞争抑制里会反复问
     const comp = new Map()
     for (const start of adj.keys()) {
@@ -238,26 +249,29 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       }
       members.sort()
     }
-    contactIndex = { keys, adj, comp }
-    return contactIndex
+    index.comp = comp
+    return comp
   }
   /** 两个神经元贴在一起吗。 */
   function touching(a, b) { return contactIdx().keys.has(pairKey(a, b)) }
   function addContact(a, b) {
-    if (a === b || touching(a, b)) return false
+    if (a === b) return false
+    const index = contactIdx()
+    if (index.keys.has(pairKey(a, b))) return false
     contacts.push([a, b])
-    contactIndex = null
+    index.add(a, b)
+    index.comp = null
     return true
   }
   /** 贴成一片的这一团（含自己），按编号排；没贴着谁就只有自己。 */
   function group(id) {
-    const g = contactIdx().comp.get(id)
+    const g = contactGroups().get(id)
     return g ? [...g] : [id]
   }
   /** 两个是不是在同一团里（竞争时互为对手）。 */
   function sameGroup(a, b) {
     if (a === b) return false
-    const { comp } = contactIdx()
+    const comp = contactGroups()
     const g = comp.get(a)
     return !!g && g === comp.get(b)
   }
@@ -294,10 +308,12 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 空壳复用（对齐虚穹枢 _vessel）：同脑区里，旧隧道都暗了的空壳，优先和附近连得多的那个。 */
   function findShell(region, near) {
+    const candidates = nodes.filter((m) => m.shell && m.region === region)
+    if (!candidates.length) return null
     // 空壳的旧隧道还亮着的不能用：装进新东西会和旧的连接混在一起
     const lit = new Set()
     for (const t of tunnels) if (!t.dormant) { lit.add(t.a); lit.add(t.b) }
-    const shells = nodes.filter((m) => m.shell && m.region === region && !lit.has(m.id))
+    const shells = candidates.filter((m) => !lit.has(m.id))
     if (!shells.length) return null
     const nearSet = new Set(near.map((o) => o.id))
     const ties = (m) => tunnels.filter((t) => (t.a === m.id && nearSet.has(t.b)) || (t.b === m.id && nearSet.has(t.a))).length
@@ -364,9 +380,10 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     // 和谁连（不连沉默的旧份、也不连空壳）：最像的排前面
     const near = []
     const affOf = new Map()
+    const incoming = new Set(tokens_old(text))
     for (const other of nodes) {
       if (other.copyOf || other.shell) continue
-      const aff = affinityScore(text, other.text)
+      const aff = affinityWith(incoming, other.text)
       if (aff >= RULES.linkAt) { near.push(other); affOf.set(other.id, aff) }
     }
     near.sort((x, y) => affOf.get(y.id) - affOf.get(x.id))
@@ -807,14 +824,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (!merged.length) return 0
     removeTunnels(merged)
     // 本批只需判重，下一次查询时再重建完整的连通分量。
-    const keys = contactIdx().keys
-    for (const { a, b } of merged) {
-      const key = pairKey(a, b)
-      if (a === b || keys.has(key)) continue
-      keys.add(key)
-      contacts.push([a, b])
-      contactIndex = null
-    }
+    for (const { a, b } of merged) addContact(a, b)
     return merged.length
   }
 

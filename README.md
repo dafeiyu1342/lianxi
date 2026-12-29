@@ -4,7 +4,10 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.6<!--/v--> · 整合预览</p>
+<p align="center">独立实验 · <a href="docs/design/ALARM-SLICES.md">分段夜间整理与恢复验证</a> · 基于 v<!--v-->1.5.0-preview.6<!--/v--></p>
+
+> 这是独立实验分支。版本号沿用测试基线，未发布为安装包。日常安装请使用[主分支](https://github.com/dafeiyu1342/lianxi/tree/main)。
+
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·

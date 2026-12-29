@@ -287,10 +287,31 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
   // ---- reflect：碎片 → 心智模型（过治理闸） ----
   // 规则版：从多条 jot 碎片里找「反复出现的对象 + 稳定的述谓」，
   // 归纳成一条「对某人的认识/一条约定」。LLM 接上后换成真归纳。
+  function selectJot(pending) {
+    return m => !pending?.has(m.id) && !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
+        && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m))
+  }
+
   function reflect({ pending } = {}) {
-    const jots = memory.list({ layer: 'contextual', limit: null,
-      filter: (m) => !pending?.has(m.id) && !superseded(m) && !linkedCorrection(m) && (m.tags || []).includes('jot') && !(m.tags || []).includes('origin:self')
-        && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m)) })
+    const work = reflectJots(memory.list({layer:'contextual',limit:null,filter:selectJot(pending)}))
+    let step = work.next()
+    while (!step.done) step = work.next()
+    return step.value
+  }
+
+  async function reflectInTurns({ pending, pause, plant }) {
+    const jots = await memory.contextualInTurns(selectJot(pending),pause)
+    if (!jots) return { interrupted:true }
+    const work = reflectJots(jots, plant)
+    let step = work.next()
+    while (!step.done) {
+      if (!await pause()) return { interrupted:true }
+      step = work.next()
+    }
+    return step.value
+  }
+
+  function* reflectJots(jots, plant) {
     if (jots.length < 2) return { reflected: 0 }
 
     // 各窗口分开归纳：不同窗口的原话不合成同一个心智模型。
@@ -333,13 +354,15 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
       const r = memory.transaction ? memory.transaction(write) : write()
       if (!r.id) continue
       reflected += group.length
-      if (r.id) nodes.push(r.id)
+      plant?.(r.id)
+      nodes.push(r.id)
       allPatterns.push(...patterns)
+      yield   // 仅在本窗已提交并完成关联后才能处理其他事件
     }
     return reflected ? { reflected, node: nodes[0], nodes, patterns: allPatterns } : { reflected: 0 }
   }
 
-  return { retain, recall, reflect, buildIndex, judge, IMPORTANCE }
+  return { retain, recall, reflect, reflectInTurns, buildIndex, judge, IMPORTANCE }
 }
 
 // 粗模式抽取：中文主体 + 述谓（不依赖分词库）

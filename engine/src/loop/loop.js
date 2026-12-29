@@ -78,7 +78,6 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
 
     // 睡着：到此为止。原来睡着也掷 urge 骰子，museCalls 空转狂涨还返回 awake/urge。
     if (asleep) return { state: 'asleep', urge: urge() }
-    if (pauseActions) return { state:'resting', urge:urge() }
 
     // 「找点新鲜的」闭环：被抓住（engagement 够高）或无聊退到阈值以下 → 这欲望算满足了，
     // 别留着虚抬 desire.level/urge（原来只生不满足，无聊退了欲望还挂着、甚至在求不得窗口越长越高）。
@@ -103,7 +102,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
     }
 
     // 醒着：urge 超过阈值 + 概率命中，才"起身做事"
-    if (drive > URGE_THRESHOLD && random() < drive) {
+    if (!pauseActions && drive > URGE_THRESHOLD && random() < drive) {
       museCalls++
       const action = chooseAction(frame)
       return { state: 'awake', urge: drive, action, museCalls, reason: 'urge' }

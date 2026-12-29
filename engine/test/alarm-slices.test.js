@@ -601,3 +601,24 @@ test('强制入睡后未释放的整理任务不能遮盖真实睡态',async t=>
   assert.ok((await job).interrupted)
   assert.deepEqual(response,{ok:false,reason:'asleep'})
 })
+
+test('整理不触发新的自主动作，原先的休息仍会正常到期',async t=>{
+  const {b,advance}=setup(t)
+  const gate=Promise.withResolvers()
+  b.config.embedMode='local'
+  b.embedder.index=()=>gate.promise
+  b.loop.rest(1)
+  const before=b.loop.status()
+  assert.ok(before.resting)
+  const job=b.maybeDeepTidy()
+  for(let i=0;i<65;i++){
+    advance(1000)
+    await b.tickAll()
+  }
+  const state=b.status().loop
+  gate.resolve(0)
+  assert.ok((await job).offline)
+  assert.equal(state.resting,false)
+  assert.equal(state.museCalls,before.museCalls)
+  assert.equal(b.pendingSpeak(),0)
+})

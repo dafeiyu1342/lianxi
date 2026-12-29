@@ -40,7 +40,6 @@ import { registerSkillEvolution } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { studioAction, paintingResource } from './studio.js'
-import { portableAction } from './portable.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
 
@@ -655,9 +654,20 @@ export async function apply(ctx, config) {
     kind:'exact',path:API_BASE+'/studio',auth:'required',
     handler:ownerPost(engine,studioAction(engine,sendJson)),
   }),'lianxi-panel: 本子和画室')
+  // 宿主会在定位引擎之前先读取插件入口。只有主人真正打开清单才加载随包格式校验。
+  let portable
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/portable',auth:'required',
-    handler:ownerPost(engine,portableAction(engine,owner,sendJson)),
+    handler:ownerPost(engine,async (req,res,peer,body)=>{
+      if (!portable) {
+        try {
+          const {portableAction}=await import('./portable.js')
+          portable ??= portableAction(engine,owner,sendJson)
+        } catch { return sendJson(res,503,{ok:false,reason:'unavailable'}) }
+        if (!owner(peer)) return sendJson(res,403,{ok:false,reason:'forbidden'})
+      }
+      return portable(req,res,peer,body)
+    }),
   }),'lianxi-panel: 留念与迁移')
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/painting',auth:'required',

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {cpSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath,pathToFileURL} from 'node:url'
 import {apply} from '../panel/src/index.js'
 import {createBrain} from '../engine/src/index.js'
 import {createStudio} from '../engine/src/core/studio.js'
@@ -16,7 +16,7 @@ import {invokeRoute,TEST_OWNER as owner} from '../panel/test/mock-http.mjs'
 
 const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 const local='/api/lianxi/'
-async function fixture(t,observe) {
+async function fixture(t,observe,install=apply) {
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-export-'))
   const effects=[],routes=new Map(),tools=new Set()
   t.after(async()=>{
@@ -54,7 +54,7 @@ async function fixture(t,observe) {
     add('self','颜色','蓝色')
     add('project','目标','种三朵花','花园')
   } finally { brain.studio.close();brain.store.close() }
-  await apply({
+  await install({
     webServer:{register(r){routes.set(r.path,r);return ()=>routes.delete(r.path)}},
     tools:{register(tool){tools.add(tool.name);return ()=>tools.delete(tool.name)}},
     effect(fn){const off=fn();if(off)effects.push(off)},
@@ -71,6 +71,20 @@ async function fixture(t,observe) {
 
 const list={action:'list'}
 const submit=(items,format='transfer')=>({action:'export',format,confirmed:true,keys:items.map(x=>x.key)})
+
+test('宿主指定外部引擎但未附导出依赖时，仅导出不可用，面板仍能访问',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'lx-entry-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const src=fileURLToPath(new URL('../panel/',import.meta.url))
+  cpSync(join(src,'package.json'),join(dir,'package.json'))
+  cpSync(join(src,'src'),join(dir,'src'),{recursive:true})
+  const entry=await import(pathToFileURL(join(dir,'src/index.js')))
+  const call=await fixture(t,null,entry.apply)
+  const res=await call(list)
+  assert.equal(res.status,503)
+  assert.deepEqual(await res.json(),{ok:false,reason:'unavailable'})
+  assert.equal((await call({action:'notes.list'},{route:'studio'})).status,200)
+})
 
 test('留念和迁移只开放同源主人 POST，不接受默认全选、重复、额外字段或路径',async t=>{
   const call=await fixture(t)

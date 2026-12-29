@@ -2767,13 +2767,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function moodState(windowId) {
     const turn=activeTurns.get(windowId)
     const own=turn && !turn.blocked && !turn.localReply && !turn.turnSignal?.aborted ? turn.mood : null
-    const view=experience.view(windowId)
+    // 当前引擎已按窗检查过这三个字段。明确表示无记录，不能与旧接口缺字段混用。
+    const view={at:null,nuances:[],lingering:null,...experience.view(windowId)}
     const {engineEnabled,feelEnabled,liveMoodEnabled,workModeEnabled,emotionExpression}=config
     const state={config:{engineEnabled,feelEnabled,liveMoodEnabled,workModeEnabled,emotionExpression},
       clock:clock.snapshot(),experience:view}
-    if (!own || now()<own.at || now()-own.at>=30*60000) return state
+    const age=own && now()-own.at
+    if (!own || age<0 || age>=30*60000) return state
     return {...state,irony:turn.irony,emotion:{dims:own.dims},companion:own.companion,
       experience:{...view,at:own.at,revision:own.revision,nuances:own.nuances}}
+  }
+
+  // 主动联系只需要这些字段。局部语言统计仅在旧版完整提示明确读取时构造。
+  function styleState(windowId) {
+    return {
+      config:{workModeEnabled:config.workModeEnabled,feelEnabled:config.feelEnabled},
+      experience:experience.view(windowId),quiet:experience.quiet(windowId),
+      expressionStyle:expressionStyle.read(windowId),clock:clock.snapshot(),
+    }
   }
 
   function promptState(windowId) {
@@ -2817,11 +2828,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       experience: current,
       emotion: frame,
       self: self.snapshot(),
-      consequence: consequence.snapshot(),
+      ...(!countsOnly && {consequence:consequence.snapshot()}),
       sleeping: { asleep: clockView.asleep, sinceMs: sleepSince, ...sleepStats, woke: { ...sleepStats.woke } },
       // model：规则 / 模型各用了几次（规矩 2.5 / 2.6 的计数），connected 是「真的接上并且在用」
       model: { ...modelUse, ...model.status() },
-      voice: { ...voice.snapshot(), closeness: psyche.closeness(), prompt: voice.prompt(psyche.closeness()) },
+      voice: countsOnly ? voice.snapshot() : { ...voice.snapshot(), closeness: psyche.closeness(), prompt: voice.prompt(psyche.closeness()) },
       psyche: { ...psyche.snapshot(), coreAffect: affectOf(frame) },
       neurochem: neurochem.snapshot(),
       loop: loop.status(),
@@ -2902,7 +2913,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
+    auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged, styleState,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     withdrawMedia, hasMediaRecall,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,

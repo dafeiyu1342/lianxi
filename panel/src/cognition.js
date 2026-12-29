@@ -89,17 +89,19 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       if (brief) {
         if (!windowId || !message) return ''
         const memoryText = cognition.renderBrief({ windowId, message, excludeId }, onOffer ?? (()=>{}))
-        const sig = typeof cognition.moodKey === 'function' ? cognition.moodKey(windowId) : null
+        const reading=cognition.prepareMood?.(windowId)
+        const sig = reading ? reading.sig : cognition.moodKey?.(windowId)
         const staticTail = useStaticMood === undefined ? Boolean(activeRegistrations.at(-1)?.staticMood) : !!useStaticMood
         const freezeMood = !!(sig && currentEntry?.turnSignal && !currentEntry.turnSignal.aborted && frame && frame === currentEntry.frame)
         let moodText
         if (freezeMood && currentEntry.moodCache && currentEntry.moodCache.frame === frame && currentEntry.moodCache.sig === sig && currentEntry.moodCache.staticTail === staticTail) {
           moodText = currentEntry.moodCache.text
         } else {
-          moodText = typeof cognition.renderMood === 'function'
+          moodText = reading ? reading.render(!staticTail) : typeof cognition.renderMood === 'function'
             ? cognition.renderMood({ windowId, ...(staticTail ? { includeTail: false } : {}) })
             : ''
           if (freezeMood) currentEntry.moodCache = { frame, sig, staticTail, text: moodText }
+          else if (reading && !sig && currentEntry) delete currentEntry.moodCache
         }
         const mem = typeof memoryText === 'string' ? memoryText.trim() : ''
         const mood = typeof moodText === 'string' ? moodText.trim() : ''

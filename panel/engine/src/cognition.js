@@ -287,7 +287,7 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
   // 主动说话不借用任何一轮对话证据。
   function styleBrief(windowId) {
     if (!windowId || !host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return ''
-    const st = stateOf(windowId)
+    const st = host.styleState ? host.styleState(windowId) : stateOf(windowId)
     return st ? expressionHints(st,now()) : ''
   }
 
@@ -319,10 +319,14 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
   // 不含连续 sleepiness/dims/mood，保留同轮 1s 心跳衰减零漂移。
   function moodKey(windowId) {
     if (typeof windowId !== 'string' || !windowId.trim() || !host?.promptState) return null
+    return moodSignature(windowId,host.moodState?.(windowId),now())
+  }
+
+  function moodSignature(windowId,sample,curNow) {
     const cfg = host.config || {}
-    const expView = host.moodState?.(windowId)?.experience ?? host.experience?.view?.(windowId)
+    const expView = sample?.experience ?? host.experience?.view?.(windowId)
     const expNeedsState = !expView || expView.at === undefined || expView.nuances === undefined || expView.lingering === undefined
-    const needState = !host.clock?.snapshot || expNeedsState
+    const needState = (!sample?.clock && !host.clock?.snapshot) || expNeedsState
     const st = needState ? stateOf(windowId) : null
     const fallbackExp = st?.experience && typeof st.experience === 'object' ? st.experience : null
     const exp = expNeedsState
@@ -335,7 +339,6 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
       } : fallbackExp)
       : expView
     const rev = expView?.revision ?? exp?.revision ?? null
-    const curNow = now()
     const freshNuance = (exp && Number.isFinite(exp.at) && curNow >= exp.at && curNow - exp.at < NUANCE_MS)
       ? normalizeNuances(exp.nuances) : null
     const rawLing = exp?.lingering
@@ -343,7 +346,7 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
       && Number.isFinite(rawLing.at) && curNow >= rawLing.at && curNow - rawLing.at < LINGERING_MS
       && Object.hasOwn(LINGERING_LABELS, rawLing.kind)
     const ling = freshLing ? [rawLing.kind, rawLing.soothed === true] : null
-    const clk = host.clock?.snapshot?.() ?? st?.clock
+    const clk = sample?.clock ?? host.clock?.snapshot?.() ?? st?.clock
     const asleep = clk?.asleep === true
     const sleepy = asleep || (Number.isFinite(clk?.sleepiness) && clk.sleepiness >= 0.85)
     return JSON.stringify([
@@ -354,7 +357,20 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
       asleep,
       sleepy,
       cfg.liveMoodEnabled, cfg.feelEnabled, cfg.workModeEnabled, cfg.emotionExpression, cfg.engineEnabled,
+      !!sample?.emotion, sample?.irony===true,
     ])
+  }
+
+  // 只供本次同步渲染。面板缓存签名和成文，不缓存状态对象。临发复查必须重新采样。
+  function prepareMood(windowId) {
+    if (!host?.moodState) return null
+    if (typeof windowId!=='string' || !windowId.trim() || !host.promptState || host.config?.engineEnabled===false ||
+        host.config?.feelEnabled===false || host.config?.liveMoodEnabled!==true || host.config?.workModeEnabled) {
+      return {sig:null,render:()=>''}
+    }
+    const state=host.moodState(windowId)
+    const at=now()
+    return {sig:moodSignature(windowId,state,at),render:includeTail=>composeMoodAnchor(state,at,{includeTail})}
   }
 
   // 实时心境锚与记忆引文分离，仅读受控状态词表与本会话授权的余韵。
@@ -546,7 +562,7 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
   }
 
   const api = {
-    build, render, renderBrief, renderMood, moodKey, styleBrief, briefRules:BRIEF_RULES, moodRules:MOOD_STATIC_RULES, prime, recall, attach, noteCandidates,
+    build, render, renderBrief, renderMood, moodKey, prepareMood, styleBrief, briefRules:BRIEF_RULES, moodRules:MOOD_STATIC_RULES, prime, recall, attach, noteCandidates,
     isArchiveRequest: (message,windowId) => !!archiveRequest(message,windowId),
     isProfileRequest: message => !!profileQuery(message),
     citedIds, takeReplyEvidence, forgetEvidence, forgetMemories,

@@ -508,10 +508,17 @@ test('取消时退回的无编号副本不重新领权，原件完成后同文�
   await queue(copy)
   await admit(copy)
   for(const k of ['referenceAtEnqueue','embedAtEnqueue','judgeAtEnqueue'])assert.equal(brain.received[0][k],undefined)
+  // 预检已入脑，但宿主尚未正式追加 user/message，仍可能再次退回。
+  await nerve.handleEvent(session,{type:'turn/end'})
+  const returned=original()
+  await queue(returned)
+  await admit(returned)
+  for(const k of ['referenceAtEnqueue','embedAtEnqueue','judgeAtEnqueue'])assert.equal(brain.received[1][k],undefined)
+  await nerve.handleEvent(session,{type:'user/message',data:structuredClone(returned)})
   await nerve.handleEvent(session,{type:'turn/end'})
   await queue(next)
   await admit(next)
-  assert.equal(brain.received[1].referenceAtEnqueue.epoch,2)
+  assert.equal(brain.received[2].referenceAtEnqueue.epoch,2)
 })
 
 test('跨 513 窗口丢票时不按当前设置给旧件补发授权',async t=>{

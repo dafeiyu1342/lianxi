@@ -191,14 +191,18 @@ test('保密约束只保护真实短字段，不误拦字段名称对应的公�
 
 test('明示保密的短地址和其他字段只保护实际值，单独的字段名称仍可检索', async t=>{
   const {admit,exec,calls}=setup(t)
-  for(const key of ['家庭住址','家庭地址','住址','地址','昵称','姓名','病历','病史','名字']) {
-    await admit('private','我的'+key+'是柳巷（请保密）。')
+  for(const prefix of ['', '我的']) for(const key of ['家庭住址','家庭地址','住址','地址','昵称','姓名','病历','病史','名字']) {
+    await admit('private',prefix+key+'是柳巷（请保密）。')
     const before=calls()
     assert.equal(await exec('private',{query:'柳巷 附近咖啡馆'}),'Invalid search query',key)
     assert.equal(calls(),before)
     await exec('private',{query:key+'的英文怎么说'})
     assert.ok(calls()>before,key)
   }
+  await admit('private','我住在天青街三号楼')
+  const count=calls()
+  for(const query of ['天青街','天青街三','天青街 周边']) assert.equal(await exec('private',{query}),'Invalid search query')
+  assert.equal(calls(),count)
   await admit('private','柳巷请保密')
   const before=calls()
   assert.equal(await exec('private',{query:'柳巷 地图'}),'Invalid search query')

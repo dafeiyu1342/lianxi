@@ -665,6 +665,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return profiles.reference(windowId,text)
   }
 
+  const privateFieldNames=/(?:名字|姓名|昵称|称呼|生日|生辰|(?:家庭)?(?:地址|住址)|病历|病史|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)/u.source
+  // 有主语或明确赋值才当成字段，单独提到“姓名”“住址”仍可查公开资料。
+  const privateFields=new RegExp('(?:我(?:的)?'+privateFieldNames+'|'+privateFieldNames+
+    '(?=\\s*(?:是|为|叫|[:=]))|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\\s*(?:address|name|phone|diagnosis|birthday)|i\\s*live\\s*at)'+
+    '\\s*(?:是|为|叫做?|is\\b)?[\\s\\p{P}]*','giu')
   function copiesPrivateText(windowId, turn, query) {
     if (turn.blocked) return true
     const compact = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
@@ -691,7 +696,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const part of source.normalize('NFKC').split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body) continue
-        const fields=[...part.matchAll(/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|(?:家庭)?(?:地址|住址)|病历|病史|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*/giu)]
+        const fields=[...part.matchAll(privateFields)]
         const confidential=/保密|别说出去|不要公开|隐私/u.test(body)
         if (!fields.length && !cited.has(id) && !confidential && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|别告诉/u.test(body)) continue
         if (confidential && !fields.length) {
@@ -709,7 +714,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           const value=rawValue.replace(/(?:请|千万|一定要|这是)?(?:保密|别说出去|不要说出去|别告诉|不要告诉|不要公开|隐私).*$/u,'')
             .replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
           if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
-          if (confidential && overlaps(rawValue,2)) return true
+          if (value && overlaps(value,confidential ? 2 : 3)) return true
         }
         if (q.includes(body) || (!fields.length && q.length>=3 && body.includes(q)) || overlaps(body,5)) return true
       }

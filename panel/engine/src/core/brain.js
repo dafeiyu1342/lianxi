@@ -704,8 +704,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
           if (confidential && overlaps(rawValue,2)) return true
         }
-        if (q.includes(body) || (q.length>=3 && body.includes(q)) ||
-            overlaps(body,confidential && !fields.length ? 2 : 5)) return true
+        if (q.includes(body) || (q.length>=3 && body.includes(q)) || overlaps(body,5)) return true
       }
     }
     return false

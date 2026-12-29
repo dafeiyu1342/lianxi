@@ -97,7 +97,7 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
   const { brain, admit, exec, calls } = setup(t)
   await admit('p1', '查资料')
   for (const query of ['password=fixture-secret','我的验证码是 135790','密钥：synthetic-value',
-    'Authorization: Bearer abc.def-ghi', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/',
+    'Authorization: Bearer abc.def-ghi', 'Authorization: Basic ZmFrZTpmYWtl', 'Basic ZmFrZTpmYWtl', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/',
     'query?access_token=synthetic-value', '{"api_key":"fixture-value"}']) {
     assert.equal(await exec('p1', {query}), 'Invalid search query')
     assert.equal((await brain.search(query)).reached, false)
@@ -109,6 +109,16 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
     assert.ok(calls() > before)
   }
   assert.match(await exec('p1', {query:'北京天气'}), /limit/)
+})
+
+test('普通中英文技术问题不按带值的认证内容处理',async t=>{
+  const {admit,exec,calls}=setup(t)
+  for (const query of ['basic education','Basic Python tutorial','密码是什么','验证码是什么原理','token 是什么']) {
+    await admit(query,'请查一查')
+    const before=calls()
+    await exec(query,{query})
+    assert.ok(calls()>before,query)
+  }
 })
 
 test('旧宿主新一轮命中历史重复件时收回上一轮全部工具权限', async t => {

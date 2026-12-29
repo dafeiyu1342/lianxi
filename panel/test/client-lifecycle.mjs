@@ -703,7 +703,7 @@ test('目录的旧读取仍在传输时撤回权限，之后的结果无权重�
   assert.doesNotMatch(f.settings(),/RETIRED|data-lianxi-channel-select/)
 })
 
-for (const late of ['model-test','fetch-models']) test('目录先报过期，更新早于状态通知也不能沿用原渠道的结果 '+late,async t=>{
+for (const [late,order] of [['model-test','stale'],['fetch-models','stale'],['fetch-models','old-frame'],['fetch-models','eof']]) test('新目录早于状态通知也不能沿用原渠道的结果 '+late+' '+order,async t=>{
   const f=await modelStream(t)
   await f.send({type:'models',provider:'slow',models:[]})
   f.field('model.name').onChange({target:{value:'typing'}})
@@ -715,13 +715,20 @@ for (const late of ['model-test','fetch-models']) test('目录先报过期，更
   assert.match(f.settings(),first==='model-test'?/data-lianxi-model-test-result="ok"/:/OLD_CHOICE/)
   const pending=f.get(late).onClick()
   const old=f.calls.at(-1)
-  await f.send({type:'end',reason:'stale'})
+  if (order==='eof') { f.writer.close(); await flush() }
+  else await f.send({type:'end',reason:'stale'})
+  if (order==='old-frame') f.push({studio:true,configRevision:1,modelCatalogRevision:0,config:{modelEnabled:true}})
   assert.doesNotMatch(f.settings(),/OLD_CHOICE|data-lianxi-(model-test|fetch-models)-result="ok"/)
-  if (late==='model-test') {
+  const before=late==='model-test' || order!=='stale'
+  if (before) {
     old.answer(reply)
     await pending
-    assert.equal(f.get('model-test-result','ok'),undefined)
+    assert.equal(f.get(late+'-result','ok'),undefined)
     assert.equal(f.get('model-test').disabled,true)
+  }
+  if (order==='eof') {
+    const nodes=n=>n&&typeof n==='object'?[n,...n.children.flatMap(nodes)]:[]
+    nodes(f.tree()).find(n=>n.type==='button'&&n.children.includes('overview.retryLoad')).props.onClick()
   }
   const [[id,timer]]=[...f.timers].filter(([,t])=>t.ms<1000)
   f.timers.delete(id)
@@ -731,7 +738,7 @@ for (const late of ['model-test','fetch-models']) test('目录先报过期，更
   list.answer({ok:true,modelCatalogRevision:1,providers:[{provider:'slow',displayName:'新渠道'}]})
   await flush()
   f.push({studio:true,configRevision:1,modelCatalogRevision:1,config:{modelEnabled:true}})
-  if (late==='fetch-models') { old.answer(reply); await pending }
+  if (!before) { old.answer(reply); await pending }
   assert.match(f.settings(),/新渠道/)
   assert.doesNotMatch(f.settings(),/OLD_CHOICE|data-lianxi-(model-test|fetch-models)-result="ok"/)
   assert.equal(f.field('model.name').value,'typing')
@@ -806,4 +813,69 @@ test('网络抖动保留草稿，拒绝后迟到的配置和重开的面板不�
   f.calls.at(-1).answer(owner)
   await flush()
   assert.match(f.settings(),/ROOT_ONLY/)
+})
+
+for(const action of ['secret-submit','model-test','model-connect','fetch-models','embed-test','config']) test('SSE 静默时写请求明确拒绝立即收回私有配置 '+action,async t=>{
+  const f=await modelPanel(t)
+  const sample='LOCAL_DRAFT'
+  f.get('model-key-input').onChange({target:{value:sample}})
+  const done=action==='config' ? f.field('features.engine').onClick()
+    : f.get(action,action==='embed-test'?'true':true).onClick()
+  const request=f.calls.at(-1)
+  assert.equal(request.method,'POST')
+  const count=f.calls.length
+  request.respond(action==='model-test' ? new Response(null,{status:401})
+    : Response.json({ok:false,reason:'forbidden',message:'PRIVATE_ERROR'},{status:403}))
+  await done
+  await flush()
+  const html=f.settings()
+  assert.ok(!/OLD_HEADER|OLD_MASK|LOCAL_DRAFT|PRIVATE_ERROR|data-lianxi-model-key-input/.test(html))
+  assert.match(html,/settings.accessLost/)
+  assert.equal(f.calls.length,count)
+  assert.equal(f.streams[0].closed,true)
+  assert.equal(f.intervals.size,1)
+  if (action==='model-test') {
+    const [tick]=f.intervals.values()
+    tick.fn()
+    f.calls.at(-1).answer({ok:true,status:{configRevision:1,studio:true}})
+    await flush()
+    assert.equal(f.calls.at(-1).url,'/ui/api/lianxi/config')
+    f.calls.at(-1).answer({ok:true,config:{engineEnabled:true},configRevision:1,secret:{configured:false}})
+    await flush()
+    assert.equal(f.get('model-key-input').value,'')
+    assert.equal(f.calls.filter(c=>c.method==='POST').length,1)
+  }
+})
+
+test('模型服务拒绝密钥不会撤销宿主权限',async t=>{
+  const f=await modelPanel(t)
+  const done=f.get('model-test').onClick()
+  f.calls.at(-1).answer({ok:false,errorCode:'auth',configRevision:1})
+  await done
+  assert.match(f.settings(),/settings.model.error.auth/)
+  assert.match(f.settings(),/OLD_HEADER/)
+  assert.notEqual(f.streams[0].closed,true)
+})
+
+for(const stale of ['role','unmount']) test('旧写请求迟到的拒绝不会撤销重新确认的权限 '+stale,async t=>{
+  const f=await modelPanel(t)
+  const done=f.get('model-test').onClick()
+  const request=f.calls.at(-1)
+  if (stale==='role') {
+    f.push({config:{engineEnabled:true},configRevision:1})
+    f.push({studio:true,configRevision:1,config:{engineEnabled:true}})
+  } else {
+    React.unmountAll()
+    f.settings()
+    f.push({studio:true,configRevision:1,config:{engineEnabled:true}})
+  }
+  f.calls.at(-1).answer({ok:true,configRevision:1,secret:{configured:true,masked:'NEW_MASK'},config:{...f.config,chatModel:'NEW_MODEL'}})
+  await flush()
+  assert.match(f.settings(),/NEW_MASK/)
+  request.respond(new Response(null,{status:403}))
+  await done
+  await flush()
+  assert.match(f.settings(),/NEW_MASK/)
+  assert.notEqual(f.streams.at(-1).closed,true)
+  assert.equal(f.intervals.size,0)
 })

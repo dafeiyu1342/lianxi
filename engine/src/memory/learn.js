@@ -58,7 +58,7 @@ const RECALL_COARSE_STOP = new Set([
 const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
 
 export function createLearn({ memory, audit, config = null, writeGate = 'warn', now = Date.now, embedder: initial = null,
-  getEmbedder = () => initial, signal } = {}) {
+  getEmbedder = () => initial, signal, replySignal } = {}) {
   const gateMode = () => config ? effectiveWriteGate(config, writeGate) : writeGate
   // ---- 判断：这条话值不值得记 ----
   /**
@@ -175,7 +175,7 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
     if (scoped && allowed.size === 0) return []
     const embedder = getEmbedder()
     if (reply || (scoped && workSession !== undefined)) return replyRecall({ memory, embedder, now }, q, {
-      ...reply, sessions: [...allowed], excludeId, workSession, limit,
+      ...reply, sessions: [...allowed], excludeId, workSession, limit, signal:replySignal?.(workSession,excludeId),
     })
     const accessible = (m) => {
       if (!m || m.silenced || m.layer === 'archive' || m.layer === 'rejected' || m.verificationState === 'rejected'
@@ -273,12 +273,12 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
   }
 
   /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
-  async function buildIndex(items) {
-    if (signal?.aborted) return 0
+  async function buildIndex(items, jobSignal=signal) {
+    if (signal?.aborted || jobSignal?.aborted) return 0
     const embedder = getEmbedder()
     if (!embedder) return 0
     try {
-      return await embedder.index(items, { signal })
+      return await embedder.index(items, { signal:jobSignal })
     } catch {
       return 0
     }

@@ -143,7 +143,8 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
 
   function query(message, windowId, excludeId, limits) {
     const q = String(message ?? '').trim()
-    if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false) return null
+    if (!q || !host?.learn?.recall || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false ||
+        host.canReference?.(windowId) === false) return null
     // 无会话参数的旧独立调用只保留给不带作用域的测试/旧宿主。真实大脑缺少会话时禁止召回。
     const sessions = windowId === undefined && !host.promptState ? undefined : visibleSessions(host.config, windowId)
     if (sessions && !sessions.length) return null

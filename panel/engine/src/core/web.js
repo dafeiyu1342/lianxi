@@ -18,8 +18,11 @@ import { blockedAddress } from './ip-guard.js'
 // 只拦有值的凭据、认证头和带口令的网址，保留“如何修改密码”等公开问题。
 export function containsSearchCredential(query) {
   const text = query.normalize('NFKC')
-  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|是|为)\s*\S/iu.test(text)
-    || /\b(?:bearer|basic)\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/@]+:[^\s/@]+@/iu.test(text)
+  for (const basic of text.matchAll(/\bbasic\s+([a-z0-9+/]{4,}={0,2})/giu)) {
+    if (Buffer.from(basic[1],'base64').includes(58)) return true
+  }
+  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|[是为](?!\s*(?:什么|啥|哪|如何)))\s*\S/iu.test(text)
+    || /\bbearer\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/@]+:[^\s/@]+@/iu.test(text)
 }
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -41,27 +44,45 @@ const SEARCH_HEADERS = {
  * 给一次请求加超时：到点就放弃（抛错，由调用方按失败降级）。
  * 同时传 AbortSignal 让真 fetch 真正断开；注入的 fetchFn 不理 signal 也没关系，靠 race 兜底。
  */
-export async function withTimeout(fetchFn, url, init, ms) {
-  const outer = init?.signal
+async function timed(outer, ms, run) {
   if (outer?.aborted) throw new Error('请求已取消')
   const ac = new AbortController()
   let timer
   let onAbort
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => { ac.abort(); reject(new Error(`请求超时（${ms}ms）`)) }, ms)
+    const stop = error => { reject(error); ac.abort(error) }
+    timer = setTimeout(() => stop(new Error(`请求超时（${ms}ms）`)), ms)
     if (outer && typeof outer.addEventListener === 'function') {
-      onAbort = () => { ac.abort(); reject(new Error('请求已取消')) }
+      onAbort = () => stop(new Error('请求已取消'))
       outer.addEventListener('abort', onAbort, { once: true })
     }
   })
   try {
-    return await Promise.race([fetchFn(url, { ...init, signal: ac.signal }), timeout])
+    return await Promise.race([run(ac.signal), timeout])
   } finally {
     clearTimeout(timer)
     if (outer && onAbort && typeof outer.removeEventListener === 'function') {
       outer.removeEventListener('abort', onAbort)
     }
   }
+}
+
+// 有些流的取消本身也会挂起，不能让清理拖住调用方。
+function discard(stream) {
+  try { Promise.resolve(stream?.cancel?.()).catch(() => {}) } catch { /* 已断开 */ }
+}
+
+async function request(fetchFn, url, init, signal) {
+  const res = await fetchFn(url, { ...init, signal })
+  if (signal.aborted) { discard(res?.body); signal.throwIfAborted() }
+  return res
+}
+
+export function withTimeout(fetchFn, url, init, ms, consume) {
+  return timed(init?.signal, ms, async signal => {
+    const res = await request(fetchFn, url, init, signal)
+    return consume ? consume(res, signal) : res
+  })
 }
 
 // ---------- 不能访问本机和内网 ----------
@@ -81,35 +102,51 @@ export async function assertPublic(href, lookup = dns.lookup) {
 }
 
 /** GET，手动跟跳转（最多 MAX_HOPS 跳），每一跳先过 assertPublic。 */
-export async function guardedGet(href, { fetchFn = fetch, lookup = dns.lookup, headers = SEARCH_HEADERS, timeoutMs = TIMEOUT_MS.search, signal } = {}) {
+export function guardedGet(href, { fetchFn = fetch, lookup = dns.lookup, headers = SEARCH_HEADERS, timeoutMs = TIMEOUT_MS.search, signal } = {}, consume) {
+  // 同一家服务从首跳解析到读完正文共用一个期限，回退时下一家仍有独立期限。
+  return timed(signal, timeoutMs, inner => follow(href, fetchFn, lookup, headers, inner, consume))
+}
+
+async function follow(href, fetchFn, lookup, headers, signal, consume) {
   let current = href
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (signal?.aborted) throw new Error('请求已取消')
     await assertPublic(current, lookup)
-    const res = await withTimeout(fetchFn, current, { method: 'GET', redirect: 'manual', headers, ...(signal ? { signal } : {}) }, timeoutMs)
+    signal.throwIfAborted()
+    const res = await request(fetchFn, current, { method: 'GET', redirect: 'manual', headers }, signal)
     const location = res.headers && typeof res.headers.get === 'function' ? res.headers.get('location') : null
     if (res.status >= 300 && res.status < 400 && location) {
+      discard(res.body)
       current = new URL(location, current).href
       continue
     }
-    if (!res.ok) throw new Error(`网站返回 ${res.status}`)
-    return { res, url: current }
+    if (!res.ok) { discard(res.body); throw new Error(`网站返回 ${res.status}`) }
+    return consume ? consume(res, signal, current) : { res, url: current }
   }
   throw new Error('跳转次数太多')
 }
 
 /** 读响应体，最多 limit 字节（真 fetch 边读边数；假响应用 arrayBuffer）。 */
-export async function readBody(res, limit = MAX_BYTES) {
+export async function readBody(res, limit = MAX_BYTES, signal) {
+  signal?.throwIfAborted()
   if (res.body && typeof res.body.getReader === 'function') {
     const reader = res.body.getReader()
     const chunks = []
     let size = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(Buffer.from(value))
-      size += value.length
-      if (size >= limit) { try { await reader.cancel() } catch { /* 已经断了 */ } break }
+    const stop = () => discard(reader)
+    signal?.addEventListener('abort', stop, {once:true})
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        signal?.throwIfAborted()
+        if (done) break
+        chunks.push(Buffer.from(value))
+        size += value.length
+        if (size >= limit) { stop(); break }
+      }
+    } finally {
+      signal?.removeEventListener('abort', stop)
+      reader.releaseLock?.()
     }
     return Buffer.concat(chunks).subarray(0, limit)
   }
@@ -234,14 +271,21 @@ export const TAVILY_ENDPOINT = 'https://api.tavily.com/search'
 export async function tavilySearch(query, { key, endpoint = TAVILY_ENDPOINT, max = MAX_RESULTS, fetchFn = fetch, timeoutMs = TIMEOUT_MS.tavily, signal } = {}) {
   if (signal?.aborted) throw new Error('请求已取消')
   if (!key) throw new Error('没有填 Tavily 的 API Key')
-  const res = await withTimeout(fetchFn, endpoint, {
+  const {res, body} = await withTimeout(fetchFn, endpoint, {
     method: 'POST', redirect:'error', credentials:'omit',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({ query: String(query).slice(0, 400), search_depth: 'basic', max_results: max }),
     ...(signal ? { signal } : {}),
-  }, timeoutMs)
-  let body = {}
-  try { body = await res.json() } catch { /* 下面按状态码说 */ }
+  }, timeoutMs, async (res, inner) => {
+    let body = {}
+    try {
+      body = res.body?.getReader
+        ? JSON.parse(new TextDecoder().decode(await readBody(res, Infinity, inner)))
+        : await res.json()
+    } catch { /* 下面按状态码说 */ }
+    inner.throwIfAborted()
+    return {res, body}
+  })
   if (!res.ok) {
     const detail = body && body.detail && body.detail.error ? `：${String(body.detail.error).slice(0, 80)}` : ''
     throw new Error(`Tavily ${TAVILY_WHY[res.status] || `出错（${res.status}）`}${detail}`)
@@ -295,6 +339,7 @@ export async function searchWeb(query, opts = {}) {
   if (opts.tavilyKey && opts.useTavily !== false) {
     try {
       const results = await tavilySearch(q, { key: opts.tavilyKey, endpoint: opts.tavilyEndpoint || undefined, max: limit, fetchFn, timeoutMs: opts.timeoutMs, signal })
+      if (signal?.aborted) return abortedResult()
       reached = true
       if (results.length) return { provider: 'tavily', engine: 'Tavily', reached: true, results: results.slice(0, limit), ...(skipped.length ? { skipped } : {}) }
       skipped.push('Tavily没有结果')
@@ -311,9 +356,10 @@ export async function searchWeb(query, opts = {}) {
   for (const engine of ENGINES) {
     if (signal?.aborted) return abortedResult()
     try {
-      const { res } = await guardedGet(engine.url(q), { fetchFn, lookup: opts.lookup, headers: SEARCH_HEADERS, timeoutMs: opts.timeoutMs || TIMEOUT_MS.search, signal })
+      const html = await guardedGet(engine.url(q), { fetchFn, lookup: opts.lookup, headers: SEARCH_HEADERS, timeoutMs: opts.timeoutMs || TIMEOUT_MS.search, signal },
+        async (res, inner) => decode(await readBody(res, MAX_BYTES, inner), res.headers?.get?.('content-type')))
+      if (signal?.aborted) return abortedResult()
       reached = true
-      const html = decode(await readBody(res), res.headers && res.headers.get ? res.headers.get('content-type') : '')
       const all = engine.parse(html).filter((r) => /^https?:/.test(r.url))
       if (!all.length) { skipped.push(`${engine.name}没有结果`); continue }
       const near = relevantOnly(all, words)

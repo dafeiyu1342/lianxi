@@ -164,6 +164,30 @@ test('已提交的同窗同判读输入仍能命中，不因延迟缓存而多�
   assert.equal(b.view().model.judge,7)
 })
 
+test('旧宿主连续投递两条原件都提交，工具权限只留给后者',async t=>{
+  const {b,calls,host}=await setup(t)
+  const nerve=createNerve({ctx:{},brain:b,route:host.nerveRoute})
+  t.after(()=>nerve.stop())
+  const sid='web:fast'
+  const send=id=>nerve.handleEvent(sid,{type:'user/message',data:{role:'user',id,source:{kind:'user'},content:'第'+id+'条'}})
+  const first=send('one')
+  await next()
+  assert.equal(calls.length,1)
+  const second=send('two')
+  calls[0].finish(false)
+  await first
+  await next()
+  assert.equal(b.view().revision,1)
+  assert.equal(b.claimSearch(sid).ok,false)
+  assert.equal(calls.length,2)
+  calls[1].finish(false)
+  await second
+  assert.equal(b.view().revision,2)
+  assert.ok(b.claimSearch(sid).ok)
+  assert.deepEqual(b.store.prepare('SELECT memory_id AS id FROM experiences ORDER BY revision').all()
+    .map(row=>b.memory.get(row.id).content),['[web:fast] 第one条','[web:fast] 第two条'])
+})
+
 test('旧宿主只有消息事件时也尊重已见证的入件禁令',async t=>{
   const {b,calls,host}=await setup(t)
   const nerve=createNerve({ctx:{},brain:b,route:host.nerveRoute})
@@ -195,9 +219,9 @@ test('真人入队先中断在途随笔，不等取件，不重试或落页',asy
   assert.equal(calls.length,1)
 })
 
-for(const mode of ['normal','legacy','disabled','reopen','channel','history','evicted']) {
+for(const mode of ['normal','legacy','disabled','reopen','channel','history','evicted','reinsert','reinsert-history','reinsert-restart']) {
   test('宿主入件到预检之间的判读许可 '+mode,async t=>{
-    const {b,set,calls,host}=await setup(t,{modelJudgeEnabled:mode!=='disabled'})
+    const {b,set,calls,host}=await setup(t,{modelJudgeEnabled:mode!=='disabled' && !mode.startsWith('reinsert')})
     const hooks={}
     const ctx={on(name,fn){hooks[name]=fn;return ()=>delete hooks[name]},agents:{list:()=>[]}}
     const nerve=createNerve({ctx,brain:b,route:host.nerveRoute})
@@ -207,10 +231,20 @@ for(const mode of ['normal','legacy','disabled','reopen','channel','history','ev
     const event={type:'agent/inbox/spliced',data:{inserted:[msg]}}
     const session={id:'web:synthetic'}
     if(mode==='history')session.snapshotEvents=()=>[event]
-    if(!['history','legacy'].includes(mode)) await nerve.handleEvent(session,event)
-    if(mode==='evicted'){
+    const events=[event]
+    if(mode==='reinsert-history'||mode==='reinsert-restart') session.snapshotEvents=()=>events
+    if(!['history','legacy','reinsert-restart'].includes(mode)) await nerve.handleEvent(session,event)
+    if(['evicted','reinsert','reinsert-history'].includes(mode)){
       const inserted=Array.from({length:513},(_,i)=>({...msg,id:'other-'+i}))
-      await nerve.handleEvent(session,{type:'agent/inbox/spliced',data:{inserted}})
+      const busy={type:'agent/inbox/spliced',data:{inserted}}
+      events.push(busy)
+      await nerve.handleEvent(session,busy)
+    }
+    if(mode.startsWith('reinsert')) {
+      set({modelJudgeEnabled:true})
+      const replay={type:'agent/inbox/spliced',data:{inserted:[{...msg}]}}
+      events.push(replay)
+      await nerve.handleEvent(session,replay)
     }
     if(mode==='reopen') set({modelJudgeEnabled:false})
     if(mode==='reopen'||mode==='disabled') set({modelJudgeEnabled:true})

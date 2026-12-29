@@ -4903,7 +4903,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const version = interactionVersion.current
         clearFlash()
         try {
-          const result = await postJson('/interact', { kind, eventId: id })
+          const result = await postJson('/interact', { kind, eventId: id }, () => alive.current)
           if (!alive.current || version !== interactionVersion.current) return
           if (result?.ok) {
             face.current?.interact(kind, side)
@@ -4940,7 +4940,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (sleeping || off || busy.current) return
         setSleeping(true); clearFlash()
         try {
-          const result = await postJson('/sleep', { asleep: !asleep })
+          const result = await postJson('/sleep', { asleep: !asleep }, () => alive.current)
           if (alive.current && !result?.ok) tell(t('portrait.sleepFailed'))
         } finally { if (alive.current) setSleeping(false) }
       }
@@ -5182,12 +5182,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [error, setError] = useState(null)
       const [pending, setPending] = useState(false)
       const [saveFailed, setSaveFailed] = useState(false)
-      useEffect(() => statusHub.subscribe((s) => { setSnapshot(s); setError(null) }, (m) => setError(m)), [])
+      const alive = useRef(false)
+      useEffect(() => {
+        alive.current = true
+        const off = statusHub.subscribe((s) => { setSnapshot(s); setError(null) }, (m) => setError(m))
+        return () => { alive.current = false; off() }
+      }, [])
       const workOn = snapshot?.config?.workModeEnabled === true
       const toggle = async (next) => {
         setPending(true)
         setSaveFailed(false)
-        const r = await postJson('/config', { patch: { workModeEnabled: next } })
+        const r = await postJson('/config', { patch: { workModeEnabled: next } }, () => alive.current)
         setPending(false)
         if (r?.ok && r.config) setSnapshot((prev) => prev && { ...prev, config: r.config })
         else setSaveFailed(true)
@@ -5337,13 +5342,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
     }
 
-    async function postJson(path, body) {
+    async function postJson(path, body, active) {
+      const access = statusHub.accessEpoch()
       try {
         const response = await fetch(API_BASE + path, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         })
+        // 只处理当前页面、当前身份的明确拒绝。已提交的写入不取消、不重试。
+        if (response.status === 401 || response.status === 403) {
+          if (access === statusHub.accessEpoch() && active()) statusHub.revoke()
+          return {ok:false,reason:'forbidden'}
+        }
         return await response.json()
       } catch (cause) {
         return { ok: false, reason: 'network', message: String(cause) }
@@ -5470,10 +5481,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       let last = null
       let lastError = null
       let quoteEpoch = 0
+      let accessEpoch = 0
+      const owner = status => status?.studio === true || !!status?.memoryTiers
       return {
         quoteEpoch: () => quoteEpoch,
+        accessEpoch: () => accessEpoch,
         revoke() {
           connection?.revoke()
+          accessEpoch++
           last = null
           lastError = 'forbidden'
           quoteEpoch++
@@ -5491,6 +5506,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (connection === null) {
             connection = subscribeStatus(
               (status,reason) => {
+                if (last !== null && owner(last) !== owner(status)) accessEpoch++
                 // 在发出通知前作废旧确认。即使 React 合并了连续两帧，改回原值也不复用授权。
                 if (status?.configRevision !== last?.configRevision || status?.studio !== last?.studio ||
                     status?.config?.engineEnabled !== last?.config?.engineEnabled ||
@@ -5510,6 +5526,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             listeners.delete(listener)
             if (listeners.size === 0 && connection !== null) {
               connection.close()
+              accessEpoch++
               connection = null
               last = null
               lastError = null
@@ -7736,7 +7753,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       const mounted = useRef(false)
       const modelPanel = useRef(null)
-      const directoryRevision = useRef(null)
+      // 同一目录的分片共用对象。失效后即使又收到相同版本号，旧请求也不能重新生效。
+      const directory = useRef(null)
       const retryDirectory = useRef(null)
       const [directoryError,setDirectoryError] = useState(false)
       const channel = useRef(channelSelect)
@@ -7763,7 +7781,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           started = true
           const show = (rows,rev) => {
             if (request !== controller || controller.signal.aborted || !mounted.current) return
-            if (Number.isSafeInteger(rev)) directoryRevision.current = rev
+            if (Number.isSafeInteger(rev) && directory.current?.revision !== rev) directory.current = {revision:rev}
             // 来回切页沿用已到的候选，停止等待尚未完成的查询。
             dirty = false
             setProviders(rows)
@@ -7781,10 +7799,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           request = null
           // 目录流可能先于状态通知失效。立即废弃旧回执，重读期间也不能向旧渠道发起探测。
-          if (r?.reason === 'stale' && path === '/models') return invalidate('stale')
-          setProviders(null)
-          dirty = false
-          setDirectoryError(true)
+          invalidate(directory.current?.revision, r?.reason === 'stale' && path === '/models')
         }
         function visible() {
           if (hidden()) {
@@ -7795,11 +7810,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (started) timer = setTimeout(read,120)
           else read()
         }
-        function invalidate(next) {
-          directoryRevision.current = next
+        function invalidate(revision, reload = true) {
+          directory.current = {revision}
           cancel()
-          dirty = true
-          setDirectoryError(false)
+          dirty = reload
+          setDirectoryError(!reload)
           setProviders(null)
           if (channel.current.startsWith('host:')) {
             setDiscoveredModels([])
@@ -7812,12 +7827,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const off = statusHub.subscribe((status,reason) => {
           if (reason==='denied' || (Number.isSafeInteger(status?.configRevision) && !status.studio && !status.memoryTiers)) {
             mounted.current = false
+            clearTarget()
             cancel()
             return
           }
           const next = status?.modelCatalogRevision
-          if (!Number.isSafeInteger(next) || directoryRevision.current === next) return
-          if (directoryRevision.current === null) directoryRevision.current = next
+          if (!Number.isSafeInteger(next) || directory.current?.revision === next) return
+          if (directory.current === null) directory.current = {revision:next}
           else invalidate(next)
         }, () => {})
         const observer = typeof ResizeObserver === 'function' && modelPanel.current ? new ResizeObserver(visible) : null
@@ -7940,7 +7956,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (started !== revision.current) return onStale()
         setSecretBusy(true)
         setSecretResult(null)
-        const answer = await postJson('/secret', { name:'main', value:raw, endpoint:savedEndpoint, ...revisionOf(started) })
+        const answer = await postJson('/secret', { name:'main', value:raw, endpoint:savedEndpoint, ...revisionOf(started) }, () => mounted.current)
         if (!mounted.current) return
         setSecretBusy(false)
         if (staleReceipt(revision,started,answer,true)) {
@@ -7976,10 +7992,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         : config.chatChannel !== 'host' && endpointDraft.trim() === savedEndpoint
       const route = isHostMode && providers?.find(p=>p.provider === hostProvider)
       const absent = isHostMode && providers !== null && !route
-      const unavailable = absent || (isHostMode && (directoryError || (!providers && directoryRevision.current !== null)))
+      const unavailable = absent || (isHostMode && (directoryError || (!providers && directory.current !== null)))
       const listing = route && loadingChoices && route.models === undefined
-      const issued = directoryRevision.current
-      const retired = () => isHostMode && issued !== directoryRevision.current
+      const issued = directory.current
+      const retired = () => isHostMode && issued !== directory.current
       const keyConfigured = sameTarget && secret?.configured === true
       const isOnline = !unavailable && sameTarget && modelStatus?.connected === true && modelDraft.trim() === config.chatModel
       const requestChannel = isHostMode
@@ -8104,7 +8120,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setFetchingModels(true)
         setFetchNotice(null)
         const started = displayedRevision
-        const r = await postJson('/model-models', { ...requestChannel,...revisionOf(started) })
+        const r = await postJson('/model-models', { ...requestChannel,...revisionOf(started) }, () => mounted.current)
         if (!mounted.current) return
         setFetchingModels(false)
         if (retired()) return
@@ -8138,7 +8154,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           timeoutMs: config.modelTimeoutMs ?? 30000,
           ...(config.modelMaxTokens != null && { maxTokens: config.modelMaxTokens }),
           temperature: config.modelTemperature ?? null,
-        })
+        }, () => mounted.current)
         if (!mounted.current) return
         setTestingCall(false)
         if (retired()) return
@@ -8198,7 +8214,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ...revisionOf(started),
           apiKey: requestChannel.apiKey,
           patch,
-        })
+        }, () => mounted.current)
         if (!mounted.current) return
         setConnectingCall(false)
         if (retired() || staleReceipt(revision,started,r,true)) {
@@ -9454,7 +9470,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           endpoint: config.embedApiEndpoint ?? '',
           model: config.embedModel ?? '',
           dimensions: config.embedDimensions ?? null,
-        })
+        }, () => request.current === token)
         if (request.current !== token) return
         request.current = null
         setTesting(false)
@@ -9500,7 +9516,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (started !== revision.current) return onStale()
         setBusy(true)
         setResult(null)
-        const answer = await postJson('/secret', { name,value,endpoint,imageProtocol,...revisionOf(started) })
+        const answer = await postJson('/secret', { name,value,endpoint,imageProtocol,...revisionOf(started) }, () => target.current === ready)
         if (ready !== target.current) return
         setBusy(false)
         if (staleReceipt(revision,started,answer,true)) {
@@ -9747,7 +9763,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         checkingReset.current = null
         setPending(true)
         setNotice(null)
-        const result = await postJson('/config', { patch,...revisionOf(expected) })
+        const result = await postJson('/config', { patch,...revisionOf(expected) }, () => sequence === configLoad.current)
         if (Number.isSafeInteger(expected) && result.reason === 'stale' && sequence === configLoad.current) {
           await load(result.configRevision)
           setPending(false)
@@ -9799,6 +9815,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 徽标必须来自同一地址及协议的配置读取，切换目标时不沿用旧掩码。
       const onStale = useCallback(() => {
+        if (lastOwner.current === 'denied') return
         setNotice({ kind:'error', text:t('settings.secret.stale') })
         load()
       },[t,load])

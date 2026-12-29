@@ -648,10 +648,14 @@ export class EngineHost {
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
       if (typeof releaseModel === 'function') releaseModel()
+      if (live.engineEnabled===false || ['embedMode','embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k])) {
+        this.brain.interruptEmbedding?.()
+      }
       if (releaseModel || original.workModeEnabled!==live.workModeEnabled ||
           ['engineEnabled','feelEnabled','modelJudgeEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.interruptJudge?.()
       }
+      if (!live.engineEnabled) this.brain.interruptSleep?.()
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
@@ -660,6 +664,9 @@ export class EngineHost {
       }
       if (['engineEnabled','feelEnabled','modelJudgeEnabled','parallelJudgeEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.interruptParallelJudge?.()
+      }
+      if (['engineEnabled','stateInjectEnabled','archiveRecallEnabled','auditEnabled'].some(k=>original[k] && !live[k])) {
+        this.brain.revokeReferences?.()
       }
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',

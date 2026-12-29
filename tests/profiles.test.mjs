@@ -292,6 +292,38 @@ test('原窗引用只认本轮信号和明确字段，不向普通宿主、历�
   assert.equal(offer(context),'[]')
 })
 
+test('开启引用或重授档案只影响下一份原话，同一轮不能补取新授权',async t=>{
+  const f=fixture(t)
+  f.input(a,'一条普通说明')
+  const scope=f.scopes()[0].id
+  let current=f.act(f.view(scope),'add',note('称呼','小帆'))
+  const id=active(current)[0].id
+  const cite=enabled=>{
+    current=f.act(current,'cite',enabled ? {...confirmed(id),enabled} : {id,enabled})
+    assert.ok(current.ok)
+  }
+  const {brain}=f
+  const payload='查我的档案：称呼'
+  const ask=async()=>{
+    const signal=new AbortController().signal
+    await brain.receive({payload,windowId:a,eventId:randomUUID(),signal})
+    return ()=>brain.profileHint(a,payload,signal)
+  }
+  cite(true)
+  brain.config.stateInjectEnabled=false
+  const blocked=await ask()
+  assert.equal(blocked(),'')
+  brain.config.stateInjectEnabled=true
+  assert.equal(blocked(),'')
+  const activeTurn=await ask()
+  assert.match(activeTurn(),/小帆/u)
+  cite(false)
+  assert.equal(activeTurn(),'')
+  cite(true)
+  assert.equal(activeTurn(),'')
+  assert.match((await ask())(),/小帆/u)
+})
+
 test('项目查阅只匹配已授权的准确项目和本窗，不因同字段混入别项',t=>{
   const f=fixture(t)
   f.input(a,'现在有两个项目')

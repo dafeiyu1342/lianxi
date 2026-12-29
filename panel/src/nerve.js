@@ -7,7 +7,7 @@
 // 优先在 agent/pre-step 获准后处理真人输入，DSH 会在构建请求前刷新动态上下文。
 // session/event 负责旧宿主、回复与工具结果。主动消息只能送达原会话。
 import { groupSessionFallback, oneBotInput } from './onebot.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff } from './nerve-delivery.js'
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
@@ -19,37 +19,91 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const delivered = new Map()
   // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不拿旧件学习或复盘。
   const reviewTickets=new Map()
-  const witnessedInboxes=new Set()
+  const witnessedInboxes=new Map()
+  const legacySessions=new WeakSet()
+  let lostWindow=false
+  const fingerprint=(msg,input)=>createHash('sha256').update(JSON.stringify([msg.source?.kind,input.eventId,input.text])).digest('hex')
+  function saveTicket(key,ticket) {
+    reviewTickets.set(key,ticket)
+    if (reviewTickets.size>512) {
+      const lost=reviewTickets.keys().next().value
+      reviewTickets.delete(lost)
+      const [id]=JSON.parse(lost)
+      if (witnessedInboxes.has(id)) witnessedInboxes.set(id,true)
+    }
+  }
   const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
-  function recordTickets(session,inserted) {
+  function recordTickets(windowId,event,session) {
+    const {inserted}=event.data
+    if (!inserted.length) return
+    const first=!witnessedInboxes.has(windowId)
+    if (first) {
+      witnessedInboxes.set(windowId,lostWindow)
+      if (witnessedInboxes.size>512) {
+        witnessedInboxes.delete(witnessedInboxes.keys().next().value)
+        lostWindow=true
+      }
+    }
+    // 首次见到宿主或有未处理的凭据被挤出时才核对历史，不在普通收件热路径扫描会话。
+    const lost=witnessedInboxes.get(windowId)
+    const priorIds=new Set()
+    let uncertain=lost
+    if ((first || lost) && typeof session?.snapshotEvents==='function') {
+      try {
+        for (const prior of session.snapshotEvents()) {
+          if (prior===event || (event.seq!=null && prior.seq===event.seq)) break
+          if (prior.type==='user/message') priorIds.delete(prior.data.id)
+          if (prior.type!=='agent/inbox/spliced') continue
+          for (const msg of prior.data.inserted) if (msg.id) priorIds.add(msg.id)
+        }
+        uncertain=false
+        witnessedInboxes.set(windowId,false)
+        for (const id of priorIds) {
+          const key=ticketKey(windowId,{id})
+          if (!reviewTickets.has(key)) saveTicket(key,null)
+        }
+      } catch {
+        uncertain=true
+        witnessedInboxes.set(windowId,true)
+      }
+    }
     let interrupt=false
     for (const msg of inserted) {
-      const input=inputFor(session,msg)
+      const input=inputFor(windowId,msg)
       if (!input) continue
-      witnessedInboxes.add(session)
-      if (witnessedInboxes.size>512) witnessedInboxes.delete(witnessedInboxes.values().next().value)
-      const key=ticketKey(session,msg)
-      const seen=reviewTickets.has(key)
-      if (!seen && !delivered.has(JSON.stringify([session,input.eventId ?? msg.id]))) interrupt=true
-      if (!key) continue
-      reviewTickets.set(key,seen ? null : {skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.()})
-      if (reviewTickets.size>512) reviewTickets.delete(reviewTickets.keys().next().value)
+      const key=ticketKey(windowId,msg)
+      const ticket=reviewTickets.get(key)
+      // 未进入预检的原件可能由宿主整批退回。沿用旧许可，不能按重投时的设置重新签发。
+      if (ticket?.claimed && event.data.target==='next-turn' && event.data.start===0 && !event.data.removedCount &&
+          !event.data.outcome && ticket.proof===fingerprint(msg,input)) {
+        ticket.claimed=false
+        continue
+      }
+      const seen=uncertain || priorIds.has(msg.id) || reviewTickets.has(key) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
+      if (!seen) interrupt=true
+      if (key) saveTicket(key,seen ? null : {
+        proof:fingerprint(msg,input),skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.(),embed:brain.embedInputPermit?.(),
+        reference:brain.referencePermit?.(windowId,input.text),
+      })
     }
     if (interrupt && enabled()) brain.interruptEssay?.()
   }
   // 新宿主退回或重启后可能只剩收件记录。缺少当时的许可时不能用新连接发送旧原话。
   function inboxKnown(windowId,msg,session) {
     if (witnessedInboxes.has(windowId)) return true
-    if (!msg.id || typeof session?.snapshotEvents!=='function') return false
+    if (!msg.id || typeof session?.snapshotEvents!=='function') return lostWindow
+    if (legacySessions.has(session)) return false
     try {
       for (const e of session.snapshotEvents()) {
-        if (e.type==='agent/inbox/spliced' && e.data.inserted.some(m=>m.id===msg.id)) return true
+        if (e.type==='agent/inbox/spliced') return true
       }
+      legacySessions.add(session)
       return false
     } catch { return true }
   }
   let offStep = null
   let offDiscard = null
+  let offClaim = null
   let stopped = false
   let draining = false
   const sessionId = (s) => typeof s === 'string' ? s : s?.session?.id ?? s?.id
@@ -154,16 +208,28 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
     // 没有 turn/start 和预检钩子的旧宿主将每条真人消息作为新回合。
     const current=active.get(windowId)
-    if (current && !current.framed) finishInput(windowId)
+    if (current && !current.framed && current.received) finishInput(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
-    const ticket=reviewTickets.get(ticketKey(windowId,msg))
+    const inboxKey=ticketKey(windowId,msg)
+    const saved=reviewTickets.get(inboxKey)
+    const ticket=saved && saved.proof!==fingerprint(msg,input) ? null : saved
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       workAtEnqueue:brain.experience?.queuedWork?.(windowId, msg.id),
       skillAtEnqueue:ticket?.skill,
-      ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {judgeAtEnqueue:ticket?.judge} : {}),
+      ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
+        judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
+      } : {}),
       turnSignal:turn.lifetime.signal })
-    // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
-    if (turn !== active.get(windowId) || result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return
+    if (result?.ok && !result.disabled && !result.ignored && reviewTickets.get(inboxKey)===saved) reviewTickets.delete(inboxKey)
+    // 旧宿主可能连续投递。前件仍按序入账，不能在后件到达后继续持有本轮工具权限。
+    if (turn !== active.get(windowId)) {
+      if (!turn.framed && !turn.lifetime.signal.aborted) {
+        turn.lifetime.abort()
+        brain.endTurn?.(windowId,undefined,turn.lifetime.signal)
+      }
+      return
+    }
+    if (result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return
     handled.set(msg, windowId)
     const committedMid = hasMid && result?.ok === true
     if (key) {
@@ -259,7 +325,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       }
       if (type === 'agent/inbox/spliced') {
         markWork(windowId, event.data.inserted)
-        recordTickets(windowId,event.data.inserted)
+        recordTickets(windowId,event,subject?.session ?? subject)
       }
       const reset = type === 'turn/start' || type === 'turn/end' || !enabled()
       try { delivery.observe(windowId, event) }
@@ -412,6 +478,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       })
     }
     catch { /* 老版宿主不能确认丢弃时，仍以未知结果处理 */ }
+    try {
+      offClaim = ctx.on('agent/inbox/claimed', ({agent,message})=>{
+        const ticket=reviewTickets.get(ticketKey(sessionId(agent),message))
+        if (ticket) ticket.claimed=true
+      })
+    } catch { /* 无取件见证时不能放宽重投原件的权限 */ }
     if (drainTimer === null) {
       drainTimer = setInterval(() => {
         try {
@@ -433,6 +505,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     offStep = null
     if (typeof offDiscard === 'function') offDiscard()
     offDiscard = null
+    if (typeof offClaim === 'function') offClaim()
+    offClaim = null
     delivery.clear()
     for (const windowId of active.keys()) finishInput(windowId)
     managed.clear()

@@ -25,7 +25,7 @@ function fresh(t) {
   return {
     dataRoot,
     open() {
-      const brain = createBrain({ dataRoot })
+      const brain = createBrain({ dataRoot, chatFetch: async () => Response.json({choices:[{message:{role:'assistant',content:'在'},finish_reason:'stop'}]}) })
       brains.add(brain)
       return brain
     },
@@ -54,7 +54,9 @@ test('排队、判读或回复期间切出工作模式，不放宽本轮原话�
   }
   await verify()
   const prompts=[]
-  brain.model.configured=brain.model.connected=()=>true
+  Object.assign(brain.config,{modelEnabled:true,chatModel:'fixture',chatApiEndpoint:'https://test.invalid/v1'})
+  brain.saveSecret('main','fixture-only')
+  assert.ok(await brain.model.connect())
   brain.llm.call=async (prompt,{purpose})=>{
     if (purpose==='judge') prompts.push(prompt)
     return {ok:true,text:'{"feelings":{},"cues":["观察"]}'}

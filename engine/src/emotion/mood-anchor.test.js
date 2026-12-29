@@ -173,11 +173,13 @@ test('composeMoodAnchor：各档用具体做法表达感受，去掉共用尾句
 test('判读和本轮反应只读有效私聊余韵，工作、群聊、其他私聊和到期首轮都不带入', async t => {
   const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-lingering-'))
   let at = Date.UTC(2026, 0, 10)
-  const brain = createBrain({ dataRoot, now: () => at })
+  const brain = createBrain({ dataRoot, now: () => at, chatFetch: async () => Response.json({choices:[{message:{role:'assistant',content:'在'},finish_reason:'stop'}]}) })
   t.after(() => { brain.studio.close(); brain.store.close(); rmSync(dataRoot, {recursive:true, force:true}) })
   Object.assign(brain.config, { modelJudgeEnabled:true, embedMode:'off', sleepEnabled:false, speakEnabled:false })
   const prompts = []
-  brain.model.configured = brain.model.connected = () => true
+  Object.assign(brain.config,{modelEnabled:true,chatModel:'fixture',chatApiEndpoint:'https://test.invalid/v1'})
+  brain.saveSecret('main','fixture-only')
+  assert.ok(await brain.model.connect())
   brain.llm.call = async (prompt, { purpose }) => {
     if (purpose === 'judge') prompts.push(prompt)
     return { ok:true, text:'{"feelings":{},"cues":["观察"]}' }

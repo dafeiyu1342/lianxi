@@ -460,17 +460,25 @@ export function memoryMetadata(m) {
 }
 
 // 无来源标记的旧资料也可能记录完整工作请求。原话、摘记和旧日结使用同一判定。
-const taskWords = /配置|文件|脚本|代码|插件|仓库|项目|部署|编译|回归|测试|接口|安装包|命令|日志|报错|数据库|修复|周报|报表|预算|合同|成本|字段|发布说明|发票|报价|客户|订单|[a-z0-9_-]+\.(?:js|ts|py|ya?ml|json)\b/iu
-const taskAction = /(?:请|帮我|麻烦|把|将|改为|改成|保存|修改|删除|更新|核对|生成|执行|提交|分析|整理|上传|导出|发布|部署|检查|修复|跑通)/u
+const taskWords = /配置|文件|脚本|代码|插件|仓库|项目|部署|编译|回归|测试|接口|安装包|命令|日志|报错|数据库|修复|周报|报表|预算|合同|成本|字段|发布说明|发票|报价|客户|订单|薪资|薪酬|工资(?:单|表|明细)|考勤|人事档案|员工(?:名册|名单|资料)|内部(?:资料|材料|数据|代号)|[a-z0-9_-]+\.(?:js|ts|py|ya?ml|json)\b/iu
+const taskOperation = /导出|导入|上传|调取|汇总|生成|执行|提交|审批|分发|转发|抄送|发布|部署|修复|跑通/u
+const taskAction = /请|帮我|麻烦|把|将|改为|改成|保存|修改|删除|更新|核对|分析|整理|检查/u
+const dailyLife = /我叫|名字|生日|生辰|喜欢|讨厌|过敏|忌口|早安|晚安|想你|开心|难过|心情|吃饭|见面|碰头|集合|散步|约好|约会|聚餐|聚会|休息|放松|野餐|探亲|回家|出去玩|家里?玩|周末(?:见|愉快|快乐|(?:我们?|咱们)?(?:想|要|打算|准备|会)?去)|明天见/u
+const familyLife = /(?:陪|和|跟|看望|照顾|带|留给)(?:我的?)?(?:家人|父母|爸妈|爸爸|妈妈|爸|妈|爷爷|奶奶|外公|外婆|孩子|女儿|儿子)/u
+const ordinary = text => dailyLife.test(text) || familyLife.test(text)
 
 export function workInstruction(text, workMode = false) {
   // 只放行没有项目、接收人、数值或具体内容的个人日程陈述。工具结果和明确的工作标记仍优先。
   if (/^(?:我(?:的)?(?:生日|生辰|休假|放假|开学|毕业|搬家)(?:那天|当天)|(?:周末|假期|过节)我)(?:还|也)?(?:得|要|需要)(?:值班|开会|加班|交(?:日|周|月|年)报)[。！!]*$/u.test(text.trim())) return false
-  if (taskWords.test(text)) return workMode || taskAction.test(text)
+  if (taskWords.test(text)) return workMode || taskAction.test(text) || taskOperation.test(text)
   // 工作模式里只把有明确日常含义的话按普通私聊处理。无法判定的输入留在原窗口。
   if (!workMode) return false
-  return /^(?:请|帮我|麻烦|把|将)/u.test(text.trim())
-    || !/我叫|名字|生日|生辰|喜欢|讨厌|过敏|忌口|早安|晚安|想你|开心|难过|心情|吃饭|见面|碰头|集合|散步|约好|周末|明天见/u.test(text)
+  if (taskOperation.test(text) || /^(?:请|帮我|麻烦|把|将)/u.test(text.trim()) || !ordinary(text)) return true
+  // “周末见”不能替同句中的工作请求放行；“周末请爸妈吃饭”本身就是生活安排。
+  return text.split(/[，,。；;！？!?\n]/u).some(part => {
+    const request = /(?<!邀)请(?!假|客)|帮我|麻烦你|替我|^\s*(?:麻烦|把|将)/u.exec(part)
+    return request && !ordinary(part.slice(request.index + request[0].length))
+  })
 }
 
 export function localWork(m) {

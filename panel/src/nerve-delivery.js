@@ -1,7 +1,7 @@
 // DSH followup 只把 UserMessage 放进 next-turn。用消息 ID 与原会话关联，
 // 不靠消息内容、昵称、时间相近或后来的一句“收到了”推断发送结果。
 const own = message => message?.role === 'user' && message.source?.kind === 'companion-self'
-const context = message => ['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt'].includes(message?.source?.kind)
+export const hostContext = msg => msg?.role !== 'tool' && ['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt', 'compact-checkpoint'].includes(msg?.source?.kind)
 
 // 只有独立适配器持有传输能力。原桥会在断线后补发无原件编号的文本，不能用于主动联系。
 const transports = new Set()
@@ -64,7 +64,7 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
     const messages = decision.messages ?? []
     if (!messages.some(own)) return decision
     // 旧消息的窗口已被拒绝、已过期或与真人输入合批时只移除主动消息，不阻止其他输入。
-    const mixed = messages.some(m => !own(m) && !context(m))
+    const mixed = messages.some(m => !own(m) && !hostContext(m))
     let chosen = null
     const keep = messages.filter(message => {
       if (!own(message)) return true
@@ -86,7 +86,8 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
       return false
     })
     if (chosen && Number.isSafeInteger(input.turn)) {
-      turns.set(windowId, { id: chosen.id, turn: input.turn, seen: false, output: false, partial: false, mixed: false })
+      turns.set(windowId, { agent: typeof input.agent === 'object' ? new WeakRef(input.agent) : null,
+        id: chosen.id, turn: input.turn, seen: false, output: false, partial: false, mixed: false })
     }
     return { ...decision, messages: !chosen && !mixed ? [] : keep }
   }
@@ -104,7 +105,7 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
       report(current.id, windowId, 'unknown')
     } else if (event.type === 'user/message') {
       if (own(data) && data.id === current.id) current.seen = true
-      else if (!context(data)) current.mixed = true
+      else if (!hostContext(data)) current.mixed = true
     } else if (event.type === 'assistant/message' && current.seen && data?.turn === current.turn) {
       if (data.interrupted) current.partial = true
       else if (data.message?.source?.kind === 'model' && Array.isArray(data.message.content)) {
@@ -122,6 +123,14 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
     }
   }
 
+  function disposed(agent) {
+    const id = sessionId(agent)
+    const current = turns.get(id)
+    if (current?.agent?.deref() !== agent) return
+    turns.delete(id)
+    report(current.id, id, 'unknown')
+  }
+
   function discarded({ agent, message }) {
     if (own(message)) report(message.id, sessionId(agent), 'failed')
   }
@@ -130,7 +139,7 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
   function receipt(session, { id, state } = {}) {
     return ['sent', 'delivered', 'failed', 'unknown'].includes(state) && report(id, sessionId(session), state)
   }
-  return { admit, observe, discarded, receipt, clear: () => { generation++; turns.clear() } }
+  return { admit, observe, discarded, disposed, receipt, clear: () => { generation++; turns.clear() } }
 }
 
 // 跨过 followup 调用边界后，无响应或抛异常都不足以证明消息没有进入持久化队列。

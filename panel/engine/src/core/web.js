@@ -18,6 +18,8 @@ import { blockedAddress } from './ip-guard.js'
 // 只拦有值的凭据、认证头和带口令的网址，保留“如何修改密码”等公开问题。
 export function containsSearchCredential(query) {
   const text = query.normalize('NFKC')
+  // 验证码常直接跟在名称后，也可能由空格或连字符分成两组。
+  if (/(?:验证码|校验码|动态码|短信码|\botp\b|\bverification code\b)\s*(?:\p{Nd}[ -]?){4,}/iu.test(text)) return true
   for (const basic of text.matchAll(/\bbasic\s+([a-z0-9+/]{4,}={0,2})/giu)) {
     if (Buffer.from(basic[1],'base64').includes(58)) return true
   }

@@ -168,3 +168,86 @@ test('相同编号的已处理重投和自动事件不重新封笔，停用期�
   agents.push(agent)
   assert.ok((await write()).ok)
 })
+
+test('Agent 销毁无需等待 turn/end，取消当前工具权限并释放随笔',async t=>{
+  const {send,agent,hooks,brain,admit,busy,write}=fixture(t)
+  await send('turn/start',{turn:1})
+  await admit([msg()])
+  const {signal}=brain.claimSearch(agent.session.id)
+  assert.ok(signal && !signal.aborted)
+  await busy()
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.equal(brain.claimSearch(agent.session.id).reason,'unavailable')
+  hooks['agent/disposed']({agent})
+  assert.ok((await write()).ok)
+})
+
+test('同名新 Agent 不受旧实例迟到的销毁通知影响，正常结束只生效一次',async t=>{
+  const {send,agent,hooks,brain,admit,busy,write}=fixture(t)
+  const renewed={session:agent.session}
+  const closed=[]
+  const end=brain.endTurn
+  brain.endTurn=(...args)=>{closed.push(args[0]);return end(...args)}
+  await send('turn/start',{turn:1})
+  await admit([msg('new')],undefined,renewed)
+  const {signal}=brain.claimSearch(agent.session.id)
+  hooks['agent/disposed']({agent})
+  await busy()
+  assert.equal(signal.aborted,false)
+  await send('turn/end',{turn:1,reason:{kind:'completed'}})
+  hooks['agent/disposed']({agent:renewed})
+  hooks['agent/disposed']({agent:renewed})
+  assert.deepEqual(closed,[agent.session.id])
+  assert.ok(signal.aborted)
+  assert.ok((await write()).ok)
+})
+
+test('销毁时预检尚未放行，迟到准入不能重开旧轮',async t=>{
+  const {send,agent,hooks,brain,admit,write}=fixture(t)
+  const m=msg()
+  const hold=Promise.withResolvers()
+  await send('turn/start',{turn:1})
+  const pre=admit([m],()=>hold.promise)
+  hooks['agent/disposed']({agent})
+  hold.resolve({kind:'enter',messages:[m]})
+  await pre
+  assert.equal(brain.view().revision,0)
+  assert.ok((await write()).ok)
+})
+
+test('无预检的原宿主以原 Session 识别销毁，不撤回同名其他会话',async t=>{
+  const {send,agent,hooks,brain,write}=fixture(t)
+  await send('user/message',msg('legacy'))
+  const {signal}=brain.claimSearch(agent.session.id)
+  hooks['agent/disposed']({agent:{session:{id:agent.session.id}}})
+  assert.equal(signal.aborted,false)
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.ok((await write()).ok)
+})
+
+test('销毁时正在收件，旧异步结果不再准入，也不清理同名新回合',async t=>{
+  const {send,agent,hooks,brain,admit}=fixture(t)
+  const original=brain.receive
+  const pending=Promise.withResolvers()
+  let oldSignal
+  brain.receive=opts=>{
+    if (opts.eventId!=='old') return original(opts)
+    oldSignal=opts.turnSignal
+    return pending.promise
+  }
+  await send('turn/start',{turn:1})
+  const old=admit([msg('old')])
+  await setImmediate()
+  hooks['agent/disposed']({agent})
+  assert.ok(oldSignal.aborted)
+  const renewed={session:{id:agent.session.id}}
+  await send('turn/start',{turn:1},renewed.session)
+  await admit([msg('new')],undefined,renewed)
+  const claim=brain.claimSearch(renewed.session.id)
+  pending.resolve({ok:true})
+  assert.equal((await old).kind,'reject')
+  assert.equal(claim.signal.aborted,false)
+  hooks['agent/disposed']({agent:renewed})
+})

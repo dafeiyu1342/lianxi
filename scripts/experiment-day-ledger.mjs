@@ -15,6 +15,7 @@ import { createAudit } from '../engine/src/governance/audit.js'
 const DAY = '2024-02-29', OLD = 'Thu Feb 29 2024', START = Date.parse(DAY+'T00:00Z')
 const A = 'fixture-a', B = 'fixture-b', SECRET = 'test-audit-only'
 const cases = ['mixed', 'legacy-only', 'daily-limit', 'unrepaired', 'neutral-group', 'partial', 'missing-row', 'lost-gaps', 'competing-conflicts', 'competing-support',
+  'old-only-no-receipt', 'old-only-no-relationship', 'old-only-gaps',
   'bad-date', 'bad-weekday', 'fraction', 'overflow', 'unpaired-repair', 'orphan', 'bad-audit',
   'after-contacts', 'after-meta', 'before-publish']
 class Held extends Error {}
@@ -57,6 +58,7 @@ function mergeRelationship(db, pair, canonical) {
       counts.set(day, n)
       replay.record(session, day, at, n, null, privateEvidence)
     }
+    requireProof(counts.size === pair.length,'incomplete-receipts')
     for (const [i, contact] of pair.entries()) {
       requireProof(contact.turns === counts.get(contact.day), 'incomplete-receipts')
       const actual = visits.get(session, contact.day)
@@ -87,12 +89,12 @@ function merge(db, scenario) {
     const day = calendar(old.day), session = old.session_hash
     if (day === old.day) continue
     const current = find.get(session, day)
+    const row = mergeRelationship(db, current ? [old,current] : [old], day)
     if (!current) {
       db.prepare('UPDATE contact_days SET day=? WHERE session_hash=? AND day=?').run(day,session,old.day)
       db.prepare('UPDATE relationship_days SET day=? WHERE session_hash=? AND day=?').run(day,session,old.day)
       continue
     }
-    const row = mergeRelationship(db, [old,current], day)
     db.prepare('DELETE FROM contact_days WHERE session_hash=? AND day=?').run(session,old.day)
     db.prepare('UPDATE contact_days SET turns=turns+? WHERE session_hash=? AND day=?').run(old.turns,session,day)
     db.prepare('DELETE FROM relationship_days WHERE session_hash=? AND day=?').run(session,old.day)
@@ -183,6 +185,9 @@ function seed(dir, mode, scenario) {
       case 'unpaired-repair': old('UPDATE relationship_days SET repair_at=?', START+5*60_000); break
       case 'orphan': old('DELETE FROM contact_days'); break
       case 'bad-audit': db.exec("UPDATE audit_log SET payload='{}' WHERE id=1"); break
+      case 'old-only-no-receipt': db.prepare('DELETE FROM experiences WHERE session_hash=?').run(sessionKey(B)); break
+      case 'old-only-no-relationship': db.prepare('DELETE FROM relationship_days WHERE session_hash=?').run(sessionKey(B)); break
+      case 'old-only-gaps': db.prepare("UPDATE relationship_days SET visit_gaps='[1]' WHERE session_hash=?").run(sessionKey(B)); break
       case 'partial': old('DELETE FROM experiences'); break
       case 'missing-row': old('DELETE FROM relationship_days'); break
       case 'lost-gaps': old("UPDATE relationship_days SET visit_gaps='[]'"); break
@@ -207,8 +212,7 @@ function inventory(db) {
   }
 }
 
-function exerciseCopy(db, scenario) {
-  const audit = createAudit(db,SECRET)
+function exerciseCopy(db, scenario, audit=createAudit(db,SECRET)) {
   if (!audit.verify().ok) return {reason:'invalid-audit', auditIntact:false}
   const original = inventory(db)
   const result = {}
@@ -229,6 +233,64 @@ function exerciseCopy(db, scenario) {
   assert.deepEqual(current.audit, original.audit)
   assert.deepEqual(current.other, original.other)
   return {...result, auditIntact:true, otherTablesIntact:true}
+}
+
+// 让引擎自己生成带计量的技能回执。只比较原值，不导出凭据或代填签名。
+export async function skillExperiment() {
+  if (arguments.length) throw new Error('synthetic-only')
+  const root=mkdtempSync(join(tmpdir(),'day-skill-'))
+  const source=join(root,'source'), copy=join(root,'copy')
+  const owner={principal:{kind:'owner'}}
+  const config={timezone:'UTC',modelEnabled:false,embedMode:'off',sleepEnabled:false,backupEnabled:false,
+    speakEnabled:false,museEnabled:false,skillAutoAdoptEnabled:true,selfEvolutionEnabled:true,
+    reviewEnabled:true,auditEnabled:true,skillModelReviewEnabled:false,skillDailyLimit:4}
+  const open=dataRoot=>createBrain({dataRoot,now:()=>START,chatFetch:()=>assert.fail('offline')})
+  const close=b=>{b.studio.close();b.store.close()}
+  const quota=b=>b.skillEvolution.overview(owner).state.quota
+  try {
+    for(const dir of [source,copy]) {
+      mkdirSync(dir)
+      writeFileSync(join(dir,'config.json'),JSON.stringify(config))
+    }
+    const b=open(source)
+    let before,meter
+    try {
+      let seq=0
+      for(let i=0;i<3;i++) {
+        for(const [payload,text] of [['今天挺难受的，想倾诉。','你应该先去问问他们，再做个计划。'],
+          ['我只想让你听我说，别急着给建议','我在听。']]) {
+          const receipt=await b.receive({windowId:A,payload,eventId:'user-'+(++seq)})
+          b.noteReply(text,{windowId:A,eventId:'reply-'+seq,excludeId:receipt.memoryId})
+          await b.endTurn(A,{turnId:'reply-'+seq,turn:seq,seq})
+        }
+      }
+      before=quota(b)
+      assert.equal(before.used,4)
+      meter=getMeta(b.store,'skill:meter:v1')
+      assert.equal(JSON.parse(meter).times.length,4)
+      setMeta(b.store,'willpower:'+OLD,1)
+    } finally {close(b)}
+    const original=join(source,'state.db'), bytes=readFileSync(original)
+    copyFileSync(original,join(copy,'state.db'),constants.COPYFILE_EXCL)
+    const test=open(copy)
+    try {
+      for(const stage of ['after-meta','mixed']) {
+        const check=exerciseCopy(test.store,stage,test.audit)
+        assert.equal(check.rolledBack,stage==='after-meta' ? true : undefined)
+        assert.equal(getMeta(test.store,'skill:meter:v1'),meter)
+        assert.deepEqual(quota(test),before)
+        assert.equal(getMeta(test.store,'willpower:'+DAY),stage==='mixed'?'1':null)
+      }
+    }finally{close(test)}
+    const restart=open(copy)
+    try {
+      assert.equal(getMeta(restart.store,'skill:meter:v1'),meter)
+      assert.deepEqual(quota(restart),before)
+      assert.ok(restart.audit.verify().ok)
+      assert.deepEqual(readFileSync(original),bytes)
+      return {used:before.used,unchanged:true,rollback:true,restart:true}
+    }finally{close(restart)}
+  }finally{rmSync(root,{recursive:true,force:true})}
 }
 
 // 对已经保留日期明细的快照去重。练习总数没有逐日凭据，不能凭最后一天倒推历史。
@@ -357,5 +419,5 @@ export function experiment(scenario = 'mixed') {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   if (process.argv.length !== 2) throw new Error('synthetic-only')
-  console.log(JSON.stringify({...experiment(),snapshot:snapshotExperiment()},null,2))
+  console.log(JSON.stringify({...experiment(),snapshot:snapshotExperiment(),skill:await skillExperiment()},null,2))
 }

@@ -2,7 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { experiment, snapshotExperiment } from '../scripts/experiment-day-ledger.mjs'
+import { experiment, snapshotExperiment, skillExperiment } from '../scripts/experiment-day-ledger.mjs'
+
+test('真实技能计量在副本合并、事务回滚和重启前后保持一致',async()=>{
+  assert.deepEqual(await skillExperiment(),{used:4,unchanged:true,rollback:true,restart:true})
+  await assert.rejects(skillExperiment('existing.db'),/synthetic-only/)
+})
 
 test('历史快照可合并明细，不能推算练习总数或将一天的反馈当作两天',()=>{
   const {before,after,sourceIntact,restored}=snapshotExperiment()
@@ -68,6 +73,8 @@ test('只合并已有证据，不为尚未修复的冲突推定和好', () => {
 
 for (const [scenario, reason] of [
   ['neutral-group', 'unknown-session-kind'],
+  ['old-only-no-receipt','incomplete-receipts'], ['old-only-no-relationship','incomplete-relationship'],
+  ['old-only-gaps','inconsistent-visits'],
   ['partial', 'incomplete-receipts'], ['missing-row', 'incomplete-relationship'],
   ['lost-gaps', 'inconsistent-visits'], ['competing-conflicts', 'multiple-conflict_at'],
   ['competing-support', 'multiple-support_at'], ['bad-date', 'invalid-day'], ['bad-weekday', 'invalid-day'],

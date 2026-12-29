@@ -215,3 +215,108 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
   assert.equal(f.find('setting-link','diagnostics'),undefined)
   assert.equal(f.find('group','diagnostics'),undefined)
 })
+
+async function auxiliary() {
+  let rev=1
+  const config={engineEnabled:true,modelEnabled:true,modelJudgeEnabled:true,feelEnabled:true,sleepEnabled:true,
+    dailyLimit:50,writeGate:'warn',chatModel:'primary',auxHostProvider:'',auxModel:'',auxMaxTokens:800,
+    auxJudgeEnabled:false,auxSleepEnabled:false,auxJudgeLimit:30,auxSleepLimit:10}
+  const patches=[]
+  const f=await fixture(true,(url,init)=>{
+    if(url.endsWith('/config')) {
+      if (init.method==='POST') {
+        const {patch,configRevision}=JSON.parse(init.body)
+        patches.push({patch,configRevision})
+        if (configRevision!==rev) return Response.json({ok:false,reason:'stale',configRevision:rev})
+        Object.assign(config,patch)
+        rev++
+      }
+      return Response.json({ok:true,config,configRevision:rev,secret:{configured:false}})
+    }
+    if(url.endsWith('/models?providers=1')) return Response.json({ok:true,providers:[
+      {provider:'local-a',displayName:'A'},{provider:'local-b',displayName:'B'}]})
+    if(url.endsWith('/model-models')) return Response.json({ok:true,configRevision:rev,models:['listed','other']})
+  })
+  async function settle() {
+    f.render()
+    await new Promise(resolve=>setImmediate(resolve))
+    f.render()
+  }
+  const button=(key)=>f.find('aux',key)
+  const sw=key=>nodes(f.find('aux-purpose',key)).find(n=>n.props.role==='switch')
+  const click=async n=>{assert.ok(n);assert.ok(!n.props.disabled);n.props.onClick();await settle()}
+  const input=async(key,value)=>{button(key).props.onChange({target:{value}});await settle()}
+  return {f,config,patches,button,sw,click,input,settle,update:()=>f.frame(sample,true,1,{configRevision:++rev})}
+}
+
+test('辅助模型按需读取渠道，授权明示范围，换模型不沿用同意，保存只提交分工字段',async()=>{
+  const {f,config,patches,button,sw,click,input}=await auxiliary()
+  assert.equal(f.requests.some(([url])=>url.endsWith('?providers=1')),false)
+  await click(f.find('setting-link','aux'))
+  assert.ok(sw('judge').props.disabled)
+  assert.ok(sw('sleep').props.disabled)
+  await input('channel','local-a')
+  await click(button('fetch'))
+  await input('pick','listed')
+  await click(sw('judge'))
+  assert.equal(sw('sleep').props['aria-checked'],false)
+  await click(button('save'))
+  assert.equal(patches.length,0)
+  assert.match(text(f.find('dialog','confirm')),/local-a.*listed.*引文/)
+  await click(f.find('confirm','cancel'))
+  await click(sw('sleep'))
+  await click(button('save'))
+  assert.match(text(f.find('dialog','confirm')),/历史原话/)
+  await click(f.find('confirm','accept'))
+  assert.equal(patches.length,1)
+  assert.equal(patches[0].configRevision,1)
+  assert.equal(Object.keys(patches[0].patch).length,7)
+  assert.ok(Object.keys(patches[0].patch).every(k=>k.startsWith('aux')))
+  assert.equal(config.chatModel,'primary')
+  assert.equal(config.auxSleepEnabled,true)
+  await input('model','other')
+  assert.equal(sw('judge').props['aria-checked'],false)
+  assert.equal(sw('sleep').props['aria-checked'],false)
+  await input('channel','local-b')
+  assert.equal(button('model').props.value,'')
+  assert.equal(button('pick'),undefined)
+  await click(button('save'))
+  assert.equal(config.auxSleepEnabled,false)
+  assert.equal(config.auxJudgeEnabled,false)
+  assert.equal(f.requests.some(([url])=>/model-test|model-connect/.test(url)),false)
+})
+
+test('辅助模型限额越界、旧配置或撤权挡住保存，当前服务缓存缺报显示未知',async()=>{
+  const {f,button,sw,click,input,settle,patches,update}=await auxiliary()
+  await click(f.find('setting-link','aux'))
+  await input('channel','local-a')
+  await input('model','manual')
+  await click(sw('judge'))
+  const number=()=>nodes(f.find('aux-purpose','judge')).find(n=>n.type==='input')
+  number().props.onChange({target:{value:'0'}})
+  f.render()
+  assert.equal(button('save').props.disabled,true)
+  number().props.onChange({target:{value:'40'}})
+  await settle()
+  await click(button('save'))
+  update()
+  await settle()
+  assert.equal(f.find('dialog','confirm'),undefined)
+  assert.equal(button('save').props.disabled,true)
+  assert.equal(patches.length,0)
+  await click(button('reset'))
+  assert.equal(button('model').props.value,'')
+  f.frame(sample,true,3,{configRevision:2,auxUsage:{judge:{enabled:true,used:2,limit:30},sleep:{enabled:false,used:0,limit:10},routes:[
+    {purpose:'judge',model:'manual',provider:'local-a',auxiliary:true,calls:2,timeout:1,truncated:0,unreported:2,cached:0,input:0},
+    {purpose:'muse',model:'primary',auxiliary:false,calls:3,timeout:0,truncated:0,unreported:1,cached:2,input:5}]}})
+  await click(f.find('setting-link','budget'))
+  assert.match(text(f.find('route','judge')),/未报告/)
+  assert.match(text(f.find('route','muse')),/40%/)
+  f.locale('en')
+  assert.match(text(f.find('route','judge')),/Not reported/)
+  await click(f.find('edit-aux',true))
+  assert.equal(f.find('group','aux').props.hidden,false)
+  f.frame(sample,false,0,{configRevision:2})
+  assert.equal(f.find('group','aux'),undefined)
+  assert.equal(f.find('route-usage',true),undefined)
+})

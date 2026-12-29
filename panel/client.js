@@ -949,6 +949,47 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.governance': '权限与审计',
       'prefs.archive': '记忆沉淀',
       'prefs.backup': '自动备份',
+      'prefs.aux': '辅助模型',
+      'aux.scope': '按需把判读或睡眠整理交给一个 DSH 模型。主聊、随笔、技能复盘和主动拟稿照旧。',
+      'aux.channel': 'DSH 渠道',
+      'aux.choose': '选择已有渠道',
+      'aux.missing': '渠道不可用。可以关闭授权，或刷新渠道后重选。',
+      'aux.empty': 'DSH 暂无可选渠道。',
+      'aux.max': '单次输出上限',
+      'aux.judge': '情绪判读',
+      'aux.judgeLimit': '每日判读上限',
+      'aux.judgeSend': '会发送当轮文字、最近最多四条获准短引文和情绪线索。',
+      'aux.sleep': '睡眠整理',
+      'aux.sleepLimit': '每日整理上限',
+      'aux.sleepSend': '可发送符合条件的历史原话与整理材料。每批限同一会话，排除本子、画册和冷档。',
+      'aux.limits': '两项仍受原调用预算限制。更换渠道或模型需重新授权，当日用量不重置。',
+      'aux.inactive': '模型总开关已关闭。启用后才会使用已授权的用途。',
+      'aux.blocked': '对应功能尚未启用，授权不会代你打开功能。',
+      'aux.off': '关闭分工后沿用原后台模型。辅助服务失败时判读走本地规则，整理暂缓，不向其他服务重发。',
+      'aux.approve': '授权后台模型',
+      'aux.confirm': '将以下任务交给 {provider} 的 {model}，可能消耗该渠道额度。仅在保存后生效。',
+      'aux.approveSave': '授权并保存',
+      'aux.save': '保存分工',
+      'aux.failed': '保存未确认，请核对渠道和限额。',
+      'aux.saved': '分工已保存。实际接通情况可在调用预算中查看。',
+      'aux.conflict': '设置已在其他窗口更新，请重新核对。',
+      'aux.fetchFailed': '未取得候选模型，可手动填写模型 ID。',
+      'aux.meter': '辅助模型今日用量',
+      'aux.routeTitle': '按用途查看后台调用',
+      'aux.usageHint': '自启动以来各用途在当前渠道的调用。切换渠道会更新分项，今日额度继续累计。',
+      'aux.calls': '{n} 次调用',
+      'aux.coverage': '超时 {timeout} 次 · 截断 {truncated} 次 · 未报缓存 {unreported} 次',
+      'aux.cache': '缓存命中 {rate}',
+      'aux.primary': '默认后台',
+      'aux.muse': '走神、随笔与复盘',
+      'aux.speak': '主动拟稿',
+      'aux.other': '其他用途',
+      'aux.form': '辅助模型渠道与限额',
+      'aux.range': '每日上限为 1–999 次，单次输出为 16–32000 个 token。',
+      'aux.reset': '重新读取',
+      'aux.needsTarget': '先选渠道并填写模型名，再为需要的任务授权。',
+      'aux.noCalls': '本次启动后暂无已计数的后台调用。',
+      'aux.unreported': '未报告',
       'prefs.diagnostics': '运行诊断',
       'ops.scope': '只统计最近七天的次数，不记录原话、会话或具体时间。',
       'ops.range': '统计日期',
@@ -2148,6 +2189,47 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.governance': 'Permissions & audit',
       'prefs.archive': 'Memory archive',
       'prefs.backup': 'Backups',
+      'prefs.aux': 'Auxiliary model',
+      'aux.scope': 'Route assessment or sleep processing to a DSH model. Chat, writing, skill review and outreach drafts keep their existing models.',
+      'aux.channel': 'DSH provider',
+      'aux.choose': 'Choose a configured provider',
+      'aux.missing': 'Provider unavailable. Disable access or refresh and choose another.',
+      'aux.empty': 'No DSH providers available.',
+      'aux.max': 'Max output tokens',
+      'aux.judge': 'Emotion assessment',
+      'aux.judgeLimit': 'Daily assessment limit',
+      'aux.judgeSend': 'Sends the current text, up to four recent permitted excerpts and mood cues.',
+      'aux.sleep': 'Sleep processing',
+      'aux.sleepLimit': 'Daily processing limit',
+      'aux.sleepSend': 'May send eligible original messages and notes for processing, one chat per batch. Journals, artwork and cold archives are excluded.',
+      'aux.limits': 'Existing budgets still apply. Switching provider or model requires fresh consent and keeps today\'s usage.',
+      'aux.inactive': 'Model use is off. These permissions take effect when it is enabled.',
+      'aux.blocked': 'The feature itself is off. Granting access will not switch it on.',
+      'aux.off': 'Turning routing off restores the default model. If the auxiliary service fails, assessment uses local rules and sleep processing waits. No resend to another service.',
+      'aux.approve': 'Authorize model use',
+      'aux.confirm': 'Authorize {model} on {provider} for the tasks below. Calls may cost money. Effective after saving.',
+      'aux.approveSave': 'Authorize and save',
+      'aux.save': 'Save routing',
+      'aux.failed': 'Save unconfirmed. Check the provider and limits.',
+      'aux.saved': 'Routing saved. Check usage under Budget after the first call.',
+      'aux.conflict': 'Settings changed elsewhere. Review the latest values.',
+      'aux.fetchFailed': 'Could not list models. Enter an ID manually.',
+      'aux.meter': 'Auxiliary usage today',
+      'aux.routeTitle': 'Background calls by task',
+      'aux.usageHint': 'Usage by task on current channels since startup. Switching channels resets the breakdown but keeps today\'s usage.',
+      'aux.calls': '{n} calls',
+      'aux.coverage': 'Timeouts {timeout} · Cut short {truncated} · Cache unreported {unreported}',
+      'aux.cache': 'Cache hit rate {rate}',
+      'aux.primary': 'Default model',
+      'aux.muse': 'Reflection, writing and review',
+      'aux.speak': 'Outreach draft',
+      'aux.other': 'Other tasks',
+      'aux.form': 'Auxiliary provider and limits',
+      'aux.range': 'Set daily limits from 1 to 999 and max output from 16 to 32000 tokens.',
+      'aux.reset': 'Reload settings',
+      'aux.needsTarget': 'Choose a provider and a model before granting access.',
+      'aux.noCalls': 'No counted background calls since startup.',
+      'aux.unreported': 'Not reported',
       'prefs.diagnostics': 'Activity diagnostics',
       'ops.scope': 'Daily counts for the last seven days. No messages, chat IDs or exact times.',
       'ops.range': 'Period',
@@ -3575,6 +3657,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-ops-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .lx-ops-filter .lx-select{flex:1;min-width:128px;min-height:44px;font-size:16px}
 .lx-ops button,.lx-aux button{min-height:44px}
+.lx-page .lx-aux .lx-ops-filter .lx-input{flex:1;min-width:130px;max-width:none;min-height:44px;font-size:16px}
+.lx-page .lx-aux .lx-select,.lx-page .lx-ops .lx-select{width:100%;max-width:none}
+.lx-aux [data-lianxi-aux-purpose]{border-top:1px solid var(--lx-line);padding-top:6px}
+.lx-aux .lx-row-label,.lx-page [data-lianxi-route] .lx-row-hint{overflow-wrap:anywhere;white-space:normal}
+.lx-page [data-lianxi-route] .lx-ops-row strong{flex:1;min-width:0}
+.lx-page .lx-aux input[aria-invalid=true]{border-color:var(--lx-danger)}
 .lx-ops-results{display:grid;gap:16px}
 .lx-ops-block{display:grid;gap:8px;min-width:0;border-top:1px solid var(--lx-line);padding-top:15px}
 .lx-ops-block h4,.lx-ops-block p{margin:0}
@@ -9705,6 +9793,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       )
     }
 
+    function cacheRate(cached,input) {
+      const tenths=Math.round(cached/input*1000)
+      return cached>0 && tenths===0 ? '<0.1%' : cached<input && tenths===1000 ? '>99.9%' : tenths/10+'%'
+    }
     // 仅挂在所有者预算区，沿用状态流。刷新计数不会重建编辑中的预算行。
     function CacheUsage({ t }) {
       const [usage, setUsage] = useState(null)
@@ -9725,11 +9817,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p', { className: 'lx-sub' }, tr('scope')),
         sources.map(key => {
           const { reported, unreported, input, cached } = usage[key]
-          let rate = tr('unknown')
-          if (reported && input) {
-            const tenths = Math.round(cached / input * 1000)
-            rate = cached > 0 && tenths === 0 ? '<0.1%' : cached < input && tenths === 1000 ? '>99.9%' : tenths / 10 + '%'
-          }
+          const rate=reported && input ? cacheRate(cached,input) : tr('unknown')
           return h('div', { key, className: 'lx-item', 'data-lianxi-cache-source': key },
             h('div', { className: 'lx-item-head' }, tr(key),
               h('strong', { 'data-lianxi-cache-rate': true }, rate)),
@@ -9737,6 +9825,196 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               input ? tr('tokens', { cached: count(cached), input: count(input) }) : tr('empty')),
             h('span', { className: 'lx-row-hint' },
               tr('coverage', { reported: count(reported), unreported: count(unreported) })))
+        }))
+    }
+
+    const auxFields=['auxHostProvider','auxModel','auxMaxTokens','auxJudgeLimit','auxSleepLimit','auxJudgeEnabled','auxSleepEnabled']
+    const auxNumbers=['auxMaxTokens','auxJudgeLimit','auxSleepLimit']
+    function AuxModel({t,config,revision,pending,active,onSave}) {
+      const tr=(key,args)=>t('aux.'+key,args)
+      const [edit,setEdit]=useState(null)
+      const [providers,setProviders]=useState(null)
+      const [models,setModels]=useState([])
+      const [requesting,setRequesting]=useState(false)
+      const [notice,setNotice]=useState(null)
+      const [confirm,setConfirm]=useState(false)
+      const [directory,setDirectory]=useState(0)
+      const catalog=useRef(null)
+      const listing=useRef(null)
+      const saving=useRef(null)
+      const value=edit?.values ?? config
+      const provider=value.auxHostProvider
+      const conflict=edit!==null && edit.revision!==revision
+      const busy=pending || !Number.isSafeInteger(revision)
+      const list=providers?.find(row=>row.provider===provider)
+      const enabled=value.auxJudgeEnabled || value.auxSleepEnabled
+      const allowed=!!list && !!value.auxModel.trim()
+      const invalid=name=>{
+        const number=Number(value[name])
+        return !Number.isInteger(number) || (name==='auxMaxTokens' ? number<16 || number>32000 : number<1 || number>999)
+      }
+      const changed=auxFields.some(k=>value[k]!==config[k])
+      const badLimits=auxNumbers.some(invalid)
+      const cannotSave=busy || conflict || !changed || badLimits || (enabled && !allowed)
+      const destinationChanged=provider!==config.auxHostProvider || value.auxModel!==config.auxModel
+      const approval=['Judge','Sleep'].filter(name=>value['aux'+name+'Enabled'] &&
+        (destinationChanged || !config['aux'+name+'Enabled']))
+
+      useEffect(()=>statusHub.subscribe(status=>{
+        const next=status?.modelCatalogRevision
+        if (!Number.isSafeInteger(next)) return
+        if (catalog.current!==null && catalog.current!==next) {
+          listing.current=null
+          setConfirm(false)
+          setDirectory(v=>v+1)
+        }
+        catalog.current=next
+      },()=>{}),[])
+      useEffect(()=>{
+        if (!active) return
+        const controller=new AbortController()
+        setProviders(null)
+        setModels([])
+        setRequesting(false)
+        // 仅获取本地渠道名。模型列表由主人对特定渠道按需获取。
+        getJson('/models?providers=1',controller).then(result=>{
+          if (controller.signal.aborted) return
+          if (!result.ok || !Array.isArray(result.providers)) { setProviders([]); return }
+          if (Number.isSafeInteger(result.modelCatalogRevision)) catalog.current=result.modelCatalogRevision
+          setProviders(result.providers.filter(p=>typeof p?.provider==='string' && p.provider))
+        })
+        return ()=>{controller.abort();listing.current=null;setConfirm(false)}
+      },[active,directory])
+      useEffect(()=>()=>{saving.current=null},[])
+      useEffect(()=>{ if (conflict) setConfirm(false) },[conflict])
+      function change(name,next) {
+        setNotice(null)
+        const values=Object.fromEntries(auxFields.map(key=>[key,value[key]]))
+        if (name==='auxHostProvider') {
+          listing.current=null
+          setRequesting(false)
+          setModels([])
+          values.auxModel=''
+        }
+        if ((name==='auxHostProvider'||name==='auxModel') && values[name]!==next) {
+          values.auxJudgeEnabled=values.auxSleepEnabled=false
+        }
+        values[name]=next
+        setEdit({values,revision:edit?.revision ?? revision})
+      }
+      function reset(){
+        listing.current=null
+        setRequesting(false)
+        setEdit(null)
+        setModels([])
+        setNotice(null)
+      }
+      async function fetchList() {
+        if (!list || listing.current || busy || conflict) return
+        const request=listing.current={}
+        setRequesting(true)
+        setModels([])
+        setNotice(null)
+        const result=await postJson('/model-models',{channel:'host',hostProvider:provider,configRevision:revision},
+          ()=>listing.current===request)
+        if (listing.current!==request) return
+        listing.current=null
+        setRequesting(false)
+        const ids=result.ok && Array.isArray(result.models)
+          ? result.models.map(m=>typeof m==='string'?m:m?.id).filter(id=>typeof id==='string' && id && id.length<=100) : []
+        setModels([...new Set(ids)])
+        if (!ids.length) setNotice('fetchFailed')
+      }
+      async function save() {
+        setConfirm(false)
+        if (cannotSave || saving.current) return
+        const request=saving.current={}
+        const patch=Object.fromEntries(auxFields.map(key=>[key,auxNumbers.includes(key)?Number(value[key]):value[key]]))
+        const ok=await onSave(patch)
+        if (saving.current!==request) return
+        saving.current=null
+        if (ok) setEdit(null)
+        setNotice(ok?'saved':'failed')
+      }
+      const number=(name,key)=>h(BudgetField,{label:tr(key),min:name==='auxMaxTokens'?16:1,max:name==='auxMaxTokens'?32000:999,
+        value:value[name],invalid:invalid(name),disabled:busy || conflict,onChange:e=>change(name,e.target.value)})
+      const purpose=(kind,key,blocked)=>{
+        const name='aux'+kind+'Enabled'
+        return h('div',{'data-lianxi-aux-purpose':key},
+          h(SwitchRow,{label:tr(key),hint:tr(key+'Send'),checked:value[name],
+            disabled:busy||conflict||(!value[name]&&!allowed),onChange:next=>change(name,next)}),
+          value[name] && blocked && h('p',{className:'lx-sub'},tr('blocked')),
+          number('aux'+kind+'Limit',key+'Limit'))
+      }
+      return h('section',{className:'lx-section lx-aux',hidden:!active,'data-lianxi-group':'aux'},
+        h('h3',{className:'lx-section-title'},t('prefs.aux')),
+        h('p',{className:'lx-sub'},tr('scope')),
+        h('div',{className:'lx-ops-filter'},
+          h('select',{className:'lx-select','aria-label':tr('channel'),'data-lianxi-aux':'channel',
+            value:provider,disabled:busy||conflict||!providers,onChange:e=>change('auxHostProvider',e.target.value)},
+            h('option',{value:''},tr('choose')),
+            provider && !list && h('option',{value:provider,disabled:true},provider),
+            providers?.map(p=>h('option',{key:p.provider,value:p.provider},p.displayName || p.provider))),
+          h('button',{type:'button',className:'lx-light-act','data-lianxi-aux':'reload',disabled:busy||!providers,
+            onClick:()=>setDirectory(n=>n+1)},t('ops.refresh'))),
+        providers && !list && (provider || !providers.length) && h('p',{className:'lx-sub',role:'status'},tr(provider?'missing':'empty')),
+        h('div',{className:'lx-ops-filter'},
+          h('input',{className:'lx-input',type:'text',maxLength:100,autoComplete:'off',spellCheck:false,
+            disabled:busy||conflict||!provider,'data-lianxi-aux':'model','aria-label':t('settings.model.name'),
+            placeholder:t('settings.model.namePlaceholder'),value:value.auxModel,onChange:e=>change('auxModel',e.target.value.trim())}),
+          h('button',{type:'button',className:'lx-light-act','data-lianxi-aux':'fetch',disabled:busy||!list||requesting||conflict,
+            onClick:fetchList},t(requesting?'settings.model.fetchingModels':'settings.model.fetchModels'))),
+        models.length>0 && h('select',{className:'lx-select','aria-label':t('settings.model.pick'),'data-lianxi-aux':'pick',
+          value:models.includes(value.auxModel)?value.auxModel:'',disabled:busy||conflict,onChange:e=>change('auxModel',e.target.value)},
+          h('option',{value:'',disabled:true},t('settings.model.pick')),models.map(id=>h('option',{key:id,value:id},id))),
+        number('auxMaxTokens','max'),
+        !allowed && h('p',{className:'lx-sub'},tr('needsTarget')),
+        config.modelEnabled===false && h('p',{className:'lx-notice'},tr('inactive')),
+        purpose('Judge','judge',!config.feelEnabled || !config.modelJudgeEnabled),
+        purpose('Sleep','sleep',!config.sleepEnabled),
+        h('p',{className:'lx-sub'},tr('limits')),
+        h('p',{className:'lx-sub'},tr('off')),
+        (conflict||notice||badLimits) && h('p',{className:'lx-notice',role:'status',
+          'data-lianxi-notice':!conflict && notice==='saved'?'ok':'error'},tr(conflict?'conflict':badLimits?'range':notice)),
+        h('div',{className:'lx-time-actions'},
+          edit && h('button',{type:'button',className:'lx-light-act',disabled:busy,'data-lianxi-aux':'reset',
+            onClick:reset},conflict?tr('reset'):t('settings.confirm.cancel')),
+          h('button',{type:'button',className:'lx-primary',disabled:cannotSave,'data-lianxi-aux':'save',
+            onClick:()=>approval.length?setConfirm(true):save()},tr('save'))),
+        confirm && active && !cannotSave && h(ConfirmDialog,{title:tr('approve'),
+          body:tr('confirm',{provider,model:value.auxModel})+' '+approval.map(k=>tr(k.toLowerCase())+' · '+tr(k.toLowerCase()+'Send')).join(' '),
+          confirmLabel:tr('approveSave'),cancelLabel:t('settings.confirm.cancel'),onCancel:()=>setConfirm(false),onConfirm:save}))
+    }
+
+    function RouteUsage({t,onEdit}) {
+      const [record,setRecord]=useState(null)
+      useEffect(()=>statusHub.subscribe(
+        status=>setRecord(status?.auxUsage),()=>setRecord(null)),[])
+      if (!record?.judge || !record.sleep || !Array.isArray(record.routes)) return null
+      const tr=(key,args)=>t('aux.'+key,args)
+      const number=n=>Number.isSafeInteger(n) && n>=0 ? n.toLocaleString(t('status.experience.locale')) : tr('unreported')
+      const buckets=['judge','sleep'].filter(k=>record[k].enabled || record[k].used>0)
+      return h('div',{className:'lx-ops-block','data-lianxi-route-usage':true},
+        h('div',{className:'lx-pref-limit'},
+          h('h4',null,tr(buckets.length?'meter':'routeTitle')),
+          h('button',{className:'lx-pref-jump',type:'button',onClick:onEdit,'data-lianxi-edit-aux':true},
+            t('prefs.aux'),h(Glyph,{name:'chevron',size:15}))),
+        buckets.map(k=>h('div',{key:k,className:'lx-ops-row','data-lianxi-aux-limit':k},tr(k),
+          h('strong',null,number(record[k].used)+' / '+number(record[k].limit)))),
+        buckets.length>0 && h('h4',null,tr('routeTitle')),
+        h('p',{className:'lx-sub'},tr('usageHint')),
+        record.routes.length===0 && h('p',{className:'lx-sub'},tr('noCalls')),
+        record.routes.map(row=>{
+          if (!['judge','sleep','muse','speak','other'].includes(row?.purpose)) return null
+          const valid=Number.isSafeInteger(row.input)&&row.input>0&&Number.isSafeInteger(row.cached)&&row.cached>=0&&row.cached<=row.input
+          const rate=valid?cacheRate(row.cached,row.input):tr('unreported')
+          const name=[row.auxiliary?t('prefs.aux'):tr('primary'),row.provider,row.model].filter(Boolean).join(' · ')
+          return h('div',{className:'lx-item',key:row.purpose,'data-lianxi-route':row.purpose},
+            h('div',{className:'lx-ops-row'},h('strong',null,tr(row.purpose)),tr('calls',{n:number(row.calls)})),
+            h('span',{className:'lx-row-hint'},name),
+            h('span',{className:'lx-row-hint'},tr('coverage',{timeout:number(row.timeout),truncated:number(row.truncated),
+              unreported:number(row.unreported)})),
+            h('span',{className:'lx-row-hint'},tr('cache',{rate})))
         }))
     }
 
@@ -10000,13 +10278,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return result.ok === true
       }, [t,load])
 
-      const budgetSaving = useRef(false)
-      const saveBudget = async patch => {
-        if (pending || budgetSaving.current || (Number.isSafeInteger(checkedRevision) &&
+      const settingsSaving = useRef(false)
+      const saveChecked = async patch => {
+        if (pending || settingsSaving.current || (Number.isSafeInteger(checkedRevision) &&
             (checkedRevision !== configRevisionRef.current || lastOwner.current === false))) return false
-        budgetSaving.current = true
+        settingsSaving.current = true
         try { return await apply(patch,true,checkedRevision) }
-        finally { budgetSaving.current = false }
+        finally { settingsSaving.current = false }
       }
 
       const toggle = useCallback((key, next) => {
@@ -10082,8 +10360,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const icons = {
         model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
         image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
-        archive:'storage', backup:'restore', retention:'time', diagnostics:'gauge',
+        archive:'storage', backup:'restore', retention:'time', diagnostics:'gauge', aux:'nodes',
       }
+      const showAux=owner && auxFields.every(key=>Object.hasOwn(config,key))
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
@@ -10092,6 +10371,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           advanced: 'daily allocation bucket share 分桶 份额 每日额度分配' },
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key channel 模型 服务商 接口渠道 密钥 连接 测试调用',
           advanced: 'advanced headers token temperature timeout 高级参数 请求头 温度 超时 最大输出 单次输出上限' },
+        ...(showAux?[{id:'aux',pane:'ai',title:t('prefs.aux'),hints:'auxiliary model routing DSH 分工 第二模型 双模型 辅助渠道 判读 睡眠 后台 限额'}]:[]),
         { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
@@ -10378,13 +10658,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               className:'lx-pref-usage-track','aria-hidden':true,
             }, h('span',{style:{transform:'scaleX('+Math.min(1,dailyUsed/allowance)+')'}})),
             h(BudgetLimit,{name:'dailyLimit',value:config.dailyLimit,min:1,max:999,pending,t,
-              onSave:dailyLimit=>saveBudget({dailyLimit})}),
+              onSave:dailyLimit=>saveChecked({dailyLimit})}),
             h(BudgetLimit,{name:'willpowerLimit',value:config.willpowerLimit ?? 3,min:0,max:100,pending,t,
-              onSave:willpowerLimit=>saveBudget({willpowerLimit})}),
+              onSave:willpowerLimit=>saveChecked({willpowerLimit})}),
             h(BudgetLimit,{name:'sleepLimit',value:config.llmLimits?.sleep ?? 10,min:0,max:999,pending,t,
-              onSave:sleep=>saveBudget({llmLimits:{sleep}})}),
+              onSave:sleep=>saveChecked({llmLimits:{sleep}})}),
             h(CacheUsage, { t }),
-            h(BudgetShares,{value:config.bucketShares,pending,t,onSave:bucketShares=>saveBudget({bucketShares})}),
+            showAux && h(RouteUsage,{t,onEdit:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id==='aux'))}),
+            h(BudgetShares,{value:config.bucketShares,pending,t,onSave:bucketShares=>saveChecked({bucketShares})}),
           ),
         ),
 
@@ -10415,6 +10696,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               if (nextMod !== undefined) setModelStatus(nextMod)
             },
           })),
+
+          showAux && h(AuxModel,{t,config,active:current.id==='aux',pending:targetPending,
+            revision:checkedRevision,onSave:saveChecked}),
 
           // 语义嵌入：本地 1024 维模型与云端 OpenAI 兼容 /embeddings 并存切换
           h('section', { className: 'lx-section', 'data-lianxi-group': 'embed', hidden: current.id !== 'embed' },

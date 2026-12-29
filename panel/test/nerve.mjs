@@ -1148,3 +1148,32 @@ test('主动回合销毁但没有结束通知，仅原实例结为未知，同�
   assert.equal(state().state,'unknown')
   assert.equal(state().sentAt,null)
 })
+
+test('QQ 退回后换宿主编号，同一原件不能获得新判读、技能或嵌入许可',async t=>{
+  for(const mode of ['changed-id','changed-text','discarded','fresh']) {
+    const brain=mockBrain(),ctx=mockCtx(),agent={session:{id:'onebot-private-1234'}}
+    const old={old:true},fresh={fresh:true}
+    brain.judgeInputPermit=brain.embedInputPermit=brain.skillInputPermit=brain.referencePermit=()=>old
+    const nerve=createNerve({ctx,brain,route})
+    nerve.start()
+    t.after(()=>nerve.stop())
+    const first={role:'user',id:'a',source:{kind:'plugin:dsh-onebot'},
+      content:'[08:35] <user_message qq="1234" nickname="A" mid="84">\n原件\n</user_message>'}
+    const queue=m=>nerve.handleEvent(agent.session,{type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[m]}})
+    await queue(first)
+    ctx.listeners['agent/inbox/claimed']({agent,message:first,turn:1})
+    if (mode==='discarded') ctx.listeners['agent/inbox/discarded']({agent,message:first})
+    brain.judgeInputPermit=brain.embedInputPermit=brain.skillInputPermit=brain.referencePermit=()=>fresh
+    const retry={...first,id:'b'}
+    if (mode==='changed-text') retry.content=retry.content.replace('原件','换过的原件')
+    if (mode==='fresh') retry.content=retry.content.replace('84','85')
+    await queue(retry)
+    const messages=[retry]
+    await ctx.listeners['agent/pre-step']({agent,messages,turn:1,step:1},()=>({kind:'enter',messages}))
+    const [read]=brain.received
+    assert.ok(read)
+    for(const name of ['judgeAtEnqueue','embedAtEnqueue','referenceAtEnqueue','skillAtEnqueue']){
+      assert.equal(read[name],mode==='fresh'?fresh:mode==='changed-id'?old:undefined,mode+' '+name)
+    }
+  }
+})

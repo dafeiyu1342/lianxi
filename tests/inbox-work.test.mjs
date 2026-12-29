@@ -109,3 +109,18 @@ test('准入钩子异步等待期间切出工作模式，不放宽进入钩子�
   assert.deepEqual(f.facts(),['work'])
   assert.doesNotMatch(await f.read(f.b,'西川合同编号'),/青橙/)
 })
+
+for (const restart of [false,true]) test('QQ 换宿主编号重投不放宽原窗工作范围 '+restart,async t=>{
+  const f=setup(t)
+  const initial=message('old-host','[09:30] <user_message qq="123" nickname="A" mid="1133">\n安宁项目编号是溪水。\n</user_message>','plugin:dsh-onebot')
+  f.brain.config.workModeEnabled=true
+  await f.insert(f.qq,initial)
+  const retry={...initial,id:'new-host'}
+  if (restart) f.restart()
+  f.brain.config.workModeEnabled=false
+  await f.insert(f.qq,retry)
+  await f.admit(f.qq,[retry])
+  assert.deepEqual(f.facts(),['work'])
+  assert.equal(f.rows().length,0)
+  assert.doesNotMatch(await f.read(f.b,'安宁项目编号'),/溪水/)
+})

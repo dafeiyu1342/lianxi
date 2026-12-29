@@ -527,3 +527,33 @@ test('已丢弃的同号图片克隆在同批预取时撤回，不能绕过最�
   f.restart()
   assert.deepEqual(await f.send(qq,[structuredClone(a)]),[])
 })
+
+for (const channel of ['web','qq']) for (const mixed of [false,true]) {
+  test('图片预检后中断，重启补送只统计宿主用量，不学习媒体回复 '+channel+' '+mixed,async t=>{
+    const f=fixture(t,{reboot:true})
+    const id=channel==='web'?'a':qq
+    const picture=id===qq?incoming('201',[raw]):web('image-one',[image])
+    const question=id===qq?incoming('202',[statement('[图片]')]):web('question',[text('哪一个？')])
+    await f.emit(id,'agent/inbox/spliced',{target:'next-turn',start:0,inserted:[picture]})
+    await f.emit(id,'turn/start',{turn:0})
+    const controller=new AbortController()
+    const decision=await f.listeners.get('agent/pre-step')({agent:f.agent(id),turn:0,step:1,messages:[picture],
+      signal:controller.signal},async()=>({kind:'enter',messages:[picture]}))
+    assert.equal(decision.messages.length,1)
+    controller.abort()
+    await f.emit(id,'turn/end',{turn:0,reason:{kind:'aborted'}})
+    f.restart()
+    const batch=mixed?[structuredClone(picture),question]:[structuredClone(picture)]
+    assert.equal((await f.send(id,batch)).length,batch.length)
+    if (!mixed) {
+      assert.equal(f.brain.claimSearch(id).ok,false)
+      assert.equal(f.brain.senseState(id),'')
+    }
+    await f.emit(id,'assistant/message',{turn:1,usage:{inputTokens:5,outputTokens:1,cacheReadTokens:3,cacheWriteTokens:2},
+      message:{id:'answer',source:{kind:'model'},content:[text('我喜欢 MEDIA_ECHO。')]}})
+    await f.emit(id,'turn/end',{turn:1,reason:{kind:'completed'}})
+    assert.equal(f.notices.length,batch.length)
+    assert.equal(f.rows().some(r=>r.content.includes('MEDIA_ECHO')),false)
+    assert.deepEqual(f.brain.view().cacheUsage.dialogue,{reported:1,unreported:0,input:10,cached:3})
+  })
+}

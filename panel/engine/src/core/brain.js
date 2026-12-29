@@ -626,9 +626,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 每窗仅记一轮编号和是否禁止回写。即便正文被清掉，撤销标记也要留到本轮结束。
   const MAX_TURN_SEARCHES = 3
   const activeTurns = new Map()
-  function noteDialogueUsage(windowId, usage) {
+  function noteDialogueUsage(windowId,usage,returnedMedia=false) {
     const turn = activeTurns.get(windowId)
-    if (!turn || turn.turnSignal?.aborted || !contactWindow(windowId) || !config.engineEnabled) return
+    if ((!turn && returnedMedia!==true) || turn?.turnSignal?.aborted || !contactWindow(windowId) || !config.engineEnabled) return
     countInput(dialogue, hostInputUsage(usage))
   }
   // 只对当前已准入的人类私聊开放。读取时不访问记忆库、联系记录或上一轮会话。
@@ -2571,7 +2571,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (config.engineEnabled === false || turn?.turnSignal?.aborted) return null
     const accept = () => experience.acceptReply(windowId, eventId)
     // 工具前的过渡文本只登记事件编号，不作为最终回答参与习惯、偏好或后果学习。
-    if (options.intermediate || turn?.media) { accept(); return null }
+    if (options.intermediate || options.media===true || turn?.media) { accept(); return null }
     if (!expressionStyle.reply(options.windowId, text, accept, turn?.localReply)) return null
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')

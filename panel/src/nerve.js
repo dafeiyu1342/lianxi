@@ -58,13 +58,16 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       if (witnessedInboxes.has(id)) witnessedInboxes.set(id,true)
     }
   }
-  const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
+  // QQ 退回和重投可能重建宿主编号。原窗、发送者和原消息号的摘要才对应同一份授权。
+  const ticketKey=(sid,msg,input)=>sid && msg?.id
+    ? JSON.stringify(input?.mediaReceipt ? [sid,'onebot',input.mediaReceipt] : [sid,msg.id]) : null
   // 只在起笔时查看宿主公开队列。旧授权票据可能长期保留，不能把它们当成在排队。
   const waiting = new Map()
   let offEssay, offDisposed, offTargets
   function pendingKey(id, msg) {
-    if (msg?.id) return ticketKey(id,msg)
+    if (msg?.id && msg.source?.kind!=='plugin:dsh-onebot') return ticketKey(id,msg)
     const input = inputFor(id,msg)
+    if (msg?.id) return ticketKey(id,msg,input)
     return input && JSON.stringify([id,null,fingerprint(msg,input)])
   }
   function waitForHuman(id, msg, claim, owner) {
@@ -137,7 +140,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     for (const msg of inserted) {
       const input=inputFor(windowId,msg)
       if (!input) continue
-      const key=ticketKey(windowId,msg)
+      const key=ticketKey(windowId,msg,input)
       const ticket=reviewTickets.get(key)
       // 未进入预检的原件可能由宿主整批退回。沿用旧许可，不能按重投时的设置重新签发。
       if (ticket?.claimed && event.data.target==='next-turn' && event.data.start===0 && !event.data.removedCount &&
@@ -224,14 +227,17 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     // 即使暂停也只保留原件编号的工作范围摘要，防止重启取件时扩大可见范围。
     if (!windowId || brain.config?.workModeEnabled !== true || brain.store?.isOpen===false) return
     for (const m of messages) {
-      if (inputFor(windowId, m)) brain.experience?.setQueuedWork?.(windowId, m.id, true)
+      const input=inputFor(windowId,m)
+      if (input) brain.experience?.setQueuedWork?.(windowId,input.mediaReceipt ?? m.id,true)
     }
   }
 
-  function releaseWork(windowId, message) {
-    if (brain.experience?.queuedWork?.(windowId, message.id)) {
-      brain.experience.setQueuedWork(windowId, message.id, false)
-    }
+  function releaseWork(windowId, message, input) {
+    if (!brain.experience?.queuedWork) return
+    const proof=message.source?.kind==='plugin:dsh-onebot' && (input ?? inputFor(windowId,message))?.mediaReceipt
+    if (proof && brain.experience.queuedWork(windowId,proof)) brain.experience.setQueuedWork(windowId,proof,false)
+    // 保留旧安装按宿主 ID 登记的未处理工作范围。
+    if (brain.experience.queuedWork(windowId,message.id)) brain.experience.setQueuedWork(windowId,message.id,false)
   }
 
   function finishInput(windowId, end) {
@@ -240,7 +246,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     // 带编号的宿主可能在完整正文后报告错误或取消。只学正常结束的最后一条。
     if (completed) {
       try {
-        brain.noteReply?.(completed.text,{windowId,eventId:completed.event.turnId,excludeId:turn.excludeId,intermediate:false})
+        brain.noteReply?.(completed.text,{windowId,eventId:completed.event.turnId,excludeId:turn.excludeId,intermediate:false,
+          ...(turn.mediaSeen && {media:true})})
       } catch { log?.warn?.('[nerve] 最终回复登记失败') }
     }
     const owner = turn?.owner?.deref()
@@ -328,7 +335,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const current=active.get(windowId)
     if (current && !current.framed && current.received) finishInput(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId),agent ?? session)
-    const inboxKey=ticketKey(windowId,msg)
+    const inboxKey=ticketKey(windowId,msg,input)
     const saved=inboxKey ? reviewTickets.get(inboxKey) : unnumbered.get(msg)
     if (!inboxKey && saved) unnumbered.set(msg,null)
     const ticket=saved && (saved.proof!==fingerprint(msg,input) ||
@@ -336,7 +343,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const write = signal => brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       ...(input.media ? {media:input.media} : {}),
       ...(input.mediaReceipt ? {mediaReceipt:input.mediaReceipt} : {}),
-      workAtEnqueue:ticket?.work===true || brain.experience?.queuedWork?.(windowId, msg.id),
+      workAtEnqueue:ticket?.work===true || (input.mediaReceipt && brain.experience?.queuedWork?.(windowId,input.mediaReceipt)) ||
+        brain.experience?.queuedWork?.(windowId,msg.id),
       skillAtEnqueue:ticket?.skill,
       ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
         judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
@@ -551,6 +559,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         // 准入成功后、正式接手前仍能退回，故无编号防重标记在此刻才释放。
         if (!msg.id) reviewTickets.delete(pendingKey(windowId,msg))
         if (msg.id && turn?.returnedId === msg.id) turn.returnedSeen = true
+        // 补送的原图已有经历编号，不会再创建引擎回合。后续同批文字仍须继承媒体的回写限制。
+        if (turn && input.media) turn.mediaSeen=true
         // DSH 正在同步追加 user/message，此时 followup 再写 inbox 会触发重入拒绝。
         await Promise.resolve()
         await drainSpeak()
@@ -564,16 +574,18 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         if (event.data?.interrupted) return
         const msg = event.data?.message
         // 含纯工具步。只取本轮模型结算事件，忽略重放、流片段与未完成的尝试。
-        if (turn.received && msg?.source?.kind === 'model' && Number.isSafeInteger(turn.number) &&
+        const returnedMedia=turn.returnedSeen && turn.mediaSeen && !turn.lifetime.signal.aborted
+        if ((turn.received || returnedMedia) && msg?.source?.kind === 'model' && Number.isSafeInteger(turn.number) &&
             turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq >= 0) {
-          brain.noteDialogueUsage?.(windowId, event.data.usage)
+          brain.noteDialogueUsage?.(windowId,event.data.usage,returnedMedia)
         }
         const text = textOf(msg).trim()
         if (text && (!msg?.source || msg.source.kind === 'model')) {
           const intermediate = Array.isArray(msg.content) && msg.content.some(part => part?.type === 'tool-call')
           if (turn.received) {
             if (intermediate || !Number.isSafeInteger(turn.number)) {
-              brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate })
+              brain.noteReply?.(text, { windowId, eventId: msg.id ?? event.seq, excludeId: turn.excludeId, intermediate,
+                ...(turn.mediaSeen && {media:true}) })
             } else if (msg.source?.kind === 'model' && typeof msg.id === 'string' && msg.id.trim() &&
                 turn.number === event.data.turn && Number.isSafeInteger(event.seq) && event.seq>=0) {
               turn.final = {text,event:{turnId:msg.id,turn:turn.number,seq:event.seq}}
@@ -706,16 +718,18 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         if (disposed.has(item.agent)) return
         const id=sessionId(item.agent)
         const input=inputFor(id,item.message)
+        const pending=pendingKey(id,item.message)
         if (input?.media) {
           discarded.add(item.message)
           if (item.message.id) droppedMedia.set(ticketKey(id,item.message),fingerprint(item.message,input))
           if (droppedMedia.size>512) droppedMedia.delete(droppedMedia.keys().next().value)
         }
-        waiting.delete(pendingKey(sessionId(item.agent),item.message))
-        reviewTickets.delete(pendingKey(sessionId(item.agent),item.message))
+        waiting.delete(pending)
+        if (input?.mediaReceipt && pending) saveTicket(pending,null)
+        else reviewTickets.delete(pending)
         if (unnumbered.has(item.message)) unnumbered.set(item.message,null)
         delivery.discarded(item)
-        releaseWork(sessionId(item.agent), item.message)
+        releaseWork(id,item.message,input)
       })
     }
     catch { /* 老版宿主不能确认丢弃时，仍以未知结果处理 */ }
@@ -726,7 +740,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const current = active.get(id)
         if (current && current.number === turn) current.owner = ownerRef(agent)
         if (freshHuman(id,message)) waitForHuman(id,message,turn,agent)
-        const ticket=reviewTickets.get(ticketKey(id,message))
+        const ticket=reviewTickets.get(pendingKey(id,message))
         if (ticket) ticket.claimed=true
       })
     } catch { /* 无取件见证时不能放宽重投原件的权限 */ }

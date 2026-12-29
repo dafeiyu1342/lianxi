@@ -58,6 +58,8 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   let slow = 0      // 欠的觉·慢债（ms）
   let strain = 0    // 脑力疲劳 0~1
   let last = now()  // 上次心跳的真实时间
+  let lastMono = Math.trunc(performance.now())
+  let seenMono = lastMono
   let asleep = false
   let blockedSince = null // 困了却被挡着睡的起点（毫秒）；没被挡就是 null（规格 v1.3 §3.1，进快照）
   let lastSeen = now()  // 上次和用户对话的时间（gap 时间感知，Lianxi 扩展）
@@ -177,18 +179,23 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
 
   /** 距离上次见面多久（小时）。 */
   function gapHours() {
-    return (now() - lastSeen) / HOUR
+    const elapsed = now === Date.now ? Math.trunc(performance.now()) - seenMono : 0
+    return Math.max(elapsed, now() - lastSeen) / HOUR
   }
 
   /** 见面了：重置 gap 感知。 */
   function meet() {
     lastSeen = now()
+    seenMono = Math.trunc(performance.now())
   }
 
   function tick() {
     const t = now()
-    const step = t - last
-    last = t
+    const mono = Math.trunc(performance.now())
+    // 不重复计入已走过的区间。默认时钟倒拨时以进程单调时间继续累计。
+    const step = t >= last ? t - last : now === Date.now ? mono - lastMono : 0
+    last += step
+    lastMono = mono
     // 超过 MAX_STEP 的部分不在场：不算醒着，也不算睡着（程序关了/电脑睡了）
     const running = step > 0 && step <= MAX_STEP ? step : 0
     if (step > MAX_STEP) absentMin += (step - MAX_STEP) / MINUTE
@@ -322,7 +329,10 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
     const loadedBlocked = finiteNumber(s.blockedSince)
     blockedSince = loadedBlocked !== null ? loadedBlocked : null
     const loadedLastSeen = finiteNumber(s.lastSeen)
-    if (loadedLastSeen !== null) lastSeen = loadedLastSeen
+    if (loadedLastSeen !== null && loadedLastSeen !== lastSeen) {
+      lastSeen = loadedLastSeen
+      seenMono = Math.trunc(performance.now())
+    }
     const loadedLast = finiteNumber(s.last)
     if (loadedLast !== null) last = loadedLast
     return snapshot()

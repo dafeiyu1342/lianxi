@@ -53,6 +53,19 @@ async function nextPrompt(brain,calls,windowId,eventId) {
   return call.prompt
 }
 
+test('同轮先撤回前一条原件再回复，不能用后来的回复带回撤回内容',async t=>{
+  const {b,calls,send}=await setup(t)
+  const options={turnSignal:new AbortController().signal,judged:{feelings:{}}}
+  const first=await send('a','early',{...options,payload:'EARLY_PRIVATE_001'})
+  const second=await send('a','later',{...options,payload:'LATER_PUBLIC_002'})
+  assert.ok(b.memory.vault.withdraw(first.memoryId).ok)
+  b.noteReply('ANSWER_WITH_EARLY_003',{windowId:'a',eventId:'delayed',excludeId:second.memoryId})
+  b.endTurn('a')
+  const prompt=await nextPrompt(b,calls,'a','latest')
+  assert.match(prompt,/LATER_PUBLIC_002/)
+  assert.doesNotMatch(prompt,/EARLY_PRIVATE_001|ANSWER_WITH_EARLY_003/)
+})
+
 for (const mode of ['normal','disabled','reopen','channel','restart','unwitnessed','withdraw']) {
   test('下一次判读只可发送仍然获准的原话与对应答复 '+mode,async t=>{
     const {b,set,send,calls,host}=await setup(t,{modelJudgeEnabled:mode!=='disabled'})

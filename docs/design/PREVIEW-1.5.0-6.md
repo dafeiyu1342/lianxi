@@ -1,6 +1,6 @@
 # 鲢汐 1.5.0-preview.6 响应时间对照
 
-基线为已合入主线的 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。本次测试使用隔离数据、进程内回声适配器和本机模拟渠道。下表计时单位均为毫秒，数值取中位数。没有向付费服务发送请求，也没有测量真实模型首字、每秒输出字数或 QQ 终端送达时间。
+基线为已合入主线的 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。下列计时取自[最初的提速候选](https://github.com/dafeiyu1342/lianxi/commit/0101eebb66a758bc50dfd72c28dc6bdc02678cba)，使用隔离数据、进程内回声适配器和本机模拟渠道。下表计时单位均为毫秒，数值取中位数。没有向付费服务发送请求，也没有测量真实模型首字、每秒输出字数或 QQ 终端送达时间。
 
 ## 先看哪一项变快了
 
@@ -60,6 +60,15 @@
 | 1 | 11.00 → 5.51 | 9.45 → 5.34 |
 | 4 | 11.88 → 7.27 | 10.53 → 7.38 |
 
+## 审查修复的范围
+
+- 模型判读的最近四句先按原有时间和窗口规则选取，再复核每句的判读权限。未获准的内容不补发，也不用更早的句子填满。这个限制不删除本地记忆。
+- 云端向量对当轮语义查询、预取和新条目索引分别检查授权。独立的夜间全库建索引仍受云端向量设置控制。已经发出的请求可能计费，撤回不能使外部服务收回已经接收的内容。
+- 联网检索在扣次前检查明显凭据和可识别的私密原文片段。检查无法识别所有改写或间接暗示。查询被取消后，停止读取响应及尝试下一个服务。
+- 同日切换时区表示方式时，复用已有的日期记录。历史上已经重复的聊天天数和关系值保留。分段整理与旧日账合并均未加入本版，常规夜间整理在大库上仍可能短暂停顿。
+- 提醒按原约定的窗口、动作、日期、时点或时段和主题核对。纯数字时间按登记时段的起始钟点归类，例如 15:00 对应下午。仍受免打扰、休息、额度和冷却限制。
+- 安装和接线使用隔离配置、合成消息和模拟网关。真实 QQ 设备送达和上游模型的实际延迟、费用仍需单独核实。
+
 ## 复验
 
 从 13 个历史标签各自生成临时资料，在两个 Node 版本上分别通过 47 个恢复场景。数据库仍为格式 9。使用 [DSH 验证说明](../../integrations/dsh/README.md#本地复验)核对实际宿主。升级和回退均请先保留完整数据备份。
@@ -68,6 +77,8 @@
 npm run check
 node scripts/check-engine.mjs
 node --test engine/test/receive-latency.test.js tests/watch-latency.test.mjs
+node --test engine/test/{day-format,clock-rewind,recovery-boundaries,sleep-cancel,active-reminder}.test.js
+node --test engine/test/{judge-authorization,embedding-authorization,embedding-transport,web-body-timeout}.test.js
 node --test panel/test/nerve.mjs panel/test/client-lifecycle.mjs panel/test/probe-cancel.mjs
 npm test
 ```

@@ -28,7 +28,11 @@
 
 **不同私聊可以同时判读。** 在「设置 → 情绪与表达」里可开启「独立私聊并行判读」。默认关闭。开启后，每次最多两个独立私聊同时等待判读，按原顺序记账。取消前已发出的请求仍可能收费。
 
-[性能对照与限制](docs/design/PREVIEW-1.5.0-6.md) · [已合入主线的 preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5) · [版本与分支](docs/design/BRANCH-STATUS.md)
+**切换模型时，旧消息留在原来的授权范围内。** 关闭判读期间的原话和对应回复不会在重开后补发给判读模型。本地记忆继续按原有规则保存和撤回。
+
+**同一天只算一次。** 在“跟随系统”和同一时区之间切换，不再多算聊天日或重领当天的意志力次数。已有历史记录保持原样。
+
+[性能对照与验收范围](docs/design/PREVIEW-1.5.0-6.md) · [本版源码](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6) · [版本与分支](docs/design/BRANCH-STATUS.md)
 
 ## 调整模型和预算
 
@@ -160,7 +164,7 @@
 
 使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 下载并解压[本预览分支源码](https://github.com/dafeiyu1342/lianxi/archive/refs/heads/perf/lianxi-latency.zip)。主线预览可下载 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)。更早的版本有 [1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 下载并解压 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。上一个版本为 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)。更早的版本有 [1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 

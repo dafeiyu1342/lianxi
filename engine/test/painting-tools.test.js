@@ -110,12 +110,13 @@ test('外部错误内容与凭据不进入诊断，模型提交不跟随重定�
     {task_id:'example_1',task_status:privateText},
   ]) {
     let calls=0
-    denied(await draw(async()=>++calls===1 ? task() : json({output}),{},dash),'failed')
+    const expected=output.task_status==='FAILED' ? 'failed' : 'unknown'
+    denied(await draw(async()=>++calls===1 ? task() : json({output}),{},dash),expected)
     assert.equal(calls,2)
   }
-  for (const state of ['FAILED','CANCELED','UNKNOWN']) {
+  for (const [state,expected] of [['FAILED','failed'],['CANCELED','cancelled'],['UNKNOWN','unknown']]) {
     let calls=0
-    denied(await draw(async()=>{calls++;return task(state)}, {},dash), state==='CANCELED'?'cancelled':'failed')
+    denied(await draw(async()=>{calls++;return task(state)}, {},dash),expected)
     assert.equal(calls,1)
   }
   denied(await draw(async()=>json({code:401,data:[{b64_json:png}]})),'image-unavailable')

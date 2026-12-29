@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版源码见[预览分支](https://github.com/dafeiyu1342/lianxi/tree/perf/lianxi-latency)。已合入主线的 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-6.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版源码见 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-6.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 ## 0. 你需要什么
 
@@ -20,7 +20,7 @@
 如果尚未下载源码，可在空目录的上一级执行以下命令。
 
 ```bash
-git clone --branch perf/lianxi-latency --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone --branch v1.5.0-preview.6 --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。

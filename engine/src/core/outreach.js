@@ -96,7 +96,10 @@ function contactTime(text) {
   let hour = hh ? numberOf(hh) : PERIOD_HOURS[period] ?? 0
   const minute = numberOf(mm || half || cn, true)
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
-  if (hh && hour < 12 && /下午|傍晚|晚上|中午/u.test(period)) hour += 12
+  if (period==='中午' && hh) {
+    if (hour===1) hour=13
+    if (hour<11 || hour>13) return null
+  } else if (hh && hour < 12 && /下午|傍晚|晚上/u.test(period)) hour += 12
   return { action, topic, day, period, hour, minute, timed: !!hh }
 }
 
@@ -162,7 +165,8 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   const cancel = store.prepare('DELETE FROM contact_requests WHERE memory_id IN (SELECT id FROM nodes WHERE session = ?)')
   const insert = store.prepare('INSERT OR IGNORE INTO contact_requests(memory_id) VALUES (?)')
   const inWindow = store.prepare(`SELECT n.id,n.content,n.created_at AS created FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
-    WHERE n.session=?`)
+    WHERE n.session=?
+    UNION ALL SELECT id,content,created_at FROM nodes WHERE id=? AND session=?`)
   const unsent = store.prepare(`SELECT id FROM contact_delivery WHERE scope=? AND request_key=?
     AND submitted IS NULL AND phase IN ('generating','generated')`)
   const requests = store.prepare(`SELECT r.memory_id AS id FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
@@ -203,14 +207,14 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   }
 
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
-  function observe(windowId, memoryId, text, declined, receivedAt) {
+  function observe(windowId, memoryId, text, declined, receivedAt, handedId=null) {
     const stop = !declined && contactWindow(windowId) && reminderWithdrawal(text)
     if (stop) {
       const withdrawn = new Set()
       const prefix = '[' + windowId + '] '
       const zone = config.timezone || undefined
       const day = stop.day ? targetDay(stop,receivedAt,zone) : null
-      for (const row of inWindow.all(windowId)) {
+      for (const row of inWindow.all(windowId,handedId,windowId)) {
         if (!row.content.startsWith(prefix)) continue
         const source = row.content.slice(prefix.length)
         if (ACTION.exec(source)?.[0] !== stop.action) continue
@@ -231,6 +235,8 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
         const original = contactPhrase(source)
         if (stop.topic && (!original || (stop.topic !== original.before+original.after &&
             stop.topic !== rule?.topic))) continue
+        // 已移交的原件已消费排队权，只在收件提交后收回对应发送许可。
+        if (row.id===handedId) { withdrawn.add(row.id); continue }
         if (remove.run(row.id).changes !== 1) throw new Error('无法撤回提醒')
         // 草稿可能刚被宿主取走但尚未移交，仍以原窗和原请求核对。
         for (const draft of unsent.all(sessionKey(windowId),sessionKey(row.id))) {

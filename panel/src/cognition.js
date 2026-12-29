@@ -88,7 +88,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
-        const memoryText = cognition.renderBrief({ windowId, message, excludeId })
+        const memoryText = cognition.renderBrief({ windowId, message, excludeId }, onOffer ?? (()=>{}))
         const sig = typeof cognition.moodKey === 'function' ? cognition.moodKey(windowId) : null
         const staticTail = useStaticMood === undefined ? Boolean(activeRegistrations.at(-1)?.staticMood) : !!useStaticMood
         const freezeMood = !!(sig && currentEntry?.turnSignal && !currentEntry.turnSignal.aborted && frame && frame === currentEntry.frame)
@@ -181,8 +181,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
           const single = slot?.version === 1 && slot.phase === 'request'
           const entry = single && said.get(sid)
           const frame = context?.signal
-          let delivered
-          const value = render(sid, single ? frame : undefined, confirm=>{delivered=confirm},frame, myStaticMood)
+          const confirmations=[]
+          const offer=confirm=>confirmations.push(confirm)
+          const value = render(sid, single ? frame : undefined, offer,frame, myStaticMood)
+          const delivered=confirmations.length ? ()=>{ for (const confirm of confirmations) confirm() } : undefined
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
             try {
@@ -192,8 +194,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
                   && !frame?.aborted && !entry.turnSignal?.aborted && !entry.lifetime?.aborted
                   && (!entry.frame || entry.frame === frame) && config?.engineEnabled !== false
                 slot.accept(sid, text, delivered, signal => {
+                  // 只确认临发复核时实际选中的引文及技能，预览不算送达。
+                  confirmations.length=0
                   if ((!signal || !frame || signal === frame) && current()
-                      && render(sid, frame, () => {}, frame, myStaticMood) === value && current()) return true
+                      && render(sid, frame, offer, frame, myStaticMood) === value && current()) return true
                   if (said.get(sid) === entry) cognition.forgetEvidence?.(sid)
                   return false
                 })

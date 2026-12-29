@@ -450,6 +450,43 @@ test('当前私聊提交的画稿只供审阅，所有者不能改正文、篡�
   assert.equal((await call('status')).body.status.paintings.drafts,1)
 })
 
+for(const blocked of [false,true]) test('本地画作回执区分持久保存与临时可取，同一轮只画一次，目录受阻='+blocked,async t=>{
+  const dataRoot=folder(t)
+  const album=join(dataRoot,'paintings')
+  if (blocked) writeFileSync(album,'blocked') // 不依赖当前进程能否绕过只读权限。
+  let calls=0
+  const open=()=>createBrain({dataRoot,paintFetch(){calls++;throw Error('本地画笔不能调用外部服务')}})
+  let brain=open()
+  try {
+    const tool=registerDraw({tools:{register:entry=>entry}},brain)
+    const windowId='local-scene'
+    await brain.receive({windowId,payload:'今晚有月亮',judged:{feelings:{}},meaning:new Map()})
+    const plan={title:'荷塘',description:'湖面月光',palette:'jade',paper:'square',layers:[{brush:'moon',x:50,y:25,size:12}]}
+    const draw=()=>tool.execute(plan,{agent:{session:{id:windowId}}})
+    const result=await draw()
+    assert.equal(result,blocked?'Temporary artwork. Download it from the gallery before restart.':'Local artwork saved.')
+    assert.equal(await draw(),'Already drawn this turn')
+    const {items}=brain.studio.run({action:'paintings.list'})
+    assert.equal(items.length,1)
+    const [{id,persisted}]=items
+    assert.equal(persisted,!blocked)
+    assert.equal(brain.studio.run({action:'paintings.get',id}).painting.persisted,!blocked)
+    const original=brain.studio.image(id)
+    assert.equal(original.mime,'image/png')
+    assert.ok(original.bytes.length)
+    brain.studio.close()
+    brain.store.close()
+    if (blocked) rmSync(album)
+    brain=open()
+    assert.equal(brain.studio.counts().count,blocked?0:1)
+    assert.deepEqual(brain.studio.image(id),blocked?null:original)
+    assert.equal(calls,0)
+  } finally {
+    brain.studio.close()
+    brain.store.close()
+  }
+})
+
 test('registerDraw：Schema 与 plan.js 对齐，未挂载/禁用/中止/无会话均守门返回 null 或 Unavailable',async()=>{
   // 未挂载 drawOwn 时必须返回 null
   assert.equal(registerDraw({tools:{register(){throw Error('不应注册')}}}, {config:{}}),null)

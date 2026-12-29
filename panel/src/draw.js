@@ -30,6 +30,7 @@ export function registerDraw(ctx,brain) {
         const state=await brain.drawOwn(id,args,exec?.signal)
         switch (state) {
           case 'drawn':return 'Local artwork saved.'
+          case 'temporary':return 'Temporary artwork. Download it from the gallery before restart.'
           case 'invalid':return 'Invalid drawing'
           case 'busy':return 'Studio busy'
           case 'limit':return 'Already drawn this turn'

@@ -148,6 +148,19 @@ test('提取公开长关键词不受长度误拦',async t=>{
   }
 })
 
+test('短姓名、生日和地址不能拼到公开检索，公开问题仍能单独查询',async t=>{
+  const {admit,exec,calls}=setup(t)
+  for(const [message,query] of [
+    ['我生日是四月二日','四月二日 星座'],['我叫小帆','小帆 名字的意思'],
+    ['我的名字是若雨','名字 若雨'],['我住在柳巷','柳巷 附近咖啡馆']]) {
+    await admit('context',message)
+    assert.equal(await exec('context',{query}),'Invalid search query')
+  }
+  assert.equal(calls(),0)
+  await exec('context',{query:'北京天气'})
+  assert.equal(calls(),1)
+})
+
 test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{
   const {admit,exec,calls}=setup(t)
   await admit('mixed','我家住在合成街海棠小区三号楼。请查一下北京故宫博物院开放时间。')

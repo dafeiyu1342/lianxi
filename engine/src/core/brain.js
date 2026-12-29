@@ -167,10 +167,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const mappedIds = new Set()
       for (const w of invalid) if (w !== undefined) affectedWindows.add(w)
       for (const [windowId,turn] of activeTurns) {
-        if (ids.has(turn.id) || invalid.has(windowId) || turn.priorRead.some(row=>ids.has(row.id))) {
+        if (turn.wrote.some(id=>ids.has(id)) || invalid.has(windowId) || turn.priorRead.some(row=>ids.has(row.id))) {
           turn.blocked = true
           affectedWindows.add(windowId)
-          if (ids.has(turn.id)) mappedIds.add(turn.id)
+          for (const id of turn.wrote) if (ids.has(id)) mappedIds.add(id)
         }
       }
       for (const [windowId,rows] of turns) {
@@ -491,7 +491,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   // 「鲢汐此刻」：每轮喂给模型的那段状态 + 记忆。面板把它接到系统提示词上；
   // 引擎自己不知道宿主长什么样，只负责算出一段话。
-  const cognition = createCognition({ brain: null, now })
+  const cognition = createCognition({ brain: null, now, offerEvidence })
+  // 已送达的来源跟随当前回合，不受工具续步的临时复核、预取替换或缓存清理影响。
+  function offerEvidence(windowId, excludeId, rows, onOffer) {
+    const turn=activeTurns.get(windowId)
+    if (!turn || turn.id!==excludeId) return
+    onOffer(()=>{
+      if (activeTurns.get(windowId)!==turn || turn.turnSignal?.aborted) return
+      for (const {id,archived} of rows) {
+        const prior=turn.priorRead.find(row=>row.id===id)
+        if (prior) prior.archived ||= archived
+        else turn.priorRead.push({id,archived})
+      }
+    })
+  }
   const cause = createCause({ db: store, audit, review, config })
   const retention = createRetention({ store, audit, config, dataRoot: root, now, onPurge: (purged) => { if (purged?.contextual > 0) judge.clear() } })
   // 浮现引擎：听到一句话，哪些记忆会自己浮上来（IDF 字面 + 联想 + 情境 + 心境 + 活跃度 + 清晰度 + 注意力 + 话到嘴边 + 去甲增益 + 竞争抑制）
@@ -674,8 +687,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const part of source.split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body) continue
-        const personal=/我(?:的)?(?:家|生日|名字|姓名|称呼|住|病|诊断|邮箱|电话|收入)|我叫|住在|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉|my(?:address|name|phone|diagnosis|birthday)|iliveat/u.test(body)
-        if (!cited.has(id) && !personal) continue
+        const field=/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|手机(?:号)?|电话|收入)|我叫做?|(?:我家?|居)?住在?|叫我|喊我|my(?:address|name|phone|diagnosis|birthday)|iliveat)(?:是|为|叫做?|is)?(.+)/u.exec(body)
+        if (field && q.includes(field[1])) return true
+        if (!cited.has(id) && !field && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉/u.test(body)) continue
         if (q.includes(body) || (q.length>=3 && body.includes(q))) return true
         for (let i=0; i+5<=q.length; i++) {
           if (body.includes(q.slice(i,i+5))) return true
@@ -717,7 +731,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
     if (turn.drawn) return 'limit'
     const result=await artist.paint(plan,valid,signal)
-    if (result==='drawn') turn.drawn=true
+    if (result==='drawn' || result==='temporary') turn.drawn=true
     return result
   }
   // 本子工具只追加自己的想法或草稿，不能读改已有条目或发起外部绘图。
@@ -1350,7 +1364,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         for (const t of j.wants) loop.desire.want(t, { amount: 0.6, wanting })
         for (const t of j.got) satisfyWant(t)
       }
-      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined, at)
+      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined, at,
+        handed?.windowId===windowId ? handed.requestId : null)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
       if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
@@ -1394,6 +1409,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     judgeHistory.set(activeTurns.get(windowId),sameTurn ? intersectJudge(grant,judgeHistory.get(previous)) : grant)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal, input, undefined, result.companion)
     // 只有事务成功后才撤回尚未发出的消息，绑定私聊同样遵守拒绝。
+    if (handed && withdrawnReminders?.has(handed.requestId)) handed=null
     const sessions = visibleSessions(config, windowId)
     for (let i = speakQueue.length - 1; i >= 0; i--) {
       const intent = speakQueue[i]
@@ -1449,6 +1465,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 统一主循环时钟：驱动所有随时间演化的子系统（情绪/神经化学/身体/内循环/记忆网）
   let lastTickAt = now()
+  let tickMono = Math.trunc(performance.now())
+  let firstTick = true
   let lastArchiveAt = null
   function settleOldMemories(force = false) {
     const at = now()
@@ -1466,10 +1484,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   async function tickAll(opts = {}) {
     return serial.run(() => store.isOpen === false ? null : _tickAll(opts))
   }
-  function _tickAll({ at = now() } = {}) {
-    const nowMs = at
-    const dtMin = Math.max(0, (nowMs - lastTickAt) / 60e3)
-    lastTickAt = nowMs
+  function _tickAll({ at } = {}) {
+    const nowMs = at === undefined ? now() : at
+    const mono = Math.trunc(performance.now())
+    // 显式模拟允许第一拍指定独立起点。真实机器校时期间只走单调时间，不回写日界。
+    if (firstTick && at !== undefined && now === Date.now) lastTickAt = Math.min(lastTickAt, nowMs)
+    firstTick = false
+    const step = nowMs >= lastTickAt ? nowMs - lastTickAt
+      : now === Date.now && at === undefined ? mono - tickMono : 0
+    lastTickAt += step
+    tickMono = mono
+    const dtMin = step / 60e3
     // 总开关（设置 engineEnabled）：关着整个大脑停摆——不驱动任何子系统演化。
     // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
     if (generating && !canSpeak()) interruptSpeak()
@@ -2165,7 +2190,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const row = outreach.delivery.status(id, windowId)
     if (!row || !['submitting', 'queued'].includes(row.state)) return false
     if (!canSpeak(windowId) || now() < row.generatedAt || now() - row.generatedAt >= SPEAK_TTL ||
-        !currentHandoff(id,windowId) || newerHuman.get(sessionKey(windowId), handed.revision)) {
+        !currentHandoff(id,windowId) || (!handed.requestId && newerHuman.get(sessionKey(windowId), handed.revision))) {
       outreach.delivery.move(id, windowId, 'cancelled')
       return false
     }
@@ -2559,12 +2584,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function view({countsOnly=false}={}) { return status({compact:true,countsOnly}) }
 
   const notifyStudio=()=>bus.emit('studio:changed',{})
+  let essayInbox = null
+  function watchEssayInbox(check) {
+    essayInbox = check
+    return () => { if (essayInbox === check) essayInbox = null }
+  }
   const writer=createEssayWriter({store,notebook,artistKey,config,model,llm,now,notify:notifyStudio,
     frame() {
       const {hour,asleep,tired}=clock.snapshot()
       return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
         ready:store.isOpen!==false && !sleeping && !asleep && !tired && !generating &&
-          !queuedInputs.size && !activeTurns.size && !experience.snapshot().processing}
+          !queuedInputs.size && !activeTurns.size && !experience.snapshot().processing && !essayInbox?.()}
     },
   })
   const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
@@ -2584,7 +2614,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   const brain = {
     embedInputPermit, interruptEmbedding, interruptSleep,
-    studio, jotIdea, writeEssay:writer.write, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
+    studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     turnMemory:turnMemory.view,profiles,profileHint,referencePermit,revokeReferences,canReference,

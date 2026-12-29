@@ -10,6 +10,8 @@ import { groupSessionFallback, oneBotInput } from './onebot.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff } from './nerve-delivery.js'
 
+const hostContext = msg => msg?.role !== 'tool' && ['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt', 'compact-checkpoint'].includes(msg?.source?.kind)
+
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
   const active = new Map()
@@ -33,6 +35,43 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
   }
   const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
+  // 只在起笔时查看宿主公开队列。旧授权票据可能长期保留，不能把它们当成在排队。
+  const waiting = new Map()
+  let offEssay, offDisposed
+  function essayKey(id, msg) {
+    if (msg?.id) return ticketKey(id,msg)
+    const input = inputFor(id,msg)
+    return input && JSON.stringify([id,null,fingerprint(msg,input)])
+  }
+  function waitForHuman(id, msg, claim) {
+    if (stopped || !brain.watchEssayInbox) return
+    offEssay ??= brain.watchEssayInbox(hasWaitingHuman)
+    waiting.set(essayKey(id,msg), { id, claim, at:performance.now() })
+    if (waiting.size > 512) waiting.delete(waiting.keys().next().value)
+  }
+  function freshHuman(id, msg) {
+    const input = inputFor(id,msg)
+    return input && !delivered.has(JSON.stringify([id,input.eventId ?? msg.id]))
+  }
+  function hasWaitingHuman() {
+    // 一分钟后只信仍在队列或正在预检的原件。旧宿主漏发终态不能永久封笔。
+    const cutoff = performance.now() - 60e3
+    const agents = ctx.agents?.list?.() ?? []
+    for (const [key,item] of waiting) {
+      if (item.at >= cutoff || (item.claim !== undefined && active.get(item.id)?.number === item.claim &&
+          agents.some(a => sessionId(a) === item.id && !a.disposed && a.status === 'running'))) return true
+      waiting.delete(key)
+    }
+    return agents.some(agent => {
+      const id = sessionId(agent)
+      if (!id || agent.disposed || !agent.inbox) return false
+      const fresh = msg => freshHuman(id,msg)
+      return agent.inbox.nextTurn?.some(fresh) || agent.inbox.nextStep?.some(fresh)
+    })
+  }
+  function clearWaiting(id, turn) {
+    for (const [key,item] of waiting) if (item.id === id && (turn === undefined || item.claim === turn)) waiting.delete(key)
+  }
   function recordTickets(windowId,event,session) {
     const {inserted}=event.data
     if (!inserted.length) return
@@ -76,11 +115,12 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       // 未进入预检的原件可能由宿主整批退回。沿用旧许可，不能按重投时的设置重新签发。
       if (ticket?.claimed && event.data.target==='next-turn' && event.data.start===0 && !event.data.removedCount &&
           !event.data.outcome && ticket.proof===fingerprint(msg,input)) {
+        waitForHuman(windowId,msg)
         ticket.claimed=false
         continue
       }
       const seen=uncertain || priorIds.has(msg.id) || reviewTickets.has(key) || delivered.has(JSON.stringify([windowId,input.eventId ?? msg.id]))
-      if (!seen) interrupt=true
+      if (!seen) { waitForHuman(windowId,msg); interrupt=true }
       if (key) saveTicket(key,seen ? null : {
         proof:fingerprint(msg,input),skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.(windowId),embed:brain.embedInputPermit?.(),
         reference:brain.referencePermit?.(windowId,input.text),
@@ -280,6 +320,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
 
   // 先让后续中间件完成准入检查。被拒绝的输入不会在记忆里凭空出现。
   async function beforeStep(input, next) {
+    const id = sessionId(input.agent)
+    try { return await admitStep(input,next) }
+    finally {
+      if (waiting.size) for (const msg of input.messages ?? []) waiting.delete(essayKey(id,msg))
+    }
+  }
+
+  async function admitStep(input, next) {
     const { agent, signal } = input
     const windowId = sessionId(agent)
     markWork(windowId, input.messages ?? [])
@@ -319,7 +367,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!signal?.aborted) for (const message of input.messages ?? messages) releaseWork(windowId, message)
     if (keep.length === messages.length) return decision
     // DSH 会给首步追加运行上下文。纯重放时清空输入，仍让宿主决定是否继续工具步骤。
-    return { ...decision, messages: keep.every(m => m.source?.kind === 'runtime-context') ? [] : keep }
+    return { ...decision, messages: keep.every(hostContext) ? [] : keep }
   }
 
   async function handleEvent(subject, event) {
@@ -335,6 +383,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           turn.replySeq=event.seq
         }
       }
+      if (type === 'turn/end' && event.data?.turn !== undefined) clearWaiting(windowId,event.data.turn)
+      if (type === 'user/message') waiting.delete(essayKey(windowId,event.data))
       if (type === 'agent/inbox/spliced') {
         markWork(windowId, event.data.inserted)
         recordTickets(windowId,event,subject?.session ?? subject)
@@ -357,7 +407,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           const kind = msg?.source?.kind
           if (kind==='runtime-context') section?.admitted?.(windowId,msg.source)
           // 宿主动态上下文和时间提示可以跟在真人消息之后，不属于新的发起方。
-          if (!['runtime-context', 'time-context', 'agent-instructions', 'skill-catalog', 'system-prompt', 'compact-checkpoint'].includes(kind)) {
+          if (!hostContext(msg)) {
             finishInput(windowId)
           }
           return
@@ -479,11 +529,15 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       log?.warn?.('[nerve] ctx.on 不可用，神经接线未启用')
       return
     }
+    offEssay ??= brain.watchEssayInbox?.(hasWaitingHuman)
+    try { offDisposed = ctx.on('agent/disposed', ({agent}) => clearWaiting(sessionId(agent))) }
+    catch { /* 旧宿主没有此事件 */ }
     off = ctx.on('session/event', handleEvent) ?? (() => {})
     try { offStep = ctx.on('agent/pre-step', beforeStep) }
     catch { log?.warn?.('[nerve] 宿主没有请求前钩子，改用会话事件') }
     try {
       offDiscard = ctx.on('agent/inbox/discarded', item => {
+        waiting.delete(essayKey(sessionId(item.agent),item.message))
         reviewTickets.delete(ticketKey(sessionId(item.agent),item.message))
         delivery.discarded(item)
         releaseWork(sessionId(item.agent), item.message)
@@ -491,8 +545,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
     catch { /* 老版宿主不能确认丢弃时，仍以未知结果处理 */ }
     try {
-      offClaim = ctx.on('agent/inbox/claimed', ({agent,message})=>{
-        const ticket=reviewTickets.get(ticketKey(sessionId(agent),message))
+      offClaim = ctx.on('agent/inbox/claimed', ({agent,message,turn})=>{
+        const id=sessionId(agent)
+        if (freshHuman(id,message)) waitForHuman(id,message,turn)
+        const ticket=reviewTickets.get(ticketKey(id,message))
         if (ticket) ticket.claimed=true
       })
     } catch { /* 无取件见证时不能放宽重投原件的权限 */ }
@@ -509,6 +565,11 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
 
   function stop() {
     stopped = true
+    waiting.clear()
+    if (typeof offDisposed === 'function') offDisposed()
+    offDisposed = null
+    offEssay?.()
+    offEssay = null
     reviewTickets.clear()
     witnessedInboxes.clear()
     if (typeof off === 'function') off()

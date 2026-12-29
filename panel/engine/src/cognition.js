@@ -64,7 +64,7 @@ const at = (h, m) => (m ? `${h}:${String(m).padStart(2, '0')}` : `${h} 点`)
  * @param {object|null} options.brain - 引擎大脑；没有就返回空串
  * @param {() => number} [options.now] - 时钟（测试注入）
  */
-export function createCognition({ brain = null, now = Date.now } = {}) {
+export function createCognition({ brain = null, now = Date.now, offerEvidence } = {}) {
   // 大脑是后接的：createBrain 里 cognition 先建（要挂到返回对象上），
   // 整个 brain 要等函数末尾才拼好。所以这里允许 attach，且**每次调用时现读**，
   // 不把那个 null 闭死。
@@ -292,7 +292,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   }
 
   // 同步接口只消费预取且仍可见的候选。诊断所用的全局 status 不能替代会话授权。
-  function renderBrief({ message = '', windowId, excludeId } = {}) {
+  function renderBrief({ message = '', windowId, excludeId } = {}, onOffer) {
     if (typeof windowId !== 'string' || !windowId.trim()) return ''
     if (!excludeId || evidence.get(windowId)?.excludeId !== excludeId) evidence.delete(windowId)
     if (!host?.promptState || host.config?.engineEnabled === false || host.config?.stateInjectEnabled === false ||
@@ -304,7 +304,10 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
     const seeds = q ? visibleSeeds(q, windowId, excludeId, limits) : []
     const result = composeBrief({config:{timezone:host.config?.timezone}},q,seeds,limits)
     if (entry && (result.text || entry.settled || entry.turnSignal)) entry.rendered = true
-    if (result.evidence.length && !cache.get(windowId)?.consumed) {
+    if (result.evidence.length && onOffer && offerEvidence) {
+      // 面板只有在宿主确认交付时才记来源。保留独立调用的同步取件接口。
+      offerEvidence(windowId, excludeId, result.evidence, onOffer)
+    } else if (result.evidence.length && !cache.get(windowId)?.consumed) {
       evidence.delete(windowId)
       evidence.set(windowId,{ excludeId, rows:result.evidence })
       if (evidence.size > 100) evidence.delete(evidence.keys().next().value)

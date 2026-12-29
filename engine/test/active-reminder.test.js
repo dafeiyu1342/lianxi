@@ -63,6 +63,23 @@ for(const room of ['same','other'])test('旧提醒已入队，先收到取消提
   assert.equal(b.pendingSpeak(),0)
 })
 
+for(const [payload,permit] of [
+  ['取消提醒我还书',true],['取消明天的提醒',true],['取消今天的通知',true],
+  ['取消今天的提醒',false],['取消买去杭州的车票的提醒',false],['我刚刚到家了',false]
+]) test('移交后只撤对应约定，普通真人来信仍优先 '+payload,async t=>{
+  const {brain:b,intent,admit,complete}=await fixture(t)
+  const {windowId,id}=intent
+  const input=await b.receive({windowId,eventId:'cancel',payload,judged:{feelings:{}},meaning:new Map()})
+  b.endTurn(windowId)
+  assert.equal(admit(),permit)
+  if(permit){
+    assert.ok(complete())
+    assert.equal(b.canTransmitSpeak(id,windowId,input.revision),true)
+  }
+  assert.equal(b.beginSpeak(intent),false)
+  assert.equal(b.pendingSpeak(),0)
+})
+
 test('已交接的提醒不能跨停用重开或重启获得新的发送许可',async t=>{
   const {brain:b,intent,admit,send,complete,dataRoot}=await fixture(t)
   assert.ok(admit() && complete() && send())

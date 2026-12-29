@@ -49,7 +49,7 @@ export function createArtist({studio,artistKey,config,now,frame,onPaint}) {
       const result=studio.saveLocal(author,bytes,artistKey)
       if (!result.ok) return result.reason==='busy'?'busy':result.reason==='capacity'?'capacity':'failed'
       onPaint()
-      return 'drawn'
+      return result.persisted===true ? 'drawn' : 'temporary'
     } catch { return current.signal.aborted?'unavailable':'failed' }
     finally {
       signal?.removeEventListener('abort',cancel)

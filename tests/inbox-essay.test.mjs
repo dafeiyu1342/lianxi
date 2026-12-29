@@ -1,0 +1,170 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
+import { createBrain } from '../engine/src/core/brain.js'
+import * as route from '../engine/src/core/nerve-route.js'
+import { createNerve } from '../panel/src/nerve.js'
+
+function fixture(t) {
+  const dataRoot = mkdtempSync(join(tmpdir(),'essay-inbox-'))
+  let at = Date.UTC(2026,4,1,12)
+  writeFileSync(join(dataRoot,'config.json'),JSON.stringify({timezone:'UTC', modelEnabled:false, modelJudgeEnabled:false,
+    feelEnabled:false, sleepEnabled:false, backupEnabled:false, speakEnabled:false, embedMode:'off',
+    creativeNotesEnabled:true, museEnabled:true, autoEssayEnabled:true}))
+  const brain = createBrain({ dataRoot, now:()=>at, chatFetch:()=>assert.fail('offline') })
+  const hooks = {}, calls = [], agents = []
+  brain.model.connected = () => true
+  brain.llm.useProvider((_,options)=>{
+    calls.push(options.purpose)
+    return JSON.stringify({title:'花',text:'我想象一朵花，轻轻落在清亮的溪水里。'})
+  })
+  brain.loop.tick = () => ({state:'awake',reason:'urge',action:{type:'muse'}})
+  const ctx = {on(k,fn){hooks[k]=fn;return ()=>delete hooks[k]}, agents:{list:()=>agents}}
+  const nerve = createNerve({ctx,brain,route})
+  nerve.start()
+  t.after(()=>{nerve.stop();brain.studio.close();brain.store.close();rmSync(dataRoot,{recursive:true,force:true})})
+  const session={id:'web:a'}, agent={session}
+  const send=(type,data,s=session)=>nerve.handleEvent(s,{type,data})
+  const insert=(...inserted)=>send('agent/inbox/spliced',{inserted})
+  const admit=(messages,next=()=>({kind:'enter',messages}),other=agent)=>hooks['agent/pre-step']({agent:other,messages,turn:1},next)
+  const write=()=>brain.writeEssay(randomUUID())
+  async function busy(){
+    const usage=brain.llm.usage()
+    assert.equal((await write()).reason,'busy')
+    assert.equal(brain.llm.usage().buckets.muse.used,usage.buckets.muse.used)
+    assert.equal(brain.llm.usage().gates.daily.used,usage.gates.daily.used)
+    assert.equal(brain.notebook.count(),0)
+    assert.deepEqual(calls,[])
+  }
+  return {brain,hooks,agents,agent,calls,nerve,send,insert,admit,write,busy,
+    async idle(){at+=25*60e3;await brain.tickAll();await setImmediate()}}
+}
+const msg=(id='human',kind='user',content='合成来信')=>({id,role:'user',source:{kind},content})
+
+test('纯 QQ 重放不因宿主提示启动模型，工具结果、新件与无重放的宿主输入保持原样',async t=>{
+  const {admit}=fixture(t)
+  const agent={session:{id:'onebot-private-123'}}
+  const qq=msg('qq','plugin:dsh-onebot','[08:35] <user_message qq="123" nickname="A" mid="5">\n来信\n</user_message>')
+  const before=async(...messages)=>(await admit(messages,undefined,agent)).messages
+  const context=['runtime-context','time-context','agent-instructions','skill-catalog','system-prompt','compact-checkpoint']
+    .map((kind,i)=>msg('c'+i,kind))
+  assert.deepEqual(await before(qq),[qq])
+  assert.deepEqual(await before(...context,qq),[])
+  const tool={id:'tool',role:'tool',source:{kind:'tool',callId:'x'},content:'结果'}
+  assert.deepEqual(await before(qq,...context,tool),[...context,tool])
+  assert.deepEqual(await before(qq,...context,msg('fresh')),[...context,msg('fresh')])
+  assert.deepEqual(await before(...context),context)
+})
+
+test('真人待取件挡住手动和自动随笔，明确丢弃即解除，不产生额外写入',async t=>{
+  const {insert,busy,agent,hooks,brain,idle,write,calls}=fixture(t)
+  const message=msg()
+  const changes=()=>brain.store.prepare('SELECT total_changes() AS n').get().n
+  const before=changes()
+  await insert(message)
+  assert.equal(changes(),before)
+  await busy()
+  await idle()
+  await busy()
+  assert.equal(brain.store.prepare("SELECT count(*) AS n FROM studio_requests WHERE kind='note'").get().n,0)
+  hooks['agent/inbox/discarded']({agent,message})
+  assert.ok((await write()).ok)
+  assert.deepEqual(calls,['muse'])
+})
+
+for(const mode of ['reject','throw','confirm','stop','dispose','drop-claim']){
+  test('随笔等候在宿主终态解除 · '+mode,async t=>{
+    const {insert,busy,agent,hooks,nerve,send,admit,write}=fixture(t)
+    const message=msg()
+    await insert(message)
+    await busy()
+    await send('turn/start',{turn:1})
+    hooks['agent/inbox/claimed']({agent,message,turn:1})
+    await busy()
+    if(mode==='reject') await admit([message],()=>({kind:'reject'}))
+    if(mode==='throw') await assert.rejects(admit([message],()=>{throw Error('fixture failure')}))
+    if(mode==='stop') nerve.stop()
+    if(mode==='dispose') hooks['agent/disposed']({agent})
+    if(mode==='confirm'){
+      assert.deepEqual((await admit([message])).messages,[message])
+      await send('user/message',message)
+      await busy()
+    }
+    if(mode==='confirm'||mode==='drop-claim') await send('turn/end',{turn:1,reason:{kind:'failed'}})
+    assert.ok((await write()).ok)
+  })
+}
+
+test('不同窗口共用编号不互相释放，空白、自动化和旧许可不会卡住随笔',async t=>{
+  const {insert,busy,send,agent,hooks,write}=fixture(t)
+  const message=msg()
+  await insert(message,msg('sched','scheduled'),msg('blank','user',' '),msg('echo','companion-self'))
+  const b={id:'web:b'}
+  await send('agent/inbox/spliced',{inserted:[message]},b)
+  hooks['agent/inbox/discarded']({agent,message})
+  await busy()
+  hooks['agent/inbox/discarded']({agent:{session:b},message})
+  assert.ok((await write()).ok)
+})
+
+test('已在宿主公开队列的原件优先，撤销后不依赖旧授权票据',async t=>{
+  const {agent,agents,busy,write}=fixture(t)
+  agent.inbox={nextTurn:[msg()],nextStep:[msg('echo','companion-self')]}
+  agents.push(agent)
+  await busy()
+  agent.inbox.nextTurn.length=0
+  assert.ok((await write()).ok)
+})
+
+test('宿主重挂后取件，等待超过一分钟的预检仍挡住写作，拒绝后立即释放',async t=>{
+  let time=0
+  t.mock.method(performance,'now',()=>time)
+  const {agent,agents,busy,hooks,send,admit,write}=fixture(t)
+  const message=msg()
+  agent.inbox={nextTurn:[message],nextStep:[]}
+  agents.push(agent)
+  await send('turn/start',{turn:1})
+  agent.status='running'
+  agent.inbox.nextTurn.shift()
+  hooks['agent/inbox/claimed']({agent,message,turn:1})
+  const hold=Promise.withResolvers()
+  const decision=admit([message],()=>hold.promise)
+  time+=120e3
+  try { await busy() } finally { hold.resolve({kind:'reject'}); await decision }
+  assert.ok((await write()).ok)
+})
+
+test('旧宿主漏掉终态时不永久封笔，仍在真实队列的另一条真人消息继续优先',async t=>{
+  let time=0
+  t.mock.method(performance,'now',()=>time)
+  const {insert,agent,agents,busy,write}=fixture(t)
+  await insert(msg('stale'))
+  time+=120e3
+  agent.inbox={nextTurn:[],nextStep:[msg('fresh')]}
+  agents.push(agent)
+  await busy()
+  agent.inbox.nextStep.length=0
+  assert.ok((await write()).ok)
+})
+
+test('相同编号的已处理重投和自动事件不重新封笔，停用期间准入的消息不悬挂',async t=>{
+  const {brain,agent,agents,send,insert,admit,write}=fixture(t)
+  const message=msg()
+  await insert(message)
+  await send('turn/start',{turn:1})
+  await admit([message])
+  await send('turn/end',{turn:1,reason:{kind:'completed'}})
+  const disabled=msg('other')
+  await insert(disabled)
+  brain.config.engineEnabled=false
+  await admit([disabled])
+  brain.config.engineEnabled=true
+  await insert({...message},msg('echo','companion-self'))
+  agent.inbox={nextTurn:[message],nextStep:[msg('auto','scheduled')]}
+  agents.push(agent)
+  assert.ok((await write()).ok)
+})

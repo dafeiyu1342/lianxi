@@ -1,5 +1,6 @@
 // 媒体只信宿主附件块，或经过版本核验的 OneBot 副本在分段尚未扁平化时给出的来源。
-import { oneBotInput } from './onebot.js'
+import { createHash } from 'node:crypto'
+import { oneBotEnvelope } from './onebot.js'
 import { mediaInfo, mediaText } from '../engine/src/core/media.js'
 
 const annotation = /\[(?:图片(?:内容)?|引用里的图片|表情包|动图分帧|文件|语音|视频|CQ)[：:]/iu
@@ -40,15 +41,22 @@ function oneBotMedia(windowId,envelope,media,hostId) {
   return {text,eventId,media:attachment(media.kind,media.quote?.trusted===false ? media.quote.text : undefined)}
 }
 
+// 仅从已校验的信封计算。降回旧桥后仍能匹配原消息，不以相同正文替代发送者和编号。
+function receipt(windowId,{sender,eventId}) {
+  return createHash('sha256').update(JSON.stringify([windowId,sender,eventId])).digest('hex')
+}
+
 export function humanInput(windowId,msg,route,text) {
   const kind=msg.source?.kind
   if (kind==='plugin:dsh-onebot') {
     const media=msg.source.lianxiMedia
-    const envelope=oneBotInput(windowId,text,media?.sender)
+    const envelope=oneBotEnvelope(windowId,text,media?.sender)
     if (!envelope) return null
-    if (media) return oneBotMedia(windowId,envelope,media,msg.id)
     // 旧桥只留下混合文本。不能从占位符证明来源，也不把设备路径和视觉转述写成真人原话。
-    return annotation.test(envelope.text) ? null : envelope
+    if (!media && annotation.test(envelope.text)) return null
+    const input=media ? oneBotMedia(windowId,envelope,media,msg.id) : {text:envelope.text,eventId:envelope.eventId}
+    if (input && envelope.eventId) input.mediaReceipt=receipt(windowId,envelope)
+    return input
   }
   if (route.routeIncoming(kind)!=='receive') return null
   const blocks=Array.isArray(msg.content) ? msg.content : []
@@ -83,8 +91,10 @@ export function recalledMedia(agent,event) {
       if (msg.source?.kind!=='plugin:dsh-onebot' || media?.chat!==chat || media.mid!==mid ||
           media.sender!==sender || media.kind==='quote') continue
       const text=msg.content?.length===1 && msg.content[0].type==='text' && msg.content[0].text
-      const envelope=oneBotInput(session.id,text,sender)
-      if (envelope && oneBotMedia(session.id,envelope,media)) return envelope.eventId
+      const envelope=oneBotEnvelope(session.id,text,sender)
+      if (envelope && oneBotMedia(session.id,envelope,media)) {
+        return {eventId:envelope.eventId,mediaReceipt:receipt(session.id,envelope)}
+      }
     }
   }
   return null

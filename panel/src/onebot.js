@@ -26,7 +26,7 @@ function parseTag(text, kind, target, sender) {
   if (!rest.endsWith(close)) return null
   const body = rest.slice(opening[0].length, -close.length)
   if (!body.trim()) return null
-  return { text: body, eventId: opening[3] ? `onebot:${opening[3]}` : null }
+  return { sender: opening[1], text: body, eventId: opening[3] ? `onebot:${opening[3]}` : null }
 }
 
 function parsePlain(text, kind, target, sender) {
@@ -40,11 +40,11 @@ function parsePlain(text, kind, target, sender) {
   if (!indented.every((line) => line === '' || line.startsWith('\u3000\u3000'))) return null
   const body = indented.map((line) => line.startsWith('\u3000\u3000') ? line.slice(2) : line).join('\n')
   if (!body.trim()) return null
-  return { text: body, eventId: header[5] ? `onebot:${header[5]}` : null }
+  return { sender: header[3], text: body, eventId: header[5] ? `onebot:${header[5]}` : null }
 }
 
 /** Parse only framework-wrapped OneBot human input for a trusted host session. */
-export function oneBotInput(windowId, text, sender) {
+export function oneBotEnvelope(windowId, text, sender) {
   if (typeof windowId !== 'string' || typeof text !== 'string') return null
   const session = windowId.match(SESSION)
   if (!session) return null
@@ -59,4 +59,10 @@ export function oneBotInput(windowId, text, sender) {
     offset++
   }
   return null
+}
+
+// 公开接口只返回配文和原消息号，维持桥接调用约定。
+export function oneBotInput(windowId, text, sender) {
+  const value = oneBotEnvelope(windowId, text, sender)
+  return value && { text:value.text, eventId:value.eventId }
 }

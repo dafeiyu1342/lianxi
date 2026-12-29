@@ -40,6 +40,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   let lostWindow=false
   const fingerprint=(msg,input)=>{
     const proof=[msg.source?.kind,input.eventId,input.text]
+    if (input.mediaReceipt) proof.push(input.mediaReceipt)
     if (input.media) {
       proof.push(input.media)
       if (Array.isArray(msg.content)) for (const block of msg.content) {
@@ -283,10 +284,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function recallMedia({agent,event}) {
     if (stopped || disposed.has(agent) || !ctx.agents?.list?.().includes(agent)) return
     try {
-      const eventId=recalledMedia(agent,event)
-      if (!eventId) return
+      const verified=recalledMedia(agent,event)
+      if (!verified) return
       const id=sessionId(agent)
-      const key=JSON.stringify([id,eventId])
+      const {eventId,mediaReceipt:key}=verified
       recalled.add(key)
       if (recalled.size>1024) recalled.delete(recalled.values().next().value)
       receivingMedia.get(key)?.abort()
@@ -299,7 +300,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           brain.endTurn?.(id,undefined,turn.lifetime.signal)
         } else finishInput(id)
       }
-      brain.withdrawMedia(id,eventId,{verified:true})
+      brain.withdrawMedia(id,eventId,{mediaReceipt:key})
     } catch { log?.warn?.('[nerve] 媒体撤回未完成') }
   }
 
@@ -308,7 +309,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const text = input.text.trim()
     const eventId = input.eventId ?? msg.id
     const key = eventId == null ? null : JSON.stringify([windowId, eventId])
-    if (input.media && recalled.has(key)) return true
+    if (input.mediaReceipt && recalled.has(input.mediaReceipt)) return true
     // QQ 用可信信封的 mid，网页还要核对宿主的完整答复。没有编号时不能按正文合并。
     const hasMid = msg.source?.kind === 'plugin:dsh-onebot' && input.eventId != null
     const cached = handled.get(msg) === windowId || (key && delivered.has(key))
@@ -328,6 +329,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       (!inboxKey && saved.owner.deref()!==session)) ? null : saved
     const write = signal => brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       ...(input.media ? {media:input.media} : {}),
+      ...(input.mediaReceipt ? {mediaReceipt:input.mediaReceipt} : {}),
       workAtEnqueue:ticket?.work===true || brain.experience?.queuedWork?.(windowId, msg.id),
       skillAtEnqueue:ticket?.skill,
       ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
@@ -335,16 +337,16 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       } : {}),
       turnSignal:turn.lifetime.signal })
     let result
-    const pending=input.media && key && hasMid ? new AbortController() : null
-    if (pending) receivingMedia.set(key,pending)
+    const pending=input.media && input.mediaReceipt ? new AbortController() : null
+    if (pending) receivingMedia.set(input.mediaReceipt,pending)
     turn.reading=true
     try { result=await write(pending ? (signal ? AbortSignal.any([signal,pending.signal]) : pending.signal) : signal) }
     finally {
       turn.reading=false
-      if (pending && receivingMedia.get(key)===pending) receivingMedia.delete(key)
+      if (pending && receivingMedia.get(input.mediaReceipt)===pending) receivingMedia.delete(input.mediaReceipt)
     }
-    if (pending) {
-      if (pending.signal.aborted || recalled.has(key) || result?.recalled) {
+    if (input.mediaReceipt) {
+      if (pending?.signal.aborted || recalled.has(input.mediaReceipt) || result?.recalled) {
         // 提交事件可以同步触发撤回，此时内核已给出回合许可，接线尚未来得及设置 mediaKey。
         if (result?.revision && !result.duplicate && active.get(windowId)===turn) finishInput(windowId)
         return true
@@ -385,14 +387,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       if (!turn.received) {
         turn.received=true
         turn.mediaOnly=true
-        turn.mediaKey=key
+        turn.mediaKey=input.mediaReceipt
         turn.excludeId=null
         section?.said?.delete(windowId)
       }
       return
     }
     turn.mediaOnly = false
-    turn.mediaKey = input.media ? key : null
+    turn.mediaKey = input.mediaReceipt
     turn.received = true
     turn.final = null
     turn.excludeId = result?.memoryId
@@ -459,7 +461,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const parsed = inputFor(windowId, message)
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
         if (mid && acceptedMids.has(mid)) continue
-        if (mid && parsed.media) (mediaKeys ??= new Map()).set(message,JSON.stringify([windowId,mid]))
+        if (parsed?.mediaReceipt) (mediaKeys ??= new Map()).set(message,parsed.mediaReceipt)
         if (parsed && await receive(windowId, message, parsed, signal, agent.session, batch, agent)) continue
         if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)
       } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }

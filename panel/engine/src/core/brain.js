@@ -1238,8 +1238,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     if (cancelled(input)) return Promise.resolve({ok:true,disabled:true})
     input.inputKey=eventKey(input.windowId,input.eventId)
-    input.recallKey=media && input.inputKey && /^onebot:-?[1-9]\d{0,19}$/u.test(input.eventId)
-      ? 'media-recall:'+input.inputKey : null
+    input.recallKey=mediaRecallKey(input.mediaReceipt)
     if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
     input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
     const cloud=mediaOnly ? null : embedInputPermit()
@@ -1369,18 +1368,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 接线已核对原消息的发送者、号码及实际宿主会话。只撤同窗媒体配文，保留防重回执。
   const recallMark=store.prepare('SELECT 1 FROM meta WHERE key=?')
-  function withdrawMedia(windowId,eventId,{verified=false}={}) {
+  const mediaRecallKey=receipt=>typeof receipt==='string' && /^[a-f0-9]{64}$/u.test(receipt) ? 'media-recall:'+receipt : null
+  function withdrawMedia(windowId,eventId,{mediaReceipt}={}) {
     if (store.isOpen===false || !/^onebot-(?:private|group)-\d+(?:-|$)/u.test(windowId) ||
         !/^onebot:-?[1-9]\d{0,19}$/u.test(eventId)) return false
-    const key=eventKey(windowId,eventId)
-    const id=experience.seen(key)?.memoryId
+    const key=mediaRecallKey(mediaReceipt)
+    if (key && recallMark.get(key)) return true
+    const id=experience.seen(eventKey(windowId,eventId))?.memoryId
     // 尚无可撤的配文时只保留有界的原窗编号摘要，不制造经历、正文或新的修订号。
     if (!id) {
-      if (!verified) return false
+      if (!key) return false
       return memory.transaction(()=>{
-        if (recallMark.get('media-recall:'+key)) return true
-        setMeta(store,'media-recall:'+key,'1')
-        if (!recallMark.get('media-recall:'+key)) throw Error('未写入撤回标记')
+        setMeta(store,key,'1')
+        if (!recallMark.get(key)) throw Error('未写入撤回标记')
         store.exec(`DELETE FROM meta WHERE rowid IN (SELECT rowid FROM meta WHERE key GLOB 'media-recall:*'
           ORDER BY rowid DESC LIMIT -1 OFFSET 1024)`)
         return true

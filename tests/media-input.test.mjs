@@ -462,3 +462,35 @@ test('未核验通知零写入；短期标记写入失败可再核对，不在�
   f.restart()
   assert.deepEqual(await f.send(qq,[original]),[])
 })
+
+test('旧桥降级丢失媒体字段后，同窗已核验撤回仍按编号阻止重投，普通文字不按正文拦截',async t=>{
+  const f=fixture(t,{reboot:true})
+  await f.emit(qq,'agent/inbox/spliced',{inserted:[incoming('101',[raw,statement('合成同文')])]})
+  recall(f,101)
+  f.restart()
+  const old=(id,sender='123')=>web('old-'+id,[text('[09:30] <user_message qq="'+sender+'" nickname="A" mid="'+id+'">\n[图片]合成同文\n</user_message>')],'plugin:dsh-onebot')
+  const other=old('102')
+  assert.deepEqual(await f.send(qq,[old('101'),other]),[other])
+  assert.ok(!f.seen(qq,'onebot:101'))
+  assert.ok(f.seen(qq,'onebot:102')?.memoryId)
+  const room='onebot-private-234-fixture',normal=old('101','234')
+  assert.deepEqual(await f.send(room,[normal]),[normal])
+  assert.ok(f.seen(room,'onebot:101')?.memoryId)
+})
+
+test('同群旧桥文本撤回标记仅限已核验原发送者，不阻挡其他成员的同编号文字',async t=>{
+  const f=fixture(t)
+  const room='onebot-group-456'
+  const original=incoming('104',[raw,statement('合成图片配文')],'234','group:456')
+  original.content=[text('[09:30 甲(234)·成员] <user_message qq="234" nickname="甲" mid="104">\n[图片]\n</user_message>')]
+  await f.emit(room,'agent/inbox/spliced',{inserted:[original]})
+  recall(f,104,room,234)
+  f.restart()
+  const old=sender=>web('old-'+sender,[text('09:30 甲（QQ '+sender+'，成员）在群里说，这条编号 104：\n　　合成文本')],'plugin:dsh-onebot')
+  assert.deepEqual(await f.send(room,[old(234)]),[])
+  const other=old(345)
+  assert.deepEqual(await f.send(room,[other]),[other])
+  const {memoryId}=f.seen(room,'onebot:104')
+  recall(f,104,room,234)
+  assert.equal(f.brain.memory.isDetached(memoryId),false)
+})

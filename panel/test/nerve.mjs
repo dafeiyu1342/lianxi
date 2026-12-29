@@ -467,6 +467,53 @@ test('未入脑的原件经宿主取件再退回时沿用原许可，正文被�
   }
 })
 
+test('没有编号的原生跟进仅同会话冻结原件沿用收件权限，不能按正文冒领',async t=>{
+  for (const mode of ['original','same-text','another-session','discarded','twice','unfrozen']) {
+    const brain=mockBrain(),ctx=mockCtx(),permit={original:true}
+    const session={id:'web:unmarked'}
+    const msg=userMsg('合成材料').data
+    if(mode!=='unfrozen') Object.freeze(msg)
+    brain.referencePermit=brain.judgeInputPermit=brain.embedInputPermit=()=>permit
+    const nerve=createNerve({ctx,brain,route})
+    nerve.start()
+    t.after(()=>nerve.stop())
+    const queue=()=>nerve.handleEvent(session,{type:'agent/inbox/spliced',data:{inserted:[msg]}})
+    await queue()
+    if(mode==='twice') await queue()
+    if(mode==='discarded')ctx.listeners['agent/inbox/discarded']({agent:{session},message:msg})
+    const messages=[mode==='same-text'?Object.freeze(structuredClone(msg)):msg]
+    const agent={session:mode==='another-session'?{...session}:session}
+    await ctx.listeners['agent/pre-step']({agent,messages},()=>({kind:'enter',messages}))
+    assert.equal(brain.received.length,1)
+    for(const field of ['judgeAtEnqueue','referenceAtEnqueue','embedAtEnqueue']){
+      assert.ok(Object.hasOwn(brain.received[0],field))
+      assert.equal(brain.received[0][field],mode==='original'?permit:undefined)
+    }
+  }
+})
+
+test('取消时退回的无编号副本不重新领权，原件完成后同文新消息独立处理',async t=>{
+  const brain=mockBrain(),ctx=mockCtx(),session={id:'web:no-id'}
+  const nerve=createNerve({ctx,brain,route})
+  nerve.start()
+  t.after(()=>nerve.stop())
+  const original=()=>Object.freeze(userMsg('相同合成文本').data)
+  const queue=msg=>nerve.handleEvent(session,{type:'agent/inbox/spliced',data:{target:'next-turn',start:0,inserted:[msg]}})
+  const admit=m=>ctx.listeners['agent/pre-step']({agent:{session},messages:[m]},()=>({kind:'enter',messages:[m]}))
+  const first=original(), copy=original(), next=original()
+  brain.receive=async input=>{brain.received.push(input);return {ok:true}}
+  await queue(first)
+  ctx.listeners['agent/inbox/claimed']({agent:{session},message:first,turn:1})
+  brain.referencePermit=brain.embedInputPermit=brain.judgeInputPermit=()=>({epoch:2})
+  await queue(copy)
+  await admit(copy)
+  for(const k of ['referenceAtEnqueue','embedAtEnqueue','judgeAtEnqueue'])assert.equal(brain.received[0][k],undefined)
+  await nerve.handleEvent(session,{type:'turn/end'})
+  await queue(next)
+  await admit(next)
+  assert.equal(brain.received[1].referenceAtEnqueue.epoch,2)
+})
+
 test('跨 513 窗口丢票时不按当前设置给旧件补发授权',async t=>{
   const brain=mockBrain()
   const nerve=createNerve({ctx:mockCtx(),brain,route})

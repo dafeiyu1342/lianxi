@@ -691,9 +691,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const part of source.normalize('NFKC').split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body) continue
-        const fields=[...part.matchAll(/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*/giu)]
+        const fields=[...part.matchAll(/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|(?:家庭)?(?:地址|住址)|病历|病史|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*/giu)]
         const confidential=/保密|别说出去|不要公开|隐私/u.test(body)
         if (!fields.length && !cited.has(id) && !confidential && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|别告诉/u.test(body)) continue
+        if (confidential && !fields.length) {
+          // 无标签的短值也受保护。先剥离针对字段名称的保密说明，再核对实际片段。
+          const fragment=body.replace(/(?:请|务必|记得)?对(?:我(?:的)?)?(?:名字|姓名|昵称|称呼|生日|生辰|(?:家庭)?(?:地址|住址)|病历|病史|病情|邮箱|手机号|电话|收入)保密/gu,'')
+            .replace(/(?:请|千万|这是)?(?:保密|别说出去|不要公开|隐私)/gu,'')
+          if (overlaps(fragment,2)) return true
+          continue
+        }
         // 同一句可有多个字段。短片段只在字段值内核对，附注与其他内容仍保留长片段保护。
         for (let i=0; i<fields.length; i++) {
           const field=fields[i]
@@ -704,7 +711,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
           if (confidential && overlaps(rawValue,2)) return true
         }
-        if (q.includes(body) || (q.length>=3 && body.includes(q)) || overlaps(body,5)) return true
+        if (q.includes(body) || (!fields.length && q.length>=3 && body.includes(q)) || overlaps(body,5)) return true
       }
     }
     return false

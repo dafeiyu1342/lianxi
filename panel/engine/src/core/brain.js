@@ -878,7 +878,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     emotion.forget(old.id)
   }
 
-  // 正常运行每分钟保存大图。进程若在两份快照之间中断，只补齐已提交而尚未入图的经历。
+  function productsSinceSnapshot(snap) {
+    const floor = getMeta(store, productFloor)
+    if (floor === null) return []
+    const start = Number(floor)
+    const after = snap?.sleep?.productThrough ?? start
+    if (!/^\d+$/u.test(floor) || !Number.isSafeInteger(start) || !Number.isSafeInteger(after) || after < 0) {
+      throw new Error('无效的整理位置')
+    }
+    return store.prepare(`SELECT n.rowid AS seq, n.id FROM nodes n WHERE n.rowid > ? AND n.silenced=0
+      AND n.layer IN ('self','knowledge') AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.child=n.id)
+      ORDER BY n.rowid`).all(Math.max(start, after))
+  }
+
+  // 同分近邻按先到顺序贴合。把已提交的新摘要与后续经历按数据库写入顺序交错恢复。
   function recoverExperiences(snap = null) {
     // 大图可能早于一次撤回或归档。恢复时以数据库中的原件状态为准。
     const removed = new Set(tunnel.nodes.map(n => n.memId || n.id).filter(memory.isDetached))
@@ -889,13 +902,25 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const {id} of iterateRows(missing)) removed.add(id)
     }
     tunnel.detachMemories(removed)
+    const existing = new Set(tunnel.nodes.map(n=>n.memId || n.id))
+    const items = productsSinceSnapshot(snap)
+    const products = sleepProducts()
+    const position = items.length && store.prepare('SELECT rowid AS seq FROM nodes WHERE id=?')
+    let i = 0
+    function plantBefore(seq) {
+      while (i < items.length && items[i].seq < seq) {
+        const {id} = items[i++]
+        if (!existing.has(id)) products.plant(id)
+      }
+    }
     const count = experience.recover(snap, (state, rows, recentRecall) => {
       restoreCore(state)
-      const existing = new Set(tunnel.nodes.map((n) => n.memId || n.id))
       for (const { memoryId, at, tone } of rows) {
         if (existing.has(memoryId)) continue
         const saved = memory.get(memoryId)
-        if (!saved || saved.silenced) continue
+        if (!saved || saved.archived) continue
+        if (saved.silenced && !memory.getForReply(memoryId, [saved.session])?.settled) continue
+        if (i < items.length) plantBefore(position.get(memoryId).seq)
         const prefix = '[' + saved.session + '] '
         const text = saved.content.startsWith(prefix) ? saved.content.slice(prefix.length) : saved.content
         const metadata = memoryMetadata(saved)
@@ -921,21 +946,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (r && !node.shell && !node.copyOf && node.at === r.born) node.reevoked = { n: r.n, at: r.at }
       }
     })
-    // 老快照缺少位置时只补启用分段后的有效产物，不重种更早的历史知识。
-    const floor = getMeta(store, productFloor)
-    if (floor !== null) {
-      const start = Number(floor)
-      const after = snap?.sleep?.productThrough ?? start
-      if (!/^\d+$/u.test(floor) || !Number.isSafeInteger(start) || !Number.isSafeInteger(after) || after < 0) throw new Error('无效的整理位置')
-      const items = store.prepare(`SELECT n.id FROM nodes n WHERE n.rowid > ? AND n.silenced=0
-        AND n.layer IN ('self','knowledge') AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.child=n.id)
-        ORDER BY n.rowid`).all(Math.max(start, after))
-      if (items.length) {
-        const existing = new Set(tunnel.nodes.map(n=>n.memId || n.id))
-        const products = sleepProducts()
-        for (const {id} of items) if (!existing.has(id)) products.plant(id)
-      }
-    }
+    plantBefore(Infinity)
     // 传输失败可能晚于上一份快照；恢复时不把这些消息算成没有回应。
     for (const row of store.prepare("SELECT id,scope FROM contact_delivery WHERE phase='failed' AND sent IS NOT NULL").all()) {
       self.cancelReach(row.scope, row.id)

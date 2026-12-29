@@ -638,3 +638,44 @@ test('闹钟释放时已提交的同号重投不能冒充新消息取消晚安',
   assert.ok(b.clock.snapshot().asleep)
   assert.equal(b.experience.snapshot().revision,1)
 })
+
+for (const earlier of [false,true]) {
+  test('旧快照恢复时按写入顺序重建同分贴合 '+(earlier?'收件后整理再收件':'先整理再收件'),async t=>{
+    const ctx=setup(t)
+    const {b}=ctx
+    const copy=mkdtempSync(join(tmpdir(),'tidy-order-'))
+    t.after(()=>rmSync(copy,{recursive:true,force:true}))
+    b.watchdog.snapshot()
+    cpSync(join(ctx.dataRoot,'snapshots'),join(copy,'snapshots'),{recursive:true})
+    const windowId='ordered'
+    const hear=async(eventId,payload)=>{
+      const r=await b.receive({windowId,eventId,payload,judged:{feelings:{}},meaning:new Map()})
+      assert.ok(r.ok)
+      await b.endTurn(windowId)
+      return r.memoryId
+    }
+    if(earlier)await hear('first','小溪旁边有紫色的花和蝴蝶')
+    for(let i=0;i<8;i++)b.memory.add({id:'o'+i,session:windowId,content:'公园云朵树荫',
+      tags:['record:speech','origin:user']})
+    const job=b.maybeDeepTidy()
+    const find=()=>b.memory.list({layer:'knowledge',filter:r=>r.tags.includes('record:summary')})
+    for(let i=0;i<30 && find().length<2;i++)await turn()
+    const products=find().reverse()
+    assert.ok(products.length>=2)
+    const id=await hear('last',products[0].content.split('\n')[1])
+    assert.ok((await job).interrupted)
+    const related=b.tunnel.contacts.map(pair=>pair.slice())
+    assert.ok(related.length>=2)
+    const order=b.tunnel.nodes.map(n=>n.id)
+    ctx.restart()
+    for(const file of ['state.db','config.json'])cpSync(join(ctx.dataRoot,file),join(copy,file))
+    const next=boot({dataRoot:copy,now:()=>Date.UTC(2026,4,3,4,11)})
+    try{
+      const restored=next.brain
+      assert.deepEqual(restored.tunnel.nodes.map(n=>n.id),order)
+      assert.deepEqual(restored.tunnel.contacts,related)
+      assert.ok(restored.memory.vault.withdraw(id).ok)
+      assert.deepEqual(restored.tunnel.contacts,related.filter(pair=>!pair.includes(id)))
+    }finally{next.stop()}
+  })
+}

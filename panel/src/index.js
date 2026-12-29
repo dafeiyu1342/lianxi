@@ -148,7 +148,18 @@ const BUDGET_RULES = {
   bucketShares: sharesError,
 }
 
+const AUX_RULES = {
+  auxHostProvider: textLimit(80),
+  auxModel: textLimit(100),
+  auxMaxTokens: integerRange(16, 32000),
+  auxJudgeEnabled: booleanError,
+  auxSleepEnabled: booleanError,
+  auxJudgeLimit: integerRange(1, 999),
+  auxSleepLimit: integerRange(1, 999),
+}
+
 const OWNER_RULES = {
+  ...AUX_RULES,
   ...MODEL_RULES,
   modelJudgeEnabled: booleanError,
   parallelJudgeEnabled: booleanError,
@@ -424,6 +435,7 @@ function statusForPeer(status, peer) {
   delete out.modelCatalogRevision
   delete out.opsHealth
   delete out.cacheUsage
+  delete out.auxUsage
   if (status.paintings) out.paintings={count:status.paintings.count,recent:[]}
   if (status.model) {
     const { enabled, configured, connected, rules, judge, related, meaning, retell, reframe } = status.model
@@ -614,8 +626,9 @@ export async function apply(ctx, config) {
   // 目录变化只通知版本，禁止在宿主事件里发起模型发现。
   if (typeof ctx.on === 'function') ctx.effect(() => {
     let timer
-    const changed = () => {
+    const changed = provider => {
       modelCatalogRevision++
+      engine.brain?.auxCatalogChanged?.(provider)
       for (const finish of catalogs) finish('stale')
       clearTimeout(timer)
       timer = setTimeout(() => publishChange('models'), 80)
@@ -1376,8 +1389,10 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   if (!keys.length || Object.keys(body).some(k => k !== 'patch' && k !== 'configRevision' && !(modelOnly && k === 'apiKey'))) {
     return fail(400, 'bad-patch')
   }
-  if (Object.hasOwn(body,'configRevision') && !modelOnly) {
-    if (!keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
+  const auxiliary = keys.some(key=>Object.hasOwn(AUX_RULES,key))
+  if (auxiliary && (!keys.every(key=>Object.hasOwn(AUX_RULES,key)) || modelOnly)) return fail(400,'bad-patch')
+  if ((auxiliary || Object.hasOwn(body,'configRevision')) && !modelOnly) {
+    if (!auxiliary && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
     if (body.configRevision!==engine.configRevision) return fail(409,'stale',{configRevision:engine.configRevision})
   }
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES
@@ -1402,6 +1417,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
     const visible = owner(peer) ? next : engine.status()?.config
     return { status: 200, body: { ok: true, config: jsonSafe(visible), configRevision:engine.configRevision } }
   } catch (error) {
+    if (error.message==='invalid-aux') return fail(400,'invalid-values',{message:'请选择已配置的宿主渠道和有效模型'})
     return fail(500, error.message === 'write-secret-failed' ? error.message : 'config-save-failed')
   }
 }

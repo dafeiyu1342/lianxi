@@ -61,6 +61,7 @@ import { createSleep } from '../loop/sleep.js'
 import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sleep-llm.js'
 import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
+import { createAuxModel } from './aux-model.js'
 import { hostInputUsage } from './providers.js'
 import { createModel } from './model.js'
 import { DEFAULT_CHAT_ENDPOINT, mainUpgradeOrigin, permitsChatWithoutKey } from './chat.js'
@@ -306,7 +307,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 预算双闸 + 落库（规格 v1.3 Q2）：日常 / 睡眠各自计数，重启后接着用当天额度
+  const auxiliary = createAuxModel({config,hostLlm})
   const llm = createLLM({
+    routing: auxiliary,
     limits: () => ({ daily: config.dailyLimit, ...(config.llmLimits || {}) }),
     store,
     timezone: () => config.timezone,
@@ -341,6 +344,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     ...(chatFetch === undefined ? {} : { fetchFn: chatFetch }),
     ...(chatSleep === undefined ? {} : { sleep: chatSleep }),
   })
+
+  const judgeModel = () => auxiliary.selected('judge') ?? model
+  function interruptAux(kind,forget = true) {
+    auxiliary.reset(kind,forget)
+    if (kind === 'judge') interruptJudge()
+    else interruptSleep()
+  }
+  function auxCatalogChanged(provider) {
+    const id = typeof provider === 'string' ? provider : null
+    auxiliary.catalogChanged(id)
+    if (id && id !== config.auxHostProvider) return
+    if (config.auxJudgeEnabled === true) interruptAux('judge')
+    if (config.auxSleepEnabled === true) interruptAux('sleep')
+  }
 
   const skills=createSkillEvolution({store,config,audit,dataRoot:root,now,llm,model,
     canRead(id,session) {
@@ -466,6 +483,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
   }
   const lifetime = new AbortController()
+  lifetime.signal.addEventListener('abort', auxCatalogChanged, {once:true})
   // 单条消息的云端发送许可独立于判读和夜间全库索引。撤销后不随重开恢复。
   let embedPermit
   function embedInputPermit() {
@@ -578,9 +596,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function judgeInputPermit(windowId) {
     if (config.engineEnabled===false || config.modelEnabled===false || config.feelEnabled===false ||
         config.modelJudgeEnabled===false) return null
+    const target=judgeModel()
+    if (target !== model && !target.connected()) return null
     const permit={judge:(judgePermit ??= new AbortController()).signal,
       parallel:config.parallelJudgeEnabled===true ? (parallelPermit ??= new AbortController()).signal : null}
-    if (windowId!==undefined) judgeHistory.set(permit,{signal:permit.judge,connection:model.signal,
+    if (windowId!==undefined) judgeHistory.set(permit,{signal:permit.judge,connection:target.signal,
       windows:windowId===null?[null]:visibleSessions(config,windowId)})
     return permit
   }
@@ -784,7 +804,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return (forJudge ? recent.filter(t=>{
       const grant=judgeHistory.get(t)
       return grant && grant.signal===judgePermit?.signal && !grant.signal.aborted &&
-        grant.connection===model.signal && !grant.connection.aborted && grant.windows.includes(windowId)
+        grant.connection===judgeModel().signal && !grant.connection?.aborted && grant.windows.includes(windowId)
     }) : recent).map(({ who, text }) => ({ who, text }))
   }
   function rememberTurn(windowId, who, text, memoryId, workLocal, origin, sources, companion) {
@@ -793,8 +813,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const ring = turns.get(windowId) || []
     const row={ who, text: s.slice(0, 200), at: now(), memoryId, workLocal, sources, companion }
     const grant=judgeHistory.get(origin)
-    if (grant && model.signal && !grant.connection?.aborted && !grant.signal.aborted) {
-      judgeHistory.set(row,{...grant,connection:model.signal,parents:origin.wrote})
+    const connection=judgeModel().signal
+    if (grant && connection && !grant.connection?.aborted && !grant.signal.aborted) {
+      judgeHistory.set(row,{...grant,connection,parents:origin.wrote})
     }
     ring.push(row)
     turns.delete(windowId)
@@ -871,7 +892,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const deadline = new AbortController()
     const signal = AbortSignal.any([outer, lifetime.signal, deadline.signal].filter(Boolean))
     const stop = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once:true }))
-    const timer = setTimeout(() => deadline.abort(), ms)
+    const timer = setTimeout(() => deadline.abort(new DOMException('deadline','TimeoutError')), ms)
     try { return await Promise.race([task(signal), stop]) }
     catch { return null }
     finally { clearTimeout(timer); deadline.abort() }
@@ -903,10 +924,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   async function readFeeling(text, windowId, outer, work, ahead=false) {
+    const target=judgeModel()
     const skip=reason=>({value:null,reason})
     if (config.feelEnabled === false || config.modelJudgeEnabled === false) return skip('disabled')
-    if (!model.configured()) return skip('unavailable')
-    if (!model.connected() && !llm.checkBudget('daily')) return skip('budget')
+    if (!target.configured()) return skip('unavailable')
+    if (!target.connected() && !llm.checkBudget('daily')) return skip('budget')
     const effectiveWork = work || config.workModeEnabled
     const basis = readingContext(windowId,effectiveWork)
     const {context,closeness,lingering} = basis
@@ -917,20 +939,20 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const expires = Date.now() + limit
     const outcome=await bounded(async signal => {
       const sameContext=()=>isDeepStrictEqual(basis,readingContext(windowId,effectiveWork))
-      if (!model.connected()) {
-        await model.ensureConnected({ signal, timeoutMs: limit })
+      if (!target.connected()) {
+        await target.ensureConnected({ signal, timeoutMs: limit })
         if (signal.aborted || !sameContext()) return skip('cancelled')
       }
       if (Date.now() >= expires) return skip('timeout')
       if (signal.aborted) return skip('cancelled')
-      if (!model.connected()) return skip('unavailable')
-      const connection = model.signal
+      if (!target.connected()) return skip('unavailable')
+      const connection = target.signal
       if (connection !== judgeConnection) {
         judge.clear()
         judgeConnection = connection
       }
       // 判读可能早于语义准备或前一窗完成。按原顺序提交时复查，不向新连接重发。
-      const permitted=()=>!outer?.aborted && !connection.aborted && model.signal===connection && model.connected() &&
+      const permitted=()=>!outer?.aborted && !connection.aborted && target.signal===connection && target.connected() &&
         config.feelEnabled!==false && config.modelJudgeEnabled!==false && (work || config.workModeEnabled)===effectiveWork &&
         (!ahead || (config.parallelJudgeEnabled===true && visibleSessions(config,windowId).length===1))
       let publish, eligible, failure
@@ -1170,8 +1192,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   async function readAhead(input) {
     const {windowId,payload,inputKey}=input
+    const target=judgeModel()
     if (cancelled(input) || store.isTransaction || activeTurns.has(windowId) || clock.snapshot().asleep ||
-        !model.signal || !model.connected() || model.autoPaused || config.feelEnabled===false || config.modelJudgeEnabled===false ||
+        !target.signal || !target.connected() || target.autoPaused || config.feelEnabled===false || config.modelJudgeEnabled===false ||
         visibleSessions(config,windowId).length!==1 || experience.seen(inputKey)) return null
     const signal=AbortSignal.any([input.judgeSignal,input.parallelSignal,input.signal,input.turnSignal].filter(Boolean))
     return readFeeling(payload,windowId,signal,input.work,true)
@@ -2156,9 +2179,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       await waitForTidy(yieldTurn)
       return current()
     })
-    const online = !model.autoPaused && model.connected()
-    const connection = model.signal
-    const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !model.autoPaused && model.connected())))
+    const aux = auxiliary.selected('sleep')
+    const target = aux ?? model
+    // 已授权的辅助服务不可用也走暂缓路径，不能把同一份材料转给其他服务。
+    const online = !!aux || (!target.autoPaused && target.connected())
+    const connection = target.signal
+    const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !target.autoPaused && target.connected())), !!aux)
     const session = { call:(prompt, opts) => llmCore.call(prompt,{...opts,signal}) }
     const protect = call => guard(alarm && call ? input => waitForTidy(() => call(input)) : call)
     const sleepLlm = protect(llm || (online ? createSleepLlm(session) : null))
@@ -2785,6 +2811,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
+    auxAvailable:auxiliary.available, interruptAux, auxCatalogChanged,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,

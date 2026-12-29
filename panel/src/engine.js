@@ -26,7 +26,9 @@ const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 // 只登记固定字段名。模型、渠道、端点、自定义请求头等一律不写入值，未知字段名也不得写入。
 const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatChannel', 'chatHostProvider',
   'chatHeaders', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature']
+const AUX_KEYS = ['auxHostProvider','auxModel','auxMaxTokens','auxJudgeEnabled','auxSleepEnabled','auxJudgeLimit','auxSleepLimit']
 const AUDIT_FIELDS = [
+  ...AUX_KEYS,
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
   'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
@@ -43,7 +45,7 @@ const AUDIT_FIELDS = [
 
 function governanceValues(config, patch) {
   const result = {}
-  for (const key of ['selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
+  for (const key of ['auxJudgeEnabled','auxSleepEnabled','selfEvolutionEnabled', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'retentionEnabled',
     'backupEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'liveMoodEnabled', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled',
     'creativeNotesEnabled', 'localDrawingEnabled']) {
     if (Object.hasOwn(patch, key) && typeof config[key] === 'boolean') result[key] = config[key]
@@ -65,6 +67,9 @@ function governanceValues(config, patch) {
     result.embedDimensions = config.embedDimensions
   }
   const budget = n => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000
+  for (const key of ['auxJudgeLimit','auxSleepLimit','auxMaxTokens']) {
+    if (Object.hasOwn(patch,key) && Number.isSafeInteger(config[key])) result[key]=config[key]
+  }
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
   if (Object.hasOwn(patch, 'skillDailyLimit') && budget(config.skillDailyLimit) && config.skillDailyLimit <= 300) result.skillDailyLimit = config.skillDailyLimit
   if (Object.hasOwn(patch, 'willpowerLimit') && Number.isSafeInteger(config.willpowerLimit)
@@ -582,7 +587,7 @@ export class EngineHost {
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
     const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
     return { ...publicStatus(status), configRevision:this.configRevision, studio:!!this.brain.studio,
-      skillRevision:this.brain.skillEvolution?.sequence }
+      auxUsage:this.brain.llm?.auxUsage?.(), skillRevision:this.brain.skillEvolution?.sequence }
   }
 
   /** Owner-only configuration view. Never use this in /status or SSE. */
@@ -613,6 +618,19 @@ export class EngineHost {
       if (typeof commit !== 'function' || typeof this.configModule.recoverConfig !== 'function') throw new Error('config')
       const root = this.dataRoot || this.configModule?.defaultDataRoot?.()
       const original = { ...live }
+      if (AUX_KEYS.some(k=>Object.hasOwn(patch,k))) {
+        if (actor !== 'owner' || !this.brain.auxAvailable || !Object.keys(patch).every(k=>AUX_KEYS.includes(k))) {
+          throw new Error('invalid-aux')
+        }
+        patch = { ...patch }
+        // 换目的地不能沿用旧的勾选。允许清除不可用渠道的授权。
+        const changed = ['auxHostProvider','auxModel'].some(k=>Object.hasOwn(patch,k) && patch[k]!==live[k])
+        for (const key of ['auxJudgeEnabled','auxSleepEnabled']) {
+          if (changed && !Object.hasOwn(patch,key)) patch[key]=false
+        }
+        if ((patch.auxJudgeEnabled===true || patch.auxSleepEnabled===true) &&
+            !this.brain.auxAvailable({...live,...patch})) throw new Error('invalid-aux')
+      }
       let committed = false, keyChanged = false, releaseModel
       commit(patch, root, (current, next, publish) => {
         // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
@@ -648,6 +666,14 @@ export class EngineHost {
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
       if (typeof releaseModel === 'function') releaseModel()
+      for (const kind of ['Judge','Sleep']) {
+        const key='aux'+kind
+        if (!original[key+'Enabled'] && !live[key+'Enabled']) continue
+        const forget = [key+'Enabled','auxHostProvider','auxModel'].some(k=>original[k]!==live[k])
+        const changed = [key+'Limit','auxMaxTokens','modelTimeoutMs','modelEnabled','engineEnabled','workModeEnabled',
+          ...(kind==='Sleep'?['sleepEnabled']:['modelJudgeEnabled','feelEnabled'])].some(k=>original[k]!==live[k])
+        if (forget || changed) this.brain.interruptAux?.(kind.toLowerCase(),forget)
+      }
       if (live.engineEnabled===false || ['embedMode','embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k])) {
         this.brain.interruptEmbedding?.()
       }
@@ -674,7 +700,8 @@ export class EngineHost {
         'engineEnabled','workModeEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) this.brain.resetSkillReview?.()
       this.configRevision++
       return publicConfig(live)
-    } catch {
+    } catch (error) {
+      if (error.message==='invalid-aux') throw error
       throw new Error(savingKey ? 'write-secret-failed' : 'config-save-failed')
     }
   }

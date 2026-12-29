@@ -50,6 +50,7 @@ export function createLLM({
   store = null,          // meta 表所在（node:sqlite）；不给就退回内存（测试可用，但重启会清零）
   timezone = null,
   now = Date.now,
+  routing = null,
   onInputUsage,          // 成功的后台调用只上报 {input,cached} 或 null，不改变预算与业务返回。
   bucketShares = DEFAULT_SHARES,   // 日常闸分桶比例（设置 bucketShares）
 } = {}) {
@@ -79,6 +80,7 @@ export function createLLM({
   // 内存里只做当天缓存；真正的数在 meta 表里
   const used = Object.fromEntries(LLM_GATES.map((g) => [g, 0]))
   const bucketUsed = Object.fromEntries(LLM_BUCKETS.map((b) => [b, 0]))
+  const auxUsed = {judge:0,sleep:0}
   let day = localDayKey(now(), resolveTimezone())
 
   function localDayKey(ts, tz = resolveTimezone()) {
@@ -114,6 +116,7 @@ export function createLLM({
 
   function loadDay(today) {
     day = today
+    if (routing) for (const kind of Object.keys(auxUsed)) auxUsed[kind] = readCount(metaKey('aux:'+kind, day))
     for (const g of LLM_GATES) used[g] = readCount(metaKey(g, day))
     for (const b of LLM_BUCKETS) bucketUsed[b] = readCount(metaKey('bucket:' + b, day))
   }
@@ -162,11 +165,12 @@ export function createLLM({
     if (sublimit !== null && sublimit - bucketUsed[bucket] < minimumCalls) return 'bucket_exceeded'
   }
   // 先在同一写事务内重读并预扣，提交之后才允许调用模型。多个面板共享数据库时也只发一次。
-  function reserve(gate, bucket, minimumCalls) {
+  function reserve(gate, bucket, minimumCalls, aux) {
     rollDay()
     if (!LLM_GATES.includes(gate)) throw new Error('未知的预算闸：' + gate)
     const key = metaKey(gate, day)
     const subkey = bucket && metaKey('bucket:' + bucket, day)
+    const auxKey = aux && metaKey('aux:'+aux.kind,day)
     let started = false
     try {
       if (store) {
@@ -175,17 +179,23 @@ export function createLLM({
         used[gate] = readCount(key)
         if (bucket) bucketUsed[bucket] = readCount(subkey)
       }
+      if (aux) {
+        if (store) auxUsed[aux.kind]=readCount(auxKey)
+        if (auxUsed[aux.kind]===null) return 'budget_unavailable'
+        if (aux.limit-auxUsed[aux.kind]<minimumCalls) return 'aux_budget_exceeded'
+      }
       const reason = shortfall(gate, bucket, minimumCalls)
       if (reason) return reason
       if (store) {
         // 只在规范键原值上加一，不能写回合计再与保留的旧账相加。
         const put = store.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(meta.value AS INTEGER) + 1")
         if (put.run(key).changes !== 1 ||
-            (bucket && put.run(subkey).changes !== 1)) return 'budget_unavailable'
+            (bucket && put.run(subkey).changes !== 1) || (aux && put.run(auxKey).changes !== 1)) return 'budget_unavailable'
         store.exec('COMMIT')
         started = false
       }
       used[gate]++
+      if (aux) auxUsed[aux.kind]++
       if (bucket) bucketUsed[bucket]++
     } catch {
       return 'budget_unavailable'
@@ -203,15 +213,24 @@ export function createLLM({
     signal, timeoutMs, system, responseFormat, includeMeta, minimumCalls = 1 } = {}) {
     if (signal?.aborted) return { ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose }
     const bucket = bucketOf(purpose)
-    const reason = reserve(gate, bucket, minimumCalls)
+    const aux = routing?.forPurpose(purpose)
+    if (aux) {
+      if (!aux.invoke || !aux.connected() || gate !== (aux.kind === 'sleep' ? 'sleep' : 'daily')) {
+        return { ok:false, errorCode:'unavailable', reason:'辅助渠道不可用', gate, purpose }
+      }
+      signal = signal ? AbortSignal.any([signal,aux.signal]) : aux.signal
+    }
+    const send = aux ? aux.invoke : modelProvider
+    const reason = reserve(gate, bucket, minimumCalls, aux)
     if (reason) return { ok:false, errorCode:'budget', reason, gate, purpose, ...(reason==='bucket_exceeded' ? {bucket} : {}) }
     const wantMeta = includeMeta === true
-    if (!modelProvider) {
+    if (!send) {
       // 哑巴实现：不真调，返回占位（留接口）
       return wantMeta
         ? { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate, finishReason: null, truncated: false }
         : { ok: true, text: `[LLM占位] ${purpose}`, purpose, gate }
     }
+    const finish = routing?.begin(purpose,aux)
     const observe = wantMeta && typeof onInputUsage === 'function'
     let sample = null
     // 每次调用单独收集。即使下层忽略取消并迟到返回，也不能直接触发外部计数。
@@ -222,7 +241,7 @@ export function createLLM({
       }
     }
     const result = await runProvider({ signal, timeoutMs: timeoutMs ?? 600_000 }, async requestSignal => {
-      const raw = await modelProvider(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
+      const raw = await send(prompt, { purpose, gate, system, timeoutMs, signal: requestSignal,
         ...(wantMeta ? { includeMeta: true } : {}),
         ...(observe ? { captureInputUsage } : {}),
         ...(responseFormat && {responseFormat}) })
@@ -240,6 +259,8 @@ export function createLLM({
       }
       return wantMeta ? { ok:true, text, ...info } : { ok:true, text }
     })
+    finish?.(result, result.ok && !signal?.aborted ? sample : null, signal)
+    if (aux && (!aux.connected() || signal?.aborted)) return {ok:false, errorCode:'aborted', reason:'请求已取消', gate, purpose}
     if (!result.ok) {
       const clean = wantMeta
         ? result
@@ -254,6 +275,7 @@ export function createLLM({
 
   /** 注入真实模型（null = 退回哑巴实现）。 */
   function useProvider(fn) {
+    routing?.clearMain()
     modelProvider = typeof fn === 'function' ? fn : null
     return modelProvider !== null
   }
@@ -290,7 +312,9 @@ export function createLLM({
   }
 
   return {
-    call, checkBudget, usage, hydrate, useProvider, gates: LLM_GATES,
+    call, checkBudget, usage, hydrate, useProvider,
+    auxUsage() { rollDay(); return routing?.usage(day,auxUsed) },
+    gates: LLM_GATES,
     get limits() { return currentCaps() },
     buckets: LLM_BUCKETS,
     get shares() { return currentShares() },

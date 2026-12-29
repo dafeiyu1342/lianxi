@@ -158,7 +158,7 @@ export function isTransientFailure(err) {
 }
 
 // 同一轮的各阶段共用故障状态。确定性格式错误与输出截断仍按各自原有策略处理。
-export function guardSleepCalls(isCurrent) {
+export function guardSleepCalls(isCurrent, deferFailure = false) {
   let stopped = false
   function check() {
     if (stopped || !isCurrent()) throwLlmError({ errorCode: 'aborted' })
@@ -169,10 +169,21 @@ export function guardSleepCalls(isCurrent) {
       const result = await call(input)
       check()
       if (result?.ok === false) checkResponse(result, 'sleep')
+      if (deferFailure) {
+        const items = Array.isArray(input) ? input : input.items
+        const map = result?.items ?? result
+        if (items ? items.some(item => !Object.hasOwn(map,item.id) || !map[item.id]?.trim()) : !result?.text?.trim()) {
+          throwLlmError({errorCode:'bad_response'})
+        }
+      }
       return result
     } catch (error) {
       // 即使服务以非暂态错误结束，也不能让已失效的任务走本地降级写入。
       check()
+      if (deferFailure) {
+        stopped = true
+        throwLlmError({errorCode:'unavailable'})
+      }
       if (isTransientFailure(error)) stopped = true
       throw error
     }

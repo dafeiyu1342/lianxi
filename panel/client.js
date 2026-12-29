@@ -955,7 +955,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.week': '近七天',
       'ops.today': '今天',
       'ops.refresh': '刷新',
-      'ops.busy': '正在读取统计…',
+      'ops.loading': '正在读取统计…',
       'ops.error': '暂时无法读取诊断，请刷新重试。',
       'ops.partial': '部分计数缺失，以下结果可能不完整。',
       'ops.clear': '清空诊断',
@@ -2154,7 +2154,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.week': 'Last 7 days',
       'ops.today': 'Today',
       'ops.refresh': 'Refresh',
-      'ops.busy': 'Reading counters…',
+      'ops.loading': 'Reading counters…',
       'ops.error': 'Diagnostics unavailable. Try refreshing.',
       'ops.partial': 'Some counts are unavailable. Totals may be incomplete.',
       'ops.clear': 'Clear counters',
@@ -9750,7 +9750,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     function Diagnostics({ t }) {
       const [report,setReport]=useState(null)
       const [day,setDay]=useState('week')
-      const [state,setState]=useState('busy')
+      const [state,setState]=useState('loading')
       const [confirm,setConfirm]=useState(false)
       const request=useRef(null)
       const tr=(key,args)=>t('ops.'+key,args)
@@ -9758,7 +9758,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (request.current) return
         const controller=request.current=new AbortController()
         const active=()=>request.current===controller && !controller.signal.aborted
-        setState('busy')
+        setState('loading')
         const path='/ops/diagnostics'
         const result=clear ? await postJson(path,{action:'clear'},active) : await getJson(path,controller)
         if (!active()) return
@@ -9797,17 +9797,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('p',{className:'lx-sub'},tr('scope')),
         h('div',{className:'lx-ops-filter'},
           report && h('select',{className:'lx-select','aria-label':tr('range'),value:day,'data-lianxi-period':true,
-            disabled:state==='busy',onChange:e=>setDay(e.target.value)},
+            disabled:state==='loading',onChange:e=>setDay(e.target.value)},
             h('option',{value:'week'},tr('week')),
             report.days.map((row,i)=>h('option',{key:row.date,value:row.date},(i===0?tr('today')+' · ':'')+row.date))),
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'refresh',
-            disabled:state==='busy',onClick:()=>read()},tr('refresh'))),
+            disabled:state==='loading',onClick:()=>read()},tr('refresh'))),
         state!=='ready' && h('p',{role:'status',className:'lx-sub'},tr(state)),
         report?.incomplete && h('p',{className:'lx-notice','data-lianxi-notice':'error'},tr('partial')),
         report && h('div',{className:'lx-ops-results',key:day},Object.keys(opsKeys).map(block)),
         report && h('div',{className:'lx-time-actions'},
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'clear',
-            disabled:state==='busy',onClick:()=>setConfirm(true)},tr('clear'))),
+            disabled:state==='loading',onClick:()=>setConfirm(true)},tr('clear'))),
         confirm && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
           cancelLabel:t('settings.confirm.cancel'),onCancel:()=>setConfirm(false),onConfirm:()=>{setConfirm(false);read(true)}}))
     }

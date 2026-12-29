@@ -56,6 +56,14 @@ export const DEFAULT_CONFIG = {
   chatModel: '',
   modelTimeoutMs: 60000,
   modelMaxTokens: 800,
+  // 辅助渠道仅使用 DSH 已注册服务。用途分别授权，日额另受原总预算约束。
+  auxHostProvider: '',
+  auxModel: '',
+  auxMaxTokens: 800,
+  auxJudgeEnabled: false,
+  auxSleepEnabled: false,
+  auxJudgeLimit: 30,
+  auxSleepLimit: 10,
   // temperature：null = 不发（交给模型默认）。claude-sonnet-5.5 等新模型弃用了它，默认发 0.7 会 400。
   modelTemperature: null,
   // 工作时仍然感受、记忆和消耗脑力，暂停自主发言。

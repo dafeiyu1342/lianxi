@@ -77,6 +77,18 @@ test('只在完整收尾后跨重启保存日闸，次日恢复正常', async t 
   assert.ok((await b.maybeDeepTidy()).offline)
 })
 
+test('首个整理起点无法保存时不提交孤立产物', async t=>{
+  const ctx=setup(t,8)
+  ctx.b.store.exec(`CREATE TEMP TRIGGER skip_floor BEFORE INSERT ON meta
+    WHEN NEW.key='alarm_products_after' BEGIN SELECT RAISE(IGNORE); END`)
+  assert.match((await ctx.b.maybeDeepTidy()).error,/整理起点/)
+  assert.equal(ctx.b.memory.count({layer:'knowledge'}),0)
+  assert.equal(ctx.b.sleep.state().lastDeepTidy,null)
+  const next=ctx.restart()
+  assert.ok((await next.maybeDeepTidy()).offline)
+  assert.equal(next.memory.count({layer:'knowledge'}),2)
+})
+
 test('写日结回执失败不能消费因果证据，已提交的摘要在重启重试后仍只有一份', async t => {
   const ctx=setup(t,4)
   const {b}=ctx
@@ -735,7 +747,7 @@ test('普通晚安不预占今日定时整理，接管中止不登记已完成',
   assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='alarm_completed_day'").get(),undefined)
 })
 
-test('跨日接管的晚安被叫醒，已提交的常识不能落后于快照游标',async t=>{
+for (const repeat of [false,true]) test('跨日接管的晚安被叫醒，已提交的常识不能落后于快照游标，再次晚安='+repeat,async t=>{
   const ctx=setup(t)
   const {b}=ctx
   const wait=Promise.withResolvers(),second=Promise.withResolvers()
@@ -754,6 +766,12 @@ test('跨日接管的晚安被叫醒，已提交的常识不能落后于快照�
   })
   const alarm=b.maybeDeepTidy()
   ctx.advance(2000)
+  if (repeat) {
+    const prior=b.goToSleep()
+    b.wakeUp()
+    assert.equal(await prior,false)
+    await alarm
+  }
   const bedtime=b.goToSleep()
   await Promise.race([second.promise,bedtime.then(()=>assert.fail('没有等待第二批'))])
   assert.ok(b.wakeUp())

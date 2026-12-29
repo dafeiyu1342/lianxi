@@ -2237,11 +2237,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const tidyOnly = reason === 'alarm' && !stayAsleep
     if (tidyOnly) clock.tick()
     const alarm = tidyOnly ? { day:dayKey(now(),config.timezone) } : null
-    if (alarm) {
-      // 没有新快照证明上一批已覆盖时，连续重启不能把起点向前挪。
-      store.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)').run(productFloor, String(highWater.get().n))
-      activeTidy = alarm
-    } else clock.fallAsleep()                                          // 入睡：熬过头记成急债
+    // 手动入睡也可在两个会话的归纳之间被打断。首次开始时保存位置，重试不向前挪。
+    if (getMeta(store,productFloor)===null) {
+      const start=String(highWater.get().n)
+      setMeta(store,productFloor,start)
+      if (getMeta(store,productFloor)!==start) throw new Error('整理起点未写入')
+    }
+    if (alarm) activeTidy = alarm
+    else clock.fallAsleep()                                          // 入睡：熬过头记成急债
     // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
     sleepTask = new AbortController()
@@ -2286,12 +2289,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!current() || (pause && !await pause())) return { interrupted: true }
       const pending = new Set()
       const products = sleepProducts()
-      // 接管闹钟的晚安也可能在下一组等待中被叫醒。快照前先关联每组已提交产物。
-      const plant = pause || sleeping?.tidyDay ? products.plant : undefined
+      // 所有入睡路径都在本组提交后立即关联产物，下一组等待时才允许用户叫醒。
+      const plant = products.plant
       const generalized = await sleep.generalize({ llm: sleepLlm, pending, pause, plant })   // 同类经历 → 常识（先于 reflect 消费 jot）
       if (!current()) return { interrupted: true }
-      const reflected = pause ? await learn.reflectInTurns({ pending, pause, plant }) : learn.reflect({ pending })
-      if (!pause && plant) for (const id of reflected.nodes ?? []) plant(id)
+      const reflected = pause ? await learn.reflectInTurns({ pending, pause, plant }) : learn.reflect({ pending, plant })
       if (!current()) return { interrupted:true }
       const retry = { pending, requireRetell:!!aux }
       const retold = await sleep.retell({ llm: sleepLlm, pause, ...retry })
@@ -2309,10 +2311,6 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (!consolidated || !await pause()) return { interrupted:true }
       } else {
         consolidated = memory.transaction(() => sleep.consolidate(retry))
-        if (!plant) {
-          for (const item of generalized.nodes ?? []) products.plant(item.id)
-          for (const id of reflected.nodes ?? []) products.plant(id)
-        }
         for (const item of consolidated.groups ?? []) products.plant(item.node)
       }
       const grown = products.finish()

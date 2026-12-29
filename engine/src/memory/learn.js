@@ -292,8 +292,8 @@ export function createLearn({ memory, audit, config = null, writeGate = 'warn', 
         && !memory.held?.(m.id) && !localWork(m) && validSource(m, memory) && !containsExpressionCue(sourceText(m))
   }
 
-  function reflect({ pending } = {}) {
-    const work = reflectJots(memory.list({layer:'contextual',limit:null,filter:selectJot(pending)}))
+  function reflect({ pending, plant } = {}) {
+    const work = reflectJots(memory.list({layer:'contextual',limit:null,filter:selectJot(pending)}),plant)
     let step = work.next()
     while (!step.done) step = work.next()
     return step.value

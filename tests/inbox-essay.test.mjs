@@ -40,7 +40,7 @@ function fixture(t) {
     assert.equal(brain.notebook.count(),0)
     assert.deepEqual(calls,[])
   }
-  return {brain,hooks,agents,agent,calls,nerve,send,insert,admit,write,busy,
+  return {brain,hooks,agents,agent,calls,nerve,send,insert,admit,write,busy,ctx,
     async idle(){at+=25*60e3;await brain.tickAll();await setImmediate()}}
 }
 const msg=(id='human',kind='user',content='合成来信')=>({id,role:'user',source:{kind},content})
@@ -180,6 +180,18 @@ test('Agent 销毁无需等待 turn/end，取消当前工具权限并释放随�
   assert.equal(signal.aborted,true)
   assert.equal(brain.claimSearch(agent.session.id).reason,'unavailable')
   hooks['agent/disposed']({agent})
+  assert.ok((await write()).ok)
+})
+
+test('同名新 Agent 已注册但未收件，仍按实际回合归属清理旧实例',async t=>{
+  const {ctx,agent,send,admit,brain,hooks,write}=fixture(t)
+  await send('turn/start',{turn:1})
+  await admit([msg('old')])
+  const {signal}=brain.claimSearch(agent.session.id)
+  const replacement={session:{id:agent.session.id}}
+  ctx.agents.get=()=>replacement
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
   assert.ok((await write()).ok)
 })
 

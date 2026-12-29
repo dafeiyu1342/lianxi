@@ -45,6 +45,16 @@ test('工作指令带日常词也只在原窗可读，普通周末约会仍可�
   assert.equal(shareable({content:'['+a+'] '+payload,session:a,tags:['origin:user','record:speech']}),false)
   await brain.receive({windowId:a,eventId:'picnic',payload:'周末去北桥碰头，暗号是茶花。'})
   assert.match(await read(b,'北桥碰头'),/茶花/)
+  for(const [text,query,secret] of [
+    ['早安，核对本季度毛利，代号青竹。','季度毛利','青竹'],
+    ['核对员工休息日加班费，部门代号白沙。','休息日加班费','白沙'],
+    ['早安，请分析财务收支，内部编号红杉。','财务收支','红杉']
+  ]){
+    const item=await brain.receive({windowId:a,eventId:secret,payload:text})
+    assert.ok(brain.memory.get(item.memoryId).tags.includes('scope:work'),text)
+    assert.ok((await read(a,query)).includes(secret))
+    assert.equal((await read(b,query)).includes(secret),false)
+  }
 })
 
 test('工作模式区分明确任务和日常交流，不让一句问候放宽后续指令',()=>{

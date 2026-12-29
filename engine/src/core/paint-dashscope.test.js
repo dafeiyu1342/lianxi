@@ -202,6 +202,33 @@ const withBrain = async (fn) => {
 }
 const setup = (brain, extra = {}) => { Object.assign(brain.config, { imageProtocol: 'dashscope', imageModel: 'wanx-v1', imageApiEndpoint: '', ...extra }); brain.saveSecret('image', 'sk-abcdefghijklmnop') }
 
+const brokenBody = () => new Response(new ReadableStream({
+  start(controller) { controller.enqueue(new TextEncoder().encode('{"data":')) },
+  pull(controller) { controller.error(new Error('PRIVATE_DETAIL')) },
+}))
+for (const protocol of IMAGE_PROTOCOLS) for (const [name, submit, state] of [
+  ['断流', brokenBody, 'unknown'],
+  ['截断', () => new Response('{"output":"PRIVATE_DETAIL'), 'unknown'],
+  ['超限', () => new Response('', { headers:{'content-length':'99999999'} }), 'unknown'],
+  ['空响应', () => new Response(null,{status:204}), 'unknown'],
+  ['无结果', () => Response.json({}), 'unknown'],
+  ['无效结构', () => Response.json([]), 'unknown'],
+  ['HTTP 拒绝', () => new Response('PRIVATE_DETAIL',{status:503}), 'failed'],
+  ['明确拒绝', () => Response.json({error:{message:'PRIVATE_DETAIL'}}), 'failed'],
+  ['结果拒绝', () => Response.json(protocol==='openai'
+    ? {data:[{error:'PRIVATE_DETAIL'}]} : {output:{error:'PRIVATE_DETAIL'}}), 'failed'],
+]) test(protocol+' 提交回执区分结果未明和明确拒绝：'+name, () => withBrain(async (brain, dir, approve) => {
+  setup(brain, {imageProtocol:protocol,imageApiEndpoint:'https://paint.invalid/v1'})
+  const service=router([[/image-synthesis$|images\/generations$/,submit]])
+  assert.equal(await approve('合成画稿',service),null)
+  const {latest}=brain.studio.run({action:'drafts.list'})
+  assert.equal(latest.state,state)
+  assert.equal(brain.studio.run({action:'drafts.get',id:latest.draftId}).draft.state,state)
+  assert.deepEqual(brain.studio.run({action:'paint.status',requestId:latest.requestId}).job,latest)
+  assert.doesNotMatch(JSON.stringify([latest,brain.status().tools.image.lastError]),/PRIVATE_DETAIL/)
+  assert.deepEqual(service.calls.map(call=>call.init.method),['POST'])
+}))
+
 for (const [name, poll, state] of [
   ['断网', () => new Error('PRIVATE_DETAIL'), 'unknown'],
   ['503', () => resp({ status: 503, body: 'PRIVATE_DETAIL' }), 'unknown'],
@@ -222,6 +249,17 @@ for (const [name, poll, state] of [
   assert.deepEqual(brain.studio.run({ action: 'paint.status', requestId: latest.requestId }).job, latest)
   assert.doesNotMatch(JSON.stringify([latest, brain.status().tools.image.lastError]), /PRIVATE_DETAIL/)
   assert.deepEqual(service.calls.map(call => call.init.method), ['POST','GET'])
+}))
+
+test('同步接口给出原图链接后下载中断，需要核账', () => withBrain(async (brain, dir, approve) => {
+  setup(brain, {imageProtocol:'openai',imageApiEndpoint:'https://paint.invalid/v1'})
+  const service=router([
+    [/images\/generations$/,() => Response.json({data:[{url:'https://image.invalid/p.png'}]})],
+    [/p\.png$/,brokenBody],
+  ])
+  assert.equal(await approve('合成画稿',service),null)
+  assert.equal(brain.studio.run({action:'drafts.list'}).latest.state,'unknown')
+  assert.deepEqual(service.calls.map(call=>call.init.method),['POST','GET'])
 }))
 
 test('通义确认成功后图片流中断，同样需要核账，不能当成未画成', () => withBrain(async (brain, dir, approve) => {

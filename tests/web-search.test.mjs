@@ -181,6 +181,12 @@ test('保密约束只保护真实短字段，不误拦字段名称对应的公�
   assert.equal(calls(),0)
   await exec('context',{query:'名字的英文怎么说'})
   assert.ok(calls()>0)
+  await admit('context','我的名字是小帆，请对名字保密。请查名字的英文怎么说。')
+  const before=calls()
+  assert.equal(await exec('context',{query:'小帆 名字的意思'}),'Invalid search query')
+  assert.equal(calls(),before)
+  await exec('context',{query:'名字的英文怎么说'})
+  assert.ok(calls()>before)
 })
 
 test('同一输入中的地址和独立的公开搜索主题分开处理',async t=>{

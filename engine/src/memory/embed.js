@@ -280,9 +280,14 @@ export function createEmbedder({
         && (!canIndex || canIndex(x.id,x.h)))
     let saved = 0
     for (let i = 0; i < todo.length; i += MEANING.batch) {
-      const part = todo.slice(i, i + MEANING.batch)
-      const vecs = await embed(part.map((x) => x.text), { signal })
-      if (!vecs || signal?.aborted) break
+      if (signal?.aborted) break
+      let part = todo.slice(i, i + MEANING.batch)
+      // 首批刚验过。等待前一批时，排队中的正文可能已撤回或改写，发送前再次核对。
+      if (i && canIndex) part = part.filter(x => canIndex(x.id, x.h))
+      if (!part.length) continue
+      const key = activeMode === 'cloud' ? readKey() : null
+      const vecs = await encode(part.map(x => x.text), signal, key)
+      if (!vecs || signal?.aborted || (activeMode === 'cloud' && readKey() !== key)) break
       for (let k = 0; k < part.length; k++) {
         const x = part[k]
         // 编码是异步的，排队期间可能发生撤回、归档或改写。

@@ -189,7 +189,7 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
     limit: 1,
     handler: () => ({ ok: true, truncated: true, finishReason: 'length', text: '{"title":"满额","text":"我听见雨滴轻轻落在玻璃上，把安静拉得很长。"}' }),
   })
-  assert.deepEqual(await noBud.writer.write('essay_retry_budget_001'), { ok: false, reason: 'bad_response' })
+  assert.deepEqual(await noBud.writer.write('essay_retry_budget_001'), { ok: false, reason: 'budget' })
   assert.equal(noBud.calls.length, 1)
   assert.equal(noBud.notebook.count(), 0)
 

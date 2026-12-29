@@ -1322,6 +1322,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
       'settings.loading': '正在读取配置…',
       'settings.unavailable': '引擎未加载，面板暂时读不到配置。',
+      'settings.accessLost': '访问权限已失效，请重新登录后再试。',
       'settings.saved': '已保存。',
       'settings.features.title': '功能开关',
       'settings.features.engine': '引擎总开关',
@@ -2477,6 +2478,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 
       'settings.loading': 'Reading configuration…',
       'settings.unavailable': 'The engine is not loaded, so there is no configuration to show.',
+      'settings.accessLost': 'Access lost. Sign in again and retry.',
       'settings.saved': 'Saved.',
       'settings.features.title': 'Feature switches',
       'settings.features.engine': 'Engine master switch',
@@ -5319,6 +5321,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const response = await fetch(API_BASE + path, { method: 'GET', signal: controller.signal,
           ...(stream && typeof ReadableStream === 'function' && typeof TextDecoder === 'function' &&
             {headers:{accept:'text/event-stream'},cache:'no-store',mode:'same-origin',redirect:'error'}) })
+        if (response.status === 401 || response.status === 403) {
+          if (!controller.signal.aborted) statusHub.revoke()
+          return {ok:false, reason:'forbidden'}
+        }
         if (stream && response.ok && response.headers?.get?.('content-type')?.startsWith('text/event-stream')) {
           return await readModelStream(response,controller.signal,stream)
         }
@@ -5360,7 +5366,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
      *
      * @param {(status: any) => void} onStatus - 状态变化回调。
      * @param {(message: string) => void} onError - 出错回调。
-     * @returns {() => void} 取消订阅。
+     * @returns {{close:() => void, revoke:() => void}} 关闭订阅或撤销旧连接。
      */
     function subscribeStatus(onStatus, onError) {
       let disposed = false
@@ -5370,6 +5376,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       let timer = null
       let generation = 0
       let poll = null
+      let verifying = false
 
       /** 退回轮询。 */
       const startPolling = () => {
@@ -5384,12 +5391,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           poll = null
           if (result.ok === true && result.status !== undefined) {
             onStatus(result.status)
+            if (verifying && result.status && !disposed) {
+              verifying = false
+              connect()
+            }
           } else {
             onError(result.message || result.reason || 'unknown')
           }
         }
         timer = setInterval(tick, POLL_INTERVAL_MS)
-        tick()
+        if (!verifying) tick()
       }
 
       /** 停掉轮询。 */
@@ -5403,55 +5414,48 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       }
 
-      // 没有 EventSource（老浏览器 / 非浏览器环境）：直接轮询。
-      if (typeof EventSource === 'undefined') {
-        startPolling()
-        return () => {
-          disposed = true
-          stopPolling()
-        }
-      }
-
-      try {
-        source = new EventSource(EVENTS_URL)
-      } catch (cause) {
-        onError(String(cause))
-        startPolling()
-        return () => {
-          disposed = true
-          stopPolling()
-        }
-      }
-
-      source.addEventListener('message', (event) => {
-        if (disposed) return
-        let frame
+      function connect() {
+        if (typeof EventSource === 'undefined') return startPolling()
         try {
-          frame = JSON.parse(event.data)
-        } catch {
-          return
+          source = new EventSource(EVENTS_URL)
+        } catch (cause) {
+          onError(String(cause))
+          return startPolling()
         }
-        if (frame !== null && typeof frame === 'object' && frame.type === 'status' && frame.status !== undefined) {
-          // 推到了：把轮询兜底关掉，避免两条路同时刷。
-          stopPolling()
-          onStatus(frame.status,frame.reason)
-        }
-      })
-
-      // 连接失败：EventSource 自己会重连，但如果是宿主压根没这条路由，
-      // 它会一直重连不上。所以一失败就同时起轮询，保证面板还有数据。
-      source.addEventListener('error', () => {
-        if (disposed) return
-        startPolling()
-      })
-
-      return () => {
-        disposed = true
+        const current = source
+        current.addEventListener('message', (event) => {
+          if (disposed || source !== current) return
+          let frame
+          try {
+            frame = JSON.parse(event.data)
+          } catch {
+            return
+          }
+          if (frame !== null && typeof frame === 'object' && frame.type === 'status' && frame.status !== undefined) {
+            // 推到了：把轮询兜底关掉，避免两条路同时刷。
+            stopPolling()
+            onStatus(frame.status,frame.reason)
+          }
+        })
+        current.addEventListener('error', () => {
+          if (!disposed && source === current) startPolling()
+        })
+      }
+      function disconnect() {
         stopPolling()
-        if (source !== null) {
-          source.close()
-          source = null
-        }
+        const old = source
+        source = null
+        old?.close()
+      }
+      connect()
+      return {
+        close() { disposed = true; disconnect() },
+        revoke() {
+          // 旧连接仍可能有排队的所有者帧。只凭下一次成功的状态读取重新订阅。
+          disconnect()
+          verifying = true
+          startPolling()
+        },
       }
     }
 
@@ -5462,20 +5466,30 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
      */
     const statusHub = (() => {
       const listeners = new Set()
-      let stop = null
+      let connection = null
       let last = null
       let lastError = null
       let quoteEpoch = 0
       return {
         quoteEpoch: () => quoteEpoch,
+        revoke() {
+          connection?.revoke()
+          last = null
+          lastError = 'forbidden'
+          quoteEpoch++
+          for (const item of [...listeners]) {
+            item.onStatus(null,'denied')
+            item.onError(lastError)
+          }
+        },
         subscribe(onStatus, onError) {
           const listener = { onStatus, onError }
           listeners.add(listener)
           if (last !== null) onStatus(last)
           // 缓存和断线可以同时存在，新订阅者也应保留离线提示并停用互动。
           if (lastError !== null) onError(lastError)
-          if (stop === null) {
-            stop = subscribeStatus(
+          if (connection === null) {
+            connection = subscribeStatus(
               (status,reason) => {
                 // 在发出通知前作废旧确认。即使 React 合并了连续两帧，改回原值也不复用授权。
                 if (status?.configRevision !== last?.configRevision || status?.studio !== last?.studio ||
@@ -5494,9 +5508,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           return () => {
             listeners.delete(listener)
-            if (listeners.size === 0 && stop !== null) {
-              stop()
-              stop = null
+            if (listeners.size === 0 && connection !== null) {
+              connection.close()
+              connection = null
               last = null
               lastError = null
             }
@@ -7058,7 +7072,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h(PageHead, { t, part: 'status', conn: error === null ? 'loading' : 'offline' }),
           h('p', { className: 'lx-notice' },
             error === null ? t('status.loading') : t('status.unavailable')),
-          error !== null && h('p', { className: 'lx-notice-detail' }, error),
+          error !== null && h('p', { className: 'lx-notice-detail' }, error === 'forbidden' ? t('settings.accessLost') : error),
         )
       }
 
@@ -7766,10 +7780,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             return
           }
           request = null
+          // 目录流可能先于状态通知失效。立即废弃旧回执，重读期间也不能向旧渠道发起探测。
+          if (r?.reason === 'stale' && path === '/models') return invalidate('stale')
           setProviders(null)
-          dirty = r?.reason === 'stale' && path === '/models'
-          if (dirty) visible()
-          else setDirectoryError(true)
+          dirty = false
+          setDirectoryError(true)
         }
         function visible() {
           if (hidden()) {
@@ -7780,18 +7795,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (started) timer = setTimeout(read,120)
           else read()
         }
-        retryDirectory.current = () => { dirty = true; setDirectoryError(false); visible() }
-        const off = statusHub.subscribe(status => {
-          if (Number.isSafeInteger(status?.configRevision) && !status.studio && !status.memoryTiers) {
-            mounted.current = false
-            cancel()
-            return
-          }
-          const next = status?.modelCatalogRevision
-          if (!Number.isSafeInteger(next) || directoryRevision.current === next) return
-          const first = directoryRevision.current === null
+        function invalidate(next) {
           directoryRevision.current = next
-          if (first) return
           cancel()
           dirty = true
           setDirectoryError(false)
@@ -7802,6 +7807,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             clearTest()
           }
           visible()
+        }
+        retryDirectory.current = () => { dirty = true; setDirectoryError(false); visible() }
+        const off = statusHub.subscribe((status,reason) => {
+          if (reason==='denied' || (Number.isSafeInteger(status?.configRevision) && !status.studio && !status.memoryTiers)) {
+            mounted.current = false
+            cancel()
+            return
+          }
+          const next = status?.modelCatalogRevision
+          if (!Number.isSafeInteger(next) || directoryRevision.current === next) return
+          if (directoryRevision.current === null) directoryRevision.current = next
+          else invalidate(next)
         }, () => {})
         const observer = typeof ResizeObserver === 'function' && modelPanel.current ? new ResizeObserver(visible) : null
         observer?.observe(modelPanel.current)
@@ -9626,6 +9643,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             if (resetFrame === null) return
           }
           if (Number.isSafeInteger(result.configRevision)) configRevisionRef.current = result.configRevision
+          setNotice(previous => previous?.kind === 'denied' ? null : previous)
           setConfig(result.config === undefined ? null : result.config)
           setCheckedRevision(result.configRevision)
           for (const name of services) boundKeys.current[name] = savedTarget(result.config,name)
@@ -9652,14 +9670,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       // 配置被别人改了（比如直接编辑 config.json、另一个窗口的设置面板）时，
       // 这里的开关跟着变，不用刷新页面；同时跟随她的实时情绪主题色。
       useEffect(() => statusHub.subscribe(
-        (status) => {
-          if (status === null || status === undefined) return
-          setPortrait(previous => portraitMood(status, previous))
-          const ownerFrame = status.studio === true || !!status.memoryTiers
-          const versioned = Number.isSafeInteger(status.configRevision)
+        (status,reason) => {
+          const denied = reason === 'denied'
+          if (!status && !denied) return
+          const ownerFrame = status?.studio === true || !!status?.memoryTiers
+          const versioned = Number.isSafeInteger(status?.configRevision)
           // 首次推送也可能晚于所有者读取。只有旧宿主的无版本首帧缺少身份标记时继续等配置响应。
-          const roleChanged = lastOwner.current === null ? versioned && !ownerFrame : lastOwner.current !== ownerFrame
-          lastOwner.current = ownerFrame
+          const roleChanged = denied || (lastOwner.current === null ? versioned && !ownerFrame : lastOwner.current !== ownerFrame)
+          lastOwner.current = denied ? 'denied' : ownerFrame
           if (roleChanged && !ownerFrame) {
             setNotice(null)
             setDailyUsed(null)
@@ -9671,8 +9689,18 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setConfirming(null)
             setSelection(null)
             setSettingsSearch('')
-            setConfig(status.config === undefined ? null : status.config)
+            setConfig(status?.config === undefined ? null : status.config)
           }
+          if (denied) {
+            configLoad.current++
+            configRequest.current?.abort()
+            configRequest.current = null
+            configRevisionRef.current = null
+            setCheckedRevision(null)
+            setNotice({kind:'denied'})
+            return
+          }
+          setPortrait(previous => portraitMood(status, previous))
           // 同一版本也可能撤权。先收回权限，再区分迟到的旧帧和宿主重启后重置的版本号。
           if (versioned && status.configRevision < configRevisionRef.current) {
             if (roleChanged || checkingReset.current !== status.configRevision) load(status.configRevision)
@@ -9804,7 +9832,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return h('div', { className: 'lx-page', 'data-lianxi-settings': 'loading' },
           h(PageHead, { t, part: 'settings', conn: 'loading' }),
           h('p', { className: 'lx-notice' },
-            notice === null ? t('settings.loading') : t('settings.unavailable')),
+            notice === null ? t('settings.loading') : t(notice.kind === 'denied' ? 'settings.accessLost' : 'settings.unavailable')),
           notice && h('button',{type:'button',className:'lx-light-act',onClick:()=>load()},t('overview.retryLoad')),
         )
       }

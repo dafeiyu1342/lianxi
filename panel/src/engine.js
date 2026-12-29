@@ -648,6 +648,10 @@ export class EngineHost {
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
       if (typeof releaseModel === 'function') releaseModel()
+      if (releaseModel || original.workModeEnabled!==live.workModeEnabled ||
+          ['engineEnabled','feelEnabled','modelJudgeEnabled'].some(k=>original[k] && !live[k])) {
+        this.brain.interruptJudge?.()
+      }
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
@@ -869,6 +873,7 @@ export class EngineHost {
    */
   disconnectModel() {
     if (this.brain === null) return false
+    this.brain.interruptJudge?.()
     return this.brain.model?.disconnect?.() ?? false
   }
 

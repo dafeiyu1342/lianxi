@@ -15,6 +15,13 @@ import dns from 'node:dns/promises'
 import net from 'node:net'
 import { blockedAddress } from './ip-guard.js'
 
+// 只拦有值的凭据、认证头和带口令的网址，保留“如何修改密码”等公开问题。
+export function containsSearchCredential(query) {
+  const text = query.normalize('NFKC')
+  return /(?:密码|口令|密钥|私钥|验证码|助记词|令牌|password|passwd|secret|token|api[ _-]?key|authorization)["']?\s*(?:[:=]|是|为)\s*\S/iu.test(text)
+    || /\b(?:bearer|basic)\s+[\w.+/=-]{6,}|\bsk-[\w-]{16,}|https?:\/\/[^\s/@]+:[^\s/@]+@/iu.test(text)
+}
+
 const MAX_BYTES = 2 * 1024 * 1024
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_HOPS = 5
@@ -283,7 +290,7 @@ export async function searchWeb(query, opts = {}) {
   const fetchFn = opts.fetchFn || fetch
   const skipped = []
   let reached = false
-  if (!q) return { provider: 'free', engine: null, reached: false, results: [] }
+  if (!q || containsSearchCredential(q)) return { provider: 'free', engine: null, reached: false, results: [] }
 
   if (opts.tavilyKey && opts.useTavily !== false) {
     try {

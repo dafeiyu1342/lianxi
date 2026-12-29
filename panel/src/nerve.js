@@ -19,15 +19,34 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const delivered = new Map()
   // 只保留本进程见证入队的编号和授权代次。重启或丢失凭据后不拿旧件学习或复盘。
   const reviewTickets=new Map()
+  const witnessedInboxes=new Set()
   const ticketKey=(sid,msg)=>sid && msg?.id ? JSON.stringify([sid,msg.id]) : null
   function recordTickets(session,inserted) {
+    let interrupt=false
     for (const msg of inserted) {
+      const input=inputFor(session,msg)
+      if (!input) continue
+      witnessedInboxes.add(session)
+      if (witnessedInboxes.size>512) witnessedInboxes.delete(witnessedInboxes.values().next().value)
       const key=ticketKey(session,msg)
-      if (!key || !inputFor(session,msg)) continue
-      const grant=brain.skillInputPermit?.()
-      reviewTickets.set(key,reviewTickets.has(key) || grant==null ? null : grant)
+      const seen=reviewTickets.has(key)
+      if (!seen && !delivered.has(JSON.stringify([session,input.eventId ?? msg.id]))) interrupt=true
+      if (!key) continue
+      reviewTickets.set(key,seen ? null : {skill:brain.skillInputPermit?.(),judge:brain.judgeInputPermit?.()})
       if (reviewTickets.size>512) reviewTickets.delete(reviewTickets.keys().next().value)
     }
+    if (interrupt && enabled()) brain.interruptEssay?.()
+  }
+  // 新宿主退回或重启后可能只剩收件记录。缺少当时的许可时不能用新连接发送旧原话。
+  function inboxKnown(windowId,msg,session) {
+    if (witnessedInboxes.has(windowId)) return true
+    if (!msg.id || typeof session?.snapshotEvents!=='function') return false
+    try {
+      for (const e of session.snapshotEvents()) {
+        if (e.type==='agent/inbox/spliced' && e.data.inserted.some(m=>m.id===msg.id)) return true
+      }
+      return false
+    } catch { return true }
   }
   let offStep = null
   let offDiscard = null
@@ -135,10 +154,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     }
     // 没有 turn/start 和预检钩子的旧宿主将每条真人消息作为新回合。
     const current=active.get(windowId)
+    if (current && !current.framed) finishInput(windowId)
     const turn=current?.framed ? current : beginInput(windowId,managed.has(windowId))
+    const ticket=reviewTickets.get(ticketKey(windowId,msg))
     const result = await brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
       workAtEnqueue:brain.experience?.queuedWork?.(windowId, msg.id),
-      skillAtEnqueue:reviewTickets.get(ticketKey(windowId,msg)),
+      skillAtEnqueue:ticket?.skill,
+      ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {judgeAtEnqueue:ticket?.judge} : {}),
       turnSignal:turn.lifetime.signal })
     // 旧宿主事件未必等待收件完成。晚到的结果不能重新激活已结束的回合。
     if (turn !== active.get(windowId) || result?.ok === false || result?.disabled || result?.ignored || signal?.aborted || !enabled()) return
@@ -231,6 +253,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return
     try {
       const type = event?.type
+      if (type === 'assistant/message' || type === 'turn/end') {
+        const number = active.get(windowId)?.number
+        if (number != null && event.data?.turn != null && number !== event.data.turn) return
+      }
       if (type === 'agent/inbox/spliced') {
         markWork(windowId, event.data.inserted)
         recordTickets(windowId,event.data.inserted)
@@ -259,7 +285,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           return
         }
         if (!managed.has(windowId)) {
-          await receive(windowId, msg, input)
+          await receive(windowId, msg, input, undefined, subject?.session ?? subject)
           releaseWork(windowId, msg)
         }
         const turn = active.get(windowId)
@@ -400,6 +426,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   function stop() {
     stopped = true
     reviewTickets.clear()
+    witnessedInboxes.clear()
     if (typeof off === 'function') off()
     off = null
     if (typeof offStep === 'function') offStep()

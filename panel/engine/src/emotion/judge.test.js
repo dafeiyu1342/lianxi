@@ -332,11 +332,13 @@ test('judge：null 响应不毒化缓存，区分 undefined/null/number/string/-
     }),
     now: () => 1_000_000,
   })
-  const t0 = performance.now()
   const ps = []
   for (let i = 0; i < 2400; i++) {
     ps.push(scaleJudge(`并发 win-${i}`, { scope: 's-' + i }))
   }
+  // 单独计时撤销，避免把 2400 次提示词构建和请求创建算成清理成本。
+  assert.equal(resolvers.size, 2400)
+  const t0 = performance.now()
   for (let i = 0; i < 2400; i++) scaleJudge.clear('s-' + i)
   const dt = performance.now() - t0
   assert.ok(dt < 100, `2400 并发 clear 耗时过高: ${dt.toFixed(1)}ms`)

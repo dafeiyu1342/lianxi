@@ -483,3 +483,17 @@ test('独立私聊同时判读默认关闭，只有所有者可以明确更改',
   assert.equal((await set(false)).body.config.parallelJudgeEnabled,false)
   assert.equal(f.calls.length,0)
 })
+
+test('引擎加载失败时状态接口只报短码，不发本机路径',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'lx-missing-')),routes=new Map(),effects=[]
+  t.after(async()=>{for (const off of effects.reverse()) await off(); rmSync(root,{recursive:true,force:true})})
+  await apply({
+    effect(fn){const off=fn();if (typeof off==='function') effects.push(off)},
+    webServer:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}},
+  },{dataRoot:root,engineRoot:join(root,'not-present')})
+  for (const peer of [TEST_OWNER,{principal:{kind:'member'}}]) {
+    const path='/api/lianxi/status'
+    const result=await invokeJson(routes.get(path),new Request('http://localhost'+path),peer)
+    assert.deepEqual(result,{status:503,body:{ok:false,reason:'engine-unavailable'}})
+  }
+})

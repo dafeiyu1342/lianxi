@@ -193,11 +193,13 @@ function cacheKey(scope, prompt) {
 
 export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_MS } = {}) {
   const cache = new Map()
+  // 只暂存尚待主脑确认的作用域标记，回执本身留在该轮。取消后遗留的标记也有上限。
+  const staged = new Set()
   let clearAllEpoch = 0
   const scopeEpochs = new Map()
   const inFlightScopes = new Map()
 
-  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true } = {}) {
+  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true, deferCache } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function' || signal?.aborted || !valid()) return null
@@ -212,6 +214,7 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     if (hit && Object.is(hit.scope, scope) && at >= hit.at && at - hit.at < throttleMs) {
       cache.delete(key)
       cache.set(key, hit)
+      if (deferCache) deferCache(null, () => cache.get(key) === hit)
       return structuredClone(hit.judged)
     }
     const gEpoch = clearAllEpoch
@@ -237,9 +240,20 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     const judged = parseJudgeReply(reply, cleanInput(t))
     if (judged === null) return null
     if (!key) key = cacheKey(sKey, prompt)
-    cache.delete(key)
-    cache.set(key, { scope, at, judged:structuredClone(judged) })
-    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
+    // 主脑先等本轮成功提交，取消的回执不能供下轮复用。独立调用仍即时缓存。
+    const entry = { scope, at, judged:structuredClone(judged) }
+    const publish = () => {
+      if (clearAllEpoch!==gEpoch) return
+      cache.delete(key)
+      cache.set(key, entry)
+      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
+    }
+    if (deferCache) {
+      const ticket = { scope }
+      staged.add(ticket)
+      if (staged.size > CACHE_MAX) staged.delete(staged.values().next().value)
+      deferCache(() => { if (staged.delete(ticket)) publish() }, () => staged.has(ticket))
+    } else publish()
     return judged
   }
 
@@ -247,10 +261,12 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     if (args.length === 0) {
       clearAllEpoch++
       cache.clear()
+      staged.clear()
       return
     }
     const targetScope = args[0]
     const sKey = scopeKey(targetScope)
+    for (const ticket of staged) if (Object.is(ticket.scope, targetScope)) staged.delete(ticket)
     if (inFlightScopes.has(sKey)) {
       scopeEpochs.set(sKey, (scopeEpochs.get(sKey) || 0) + 1)
     }

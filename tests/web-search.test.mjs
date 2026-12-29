@@ -93,6 +93,40 @@ test('权限与准入边界：未准入、空会话、回合结束、关闭总�
   assert.equal(calls(), beforeDisabled)
 })
 
+test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，普通技术词仍可搜索', async t => {
+  const { brain, admit, exec, calls } = setup(t)
+  await admit('p1', '查资料')
+  for (const query of ['password=fixture-secret','我的验证码是 135790','密钥：synthetic-value',
+    'Authorization: Bearer abc.def-ghi', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/',
+    'query?access_token=synthetic-value', '{"api_key":"fixture-value"}']) {
+    assert.equal(await exec('p1', {query}), 'Invalid search query')
+    assert.equal((await brain.search(query)).reached, false)
+  }
+  assert.equal(calls(), 0)
+  for (const query of ['如何修改密码', 'token 计费方式', '北京天气']) {
+    const before = calls()
+    await exec('p1', {query})
+    assert.ok(calls() > before)
+  }
+  assert.match(await exec('p1', {query:'北京天气'}), /limit/)
+})
+
+test('旧宿主新一轮命中历史重复件时收回上一轮全部工具权限', async t => {
+  const { brain, nerve } = setup(t, {config:{selfSenseEnabled:true,creativeNotesEnabled:true}})
+  const windowId = 'older'
+  await brain.receive({windowId, eventId:'known', payload:'之前已处理的内容'})
+  brain.endTurn(windowId)
+  const receive = id => nerve.handleEvent(windowId, {type:'user/message',
+    data:{id, role:'user', source:{kind:'user'}, content:'这次聊点新内容'}})
+  await receive('fresh')
+  assert.ok(brain.senseState(windowId))
+  assert.ok(brain.claimSearch(windowId).ok)
+  await receive('known')
+  assert.equal(brain.senseState(windowId),'')
+  assert.equal(brain.claimSearch(windowId).reason,'unavailable')
+  assert.equal(brain.jotIdea(windowId,{kind:'note',text:'不应继续写入'}),'unavailable')
+})
+
 test('参数校验：非法 query、limit 与未知字段直接拒绝，不耗配额也不发请求', async t => {
   const { admit, exec, calls } = setup(t)
   await admit('p1', '查资料')
@@ -131,6 +165,7 @@ test('结果格式化与安全过滤：仅保留 http(s)、清控制字符、限
     ['api.tavily.com', () => resp({ json: { results: [
       { title: '坏链接', url: 'javascript:alert(1)', content: 'xss' },
       { title: '本地文件', url: 'file:///etc/passwd', content: 'local' },
+      { title: '不要展示', url: 'https://user:fixture-pass@[2001:db8::1]/doc', content: 'bad' },
       { title: '正常\n\x07标题', url: 'https://safe.example/doc', content: '摘要\x00内容 ' + '长'.repeat(400) },
     ] } })],
   ])
@@ -143,6 +178,7 @@ test('结果格式化与安全过滤：仅保留 http(s)、清控制字符、限
   assert.ok(out.includes('https://safe.example/doc'))
   assert.ok(!out.includes('javascript:'))
   assert.ok(!out.includes('file://'))
+  assert.ok(!out.includes('fixture-pass'))
   assert.ok(!out.includes('\x07') && !out.includes('\x00'))
   assert.ok(!out.includes(secretToken))
   assert.ok(out.length <= 2000)
@@ -179,6 +215,23 @@ test('单回合限流 3 次，新一轮 user/message 重置配额', async t => {
   await admit('lim', '第二轮搜索')
   assert.match(await exec('lim', { query: '北京天气' }), /Web search results/)
   assert.equal(calls(), 4)
+})
+
+test('回合结束会取消已发的搜索，不返回迟到摘要或再次请求',async t=>{
+  const started=Promise.withResolvers()
+  const fetchFn=async (_url,{signal})=>{
+    started.resolve(signal)
+    await new Promise(resolve=>{signal.addEventListener('abort',resolve,{once:true})})
+    return resp({body:bingPage([])})
+  }
+  const {admit,exec,nerve,calls}=setup(t,{fetchFn})
+  await admit('window','查一下')
+  const result=exec('window',{query:'北京天气'})
+  const signal=await started.promise
+  await nerve.handleEvent('window',{type:'turn/end'})
+  assert.equal(signal.aborted,true)
+  assert.equal(await result,'Unavailable')
+  assert.equal(calls(),1)
 })
 
 test('AbortSignal 取消会立刻中断请求，不回退 360 且不污染 lastToolError', async t => {

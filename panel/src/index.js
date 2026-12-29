@@ -663,11 +663,7 @@ export async function apply(ctx, config) {
     resource: async (_request, peer) => {
       const status = statusForPeer(readStatus(), peer)
       if (status === null) {
-        return json({
-          ok: false,
-          reason: 'engine-unavailable',
-          message: engine.error?.message ?? '引擎未加载',
-        }, 503)
+        return json({ ok:false, reason:'engine-unavailable' }, 503)
       }
       return json({ ok: true, status: jsonSafe(status) })
     },

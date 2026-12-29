@@ -166,7 +166,7 @@ export function createExpressionStyle({ store, config, now }) {
   const queries = new Map()
 
   // 回复去重与待评价标记共同提交，不接收从“最近活跃窗口”猜出的来源。
-  function reply(windowId, text, accept) {
+  function reply(windowId, text, accept, work) {
     const owner = ownerOf(windowId)
     if (!owner) return accept()
     store.exec('SAVEPOINT expression_reply')
@@ -174,7 +174,7 @@ export function createExpressionStyle({ store, config, now }) {
       const accepted = accept()
       if (accepted) {
         const at = now()
-        if (!enabled()) clear.run(owner)
+        if (work || !enabled()) clear.run(owner)
         // 临时要求只管本轮，不能将按要求给出的回答当作默认风格的样本。
         else if (!temporary(pending.get(owner), at)) {
           const { length, tone } = observed(text)
@@ -193,11 +193,12 @@ export function createExpressionStyle({ store, config, now }) {
   }
 
   // 由 receive_human 的 SAVEPOINT 调用。只有相同来源的下一句真人输入能评价上一条回复。
-  function receive(windowId, text, at, revision) {
+  function receive(windowId, text, at, revision, work) {
     const owner = ownerOf(windowId)
     if (!owner) return
     const prev = pending.get(owner)
     if (prev && at >= prev.at) clear.run(owner)
+    if (work) return
     const signal = cue(text)
     if (!signal) return
     // 关闭注入时不采集新反馈，仍可明确撤回。工作模式保持隔离。

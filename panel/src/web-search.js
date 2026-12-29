@@ -16,7 +16,7 @@ function safeHttpUrl(value) {
   if (!raw) return ''
   try {
     const u = new URL(raw)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    if (u.username || u.password || (u.protocol !== 'http:' && u.protocol !== 'https:')) return ''
     return u.href.slice(0, 300)
   } catch {
     return ''
@@ -79,15 +79,13 @@ export function registerWebSearch(ctx, brain) {
         if (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > MAX_LIMIT) return 'Invalid search query'
         limit = args.limit
       }
-      if (typeof brain.claimSearch === 'function') {
-        const claim = brain.claimSearch(sid)
-        if (!claim?.ok) {
-          return claim?.reason === 'limit' ? 'Search limit reached for this turn' : 'Unavailable'
-        }
-      }
+      const claim = brain.claimSearch?.(sid, query)
+      if (claim?.reason === 'invalid') return 'Invalid search query'
+      if (!claim?.ok) return claim?.reason === 'limit' ? 'Search limit reached for this turn' : 'Unavailable'
+      const signal = claim.signal && exec.signal ? AbortSignal.any([claim.signal, exec.signal]) : claim.signal || exec.signal
       try {
-        const res = await brain.search(query, { limit, signal: exec?.signal })
-        if (exec?.signal?.aborted || res?.aborted) return 'Unavailable'
+        const res = await brain.search(query, { limit, signal })
+        if (signal?.aborted || res?.aborted) return 'Unavailable'
         const formatted = formatSearchResults(res?.results, limit)
         if (formatted) return formatted
         return res?.reached ? 'No relevant results found.' : 'Search unavailable.'

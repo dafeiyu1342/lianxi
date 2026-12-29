@@ -132,7 +132,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
         }
         if (attempt>0) {
           const b=llm.usage().buckets.muse
-          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('bad_response')
+          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('budget')
         }
         result=await llm.call(topic,{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
         const elapsed=now()-at

@@ -197,6 +197,45 @@ test('绑定可见范围按读取时重算，更正和撤回屏蔽可见旧记�
   assert.equal(read(B).tone.value, 'direct')
 })
 
+test('工作中排队或正在判读的消息，关闭工作后不采集原话或其回复偏好', async t => {
+  const { brain, say, reply, read } = fixture(t)
+  brain.config.privateSessionGroups = [[A,B]]
+  const pending = () => brain.store.prepare('SELECT count(*) AS n FROM expression_pending').get().n
+  for (const queued of [false,true]) {
+    brain.config.workModeEnabled = !queued
+    const gate = Promise.withResolvers()
+    const result = say('以后回答详细一点', A, {workAtEnqueue:queued, meaning:gate.promise})
+    brain.config.workModeEnabled = false
+    gate.resolve(new Map())
+    await result
+    assert.equal(read(A),null)
+    assert.equal(read(B),null)
+    const key = 'work-reply-' + queued
+    reply(SHORT,A,key)
+    assert.equal(pending(),0)
+    assert.equal(brain.experience.acceptReply(A,key),false)
+    brain.endTurn(A)
+  }
+  await say('以后回答详细一点')
+  assert.equal(read(B).length.value,'detailed')
+})
+
+test('工具中间文本只去重，既不占表达样本也不成为习惯或下轮待评价行为', async t => {
+  const { brain, say } = fixture(t)
+  const {memoryId} = await say('帮我核对一下')
+  const before = brain.psyche.habits()
+  const pending = () => brain.store.prepare('SELECT count(*) AS n FROM expression_pending').get().n
+  const reply = {windowId:A,excludeId:memoryId,eventId:'step'}
+  brain.noteReply('抱歉，我先检查一下。',{...reply,intermediate:true})
+  assert.equal(brain.experience.acceptReply(A,'step'),false)
+  assert.equal(brain.consequence.pending(),false)
+  assert.deepEqual(brain.psyche.habits(),before)
+  assert.equal(pending(),0)
+  brain.noteReply(SHORT, {...reply,eventId:'final'})
+  assert.ok(brain.consequence.pending())
+  assert.equal(pending(),1)
+})
+
 test('工作、自动化、无来源和群聊不可学亦不可取用，私聊偏好不进入公共面板或快照', async t => {
   const { brain, say, reply, read } = fixture(t)
   const directive = '以后回答详细一点'

@@ -421,6 +421,62 @@ test('「还没睡」是否定 → 不触发入睡', async () => {
 
 const assistantMsg = (text) => ({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
 
+test('明确标号的旧助手输出和终止事件都不能改动当前回复或其归属', async t => {
+  const brain=mockBrain(), receipts=[], usage=[]
+  brain.endTurn=(sid,final)=>{ if (final) receipts.push(final) }
+  brain.noteDialogueUsage=(sid,value)=>usage.push(value)
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const emit=event=>nerve.handleEvent('river',event)
+  const reply=(turn,seq)=>emit({type:'assistant/message',seq,data:{turn,usage:seq,
+    message:{source:{kind:'model'},content:'回复'+seq,id:'r'+seq}}})
+  const end=turn=>emit({type:'turn/end',data:{turn,reason:{kind:'completed'}}})
+  await emit({type:'turn/start',data:{turn:2}})
+  await emit(userMsg('第二轮'))
+  await reply(1,14)
+  await reply(2,15)
+  await reply(1,16)
+  await end(1)
+  assert.equal(brain.received[0].turnSignal.aborted,false)
+  await end(2)
+  assert.deepEqual(brain.replied,['回复15'])
+  assert.deepEqual(usage,[15])
+  assert.deepEqual(receipts,[{turnId:'r15',turn:2,seq:15}])
+})
+
+test('旧宿主无回合事件时新原件撤销上一轮信号，重复通知不误撤',async t=>{
+  const brain=mockBrain()
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const emit=id=>nerve.handleEvent('river',{type:'user/message',data:{...userMsg('人类原件').data,id}})
+  await emit('first')
+  const old=brain.received[0].turnSignal
+  await emit('first')
+  assert.equal(old.aborted,false)
+  await emit('next')
+  assert.equal(old.aborted,true)
+  assert.equal(brain.received[1].turnSignal.aborted,false)
+})
+
+test('入队即打断随笔，自动化、空白、回声和重放不打断',async t=>{
+  const brain=mockBrain()
+  let count=0
+  brain.interruptEssay=()=>{ count++ }
+  const nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const insert=(...inserted)=>nerve.handleEvent('river',{type:'agent/inbox/spliced',data:{inserted}})
+  await insert(schedMsg('定时').data,userMsg(' ').data,{source:{kind:'companion-self'},content:'回声'})
+  assert.equal(count,0)
+  const msg={...userMsg('我来了').data,id:'one'}
+  await insert(msg)
+  assert.equal(count,1)
+  assert.equal(brain.received.length,0)
+  await insert({...msg})
+  assert.equal(count,1)
+  await insert(userMsg('未标号新来信').data)
+  assert.equal(count,2)
+})
+
 test('回复按原输入关联证据，工具中间文本与最终正文区分，结束后分窗口清除', async t => {
   const brain = mockBrain(), ctx = mockCtx(), records = []
   const section = { said: new Map(), prime(id, text, excludeId) { this.said.set(id, { text, excludeId }) } }
@@ -449,6 +505,7 @@ test('回复按原输入关联证据，工具中间文本与最终正文区分�
   await event('a', assistantMsg('过期输出'))
   await event('b', { ...assistantMsg('另一会话'), seq:19 })
   assert.deepEqual(records, [
+    ['clear','a'],
     ['先核对','a','reply-1','original-3',true],
     ['已核对','a',17,'original-3',false],
     ['clear','a'],

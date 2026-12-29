@@ -309,7 +309,8 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
   function moodKey(windowId) {
     if (typeof windowId !== 'string' || !windowId.trim() || !host?.promptState) return null
     const cfg = host.config || {}
-    const expView = host.moodState?.(windowId)?.experience ?? host.experience?.view?.(windowId)
+    const mood = host.moodState?.(windowId)
+    const expView = mood?.experience ?? host.experience?.view?.(windowId)
     const expNeedsState = !expView || expView.at === undefined || expView.nuances === undefined || expView.lingering === undefined
     const needState = !host.clock?.snapshot || expNeedsState
     const st = needState ? stateOf(windowId) : null
@@ -332,7 +333,7 @@ export function createCognition({ brain = null, now = Date.now } = {}) {
       && Number.isFinite(rawLing.at) && curNow >= rawLing.at && curNow - rawLing.at < LINGERING_MS
       && Object.hasOwn(LINGERING_LABELS, rawLing.kind)
     const ling = freshLing ? [rawLing.kind, rawLing.soothed === true] : null
-    const clk = host.clock?.snapshot?.() ?? st?.clock
+    const clk = mood?.clock ?? host.clock?.snapshot?.() ?? st?.clock
     const asleep = clk?.asleep === true
     const sleepy = asleep || (Number.isFinite(clk?.sleepiness) && clk.sleepiness >= 0.85)
     return JSON.stringify([

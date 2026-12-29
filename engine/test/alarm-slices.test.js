@@ -95,6 +95,9 @@ test('整理产物在后续等待中被撤回，不会借旧正文重回隧道',
     return {}
   }})
   assert.ok(removed && b.memory.isDetached(removed))
+  assert.equal(result.interrupted,true)
+  assert.equal(b.sleep.state().sleptAt,0)
+  assert.equal(b.sleep.state().lastDeepTidy,null)
   assert.ok(!b.tunnel.node(removed))
   assert.ok(!result.grown?.includes(removed))
   assert.equal(b.audit.verify().ok, true)
@@ -369,4 +372,50 @@ test('旧快照不能把已经撤回且到期清理的经历种回来，纯图�
     assert.equal(next.brain.tunnel.nodes.some(n=>(n.memId||n.id)===r.memoryId),false)
     assert.ok(next.brain.tunnel.node('standalone'))
   }finally{next.stop()}
+})
+
+test('闹钟退出的同一轮 Promise 中先收到唤醒，排队的晚安不能重新入睡',async t=>{
+  const {b}=setup(t,6)
+  const task=b.maybeDeepTidy()
+  const wake=task.then(()=>b.wakeUp())
+  const rest=b.goToSleep()
+  await wake
+  assert.equal(await rest,false)
+  assert.equal(b.clock.snapshot().asleep,false)
+  assert.equal(b.sleep.state().manualRestUntil,0)
+})
+
+test('未结束的私聊在整理中读取当轮语气，不能把临时状态当成真正入睡',async t=>{
+  const {b}=setup(t,8)
+  const windowId='open'
+  await b.receive({windowId,eventId:'q1',payload:'想和你聊聊天'})
+  const sig=b.cognition.moodKey(windowId)
+  const answer=b.senseState(windowId)
+  const task=b.maybeDeepTidy()
+  await turn()
+  assert.equal(b.status().sleeping.asleep,false)
+  assert.equal(b.promptState(windowId).clock.asleep,false)
+  assert.equal(b.moodState(windowId).clock.asleep,false)
+  assert.equal(b.cognition.moodKey(windowId),sig)
+  assert.equal(b.senseState(windowId),answer)
+  assert.doesNotMatch(b.cognition.renderMood({windowId}),/刚睡醒迷糊/u)
+  assert.doesNotMatch(b.cognition.render({windowId,message:'想和你聊聊天'}),/你在睡着/u)
+  await task
+})
+
+test('等待超过两分钟且每秒心跳的整理不能算作离线',async t=>{
+  const {b,advance}=setup(t,6)
+  b.config.embedMode='local'
+  const gate=Promise.withResolvers()
+  b.embedder.index=()=>gate.promise
+  const start=b.clock.state()
+  const task=b.maybeDeepTidy()
+  for(let i=0;i<125;i++){
+    advance(1000)
+    await b.tickAll()
+  }
+  gate.resolve(0)
+  assert.ok((await task).offline)
+  assert.equal(b.clock.state().livedMs-start.livedMs,125000)
+  assert.equal(b.clock.state().absentMin,start.absentMin)
 })

@@ -510,6 +510,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return state
   }
   const durableClock = () => visibleClock(clock.state())
+  const publicClock = () => visibleClock(clock.snapshot())
   function leaveTidy() {
     if (!activeTidy) return false
     const { awakeMs } = activeTidy
@@ -533,6 +534,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let generating = null
   function interruptSpeak() { generating?.abort() }
   let sleeping = null       // 正在整理的任务，避免心跳和手动请求重入
+  let waitingBedtime = null // 旧任务释放后到晚安回调执行前，仍可被唤醒取消
   // 兼容独立调用 noteReply(text) 早于第一次 receive 的单会话用法。重启后不推断旧回复归属。
   let firstUnscopedReply = false
   let lastHumanWindow = null
@@ -550,7 +552,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function senseState(windowId) {
     if (!config.engineEnabled || !config.selfSenseEnabled || store.isOpen === false ||
         !contactWindow(windowId) || !activeTurns.has(windowId)) return ''
-    return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
+    return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),publicClock(),feelCtx().energy)
   }
   // 只把固定表达约束用于本轮原私聊。不会加载导出文件或把纠正原文交回模型。
   function skillHint(windowId,onOffer) {
@@ -1340,8 +1342,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return serial.run(() => store.isOpen === false ? null : _tickAll(opts))
   }
   function _tickAll({ at = now() } = {}) {
-    // 闹钟批间由外层继续报活。保留 lastTickAt，结束后的心跳再计算实际经过的时间。
-    if (activeTidy) return null
+    // 等待中的心跳只走身体时钟，避免长等待被算成离线。情绪和关联在结束后按经过时间结算。
+    if (activeTidy) { clock.tick(); return null }
     const nowMs = at
     const dtMin = Math.max(0, (nowMs - lastTickAt) / 60e3)
     lastTickAt = nowMs
@@ -1456,7 +1458,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   /** 睡着的这段结束，醒来。reason：rested 睡够了 / max 睡满了 / called 被叫醒。 */
   function wakeUpNow(reason) {
-    if (sleeping?.reason === 'alarm') sleeping.bedtime = null
+    waitingBedtime = null
     if (leaveTidy()) return true
     sleep.clearManualRest()
     if (!clock.snapshot().asleep) { sleepSince = null; return false }
@@ -1479,9 +1481,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       leaveTidy()
       const prior = sleeping
       const request = {}
-      prior.bedtime = request
-      return prior.done.then(() => prior.bedtime === request && !queuedInputs.size &&
-        !experience.snapshot().processing && goToSleep())
+      waitingBedtime = request
+      return prior.done.then(() => {
+        if (waitingBedtime !== request) return false
+        waitingBedtime = null
+        return !queuedInputs.size && !experience.snapshot().processing && goToSleep()
+      })
     }
     if (clock.snapshot().asleep || sleeping) return Promise.resolve(false)
     sleeping = { reason:'manual' }
@@ -1875,21 +1880,26 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
     const current = () => !lifetime.signal.aborted && store.isOpen !== false && clock.snapshot().asleep &&
       (!alarm || (alarm === activeTidy && config.engineEnabled && config.sleepEnabled && !queuedInputs.size && !experience.snapshot().processing))
-    // 只在已提交的批次之间让出事件循环。用户收件、撤回或关停均使旧计划失效。
+    // 让步和模型等待都可能遇到原话撤回。用等待前的版本复核，失败回执也不能跳过检查。
+    async function waitForTidy(task) {
+      if (!alarm) return task()
+      const revision = memory.version()
+      try { return await task() }
+      finally {
+        if (current() && !isDeepStrictEqual(revision, memory.version())) leaveTidy()
+      }
+    }
     const pause = alarm && (async () => {
       if (!current()) return false
-      const revision = memory.version()
-      await yieldTurn()
-      if (!current()) return false
-      if (isDeepStrictEqual(revision, memory.version())) return true
-      leaveTidy()
-      return false
+      await waitForTidy(yieldTurn)
+      return current()
     })
     const online = !model.autoPaused && model.connected()
     const connection = model.signal
     const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !model.autoPaused && model.connected())))
-    const sleepLlm = guard(llm || (online ? createSleepLlm(llmCore) : null))
-    const sleepReframe = guard(reframe || (online ? createSleepReframe(llmCore) : null))
+    const protect = call => guard(alarm && call ? input => waitForTidy(() => call(input)) : call)
+    const sleepLlm = protect(llm || (online ? createSleepLlm(llmCore) : null))
+    const sleepReframe = protect(reframe || (online ? createSleepReframe(llmCore) : null))
     if (sleepLlm) modelUse.retell++
     if (sleepReframe) modelUse.reframe++
     try {
@@ -1897,7 +1907,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       // 已经不含那些碎片，就补不齐了。这里先把全库（含还没沉寂的碎片）一次性建成向量，
       // 语义召回不再受最近 200 条的限制；建不上只影响语义分，不影响字面兜底。
       settleOldMemories(true)
-      const indexed = config.embedMode === 'off' ? 0 : await learn.buildIndex(memory.all())
+      const indexed = config.embedMode === 'off' ? 0 : await waitForTidy(() => learn.buildIndex(memory.all()))
       if (!current() || (pause && !await pause())) return { interrupted: true }
       const pending = new Set()
       const products = sleepProducts()
@@ -2334,7 +2344,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const view=experience.view(windowId)
     const {engineEnabled,feelEnabled,liveMoodEnabled,workModeEnabled,emotionExpression}=config
     const state={config:{engineEnabled,feelEnabled,liveMoodEnabled,workModeEnabled,emotionExpression},
-      clock:clock.snapshot(),experience:view}
+      clock:publicClock(),experience:view}
     if (!own || now()<own.at || now()-own.at>=30*60000) return state
     return {...state,irony:turn.irony,emotion:{dims:own.dims},companion:own.companion,
       experience:{...view,at:own.at,revision:own.revision,nuances:own.nuances}}
@@ -2357,7 +2367,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       voice: localVoice.snapshot(),
       needs: self.snapshot().needs.filter((n) => n.felt).map((n) => n.text),
       emotion: emotion.snapshot(),
-      clock: clock.snapshot(),
+      clock: publicClock(),
     }
   }
 
@@ -2372,7 +2382,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function status({ compact = false,countsOnly=false } = {}) {
     const current = experience.snapshot()
     const frame = emotion.snapshot()
-    const clockView = visibleClock(clock.snapshot())
+    const clockView = publicClock()
     const { privateSessionGroups, ...publicConfig } = config
     return {
       config: publicConfig,

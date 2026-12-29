@@ -8,6 +8,7 @@ const formats={
   transfer:['lianxi-transfer.json','application/json'],
 }
 const printDate=at=>new Date(at).toISOString().slice(0,10)
+const listedTime=at=>new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC'
 const profileLabel=row=>[names[row.kind],row.project,row.field,row.value].filter(s=>s!==null).join(' · ')
 const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
@@ -49,8 +50,13 @@ function inventory(brain,peer,secret) {
   const works=brain.studio.run({action:'paintings.list'})
   if (!cards.ok || !works.ok) throw Error('unavailable')
   const entries=new Map()
+  const labels=new Set()
   const add=(id,revision,label,row)=>{
-    const key=createHmac('sha256',secret).update(JSON.stringify([id,revision,row])).digest('hex')
+    // 同秒同题时沿本子和画册的显示顺序编号，复核时连同所见标签一并确认。
+    const name=label
+    for (let n=2;labels.has(label);n++) label=name+' · '+n
+    labels.add(label)
+    const key=createHmac('sha256',secret).update(JSON.stringify([id,revision,label,row])).digest('hex')
     entries.set(key,{id,label,row})
   }
   for (const {id,revision,...fields} of cards.items) {
@@ -59,14 +65,13 @@ function inventory(brain,peer,secret) {
   }
   for (const {id,version,book,title,text,pinned,favorite,at} of brain.studio.originalNotes()) {
     const row={type:'note',book,title,text,pinned,favorite,at}
-    if (safeNote(row)) add(id,version,book+' · '+title+' · '+printDate(at)+' UTC',row)
+    if (safeNote(row)) add(id,version,book+' · '+title+' · '+listedTime(at),row)
   }
   // 工作室先核对签名与回执。下载只从受校验的本机文件取像素，不解析或请求远程地址。
   for (const p of works.items) {
     if (!p.persisted || !p.local || p.ephemeral || p.ext!=='png' || p.source!=='lianxi') continue
     const title=safeHeading(p.title,80) ? p.title+' · ' : ''
-    const time=new Date(p.at).toISOString().slice(0,19).replace('T',' ')
-    add(p.id,p.version,title+time+' UTC',{type:'painting',at:p.at,favorite:p.favorite})
+    add(p.id,p.version,title+listedTime(p.at),{type:'painting',at:p.at,favorite:p.favorite})
   }
   const total=cards.items.length+brain.notebook.count()+brain.paintings.count()
   return {entries,total}

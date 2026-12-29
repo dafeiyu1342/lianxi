@@ -16,7 +16,7 @@ import {invokeRoute,TEST_OWNER as owner} from '../panel/test/mock-http.mjs'
 
 const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 const local='/api/lianxi/'
-async function fixture(t,observe,install=apply) {
+async function fixture(t,observe,install=apply,duplicates=false) {
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-export-'))
   const effects=[],routes=new Map(),tools=new Set()
   t.after(async()=>{
@@ -27,8 +27,9 @@ async function fixture(t,observe,install=apply) {
     speakEnabled:false,sleepEnabled:false,museEnabled:false,embedMode:'off',creativeNotesEnabled:true}))
   const artistKey=Symbol()
   const store=openStore(dataRoot)
-  const notebook=createNotebook({store,artistKey})
-  const paintings=createPaintings({artistKey,dir:join(dataRoot,'paintings')})
+  const now=()=>1700000000000
+  const notebook=createNotebook({store,artistKey,now})
+  const paintings=createPaintings({artistKey,dir:join(dataRoot,'paintings'),now})
   const studio=createStudio({store,artistKey,paintings,notebook})
   try {
     const note={book:'随想',kind:'note',title:'秋天 & 春天',text:'我看见叶子落了。\n我把它夹进书页。'}
@@ -40,6 +41,12 @@ async function fixture(t,observe,install=apply) {
     assert.ok(notebook.write('隐去无来源的文字').id)
     assert.ok(studio.saveLocal({medium:'local',title:'竹影',description:'青藤原名的画笔说明'},image,artistKey).ok)
     assert.ok(paintings.add({prompt:'未署名素材',b64:image.toString('base64'),imported:true}).persisted)
+    if (duplicates) {
+      for (const text of ['晨雾','暮雨']) {
+        assert.ok(studio.jot({...note,title:'同题',text},randomUUID(),artistKey).ok)
+      }
+      assert.ok(studio.saveLocal({medium:'local',title:'竹影',description:'另一种构图'},image,artistKey).ok)
+    }
   } finally { studio.close();store.close() }
   const brain=createBrain({dataRoot,chatFetch:()=>assert.fail('offline')})
   try {
@@ -71,6 +78,26 @@ async function fixture(t,observe,install=apply) {
 
 const list={action:'list'}
 const submit=(items,format='transfer')=>({action:'export',format,confirmed:true,keys:items.map(x=>x.key)})
+
+test('同一毫秒同题同大小也能分辨，选择码始终只对应选中作品',async t=>{
+  const call=await fixture(t,null,apply,true)
+  const {items}=await (await call(list)).json()
+  const selected=[]
+  for (const label of ['同题','竹影']) {
+    const pair=items.filter(x=>x.label.includes(label))
+    assert.equal(pair.length,2)
+    assert.equal(pair[0].size,pair[1].size)
+    assert.notEqual(pair[0].label,pair[1].label)
+    assert.notEqual(pair[0].key,pair[1].key)
+    for (const item of pair) {
+      const result=await call(submit([item]))
+      const records=decodeTransfer(Buffer.from(await result.arrayBuffer()))
+      assert.equal(records.length,1)
+      if (item.type==='note') selected.push(records[0].text)
+    }
+  }
+  assert.deepEqual(selected.sort(),['晨雾','暮雨'])
+})
 
 test('随笔回执与实际保存的空白处理一致，重复请求不增页，画稿仍排除',t=>{
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-note-identity-'))

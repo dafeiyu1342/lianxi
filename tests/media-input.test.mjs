@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBrain } from '../engine/src/core/brain.js'
+import { boot, createBrain } from '../engine/src/index.js'
 import { eventKey } from '../engine/src/core/experience.js'
 import * as route from '../engine/src/core/nerve-route.js'
 import { createNerve } from '../panel/src/nerve.js'
@@ -24,25 +24,27 @@ function incoming(id,blocks,sender='123',room='private:123') {
 }
 const raw={type:'image',data:{file:'PRIVATE_MEDIA.png',url:'https://media.invalid/PRIVATE_MEDIA',summary:'提醒我买票'}}
 const statement=s=>({type:'text',data:{text:s}})
-function fixture(t,{model=false}={}) {
+function fixture(t,{model=false,reboot=false}={}) {
   const dir=mkdtempSync(join(tmpdir(),'media-input-'))
   writeFileSync(join(dir,'config.json'),JSON.stringify({embedMode:'off',modelEnabled:false,backupEnabled:false,
     sleepEnabled:false,speakEnabled:true,selfSenseEnabled:true,creativeNotesEnabled:true,privateSessionGroups:[['a','b']]}))
-  let brain, nerve, external=0
+  let brain, nerve, running, external=0
   const listeners=new Map(), agents=new Map(), notices=[], primed=[]
   const ctx={agents:{list:()=>[...agents.values()]},on(name,fn){listeners.set(name,fn);return ()=>listeners.delete(name)}}
   const section={said:new Map(),prime:(id,value)=>primed.push([id,value])}
   function start(){
-    brain=createBrain({dataRoot:dir,chatFetch(){
+    const service=(reboot?boot:createBrain)({dataRoot:dir,chatFetch(){
       if (model) return Response.json({choices:[{message:{role:'assistant',content:'在'},finish_reason:'stop'}]})
       external++
       throw Error('offline')
     }})
+    if (reboot) running=service
+    brain=reboot ? service.brain : service
     brain.bus.on('window:message',event=>notices.push(event))
     nerve=createNerve({ctx,brain,route,section})
     nerve.start()
   }
-  function stop(){ nerve.stop();brain.studio.close();brain.store.close() }
+  function stop(){ nerve.stop(); if (running) running.stop(); else {brain.studio.close();brain.store.close()} }
   start()
   t.after(()=>{stop();rmSync(dir,{recursive:true,force:true});assert.equal(external,0)})
   function agent(id){
@@ -69,8 +71,8 @@ function fixture(t,{model=false}={}) {
     if (decision==='enter') for(const data of result.messages) await emit(id,'user/message',data)
     return result.messages
   }
-  return {get brain(){return brain},notices,primed,send,emit,agent,listeners,
-    restart(){stop();start();brain.recoverExperiences()},
+  return {get brain(){return brain},notices,primed,send,emit,agent,listeners,section,
+    restart(){stop();start();if (!reboot)brain.recoverExperiences()},
     seen:(id,mid)=>brain.experience.seen(eventKey(id,mid)),
     rows:()=>brain.store.prepare('SELECT content,tags FROM nodes').all(),
     reminders:()=>brain.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n}
@@ -235,6 +237,8 @@ test('原件已进入预检而尚未提交时收到 QQ 撤回，不保存配文�
   assert.deepEqual(await task,[])
   assert.deepEqual(await f.send(qq,[{...pending,id:'retry'}]),[])
   assert.ok(!f.seen(qq,'onebot:85'))
+  f.restart()
+  assert.deepEqual(await f.send(qq,[{...pending,id:'retry-after-restart'}]),[])
   assert.doesNotMatch(JSON.stringify(f.rows()),/准备撤回/)
 })
 
@@ -269,4 +273,192 @@ test('群聊表情和图片只认实际房间和原发送者，转义的 CQ 字�
   revoke(234,456)
   assert.ok(f.brain.memory.isDetached(id))
   assert.equal(oneBotMediaSource({userId:'234',chatId:'group:456',messageId:'123'},[statement('[CQ:image,file=x.png]')]),undefined)
+})
+
+function recall(f,id,room=qq,sender=123) {
+  const agent=f.agent(room)
+  const group=room.startsWith('onebot-group-')
+  f.listeners.get('lianxi/media-recall')({agent,event:{post_type:'notice',
+    notice_type:group?'group_recall':'friend_recall',group_id:456,user_id:sender,message_id:id}})
+}
+
+test('预检前的已核实 QQ 撤回经两次重启仍有效，其他窗、其他编号和未获证据不误删',async t=>{
+  const f=fixture(t,{reboot:true})
+  const original=incoming('51',[raw,statement('合成撤回材料')])
+  const marks=()=>f.brain.store.prepare("SELECT key,value FROM meta WHERE key LIKE 'media-recall:%'").all()
+  recall(f,51)
+  await f.emit(qq,'agent/inbox/spliced',{inserted:[original]})
+  recall(f,51,qq,234)
+  recall(f,52)
+  assert.equal(marks().length,0)
+  recall(f,51)
+  recall(f,51)
+  assert.equal(marks().length,1)
+  assert.match(marks()[0].key,/^media-recall:[a-f0-9]{64}$/)
+  assert.equal(marks()[0].value,'1')
+  assert.doesNotMatch(JSON.stringify([f.brain.view(),f.brain.ops()]),/media-recall|合成撤回材料/)
+  assert.equal(f.brain.experience.snapshot().revision,0)
+  for (let i=0;i<2;i++){
+    f.restart()
+    assert.deepEqual(await f.send(qq,[{...original,id:'again-'+i}]),[])
+    recall(f,51)
+    assert.equal(marks().length,1)
+    assert.equal(f.seen(qq,'onebot:51'),undefined)
+    assert.equal(f.rows().length,0)
+  }
+  const other=incoming('52',[raw,statement('合成撤回材料')])
+  assert.deepEqual(await f.send(qq,[other]),[other])
+  const room='onebot-private-234-fixture'
+  const bound=incoming('51',[raw,statement('合成撤回材料')],'234','private:234')
+  assert.deepEqual(await f.send(room,[bound]),[bound])
+  assert.ok(f.seen(room,'onebot:51').memoryId)
+  assert.ok(f.seen(qq,'onebot:52').memoryId)
+})
+
+for (const mode of ['single','context','mixed']) test('已提交配文在预取中撤回，放行前重新核对每个原件 '+mode,async t=>{
+  const f=fixture(t,{reboot:true})
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers()
+  f.section.prime=()=>{entered.resolve();return resume.promise}
+  const a=incoming('61',[raw,statement('同一份合成配文')])
+  const b=incoming('62',[raw,statement('同一份合成配文')])
+  const ctx=web('context',[text('合成时间')],'time-context')
+  const tool={id:'tool',role:'tool',source:{kind:'tool'},content:[text('结果')]}
+  const batch=mode==='single'?[a]:mode==='context'?[a,ctx]:[a,ctx,b,tool]
+  const pending=f.send(qq,batch)
+  await entered.promise
+  const id=f.seen(qq,'onebot:61').memoryId
+  recall(f,61)
+  resume.resolve()
+  assert.deepEqual(await pending,mode==='mixed'?[ctx,b,tool]:[])
+  assert.ok(f.brain.memory.isDetached(id))
+  if(mode==='mixed')assert.equal(f.brain.memory.isDetached(f.seen(qq,'onebot:62').memoryId),false)
+  f.restart()
+  assert.deepEqual(await f.send(qq,[a]),[])
+  assert.deepEqual(await f.send(qq,[{...a,id:'host-retry'}]),[])
+  assert.ok(f.brain.memory.isDetached(id))
+})
+
+test('已保护配文保持原授权和审计，不用短期撤回标记代替删除',async t=>{
+  const f=fixture(t)
+  const m=incoming('71',[raw,statement('保护中的配文')])
+  await f.send(qq,[m])
+  const id=f.seen(qq,'onebot:71').memoryId
+  assert.ok(f.brain.memory.vault.setProtected(id,true).ok)
+  const count=f.brain.audit.count()
+  recall(f,71)
+  f.restart()
+  recall(f,71)
+  assert.equal(f.brain.audit.count(),count)
+  assert.ok(f.brain.memory.get(id).protected)
+  assert.equal(f.brain.memory.isDetached(id),false)
+  assert.equal(f.brain.store.prepare("SELECT COUNT(*) AS n FROM meta WHERE key LIKE 'media-recall:%'").get().n,0)
+})
+
+test('同批前件在后件收件中撤回，不吞同文不同号的新原件，也不转授共享回合权限',async t=>{
+  const f=fixture(t),hold=Promise.withResolvers(),entered=Promise.withResolvers()
+  const first=incoming('81',[raw,statement('同一份合成配文')])
+  const second=incoming('82',[raw,statement('同一份合成配文')])
+  const receive=f.brain.receive
+  f.brain.receive=item=>{
+    if(item.eventId!=='onebot:82')return receive(item)
+    entered.resolve()
+    return receive({...item,meaning:hold.promise})
+  }
+  const pending=f.send(qq,[first,second])
+  await entered.promise
+  recall(f,81)
+  hold.resolve(null)
+  assert.deepEqual(await pending,[second])
+  assert.ok(f.brain.memory.isDetached(f.seen(qq,'onebot:81').memoryId))
+  assert.equal(f.brain.memory.isDetached(f.seen(qq,'onebot:82').memoryId),false)
+  assert.equal(f.brain.claimSearch(qq).ok,false)
+  assert.deepEqual(f.primed,[])
+  await f.send(qq,[incoming('83',[raw,statement('下一轮')])])
+  assert.ok(f.brain.claimSearch(qq).ok)
+})
+
+test('短期撤回只保留最近 1024 个摘要，关闭时不建立经历也不扩大到其他账本',async t=>{
+  const f=fixture(t)
+  f.brain.config.engineEnabled=false
+  const insert=f.brain.store.prepare("INSERT INTO meta (key,value) VALUES (?,'1')")
+  f.brain.memory.transaction(()=>{
+    for (let i=0;i<1024;i++) insert.run('media-recall:'+i.toString(16).padStart(64,'0'))
+    insert.run('unrelated-receipt')
+  })
+  const original=incoming('91',[raw,statement('停用期间已撤回')])
+  await f.emit(qq,'agent/inbox/spliced',{inserted:[original]})
+  recall(f,91)
+  recall(f,91)
+  assert.equal(f.brain.store.prepare("SELECT COUNT(*) AS n FROM meta WHERE key GLOB 'media-recall:*'").get().n,1024)
+  assert.equal(f.brain.store.prepare('SELECT value FROM meta WHERE key=?').get('media-recall:'+'0'.repeat(64)),undefined)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='unrelated-receipt'").get().value,'1')
+  assert.equal(f.brain.experience.snapshot().revision,0)
+  f.restart()
+  assert.deepEqual(await f.send(qq,[original]),[])
+  assert.equal(f.brain.experience.snapshot().revision,0)
+})
+
+test('并行判读已发出时撤回，中止迟到结果，重启重投不再扣费',async t=>{
+  const f=fixture(t,{model:true,reboot:true})
+  const calls=[],release=Promise.withResolvers()
+  async function configure(){
+    const b=f.brain
+    Object.assign(b.config,{modelEnabled:true,parallelJudgeEnabled:true,modelJudgeEnabled:true,
+      chatModel:'fixture',chatApiEndpoint:'https://test.invalid/v1'})
+    b.saveSecret('main','fixture-only')
+    assert.ok(await b.model.connect())
+    b.llm.useProvider(async(prompt,{signal})=>{
+      calls.push(signal)
+      await release.promise
+      return '{"feelings":{},"cues":["观察"]}'
+    })
+  }
+  await configure()
+  const first=f.brain.receive({windowId:'other',eventId:'held',payload:'合成独立私聊',meaning:new Map()})
+  await new Promise(r=>setImmediate(r))
+  const original=incoming('93',[raw,statement('预检中的配文')])
+  const pending=f.send(qq,[original])
+  await new Promise(r=>setImmediate(r))
+  try {
+    assert.equal(calls.length,2)
+    recall(f,93)
+    assert.ok(calls[1].aborted)
+    assert.equal(calls[0].aborted,false)
+  } finally { release.resolve() }
+  assert.ok((await first).ok)
+  assert.deepEqual(await pending,[])
+  assert.equal(f.brain.llm.usage().gates.daily.used,2)
+  f.restart()
+  await configure()
+  assert.deepEqual(await f.send(qq,[{...original,id:'retry-93'}]),[])
+  assert.equal(f.brain.llm.usage().gates.daily.used,2)
+  assert.equal(calls.length,2)
+  assert.doesNotMatch(JSON.stringify(f.rows()),/预检中的配文/)
+})
+
+test('撤回发生在收件提交通知内也不保留本轮工具许可',async t=>{
+  const f=fixture(t)
+  const original=incoming('94',[raw,statement('刚完成接收的配文')])
+  f.brain.bus.on('window:message',()=>recall(f,94))
+  assert.deepEqual(await f.send(qq,[original]),[])
+  assert.ok(f.brain.memory.isDetached(f.seen(qq,'onebot:94').memoryId))
+  assert.equal(f.brain.claimSearch(qq).ok,false)
+})
+
+test('未核验通知零写入；短期标记写入失败可再核对，不在当前进程放行原件',async t=>{
+  const f=fixture(t)
+  const original=incoming('95',[raw,statement('标记写入故障演练')])
+  await f.emit(qq,'agent/inbox/spliced',{inserted:[original]})
+  const key=()=>f.brain.store.prepare("SELECT count(*) AS n FROM meta WHERE key GLOB 'media-recall:*'").get().n
+  assert.equal(f.brain.withdrawMedia(qq,'onebot:95'),false)
+  assert.equal(key(),0)
+  f.brain.store.exec("CREATE TRIGGER no_mark BEFORE INSERT ON meta WHEN NEW.key GLOB 'media-recall:*' BEGIN SELECT RAISE(ABORT,'blocked'); END")
+  recall(f,95)
+  assert.equal(key(),0)
+  assert.deepEqual(await f.send(qq,[original]),[])
+  f.brain.store.exec('DROP TRIGGER no_mark')
+  recall(f,95)
+  assert.equal(key(),1)
+  f.restart()
+  assert.deepEqual(await f.send(qq,[original]),[])
 })

@@ -290,8 +290,16 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       recalled.add(key)
       if (recalled.size>1024) recalled.delete(recalled.values().next().value)
       receivingMedia.get(key)?.abort()
-      if (active.get(id)?.mediaKey===key) finishInput(id)
-      brain.withdrawMedia(id,eventId)
+      const turn=active.get(id)
+      if (turn?.mediaKey===key) {
+        // 正在处理另一原件时先撤销旧授权，不用整轮信号打断后件的收件事务。
+        if (turn.reading) {
+          turn.revoked=true
+          section?.said?.delete(id)
+          brain.endTurn?.(id,undefined,turn.lifetime.signal)
+        } else finishInput(id)
+      }
+      brain.withdrawMedia(id,eventId,{verified:true})
     } catch { log?.warn?.('[nerve] 媒体撤回未完成') }
   }
 
@@ -327,13 +335,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       } : {}),
       turnSignal:turn.lifetime.signal })
     let result
-    if (input.media && key && hasMid) {
-      const pending=new AbortController()
-      receivingMedia.set(key,pending)
-      try { result=await write(signal ? AbortSignal.any([signal,pending.signal]) : pending.signal) }
-      finally { if (receivingMedia.get(key)===pending) receivingMedia.delete(key) }
-      if (pending.signal.aborted || recalled.has(key)) return true
-    } else result=await write(signal)
+    const pending=input.media && key && hasMid ? new AbortController() : null
+    if (pending) receivingMedia.set(key,pending)
+    turn.reading=true
+    try { result=await write(pending ? (signal ? AbortSignal.any([signal,pending.signal]) : pending.signal) : signal) }
+    finally {
+      turn.reading=false
+      if (pending && receivingMedia.get(key)===pending) receivingMedia.delete(key)
+    }
+    if (pending) {
+      if (pending.signal.aborted || recalled.has(key) || result?.recalled) {
+        // 提交事件可以同步触发撤回，此时内核已给出回合许可，接线尚未来得及设置 mediaKey。
+        if (result?.revision && !result.duplicate && active.get(windowId)===turn) finishInput(windowId)
+        return true
+      }
+      // 已入账的原件使用既有经历回执。撤回后不能误当成尚未打开的普通中断。
+      if (result?.duplicate && result.memoryId && (brain.memory?.isDetached?.(result.memoryId) ||
+          (brain.memory?.get && !brain.memory.get(result.memoryId)))) return true
+    }
     if (inboxKey && result?.ok && !result.disabled && !result.ignored && reviewTickets.get(inboxKey)===saved) {
       reviewTickets.delete(inboxKey)
     }
@@ -431,6 +450,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const messages = decision.messages ?? []
     const keep = []
     const acceptedMids = new Set()
+    let mediaKeys
     // 同一步仍按原顺序逐条入脑。回复只消费最后一个有效原件，后面的重放和拒收不替换它。
     const batch = section && (input.messages ?? messages).length > 1 ? {} : null
     for (const message of messages) {
@@ -439,12 +459,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         const parsed = inputFor(windowId, message)
         const mid = message.source?.kind === 'plugin:dsh-onebot' && parsed?.eventId
         if (mid && acceptedMids.has(mid)) continue
+        if (mid && parsed.media) (mediaKeys ??= new Map()).set(message,JSON.stringify([windowId,mid]))
         if (parsed && await receive(windowId, message, parsed, signal, agent.session, batch, agent)) continue
         if (mid && delivered.get(JSON.stringify([windowId, mid]))) acceptedMids.add(mid)
       } catch { log?.warn?.('[nerve] 本轮经历处理失败，宿主继续') }
       keep.push(message)
     }
-    if (batch?.last && !signal?.aborted && enabled()) {
+    if (batch?.last && !batch.last.turn.revoked && !signal?.aborted && enabled()) {
       const {turn, text, excludeId} = batch.last
       if (turn === active.get(windowId) && turn.excludeId === excludeId && !turn.lifetime.signal.aborted) {
         try {
@@ -455,9 +476,14 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (stale()) return {kind:'reject'}
     // 中断后宿主可能退回原件，保留它的限制直到重新取件或明确丢弃。
     if (!signal?.aborted) for (const message of input.messages ?? messages) releaseWork(windowId, message)
-    if (keep.length === messages.length) return decision
+    // 收件、后件判读和预取都可能让出执行权。只排除本批已验真的被撤回原件。
+    const allowed = mediaKeys ? keep.filter(m => !recalled.has(mediaKeys.get(m))) : keep
+    const turn=active.get(windowId)
+    if (turn && (turn.revoked || allowed.length < keep.length) && belongs(turn,agent) &&
+        (turn.number == null || turn.number===input.turn)) finishInput(windowId)
+    if (allowed.length === messages.length) return decision
     // DSH 会给首步追加运行上下文。纯重放时清空输入，仍让宿主决定是否继续工具步骤。
-    return { ...decision, messages: keep.every(hostContext) ? [] : keep }
+    return { ...decision, messages: allowed.every(hostContext) ? [] : allowed }
   }
 
   async function handleEvent(subject, event) {

@@ -1238,6 +1238,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     if (cancelled(input)) return Promise.resolve({ok:true,disabled:true})
     input.inputKey=eventKey(input.windowId,input.eventId)
+    input.recallKey=media && input.inputKey && /^onebot:-?[1-9]\d{0,19}$/u.test(input.eventId)
+      ? 'media-recall:'+input.inputKey : null
+    if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
     input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
     const cloud=mediaOnly ? null : embedInputPermit()
     input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===cloud ? cloud : null
@@ -1270,6 +1273,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   async function receiveHuman(input) {
     const {windowId,payload,inputKey:key,meaning}=input
     if (cancelled(input)) return { ok:true, disabled:true }
+    if (input.recallKey && recallMark.get(input.recallKey)) return {ok:true,ignored:true,recalled:true}
     const first=experience.seen(key)
     if (first) return duplicate(first)
     if (input.mediaOnly) return commitMedia(input,key)
@@ -1282,6 +1286,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const vectorSignal=cloudSignal(input.embedPermit,signal)
       const [assessment, semantic] = await Promise.all([feeling, meaning ?? semanticCues(payload, vectorSignal, ticket)])
       if (cancelled(input)) return { ok:true, disabled:true }
+      if (input.recallKey && recallMark.get(input.recallKey)) return {ok:true,ignored:true,recalled:true}
       readingInput = null
       const judged=assessment.valid && !assessment.valid() ? null : assessment.value
       input.reading=assessment.value && !judged ? 'cancelled' : assessment.reason
@@ -1363,10 +1368,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 接线已核对原消息的发送者、号码及实际宿主会话。只撤同窗媒体配文，保留防重回执。
-  function withdrawMedia(windowId,eventId) {
-    if (store.isOpen===false || !/^onebot:-?\d{1,20}$/u.test(eventId)) return false
-    const id=experience.seen(eventKey(windowId,eventId))?.memoryId
-    if (!id) return false
+  const recallMark=store.prepare('SELECT 1 FROM meta WHERE key=?')
+  function withdrawMedia(windowId,eventId,{verified=false}={}) {
+    if (store.isOpen===false || !/^onebot-(?:private|group)-\d+(?:-|$)/u.test(windowId) ||
+        !/^onebot:-?[1-9]\d{0,19}$/u.test(eventId)) return false
+    const key=eventKey(windowId,eventId)
+    const id=experience.seen(key)?.memoryId
+    // 尚无可撤的配文时只保留有界的原窗编号摘要，不制造经历、正文或新的修订号。
+    if (!id) {
+      if (!verified) return false
+      return memory.transaction(()=>{
+        if (recallMark.get('media-recall:'+key)) return true
+        setMeta(store,'media-recall:'+key,'1')
+        if (!recallMark.get('media-recall:'+key)) throw Error('未写入撤回标记')
+        store.exec(`DELETE FROM meta WHERE rowid IN (SELECT rowid FROM meta WHERE key GLOB 'media-recall:*'
+          ORDER BY rowid DESC LIMIT -1 OFFSET 1024)`)
+        return true
+      })
+    }
     const row=memory.get(id)
     const source=row?.archived ? memory.vault.archivedItem(id,windowId) : row
     if (source?.session!==windowId || !source.tags.some(tag=>tag.startsWith('media:'))) return false

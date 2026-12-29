@@ -3,6 +3,9 @@
 | 文档 | 内容 |
 |---|---|
 | [../AGENTS.md](../AGENTS.md) | 编程 Agent 与贡献者协作规范、提示词地图与同步铁律 |
+| [留念与换机](../panel/docs/TRANSFER.md) | 主人选择、离线阅读、空机导入、冲突与回退 |
+| [场景预设](design/SCENE-PRESETS.md) | 调用次数、睡眠上限、暂停提醒与撤销 |
+| [原私聊作品摘要](design/CREATION-SUMMARY.md)与[久别衔接](design/RETURN-HINTS.md) | 支持的询问、原窗依据、发送前复核与保持静默的情况 |
 | [1.5.0-preview.7 验收](design/PREVIEW-1.5.0-7.md) | [后台分工](design/AUX-MODEL.md)、[图片收件](design/MEDIA-INPUT.md)、运行诊断与[分段整理](design/ALARM-SLICES.md) |
 | [1.5.0-preview.6 验收](design/PREVIEW-1.5.0-6.md) | 多条收件、独立私聊判读、模型目录和面板采样的延迟对照 |
 | [1.5.0-preview.5 验收](design/PREVIEW-1.5.0-5.md) | 转述和本人感受、多窗预算编辑、技能排队、随笔与画稿回执 |

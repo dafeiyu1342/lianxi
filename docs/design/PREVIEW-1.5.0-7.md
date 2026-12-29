@@ -6,6 +6,10 @@
 
 | 想了解什么 | 去哪里看 |
 |---|---|
+| 想了解她今天完成的作品 | 在原私聊单独问“你今天画了什么？”仅有明确归属、当下仍可验证的[原窗作品](CREATION-SUMMARY.md)会按类别计数。 |
+| 隔了一阵再回来聊天 | 满足[时间和原窗要求](RETURN-HINTS.md)时，支持请求级复核的宿主可提供一次回应建议，不补写旧事或额外发消息。 |
+| 想调低后台调用次数 | 在「设置 → 日常节律 → [场景预设](SCENE-PRESETS.md)」先看影响，再决定是否应用。「少打扰」也会暂停新提醒。 |
+| 想保留部分作品或换机 | 打开「设置 → 记忆与维护 → [留念与迁移](../../panel/docs/TRANSFER.md)」。下载明文文件，迁移命令只接受尚未创建的目标目录。 |
 | 她有时没接住一句反话 | 在「设置 → 记忆与维护 → 运行诊断」选择今天或近七天，区分关闭、查档、缺少渠道、额度不足、超时、截断与无效输出。统计只能解释趋势。 |
 | 她有没有发出那条问候 | 先看是否产生联系意图，再核对首个阻拦原因。后台拟稿、宿主成文、网关受理和设备送达分别计数。没有送达回执时无法确认对方收到。 |
 | 想把高频任务交给另一个模型 | 在「设置 → 工具与服务 → 辅助模型」选择 DSH 渠道和模型，分别确认判读与睡眠整理的授权和上限。详见[发送范围](AUX-MODEL.md)。 |
@@ -20,6 +24,14 @@
 - 随笔首次截断、因额度不足停止重试可以同时发生。只计算实际扣过的调用，不把残稿写进本子。
 - 确认清空会通过 `POST /api/lianxi/ops/diagnostics` 发送 `{"action":"clear"}`。只删除本机诊断汇总。既有审计、传送记录、预算、记忆和历史备份不会随之删除。已清空的未决计数不会被迟到结果恢复。
 - 「调用预算」使用另一套统计。当日额度跨重启保留。当前渠道在本次运行中的调用、超时、截断和缓存另列，服务商缺报不计作零命中。切换渠道和撤权不会退还已发请求占用的额度。
+
+## 核心拆分与回归
+
+四次独立提交依次提取[状态投影](../../engine/src/core/brain-views.js)、[收件判读](../../engine/src/core/input-reader.js)、[主动联系](../../engine/src/core/proactive-contact.js)和[休息整理](../../engine/src/core/rest-cycle.js)。单写队列、入库事务和对外接口仍在 [brain.js](../../engine/src/core/brain.js) 组装。定时整理分批让出执行权，保留原日结回执和中断顺序。
+
+以同一分支拆分前的 `92d9613` 为对照。Node 22.13.0、24.24.0 分别用固定时间、合成事件和进程内服务桩逐步比对 131 个检查点。生成的随机实体号按首次出现顺序一一映射。四步的状态、请求、记账、原窗许可、递送和恢复结果均一致。故意把测试桩的用量加一，比较器报告 29 处差异。分步定向测试各版本分别通过 313、375、325、460 项，套件之间有重合。
+
+短回复路径与本轮改动前的 `9c393bc` 对照。两版隔离 DSH 的标准与兼容模式共 796 次合成请求，动态参考逐条相同。该批普通请求不包含新增加的作品提问和久别提示。另用独立用例覆盖这些触发条件。此对照不测外部模型延迟、账单或命中率。
 
 ## 离线验证
 
@@ -46,6 +58,10 @@ node scripts/check-engine.mjs
 node --test engine/test/diagnostics.test.js engine/test/aux-model.test.js \
   engine/test/alarm-slices.test.js engine/test/tunnel-batch-cost.test.js \
   tests/aux-model.test.mjs tests/media-input.test.mjs panel/test/cache-usage.mjs
+node --test tests/mood-read.test.mjs tests/creation-reference.test.mjs \
+  engine/test/creation-summary.test.js engine/test/continuity-hint.test.js \
+  tests/portable-api.test.mjs tests/portable-format.test.mjs \
+  tests/restore-transfer.test.mjs panel/test/portable-ui.mjs
 npm run test:scripts
 npm test
 ```

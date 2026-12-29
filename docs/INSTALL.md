@@ -6,6 +6,8 @@
 >
 > 本版插件为 `local-lianxi-panel-1.5.0-preview.7.tgz`，上一版源码为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-7.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
+**换机只带部分内容**时，先在旧设备的「设置 → 记忆与维护 → 留念与迁移」选择条目，下载迁移 JSON。新设备先核对清单，再离线恢复到尚未创建的新目录，最后由主人决定是否切换。完整指令、隐私范围和回退步骤见[换机说明](../panel/docs/TRANSFER.md)。需要原样恢复全部经历时仍用停机备份。
+
 ## 0. 你需要什么
 
 | 需要 | 说明 |

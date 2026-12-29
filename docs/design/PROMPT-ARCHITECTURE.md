@@ -14,7 +14,7 @@
 | `engine/src/brief.js` | `expressionHints` | `styleBrief`（主动发言或显式自省） | `quiet`、`workMode`、`expressionStyle`、新鲜表达倾向 | 英文短句，无汉字无数字 | 不传 `reason`、原始反馈、身份、画像或分数 |
 | `engine/src/cognition.js` | `compose` / `renderBrief` | 兼容宿主认知段（`compose`）或默认精简引文（`renderBrief`） | 本窗已验权候选记忆、受控状态字段 | `compose <= 1500` 字；`renderBrief` 100/300/480 分级预算 | 四态事项边界；`essential` 优先；档案仅限原窗本轮回查；`ANSWER_GROUNDING_RULES` 防脑补 |
 | `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 复述、重评、泛化的摘录上限分别为 400、160、200 字，附情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
-| `engine/src/core/brain.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（截取 `<= 400` 字） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
+| `engine/src/core/proactive-contact.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（超过 400 字拒收） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
 | `panel/src/nerve.js` | `wrapSelfSpeech` | 主动发言入队宿主 `followup` 前 | 主动草稿文本与 `reason` | 首行固定标识 + 指引 + 正文 | 防止宿主把主动发言误当对方来信回复；保留测试锚点子串 |
 | `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档须有单次请求通道，查档轮不加技能提示 |
 | `engine/src/core/skill-policy.js`、`skill-context.js` | `decidePolicy` / `decideSkills` | 原私聊有有效技能且本轮符合条件 | 已授权的类别、等级和做法，本轮消息只用于判断 | 本机词表中的短句，或空串 | 本轮要求优先，不把纠正原文、草案文件或模型任意文本拼成指令 |

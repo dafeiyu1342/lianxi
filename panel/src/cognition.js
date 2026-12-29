@@ -24,7 +24,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object} [options.config]
  * @param {(windowId:string, onOffer?:Function)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config, skillHint, profileHint } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint, profileHint, continuityHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   const activeRegistrations = []
@@ -74,7 +74,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     } catch { logger?.warn?.('[lianxi-panel] 记忆预取失败，跳过本轮预取') }
   }
 
-  function render(sessionId, signal, onOffer, frame=signal, useStaticMood) {
+  function render(sessionId, signal, onOffer, frame=signal, useStaticMood, currentRequest=false) {
     if (!cognition) return ''
     const windowId = idOf(sessionId) ?? null
     const last = said.get(windowId)
@@ -108,6 +108,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         const sections=[]
         if (mem) sections.push('Memory\n' + mem)
         if (mood) sections.push('Mood\n' + mood)
+        if (currentRequest && !archive && continuityHint && currentEntry.turnSignal && currentEntry.frame===frame) {
+          const hint=continuityHint(windowId,excludeId,onOffer)
+          if (hint) sections.push(hint)
+        }
         if (!archive && config?.selfEvolutionEnabled===true && skillHint) {
           const hint=skillHint(windowId,onOffer)
           if (hint) sections.push('Reply style (latest context only)\n' + hint)
@@ -185,7 +189,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
           const frame = context?.signal
           const confirmations=[]
           const offer=confirm=>confirmations.push(confirm)
-          const value = render(sid, single ? frame : undefined, offer,frame, myStaticMood)
+          const value = render(sid, single ? frame : undefined, offer,frame, myStaticMood, single && slot.revalidate===true)
           const delivered=confirmations.length ? ()=>{ for (const confirm of confirmations) confirm() } : undefined
           const text = value && rules && !hasSection ? rules + '\n' + value : value
           if (single) {
@@ -199,7 +203,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
                   // 只确认临发复核时实际选中的引文及技能，预览不算送达。
                   confirmations.length=0
                   if ((!signal || !frame || signal === frame) && current()
-                      && render(sid, frame, offer, frame, myStaticMood) === value && current()) return true
+                      && render(sid, frame, offer, frame, myStaticMood, true) === value && current()) return true
                   if (said.get(sid) === entry) cognition.forgetEvidence?.(sid)
                   return false
                 })

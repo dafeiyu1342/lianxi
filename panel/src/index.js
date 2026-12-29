@@ -581,7 +581,8 @@ export async function apply(ctx, config) {
   if (engine.brain?.cognition) {
     try {
       section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger,
-        config: engine.brain.config, skillHint:engine.brain.skillHint, profileHint:engine.brain.profileHint })
+        config: engine.brain.config, skillHint:engine.brain.skillHint, profileHint:engine.brain.profileHint,
+        continuityHint:engine.brain.continuityHint })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
     } catch {

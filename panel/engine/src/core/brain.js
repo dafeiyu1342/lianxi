@@ -75,6 +75,7 @@ import { migrate } from './version.js'
 import { dayKey, sameDay } from './day.js'
 import { createSerial } from './serial.js'
 import { createWillpower } from './willpower.js'
+import { createContinuity } from './continuity-hint.js'
 import { createRollingBackup } from './rolling-backup.js'
 import { createDiagnostics, diagnosticFailure } from './diagnostics.js'
 
@@ -651,16 +652,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   // 只记当轮许可和档案版本，不提前读取档案正文。关闭后重开只对新来信生效。
+  const continuity=createContinuity({store,config,memory,experience,now})
+  function continuityHint(windowId,excludeId,onOffer) {
+    const turn=activeTurns.get(windowId)
+    if (!turn?.continuity || turn.id!==excludeId || turn.localReply || turn.media || turn.blocked ||
+        !canReference(windowId)) return ''
+    return continuity.render(turn.continuity,windowId,excludeId,onOffer)
+  }
   let referenceEpoch=Symbol()
-  function referencePermit(windowId,text) {
+  function referencePermit(windowId,text,at) {
     if (!config.engineEnabled || !config.stateInjectEnabled) return null
     const query=profileQuery(text)
-    if (!query) return !config.archiveRecallEnabled && archiveRequest(text,windowId) ? null : {epoch:referenceEpoch}
+    if (!query) {
+      if (!config.archiveRecallEnabled && archiveRequest(text,windowId)) return null
+      const ticket=continuity.capture(windowId,text,at)
+      return ticket ? {epoch:referenceEpoch,continuity:ticket} : {epoch:referenceEpoch}
+    }
     if (!config.auditEnabled || !contactWindow(windowId) || (config.workModeEnabled && query.kind!=='project')) return null
     return {epoch:referenceEpoch,kind:query.kind,version:profiles.versionOf(windowId,query.kind)}
   }
   function revokeReferences() {
     referenceEpoch=Symbol()
+    continuity.revoke()
     for (const [windowId,turn] of activeTurns) {
       // 已经递交过的引文不能因清掉候选而变成无来源的独立摘记。
       if (turn.priorRead.length || cognition.citedIds(windowId).length) turn.blocked=true
@@ -1240,7 +1253,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     input.inputKey=eventKey(input.windowId,input.eventId)
     input.recallKey=mediaRecallKey(input.mediaReceipt)
     if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
-    input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload)
+    input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload,receivedAt)
     const cloud=mediaOnly ? null : embedInputPermit()
     input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===cloud ? cloud : null
     const current=mediaOnly ? null : judgeInputPermit(input.windowId)
@@ -1543,6 +1556,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         handed?.windowId===windowId ? handed.requestId : null)
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
+      if (input.reference?.continuity && input.reference.epoch===referenceEpoch && personal && key && memoryId &&
+          !workLocal && !sameFrame && !correction && !input.media && !lookingBack) {
+        continuity.commit(input.reference.continuity,windowId,at,next.head.revision)
+      }
       if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
       expressionStyle.receive(windowId, payload, at, next.head.revision, work || workLocal)
       skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
@@ -1575,6 +1592,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       skillQuestion:skillEligible ? payload.slice(0,2001) : '',
       skillEpoch:input.skillEpoch,modelConsent:input.modelConsent,skillReply:null,offered:[],
       reference:sameTurn && previous.reference?.epoch!==input.reference?.epoch ? null : input.reference,
+      continuity:personal && key && !sameFrame && !correction && !input.media ? input.reference?.continuity : null,
       profileText:profile && key && !sameTurn && input.reference?.kind===profile.kind && (!work || profile.kind==='project') ? payload.trim() : null,
       profileSignal:profile ? input.signal : null,
       irony:result.judged.feedback==='irony',
@@ -2919,6 +2937,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
+    continuityHint,revokeContinuity:continuity.revoke,clearContinuityEvidence:continuity.clearEvidence,
     turnMemory:turnMemory.view,profiles,profileHint,referencePermit,revokeReferences,canReference,
     cognition, promptState, moodState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, mainKeyFor, secretFor, bindPendingSecrets, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }

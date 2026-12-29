@@ -639,13 +639,16 @@ export class EngineHost {
         if ((patch.auxJudgeEnabled===true || patch.auxSleepEnabled===true) &&
             !this.brain.auxAvailable({...live,...patch})) throw new Error('invalid-aux')
       }
-      let committed = false, keyChanged = false, releaseModel
+      let committed = false, keyChanged = false, releaseModel, resetContinuity
       commit(patch, root, (current, next, publish) => {
         // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
         store.exec('BEGIN IMMEDIATE')
         let changed = false
         try {
           const receipt = auditConfig(this.brain, actor, patch, current, next)
+          resetContinuity=['engineEnabled','stateInjectEnabled','feelEnabled','liveMoodEnabled','workModeEnabled',
+            'auditEnabled','quietStart','quietEnd','timezone'].some(k=>original[k]!==next[k])
+          if (resetContinuity) this.brain.clearContinuityEvidence?.()
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
@@ -706,6 +709,8 @@ export class EngineHost {
       }
       if (['engineEnabled','stateInjectEnabled','archiveRecallEnabled','auditEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.revokeReferences?.()
+      } else if (resetContinuity) {
+        this.brain.revokeContinuity?.()
       }
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',

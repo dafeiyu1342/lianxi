@@ -738,7 +738,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return accepted
   }
 
-  async function retellNodes({ llm = null, pending } = {}) {
+  async function retellNodes({ llm = null, pending, current } = {}) {
     if (!tunnel) return { retold: 0 }
     const batch = eligibleBatch(retellBatch(tunnel.nodes, Infinity), RETELL.batch)
     const told = new Map()
@@ -783,7 +783,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
       if (group.length) {
         await runGroup(group, true)
-        if (!batchCurrent(group)) return { retold: 0, byModel: 0 }
+        // 这轮已取消时，连其他会话的本地复述也必须停下。
+        if (current?.() === false || !batchCurrent(group)) return { retold: 0, byModel: 0 }
         for (const { id, node } of group) if (skipped.has(id)) pending?.add(node.memId || id)
       }
     }
@@ -801,7 +802,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 新的看法由 reframe(items) 给出（模型写；想不通的不硬写，也不自我安慰）。没有 reframe 就不重评，
    * 返回有多少件在等——不造一句固定的「新看法」。skill/onSkill：越练越会的本事（psyche 存）。
    */
-  async function reappraiseNodes({ reframe = null, pending, nature = {}, skill = 0, onSkill = () => {} } = {}) {
+  async function reappraiseNodes({ reframe = null, pending, current, nature = {}, skill = 0, onSkill = () => {} } = {}) {
     if (!tunnel) return { reframed: 0, waiting: 0 }
     const batch = eligibleBatch(reappraiseBatch(tunnel.nodes, nature, now(), Infinity), REAPPRAISE.perSleep)
     if (!reframe || !batch.length) return { reframed: 0, waiting: batch.length }
@@ -828,7 +829,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       } catch (error) {
         retry = isTransientFailure(error) || error?.code === 'TRUNCATED'
       }
-      if (!batchCurrent(group)) return { reframed: 0, waiting: batch.length }
+      if (current?.() === false || !batchCurrent(group)) return { reframed: 0, waiting: batch.length }
       if (retry) {
         for (const { id, node } of group) if (!views.has(id)) pending?.add(node.memId || id)
       }

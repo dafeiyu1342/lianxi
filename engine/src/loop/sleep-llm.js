@@ -171,6 +171,8 @@ export function guardSleepCalls(isCurrent) {
       if (result?.ok === false) checkResponse(result, 'sleep')
       return result
     } catch (error) {
+      // 即使服务以非暂态错误结束，也不能让已失效的任务走本地降级写入。
+      check()
       if (isTransientFailure(error)) stopped = true
       throw error
     }

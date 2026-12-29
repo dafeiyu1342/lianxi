@@ -1324,6 +1324,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 统一主循环时钟：驱动所有随时间演化的子系统（情绪/神经化学/身体/内循环/记忆网）
   let lastTickAt = now()
+  let lastBodyTickAt = lastTickAt
   let lastArchiveAt = null
   function settleOldMemories(force = false) {
     const at = now()
@@ -1341,10 +1342,21 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   async function tickAll(opts = {}) {
     return serial.run(() => store.isOpen === false ? null : _tickAll(opts))
   }
+  function tickBody(dtMin, clk) {
+    // 真正长时间离线才按自然恢复处理。
+    if (dtMin > 0) neurochem.tick(dtMin, { asleep:clk.asleep, pressure:dtMin <= 2 ? clk.pressure : 0 })
+    clock.tick()
+  }
   function _tickAll({ at = now() } = {}) {
-    // 等待中的心跳只走身体时钟，避免长等待被算成离线。情绪和关联在结束后按经过时间结算。
-    if (activeTidy) { clock.tick(); return null }
     const nowMs = at
+    const bodyMin = Math.max(0, (nowMs - lastBodyTickAt) / 60e3)
+    lastBodyTickAt = nowMs
+    // 身体和压力用真实心跳间隔，情绪与关联留到整理结束后按累计时间结算。
+    if (activeTidy && config.engineEnabled !== false && config.sleepEnabled) {
+      tickBody(bodyMin, publicClock())
+      return null
+    }
+    if (activeTidy) leaveTidy()
     const dtMin = Math.max(0, (nowMs - lastTickAt) / 60e3)
     lastTickAt = nowMs
     // 总开关（设置 engineEnabled）：关着整个大脑停摆——不驱动任何子系统演化。
@@ -1372,9 +1384,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const clk = clock.snapshot()
     emotion.tick(dtMin, { asleep: clk.asleep, load: clk.load })
     psyche.step(dtMin / 60)                          // 在乎慢慢淡，习惯化的次数淡忘
-    // 长时间离线按自然恢复处理，避免把停机时间全部计作熬夜。
-    neurochem.tick(dtMin, { asleep: clk.asleep, pressure: dtMin <= 2 ? clk.pressure : 0 })
-    clock.tick(dtMin)
+    tickBody(bodyMin, clk)
     maybeWake(nowMs)                                 // 睡着的：睡够了 / 睡满了就醒
     // 挡睡计时：困了却睡不着时记下起点。clock 自己算不出唤醒度和去甲水平，所以每跳从外面喂进去
     clock.noteSleepPressure({ arousal: emotionArousal(emotion.snapshot().dims), ne: neurochem.level('ne') })
@@ -1918,10 +1928,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!current()) return { interrupted:true }
       const retold = await sleep.retell({ llm: sleepLlm, pending, pause })
       if (!current() || (pause && !await pause())) return { interrupted:true }
-      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
+      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending, current })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
       if (!current()) return { interrupted: true }
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
-        reframe: sleepReframe, pending, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
+        reframe: sleepReframe, pending, current, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       if (!current()) return { interrupted: true }
       // 只有兜底闹钟分段。手动和自然入睡沿用整批提交的约定。

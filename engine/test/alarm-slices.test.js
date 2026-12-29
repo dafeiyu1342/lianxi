@@ -419,3 +419,85 @@ test('等待超过两分钟且每秒心跳的整理不能算作离线',async t=>
   assert.equal(b.clock.state().livedMs-start.livedMs,125000)
   assert.equal(b.clock.state().absentMin,start.absentMin)
 })
+
+for (const purpose of ['generalize','retell']) {
+  test('撤销整理后模型报错也不能继续规则写入 '+purpose,async t=>{
+    const {b}=setup(t)
+    for (const [i,text] of ['星桥草坪里有一株开花的紫罗兰','星桥草坪旁边有一条小小的青石路'].entries()) {
+      const id='source'+i
+      b.memory.add({id,session:'garden',content:text,tags:['origin:user','record:speech']})
+      if (purpose==='generalize') b.memory.add({id:id+'-j',session:'garden',content:text,tags:['origin:user','record:speech','jot','source-id:'+id]})
+    }
+    let calls=0
+    const pending=Promise.withResolvers()
+    const entered=Promise.withResolvers()
+    const work=b.sleepCycle({reason:'alarm',llm:({purpose})=>{
+      calls++
+      entered.resolve(purpose)
+      return pending.promise
+    }})
+    assert.equal(await entered.promise,purpose)
+    b.wakeUp()
+    pending.reject(Object.assign(new Error('invalid_request'),{status:400}))
+    assert.ok((await work).interrupted)
+    assert.equal(calls,1)
+    assert.equal(b.memory.count({layer:'knowledge'}),0)
+    for (const row of b.memory.list({layer:'contextual'})) {
+      assert.equal(row.tags.some(t=>t==='retold'||t==='generalized'),false)
+    }
+    assert.equal(b.sleep.state().lastDeepTidy,null)
+    assert.ok(b.audit.verify().ok)
+  })
+}
+
+test('正常心跳跨过两分钟时仍按实测压力计时，实际离线时不计高压',async t=>{
+  const {b,advance}=setup(t)
+  b.clock.loadState({...b.clock.state(),sleepDriveMs:16*3600000})
+  b.config.embedMode='local'
+  const gate=Promise.withResolvers()
+  b.embedder.index=()=>gate.promise
+  const tick=b.neurochem.tick
+  const readings=[]
+  b.neurochem.tick=(dt,input)=>{
+    readings.push([dt,input.pressure,input.asleep])
+    return tick(dt,input)
+  }
+  const base=b.neurochem.level('cortisol')
+  const task=b.maybeDeepTidy()
+  for(let i=0;i<125;i++){advance(1000);await b.tickAll()}
+  gate.resolve(0)
+  assert.ok((await task).offline)
+  await b.tickAll()
+  const minutes=readings.filter(([,p,asleep])=>p>.6&&!asleep).reduce((sum,[dt])=>sum+dt,0)
+  assert.ok(Math.abs(minutes-125/60)<.00001)
+  assert.ok(b.neurochem.level('cortisol')>base)
+  advance(300000)
+  await b.tickAll()
+  assert.equal(readings.at(-1)[1],0)
+})
+
+test('撤销一个会话的模型等待后不再以本地规则改写其他窗口的节点',async t=>{
+  const {b}=setup(t)
+  const original='傍晚我在花园长椅上读书，天黑了就回家'
+  const nodes=['a','b'].map((session,i)=>{
+    const id='n-'+i
+    b.memory.add({id,session,content:original,tags:['origin:user','record:speech','retold','retell-checked:v4']})
+    const n=b.tunnel.plant(original,{id,origin:'user'})
+    n.rewrite=true
+    return n
+  })
+  const entered=Promise.withResolvers()
+  const reply=Promise.withResolvers()
+  const job=b.sleepCycle({reason:'alarm',llm:args=>{
+    entered.resolve(args.purpose)
+    return reply.promise
+  }})
+  assert.equal(await entered.promise,'retell')
+  b.wakeUp()
+  reply.reject(Object.assign(new Error('invalid_request'),{status:400}))
+  assert.ok((await job).interrupted)
+  for(const n of nodes){
+    assert.equal(n.text,original)
+    assert.equal(n.rewrite,true)
+  }
+})

@@ -712,6 +712,8 @@ export class EngineHost {
       } else if (resetContinuity) {
         this.brain.revokeContinuity?.()
       }
+      if (['creativeNotesEnabled','localDrawingEnabled','imageEnabled','workModeEnabled','timezone']
+        .some(k=>original[k]!==live[k])) this.brain.revokeCreationReferences?.()
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
       if (['skillModelReviewEnabled','skillAutoAdoptEnabled','selfEvolutionEnabled','reviewEnabled','auditEnabled',
         'engineEnabled','workModeEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) this.brain.resetSkillReview?.()

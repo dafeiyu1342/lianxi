@@ -24,7 +24,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object} [options.config]
  * @param {(windowId:string, onOffer?:Function)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config, skillHint, profileHint, continuityHint } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint, profileHint, continuityHint, creationQuery, creationHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   const activeRegistrations = []
@@ -38,8 +38,9 @@ export function createSection({ cognition = null, logger = null, config, skillHi
     if (!sid || !s) return
     said.delete(sid)
     const profile = cognition?.isProfileRequest?.(s) === true
-    const archive = profile || cognition?.isArchiveRequest?.(s, sid) === true
-    said.set(sid, { message: s, excludeId, archive, profile, at: Date.now() })
+    const creation = !!creationQuery?.(s)
+    const archive = creation || profile || cognition?.isArchiveRequest?.(s, sid) === true
+    said.set(sid, { message: s, excludeId, archive, profile, creation, at: Date.now() })
     if (said.size > 100) said.delete(said.keys().next().value)
     return s
   }
@@ -61,7 +62,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         if (signal instanceof AbortSignal) input.frame = signal
         if (lifetime instanceof AbortSignal) input.lifetime = lifetime
       }
-      if (input.profile) {
+      if (input.profile || input.creation) {
         cognition.forgetEvidence?.(sid)
         return
       }
@@ -85,6 +86,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
       const currentEntry = said.get(windowId)
       const { message = '', excludeId, archive, profile } = currentEntry ?? {}
       if (archive && (!canUseArchive(windowId, signal) || (currentEntry.frame && currentEntry.frame !== frame))) return ''
+      if (currentEntry?.creation) return creationHint ? creationHint(windowId,message,signal) : ''
       if (profile) return profileHint ? profileHint(windowId,message,signal) : ''
       if (brief) {
         if (!windowId || !message) return ''
@@ -186,6 +188,7 @@ export function createSection({ cognition = null, logger = null, config, skillHi
           }
           const single = slot?.version === 1 && slot.phase === 'request'
           const entry = single && said.get(sid)
+          if (entry?.creation && slot.revalidate !== true) return ''
           const frame = context?.signal
           const confirmations=[]
           const offer=confirm=>confirmations.push(confirm)

@@ -9,6 +9,7 @@ import { MAX_PAINTINGS } from '../memory/paintings.js'
 import { ensureStudioSchema } from './studio-store.js'
 import { imageFormat } from './painting-image.js'
 import { createArtLedger } from './art-ledger.js'
+import { createCreationSummary } from './creation-summary.js'
 
 const fail = reason => ({ok:false,reason})
 const ok = data => ({ok:true,...data})
@@ -63,6 +64,7 @@ function jobView(row,draftId) {
 export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,artistKey,notify=()=>{},onClose}) {
   ensureStudioSchema(store)
   const ledger=createArtLedger(store,notebook,paintings)
+  const creations=createCreationSummary({store,notebook,paintings,ledger,now})
   const seed=randomBytes(32)
   const confirmationRevision='studio:approval-revision'
   let active=null, closed=false, pendingResult=null
@@ -117,7 +119,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     }
   }
 
-  function addPage(fields,requestId,source,size) {
+  function addPage(fields,requestId,source,size,windowId) {
     if (imported.get(requestId)) return fail('conflict')
     const data=normalize(fields)
     const identity=[source,data.kind||'note',...noteFields.map(key=>data[key])]
@@ -134,6 +136,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       if (row && !row.error) {
         record(requestId,'note',fingerprint,'succeeded',row.id,tick(),tick())
         if (row.kind==='draft') ledger.mark(row,requestId,size)
+        if (source==='lianxi') creations.mark(windowId,requestId,row)
       }
       store.exec('RELEASE studio_write')
       if (row && !row.error) signal()
@@ -260,7 +263,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   }
 
   // 仅由引擎自己的画笔提交。此通道无法调用模型、使用服务密钥或读用户上传的图片。
-  function saveLocal(artist,bytes,key) {
+  function saveLocal(artist,bytes,key,windowId) {
     if (closed || typeof artistKey!=='symbol' || key!==artistKey || artist?.medium!=='local') return fail('invalid')
     if (active || running.get()) return fail('busy')
     if (ledger.originals().size>=MAX_PAINTINGS) return fail('capacity')
@@ -269,6 +272,11 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     ledger.plan(requestId,artist,tick())
     const image=paintings.add({requestId,prompt:artist.description,b64:bytes.toString('base64'),ext:'png',artist},artistKey)
     if (!image?.id || !ledger.attest(image.id,requestId)) return fail('storage')
+    if (image.persisted===true) {
+      // 图片已保存。来源凭据写入失败只能留在主人画册，不能因此再画一次。
+      try { creations.mark(windowId,requestId,image) }
+      catch { console.warn('[studio] 作品已保存，原窗来源未登记') }
+    }
     signal()
     return ok({id:image.id,persisted:image.persisted})
   }
@@ -330,7 +338,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       if (active?.artist?.draftId===id || ledger.draft(id)?.state==='running') return fail('busy')
       const result=transaction(()=>{
         const removed=notebook.remove(id,expectedVersion)
-        if (removed===true) ledger.forget(id)
+        if (removed===true) { ledger.forget(id); creations.forget(id) }
         return removed
       })
       if (result!==true) return fail(result?.code||'not-found')
@@ -349,6 +357,10 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
         const result=star ? paintings.setFavorite(id,body.favorite,expectedVersion) : paintings.remove(id,expectedVersion)
         if (!result.ok) return fail(result.reason==='storage-failed'?'storage':result.reason)
         signal()
+        if (!star && !legacy) {
+          // 文件已移除。读摘要时还会核对在册原件，旧凭据不能替代作品。
+          try { creations.forget(id) } catch { console.warn('[studio] 画作已移除，来源标记未清理') }
+        }
         return ok(star?{painting:paintingView(result.painting,true)}:{})
       }
     }
@@ -382,11 +394,15 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal,
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
     invalidateQuotes() { setMeta(store,confirmationRevision,randomUUID()) },
-    jot(fields,requestId,key,size='1024x1024') {
+    creationSummary(windowId,text,config,key) {
+      if (closed || typeof artistKey!=='symbol' || key!==artistKey) return null
+      return creations.summary(windowId,text,config)
+    },
+    jot(fields,requestId,key,size='1024x1024',windowId) {
       if (closed || typeof artistKey!=='symbol' || key!==artistKey || !sizes.includes(size) ||
         !validRequest(requestId) || !exact(fields,['text','kind','title','book'])) return fail('invalid')
       try {
-        const result=addPage(fields,requestId,'lianxi',size)
+        const result=addPage(fields,requestId,'lianxi',size,windowId)
         return result.ok ? ok() : fail(result.reason)
       } catch { return fail('storage') }
     },

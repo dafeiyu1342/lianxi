@@ -29,6 +29,7 @@ import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from 
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
 import { createStudio } from './studio.js'
+import { creationQuery } from './creation-summary.js'
 import { createArtist } from '../artist/paint.js'
 import { createEssayWriter } from '../loop/essay.js'
 import { createPaintings } from '../memory/paintings.js'
@@ -660,8 +661,23 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     return continuity.render(turn.continuity,windowId,excludeId,onOffer)
   }
   let referenceEpoch=Symbol()
+  let creationEpoch=Symbol()
+  function revokeCreationReferences() { creationEpoch=Symbol() }
+  function creationHint(windowId,text,signal) {
+    const turn=activeTurns.get(windowId)
+    const grant=turn?.reference
+    if (!signal || signal.aborted || !turn?.turnSignal || turn.turnSignal.aborted || turn.creationSignal!==signal ||
+        turn.creationText!==text || turn.media || turn.localReply || grant?.creationEpoch!==creationEpoch ||
+        !canReference(windowId)) return ''
+    const current=studio.creationSummary(windowId,text,config,artistKey)
+    return current && current.version===grant.version ? current.text : ''
+  }
   function referencePermit(windowId,text,at) {
     if (!config.engineEnabled || !config.stateInjectEnabled) return null
+    if (creationQuery(text)) {
+      const current=studio.creationSummary(windowId,text,config,artistKey)
+      return current ? {epoch:referenceEpoch,creationEpoch,version:current.version} : null
+    }
     const query=profileQuery(text)
     if (!query) {
       if (!config.archiveRecallEnabled && archiveRequest(text,windowId)) return null
@@ -784,7 +800,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!config.engineEnabled || !config.localDrawingEnabled || signal?.aborted ||
         !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
     if (turn.drawn) return 'limit'
-    const result=await artist.paint(plan,valid,signal)
+    const result=await artist.paint(plan,valid,signal,()=>turn.creationOrigin===creationEpoch ? windowId : undefined)
     if (result==='drawn' || result==='temporary') turn.drawn=true
     return result
   }
@@ -801,7 +817,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     turn.jots ??= new Map()
     const {kind,title='',text}=idea
     const requestId=turn.jots.get(kind) || randomUUID()
-    const result=studio.jot({kind,title,text,book:kind==='draft'?'画稿':'随想'},requestId,artistKey,idea.size)
+    const result=studio.jot({kind,title,text,book:kind==='draft'?'画稿':'随想'},requestId,artistKey,idea.size,
+      turn.creationOrigin===creationEpoch ? windowId : undefined)
     if (result.ok) turn.jots.set(kind,requestId)
     return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
   }
@@ -1473,7 +1490,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const will = willpower.snapshot()
     const verdict = checkWrite('contextual', [], effectiveWriteGate(config))
     const profile=profileQuery(payload)
-    const lookingBack = !!profile || !!archiveRequest(payload,windowId)
+    const creation=creationQuery(payload)
+    const lookingBack = !!creation || !!profile || !!archiveRequest(payload,windowId)
     const afterCommit = []
     let memoryId = null
     let retained = null
@@ -1595,6 +1613,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       continuity:personal && key && !sameFrame && !correction && !input.media ? input.reference?.continuity : null,
       profileText:profile && key && !sameTurn && input.reference?.kind===profile.kind && (!work || profile.kind==='project') ? payload.trim() : null,
       profileSignal:profile ? input.signal : null,
+      creationOrigin:key && memoryId && !sameFrame && !work && !workLocal && !input.media && contactWindow(windowId) ? creationEpoch : null,
+      creationText:creation ? payload.trim() : null,
+      creationSignal:creation && key && !sameFrame && !work && !workLocal && !input.media ? input.signal : null,
       irony:result.judged.feedback==='irony',
       mood:personal && !lookingBack ? {at,revision:next.head.revision,nuances:next.head.nuances,
         dims:{...result.gains},companion:result.companion} : null,
@@ -2591,7 +2612,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (config.engineEnabled === false || turn?.turnSignal?.aborted) return null
     const accept = () => experience.acceptReply(windowId, eventId)
     // 工具前的过渡文本只登记事件编号，不作为最终回答参与习惯、偏好或后果学习。
-    if (options.intermediate || options.media===true || turn?.media) { accept(); return null }
+    if (options.intermediate || options.media===true || turn?.media || turn?.creationText) { accept(); return null }
     if (!expressionStyle.reply(options.windowId, text, accept, turn?.localReply)) return null
     const at = now()
     firstUnscopedReply = windowId === null && !Object.hasOwn(options, 'windowId')
@@ -2938,6 +2959,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     continuityHint,revokeContinuity:continuity.revoke,clearContinuityEvidence:continuity.clearEvidence,
+    creationQuery,creationHint,revokeCreationReferences,
     turnMemory:turnMemory.view,profiles,profileHint,referencePermit,revokeReferences,canReference,
     cognition, promptState, moodState, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, mainKeyFor, secretFor, bindPendingSecrets, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }), status, view,
   }

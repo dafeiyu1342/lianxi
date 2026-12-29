@@ -33,7 +33,7 @@ const DAY=86400e3
 export function createArtist({studio,artistKey,config,now,frame,onPaint}) {
   let brush=null, closed=false, retryAt=0
   const enabled=()=>!closed && config.engineEnabled===true && config.localDrawingEnabled===true
-  async function paint(plan,valid,signal) {
+  async function paint(plan,valid,signal,origin) {
     if (!enabled() || !valid() || signal?.aborted) return 'unavailable'
     if (!validatePlan(plan)) return 'invalid'
     if (brush) return 'busy'
@@ -46,7 +46,7 @@ export function createArtist({studio,artistKey,config,now,frame,onPaint}) {
       const bytes=await render(input,current.signal)
       if (!enabled() || !valid() || current.signal.aborted || signal?.aborted) return 'unavailable'
       const author={medium:'local',title:input.title.trim(),description:input.description.trim()}
-      const result=studio.saveLocal(author,bytes,artistKey)
+      const result=studio.saveLocal(author,bytes,artistKey,origin?.())
       if (!result.ok) return result.reason==='busy'?'busy':result.reason==='capacity'?'capacity':'failed'
       onPaint()
       return result.persisted===true ? 'drawn' : 'temporary'

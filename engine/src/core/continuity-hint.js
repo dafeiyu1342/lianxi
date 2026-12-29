@@ -53,12 +53,9 @@ export function createContinuity({store,config,experience,memory,now}) {
     if (!hint && (typeof text!=='string' || text.length>48 || !daily.test(text.trim()))) return null
     if (at===undefined) at=now()
     if (!permitted(id,at)) return null
-    const {revision,source,at:prior}=experience.snapshot()
+    const {revision,source}=experience.snapshot()
     const scope=sessionKey(id)
-    const gap=at-prior
-    const ready=hint && source==='human' && Number.isSafeInteger(prior) &&
-      (hint===welcome ? gap>=72*HOUR : gap>=2*HOUR && gap<=7*24*HOUR) &&
-      evidence.get()?.value===String(revision) && receipt.get(revision,scope)
+    const ready=hint && source==='human' && evidence.get()?.value===String(revision) && receipt.get(revision,scope)
     const ticket={}
     grants.set(ticket,{revision,at,scope,hint:ready ? hint : null})
     return ticket
@@ -87,8 +84,12 @@ export function createContinuity({store,config,experience,memory,now}) {
     const current=scope===grant.scope && permitted(id,live) && live>=at && live-at<30_000 &&
       experience.snapshot().revision===revision+1 && evidence.get()?.value===String(revision+1) &&
       receipt.get(revision+1,scope)
-    if (current && current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current))===hint) {
-      const prior=original(id,receipt.get(revision,scope))
+    // 入队时间只管许可有效期。两端都用真正的收件时间，避免队列等待跨过时间边界。
+    const previous=current && receipt.get(revision,scope)
+    const gap=previous && current.at-previous.at
+    if (previous && Number.isSafeInteger(gap) && (hint===welcome ? gap>=72*HOUR : gap>=2*HOUR && gap<=7*24*HOUR) &&
+        current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current))===hint) {
+      const prior=original(id,previous)
       if (prior && prior.length<=48 && (daily.test(prior) || (hint===welcome && intent(prior)))) {
         onOffer(()=>grants.delete(ticket))
         return hint

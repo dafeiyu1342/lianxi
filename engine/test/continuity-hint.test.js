@@ -96,6 +96,28 @@ test('跨过夏令时的三个日历日仍按实际经过的小时判定',async 
   assert.match(f.hint((await f.send(greeting)).id),welcome)
 })
 
+test('排队签票与实际收件相隔十秒时，时间上下限只比较两次真实回执',async t=>{
+  for (const [line,gap,expected] of [
+    [greeting,72*hour,welcome],[greeting,72*hour-1,null],
+    [update,2*hour,acknowledge],[update,2*hour-1,null],
+    [update,168*hour,acknowledge],[update,168*hour+1,null],
+  ]) {
+    const f=fixture(t)
+    const first=f.b.referencePermit(home,activity)
+    f.advance(10000)
+    await f.send(activity,{referenceAtEnqueue:first})
+    f.b.endTurn(home)
+    const at=f.b.experience.snapshot().at
+    f.advance(gap-10000)
+    const second=f.b.referencePermit(home,line)
+    f.advance(10000)
+    const {id}=await f.send(line,{referenceAtEnqueue:second})
+    assert.equal(f.b.experience.snapshot().at-at,gap)
+    if (expected) assert.match(f.hint(id),expected)
+    else assert.equal(f.hint(id),'')
+  }
+})
+
 test('不推断无主语的近况，只接明确自述，迟到的旧回执不复用',async t=>{
   const f=fixture(t)
   await f.previous()

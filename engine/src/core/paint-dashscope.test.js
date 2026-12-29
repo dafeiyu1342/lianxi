@@ -207,6 +207,7 @@ const brokenBody = () => new Response(new ReadableStream({
   pull(controller) { controller.error(new Error('PRIVATE_DETAIL')) },
 }))
 for (const protocol of IMAGE_PROTOCOLS) for (const [name, submit, state] of [
+  ['提交后连接断开', () => new Error('PRIVATE_DETAIL'), 'unknown'],
   ['断流', brokenBody, 'unknown'],
   ['截断', () => new Response('{"output":"PRIVATE_DETAIL'), 'unknown'],
   ['超限', () => new Response('', { headers:{'content-length':'99999999'} }), 'unknown'],

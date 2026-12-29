@@ -93,14 +93,14 @@ test('非图片、类型伪装、字节截断、损坏与超大像素都拒绝�
 
 test('外部错误内容与凭据不进入诊断，模型提交不跟随重定向',async()=>{
   const privateText='synthetic-private Bearer '+service.apiKey+' '+cdn
-  for (const fake of [
-    ()=>{ throw Error(privateText) },
-    ()=>json({error:{message:privateText},data:[{b64_json:png}]}),
-    ()=>new Response(privateText,{status:401}),
-    ()=>new Response(privateText,{status:307,headers:{location:cdn}}),
+  for (const [fake,state] of [
+    [()=>{ throw Error(privateText) },'unknown'],
+    [()=>json({error:{message:privateText},data:[{b64_json:png}]}),'failed'],
+    [()=>new Response(privateText,{status:401}),'failed'],
+    [()=>new Response(privateText,{status:307,headers:{location:cdn}}),'failed'],
   ]) {
     let count=0
-    denied(await draw(async()=>{count++;return fake()}),'failed')
+    denied(await draw(async()=>{count++;return fake()}),state)
     assert.equal(count,1)
   }
   for (const output of [

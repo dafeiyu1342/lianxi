@@ -81,7 +81,14 @@ async function limitedBytes(res, limit, signal) {
 
 export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024) {
   signal.throwIfAborted()
-  const res=await fetchFn(url,{...init,signal,redirect:'manual',credentials:'omit'})
+  let res
+  try {
+    res=await fetchFn(url,{...init,signal,redirect:'manual',credentials:'omit'})
+  } catch {
+    // 已交给传输层但没收到响应头，无法从本机判断服务是否接受了任务。
+    signal.throwIfAborted()
+    throw new PaintError('无法取得画图结果，请核对服务记录','unknown')
+  }
   signal.throwIfAborted()
   if (!res?.ok || res.redirected || res.status>=300) {
     cancel(res?.body)

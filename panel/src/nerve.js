@@ -539,8 +539,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const current = ctx.agents?.get?.(id)
     const turn = active.get(id)
     // 同名实例可能先注册后销毁旧实例。实际领过当前回合的 Agent 优先于注册表。
-    if (current && current !== agent && turn?.owner?.deref() !== agent) return
-    if (turn && !belongs(turn,agent)) return
+    if (turn?.owner ? !belongs(turn,agent) : current && current !== agent) return
     clearWaiting(id,undefined,agent)
     managed.delete(id)
     if (turn) finishInput(id)

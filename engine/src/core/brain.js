@@ -684,13 +684,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!raw) continue
       if (q.includes(raw) && (cited.has(id) || /^(?:我|本人|俺|my)/u.test(raw))) return true
       // 在原句中比对敏感片段。相邻的公开提问不因一段地址或“我的问题”而被拦。
-      for (const part of source.split(/[，。！？；,\n!?;（()）【】]/u)) {
+      for (const part of source.normalize('NFKC').split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body) continue
-        const field=/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|(?:手机|电话)(?:号码?|(?=(?:是|为)?\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my(?:address|name|phone|diagnosis|birthday)|iliveat)(?:是|为|叫做?|is)?(.+)/u.exec(body)
+        const field=/(?:我(?:的)?(?:名字|姓名|昵称|称呼|生日|生辰|地址|住址|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\s*(?:address|name|phone|diagnosis|birthday)|i\s*live\s*at)\s*(?:是|为|叫做?|is\b)?[\s\p{P}]*([^()[\]【】]+)/iu.exec(part)
         if (field) {
-          const value=field[1].replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
-          if (q.includes(field[1]) || (value && q.includes(value))) return true
+          const rawValue=compact(field[1])
+          const value=rawValue.replace(/(?:就行|就好|即可)?[呀啊哇哦噢呢吧啦嘛哈~]*$/u,'')
+          if ((rawValue && q.includes(rawValue)) || (value && q.includes(value))) return true
         }
         if (!cited.has(id) && !field && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|隐私|保密|别告诉/u.test(body)) continue
         if (q.includes(body) || (q.length>=3 && body.includes(q))) return true

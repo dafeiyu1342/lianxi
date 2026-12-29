@@ -228,6 +228,16 @@ test('销毁时预检尚未放行，迟到准入不能重开旧轮',async t=>{
   assert.ok((await write()).ok)
 })
 
+test('旧宿主以 Session 认回合，注册表已切换到同名新会话也要释放旧回合',async t=>{
+  const {ctx,send,agent,hooks,brain,write}=fixture(t)
+  await send('user/message',msg('legacy-old'))
+  const {signal}=brain.claimSearch(agent.session.id)
+  ctx.agents.get=()=>({session:{id:agent.session.id}})
+  hooks['agent/disposed']({agent})
+  assert.equal(signal.aborted,true)
+  assert.ok((await write()).ok)
+})
+
 test('无预检的原宿主以原 Session 识别销毁，不撤回同名其他会话',async t=>{
   const {send,agent,hooks,brain,write}=fixture(t)
   await send('user/message',msg('legacy'))

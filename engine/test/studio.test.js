@@ -243,14 +243,17 @@ test('画图遇上进程退出，重启后核对落盘结果或标为未知，�
   assert.equal(calls.length,2)
 })
 
-test('画图上游错误不会泄露密钥及原始响应，错误后查询和重放都不会重复生成',async t=>{
-  const {act,ticket,calls,wait,brain}=setup(t,()=>{throw Error('secret-in-url-and-response')})
+for (const [state,service] of [
+  ['unknown',()=>{throw Error('secret-in-url-and-response')}],
+  ['failed',()=>new Response('secret-in-url-and-response',{status:403})],
+]) test('画图上游错误不回显凭据，查询和重放不再提交 '+state,async t=>{
+  const {act,ticket,calls,wait,brain}=setup(t,service)
   const task=await ticket()
   act('paint.start',task)
   const job=await wait(task.requestId)
-  assert.equal(job.state,'failed')
+  assert.equal(job.state,state)
   assert.doesNotMatch(JSON.stringify([job,act('paintings.list'),brain.status().tools.image]),/secret-in-url|creative-fixture/)
-  assert.equal(act('paint.start',task).job.state,'failed')
+  assert.equal(act('paint.start',task).job.state,state)
   assert.equal(calls.length,1)
 })
 

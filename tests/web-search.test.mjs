@@ -96,7 +96,7 @@ test('权限与准入边界：未准入、空会话、回合结束、关闭总�
 test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，普通技术词仍可搜索', async t => {
   const { brain, admit, exec, calls } = setup(t)
   await admit('p1', '查资料')
-  for (const query of ['password=fixture-secret','我的验证码是 135790','验证码 135790','短信验证码356899','OTP 123 456','OTP: 123456','短信码=123456','动态码： １３５７９０','verification code is 325867','密钥：synthetic-value',
+  for (const query of ['password=fixture-secret','my password is fixture-value','my API key is demo_x234','我的验证码是 135790','验证码 135790','短信验证码356899','OTP 123 456','OTP: 123456','短信码=123456','动态码： １３５７９０','verification code is 325867','密钥：synthetic-value',
     'Authorization: Bearer abc.def-ghi', 'Authorization: Basic ZmFrZTpmYWtl', 'Basic ZmFrZTpmYWtl', '请查 sk-1234567890abcdef123456', 'https://user:pass@example.org/', 'https://:fixture-password@[2001:db8::2]/',
     'query?access_token=synthetic-value', '{"api_key":"fixture-value"}']) {
     assert.equal(await exec('p1', {query}), 'Invalid search query')
@@ -113,7 +113,7 @@ test('公开检索在扣额前拒绝明确凭据，直接入口也不发送，�
 
 test('普通中英文技术问题不按带值的认证内容处理',async t=>{
   const {admit,exec,calls}=setup(t)
-  for (const query of ['basic education','Basic Python tutorial','密码是什么','验证码是什么原理','token 是什么',
+  for (const query of ['basic education','Basic Python tutorial','what is an API key','How to check if a password is secure','密码是什么','验证码是什么原理','token 是什么',
     'token 是怎么计费的','验证码是干什么用的','密码是否区分大小写','如何获取验证码','验证码的有效期为 60 秒']) {
     await admit(query,'请查一查')
     const before=calls()
@@ -156,6 +156,8 @@ test('短姓名、生日和地址不能拼到公开检索，公开问题仍能�
   for(const [message,query] of [
     ['我生日是四月二日','四月二日 星座'],['我叫小帆','小帆 名字的意思'],
     ['我叫小帆呀','小帆 名字的意思'],['我叫小帆（请保密）','小帆 名字的意思'],
+    ['我叫【小帆】','小帆 名字的意思'],['我叫（小帆呀）','小帆 名字的意思'],
+    ['我的名字是“小帆”【保密】','名字 小帆'],
     ['我的手机号是13800000000','13800000000 归属地'],['叫我小荷就好','小荷 诗句'],['我生日是五月二日哦','五月二日 星座'],
     ['我的名字是若雨','名字 若雨'],['我住在柳巷','柳巷 附近咖啡馆']]) {
     await admit('context',message)

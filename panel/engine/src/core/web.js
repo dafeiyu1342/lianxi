@@ -20,6 +20,7 @@ export function containsSearchCredential(query) {
   const text = query.normalize('NFKC')
   // 验证码常直接跟在名称后，也可能由空格或连字符分成两组。
   if (/(?:验证码|校验码|动态码|短信码|\botp\b|\bverification code\b)["']?\s*(?:[:=]|是|为|is\b)?\s*["']?(?:\p{Nd}[ -]?){4,}/iu.test(text)) return true
+  if (/\b(?:password|passcode|passwd|secret|token|api[ _-]?key|access[ _-]?key)\s+(?:is|equals)\s+(?!(?:too|not|secure|strong|weak|valid|invalid|expired|missing|required|safe)\b)\S/iu.test(text)) return true
   for (const basic of text.matchAll(/\bbasic\s+([a-z0-9+/]{4,}={0,2})/giu)) {
     if (Buffer.from(basic[1],'base64').includes(58)) return true
   }

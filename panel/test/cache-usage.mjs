@@ -11,7 +11,7 @@ const text = n => n && typeof n === 'object' ? n.children.map(text).join(' ') : 
 const counts = (reported, unreported, input, cached) => ({ reported, unreported, input, cached })
 const sample = { dialogue: counts(4, 2, 800, 300), background: counts(1, 0, 70, 0) }
 
-async function fixture(owner = true, handler) {
+async function fixture(owner = true, handler, setTimer=noop) {
   React.resetInstances()
   let factory, Settings, strings, push, tree, language = 'zh'
   const requests = []
@@ -32,7 +32,7 @@ async function fixture(owner = true, handler) {
     if (url === '/api/lianxi/config') return Response.json({ok:true,config,configRevision:1,secret:owner ? {configured:false} : null})
     return Response.json({ok:false,reason:'unavailable'})
   }
-  new Function('window','document','EventSource','fetch','setTimeout','clearTimeout',source)(win,doc,Events,fetch,noop,noop)
+  new Function('window','document','EventSource','fetch','setTimeout','clearTimeout',source)(win,doc,Events,fetch,setTimer,noop)
   const t = (key, args = {}) => strings[language][key].replace(/\{(\w+)\}/g, (_, name) => String(args[name]))
   factory(()=>React).apply({effect:fn=>fn(),locale:{register:(_,data)=>{strings=data},bind:()=>t},
     sidebarRightTabs:{register:noop},slots:{inject:(_,fn)=>fn(),register:(options, fn)=>{
@@ -216,11 +216,12 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
   assert.equal(f.find('group','diagnostics'),undefined)
 })
 
-async function auxiliary() {
+async function auxiliary(options={}) {
   let rev=1
   const config={engineEnabled:true,modelEnabled:true,modelJudgeEnabled:true,feelEnabled:true,sleepEnabled:true,
     dailyLimit:50,writeGate:'warn',chatModel:'primary',auxHostProvider:'',auxModel:'',auxMaxTokens:800,
     auxJudgeEnabled:false,auxSleepEnabled:false,auxJudgeLimit:30,auxSleepLimit:10}
+  Object.assign(config,options.initial)
   const patches=[]
   const f=await fixture(true,(url,init)=>{
     if(url.endsWith('/config')) {
@@ -233,9 +234,10 @@ async function auxiliary() {
       }
       return Response.json({ok:true,config,configRevision:rev,secret:{configured:false}})
     }
+    if(url.endsWith('/models?providers=1') && options.unavailable) return Response.json({ok:true,providers:[]})
     if(url.endsWith('/models?providers=1')) return Response.json({ok:true,providers:[
       {provider:'local-a',displayName:'A'},{provider:'local-b',displayName:'B'}]})
-    if(url.endsWith('/model-models')) return Response.json({ok:true,configRevision:rev,models:['listed','other']})
+    if(url.endsWith('/model-models')) return options.list ?? Response.json({ok:true,configRevision:rev,models:['listed','other']})
   })
   async function settle() {
     f.render()
@@ -270,7 +272,7 @@ test('辅助模型按需读取渠道，授权明示范围，换模型不沿用�
   await click(f.find('confirm','accept'))
   assert.equal(patches.length,1)
   assert.equal(patches[0].configRevision,1)
-  assert.equal(Object.keys(patches[0].patch).length,7)
+  assert.deepEqual(patches[0].patch,{auxHostProvider:'local-a',auxModel:'listed',auxJudgeEnabled:true,auxSleepEnabled:true})
   assert.ok(Object.keys(patches[0].patch).every(k=>k.startsWith('aux')))
   assert.equal(config.chatModel,'primary')
   assert.equal(config.auxSleepEnabled,true)
@@ -319,4 +321,80 @@ test('辅助模型限额越界、旧配置或撤权挡住保存，当前服务�
   f.frame(sample,false,0,{configRevision:2})
   assert.equal(f.find('group','aux'),undefined)
   assert.equal(f.find('route-usage',true),undefined)
+})
+
+test('撤权、改目标、目录更新、取消或离开后，旧辅助确认不再写入',async()=>{
+  for (const reason of ['catalog','role','change','cancel','leave']) {
+    const {f,patches,button,sw,click,input,settle}=await auxiliary()
+    f.frame(sample,true,1,{modelCatalogRevision:1})
+    await click(f.find('setting-link','aux'))
+    await input('channel','local-a')
+    await input('model','approved-one')
+    await click(sw('judge'))
+    await click(button('save'))
+    const accept=f.find('confirm','accept').props.onClick
+    if (reason==='catalog') f.frame(sample,true,1,{modelCatalogRevision:2})
+    if (reason==='role') {f.frame(sample,false);f.frame(sample,true)}
+    if (reason==='change') await input('model','different')
+    if (reason==='cancel') await click(f.find('confirm','cancel'))
+    if (reason==='leave') await click(f.find('settings-back',true))
+    await settle()
+    assert.equal(f.find('dialog','confirm'),undefined,reason)
+    await accept()
+    await settle()
+    assert.equal(patches.length,0,reason)
+    React.unmountAll()
+  }
+})
+
+test('渠道离线也可单独撤销睡眠授权，不重新提交其他授权',async()=>{
+  const {f,patches,button,sw,click}=await auxiliary({unavailable:true,initial:{
+    auxHostProvider:'gone',auxModel:'old',auxJudgeEnabled:true,auxSleepEnabled:true}})
+  await click(f.find('setting-link','aux'))
+  await click(sw('sleep'))
+  await click(button('save'))
+  assert.deepEqual(patches,[{configRevision:1,patch:{auxSleepEnabled:false}}])
+})
+
+test('另一窗口切换渠道后不显示旧服务的型号，迟到响应也无效',async()=>{
+  for (const late of [false,true]) {
+    const list=Promise.withResolvers()
+    const {f,button,config,click,update,settle}=await auxiliary({list:list.promise,
+      initial:{auxHostProvider:'local-a',auxModel:'first'}})
+    await click(f.find('setting-link','aux'))
+    const pending=button('fetch').props.onClick()
+    const reply=()=>list.resolve(Response.json({ok:true,configRevision:1,models:['old-private-name']}))
+    if (!late) {reply();await pending;await settle();assert.match(text(button('pick')),/old-private-name/)}
+    Object.assign(config,{auxHostProvider:'local-b',auxModel:'second'})
+    update()
+    await settle()
+    if (late) {reply();await pending;await settle()}
+    assert.equal(button('channel').props.value,'local-b')
+    assert.equal(button('pick'),undefined)
+    React.unmountAll()
+  }
+})
+
+test('诊断和辅助渠道读取超时可以手动重试',async()=>{
+  for (const pane of ['diagnostics','aux']) {
+    const path=pane==='aux'?'/models?providers=1':'/ops/diagnostics'
+    let expire
+    const f=await fixture(true,(url,init)=>{
+      if (url.endsWith('/config')) return Response.json({ok:true,configRevision:1,secret:{configured:false},config:{
+        engineEnabled:true,auxHostProvider:'',auxModel:'',auxMaxTokens:800,auxJudgeLimit:30,auxSleepLimit:10,
+        auxJudgeEnabled:false,auxSleepEnabled:false}})
+      if (url.endsWith(path)) return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Error('timeout'))))
+    },(fn,ms)=>{if(ms===15000)expire=fn})
+    f.find('setting-link',pane).props.onClick()
+    f.render()
+    expire()
+    await new Promise(resolve=>setImmediate(resolve))
+    f.render()
+    const btn=pane==='aux'?f.find('aux','reload'):f.find('ops','refresh')
+    assert.equal(btn.props.disabled,false)
+    btn.props.onClick()
+    f.render()
+    assert.equal(f.requests.filter(([url])=>url.endsWith(path)).length,2)
+    React.unmountAll()
+  }
 })

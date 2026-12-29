@@ -223,11 +223,13 @@ test('保存新配置和新密钥只有一次提交，密钥写失败时旧连�
   assert.equal(h.configRevision,revision)
   const again=await restart()
   assert.equal(again.brain.config.chatApiEndpoint,a)
+  const restartedRevision=again.configRevision
+  assert.notEqual(restartedRevision,revision)
   again.brain.store.exec('DROP TRIGGER refuse_commit')
   again.saveConfig({chatApiEndpoint:b},{actor:'owner',apiKey:second})
   assert.equal(again.brain.mainKeyFor(b),second)
   assert.equal(again.brain.mainKeyFor(a),null)
-  assert.equal(again.configRevision,1)
+  assert.equal(again.configRevision,restartedRevision+1)
   assert.equal((await again.connectModel()).ok,true)
   assert.equal(calls.at(-1).headers.get('authorization'),'Bearer '+second)
 })
@@ -339,6 +341,7 @@ test('运行中只写原始密钥不能代替所有者配对，确认后才能�
 
 test('密钥写入被静默忽略时不把旧值与新服务配对，原连接和配置保持有效',async t=>{
   const {h,calls}=await fixture(t,{},token)
+  const revision=h.configRevision
   const {store,model}=h.brain
   assert.ok((await h.connectModel()).ok)
   const signal=model.signal
@@ -349,7 +352,7 @@ test('密钥写入被静默忽略时不把旧值与新服务配对，原连接�
   assert.equal(h.brain.mainKeyFor(b),null)
   assert.equal(h.brain.mainKeyFor(a),token)
   assert.equal(h.brain.config.chatApiEndpoint,a)
-  assert.equal(h.configRevision,0)
+  assert.equal(h.configRevision,revision)
   assert.equal(calls.length,1)
 })
 

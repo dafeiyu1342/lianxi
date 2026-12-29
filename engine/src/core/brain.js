@@ -588,9 +588,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     parallelPermit=null
   }
   // 入件时只带本进程的许可身份，不携带正文或渠道配置。
+  const judgeDisabled=()=>config.engineEnabled===false || config.modelEnabled===false ||
+    config.feelEnabled===false || config.modelJudgeEnabled===false
   function judgeInputPermit(windowId) {
-    if (config.engineEnabled===false || config.modelEnabled===false || config.feelEnabled===false ||
-        config.modelJudgeEnabled===false) return null
+    if (judgeDisabled()) return null
     const target=judgeModel()
     if (target !== model && !target.connected()) return null
     const permit={judge:(judgePermit ??= new AbortController()).signal,
@@ -1210,7 +1211,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     readingInput=input
     prepareNextFeeling()
     return input.judged!=null ? {value:await pending,reason:'supplied'} : await pending ??
-      {value:null,reason:input.judgeSignal?.aborted ? 'cancelled' : 'disabled'}
+      {value:null,reason:input.judgeSignal?.aborted ? 'cancelled' : input.judgeBlock}
   }
 
   function receive(opts = {}) {
@@ -1243,6 +1244,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const current=mediaOnly ? null : judgeInputPermit(input.windowId)
     const seen=Object.hasOwn(opts,'judgeAtEnqueue') ? opts.judgeAtEnqueue : current
     input.judgeSignal=current && seen?.judge===current.judge ? current.judge : null
+    if (!input.judgeSignal) input.judgeBlock=current ? 'cancelled' : judgeDisabled() ? 'disabled' : 'unavailable'
     if (input.judgeSignal) judgeHistory.set(input,intersectJudge(judgeHistory.get(current),judgeHistory.get(seen)))
     input.parallelSignal=input.judgeSignal && seen.parallel===current.parallel ? current.parallel : null
     input.ahead=null

@@ -49,6 +49,18 @@ function fixture(t,patch={},respond=()=>({text:answer})) {
   return {...start(),primary,secondary,providers,advance:()=>{time+=86400e3},restart:()=>{service.stop();return start()}}
 }
 
+test('开关关闭、缺少辅助渠道和原许可丢失按不同原因统计',async t=>{
+  const {b,send,set,providers,secondary}=fixture(t,enabled)
+  await send('no-ticket',{judgeAtEnqueue:null})
+  providers.shift()
+  b.auxCatalogChanged()
+  await send('no-provider')
+  set({modelJudgeEnabled:false})
+  await send('off')
+  assert.deepEqual(b.readDiagnostics().days[0].judge,{cancelled:1,unavailable:1,disabled:1})
+  assert.equal(secondary.length,0)
+})
+
 test('辅助判读单独授权，不连接默认模型，不传自定义服务凭据和请求头',async t=>{
   const {b,host,primary,secondary,send}=fixture(t,enabled,()=>({text:answer,usage:{inputTokens:10,cacheReadTokens:4,cacheWriteTokens:0,outputTokens:1}}))
   b.saveSecret('main','placeholder-main-only')

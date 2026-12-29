@@ -4,6 +4,9 @@ import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createBrain} from '../src/core/brain.js'
+import {openStore} from '../src/core/store.js'
+import {createDiagnostics} from '../src/core/diagnostics.js'
+import {createDelivery} from '../src/core/contact-delivery.js'
 
 function fixture(t, options={}) {
   const root=mkdtempSync(join(tmpdir(),'lianxi-ops-days-'))
@@ -18,6 +21,46 @@ function fixture(t, options={}) {
   return {get brain(){return b}, advance(ms){at+=ms}, restart(){close();b=open()},
     stats:()=>b.ops().diagnostics.days[0],send:(text,eventId)=>b.receive({windowId:'web:hidden',payload:text,eventId})}
 }
+
+test('清空计数后旧连接的结果不能覆盖新连接的未决任务',t=>{
+  const root=mkdtempSync(join(tmpdir(),'lianxi-ops-clear-'))
+  const one=openStore(root),two=openStore(root)
+  t.after(()=>{one.close();two.close();rmSync(root,{recursive:true,force:true})})
+  const create=store=>createDiagnostics({store,now:()=>Date.UTC(2026,11,28,10),config:{timezone:'UTC'}})
+  const a=create(one),b=create(two)
+  const previous=a.startDraft()
+  b.clear()
+  const current=b.startDraft()
+  previous('drafted')
+  assert.deepEqual(b.read().days[0].speak,{pending:1})
+  current('failed')
+  current('drafted')
+  assert.deepEqual(a.read().days[0].speak,{failed:1})
+})
+
+test('已移交的批量取消与重启未决计入传送阶段，保留未移交稿件的区别',t=>{
+  const root=mkdtempSync(join(tmpdir(),'lianxi-ops-receipt-'))
+  const store=openStore(root),now=()=>Date.UTC(2026,11,28,10)
+  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
+  const diagnostics=createDiagnostics({store,now,config:{timezone:'UTC'}})
+  const create=()=>createDelivery({store,now,diagnostics})
+  const delivery=create()
+  function enqueue(scope) {
+    const id=delivery.start(scope)
+    for(const phase of ['generated','submitting','queued']) assert.ok(delivery.move(id,scope,phase))
+    return id
+  }
+  delivery.start('test')
+  enqueue('test')
+  enqueue('test')
+  const pending=enqueue('other')
+  delivery.cancel('test')
+  delivery.cancel('test')
+  assert.deepEqual(diagnostics.read().days[0].delivery,{submitting:3,cancelled:2})
+  assert.equal(create().status(pending,'other').state,'unknown')
+  create()
+  assert.deepEqual(diagnostics.read().days[0].delivery,{submitting:3,cancelled:2,unknown:1})
+})
 
 test('仅记录成功登记的真人判读，不存标识和内容。跨年保留七个自然日，重启与清理不动预算和原件', async t=>{
   const f=fixture(t)

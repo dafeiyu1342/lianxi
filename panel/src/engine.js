@@ -13,6 +13,8 @@
 // 只是每块都显示「引擎未加载」，不会把整个面板打成白屏。
 
 import { join, dirname } from 'node:path'
+import { randomInt } from 'node:crypto'
+import { modelId } from '../engine/src/core/aux-model.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
@@ -526,6 +528,8 @@ export class EngineHost {
       }
       const instance = boot(bootOpts)
       this.brain = instance.brain
+      // 跨进程旧表单不能复用重启后的第 0 次配置。单次运行仍按每次成功保存递增。
+      this.configRevision=randomInt(2**32,2**47)
       // 引擎自己的 1 秒心跳已经在 src/index.js 里跑着了；这里不再重复驱动，
       // 避免两个循环把情绪回落和内循环各推两倍。
       // 但 boot() 只返回 stop()，心跳在 index.js 内部启动，插件卸载时需要它停。
@@ -622,6 +626,10 @@ export class EngineHost {
       if (AUX_KEYS.some(k=>Object.hasOwn(patch,k))) {
         if (actor !== 'owner' || !this.brain.auxAvailable || !Object.keys(patch).every(k=>AUX_KEYS.includes(k))) {
           throw new Error('invalid-aux')
+        }
+        // 尚未授权时也不能把网址、密钥或任意参数当成渠道和型号落盘。
+        for (const [key,limit] of [['auxHostProvider',80],['auxModel',100]]) {
+          if (Object.hasOwn(patch,key) && patch[key]!=='' && !modelId(patch[key],limit)) throw new Error('invalid-aux')
         }
         patch = { ...patch }
         // 换目的地不能沿用旧的勾选。允许清除不可用渠道的授权。

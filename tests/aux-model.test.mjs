@@ -12,7 +12,7 @@ test('辅助模型配置由主人单独提交、强制版本核对，不暴露�
   let requests=0
   writeFileSync(join(dataRoot,'config.json'),JSON.stringify({embedMode:'off',sleepEnabled:false,
     backupEnabled:false,speakEnabled:false,modelEnabled:true,chatAutoConnect:false}))
-  await apply({
+  const start=()=>apply({
     webServer:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}},
     llm:{listProviders:()=>[{id:'fixture-one'},{id:'fixture-two'}],
       async listModels(){requests++; return []},async *stream(){requests++;throw Error('unexpected')}},
@@ -20,7 +20,9 @@ test('辅助模型配置由主人单独提交、强制版本核对，不暴露�
     systemPrompt:{section(){return ()=>{}},context(){return ()=>{}},refreshContext(){}},
     effect(fn){const off=fn();if(off)effects.push(off)},
   },{dataRoot})
-  t.after(async()=>{for(const off of effects.reverse())await off();rmSync(dataRoot,{recursive:true,force:true})})
+  const stop=async()=>{for(const off of effects.splice(0).reverse())await off()}
+  t.after(async()=>{await stop();rmSync(dataRoot,{recursive:true,force:true})})
+  await start()
   const call=(name,data,peer=TEST_OWNER)=>{
     const path='/api/lianxi/'+name
     return invokeJson(routes.get(path),new Request('http://127.0.0.1'+path,data?{
@@ -31,6 +33,9 @@ test('辅助模型配置由主人单独提交、强制版本核对，不暴露�
     auxSleepEnabled:true,auxJudgeLimit:3,auxSleepLimit:1}
   const rev=initial.configRevision, member={principal:{kind:'member'}}
   const save=(fields,configRevision=rev,peer)=>call('config',{patch:fields,configRevision},peer)
+  for (const unsafe of [{auxHostProvider:'https://fake.invalid/path'},{auxModel:'demo?access=data'},{auxModel:'Bearer-short'}]) {
+    assert.equal((await save(unsafe)).status,400)
+  }
   assert.equal((await save(patch,rev,member)).status,403)
   assert.equal((await call('config',{patch})).status,409)
   for(const invalid of [{auxJudgeEnabled:1},{auxHostProvider:'missing'},{auxModel:''},{auxModel:'https://fixture.invalid'},
@@ -50,5 +55,19 @@ test('辅助模型配置由主人单独提交、强制版本核对，不暴露�
     assert.doesNotMatch(JSON.stringify((await call(route,null,member)).body),/aux(?:Model|Usage|Host|Sleep|Judge|Max)|fixture-one|fixture-two/)
   }
   events.get('llm/adapters-updated')()
+  assert.equal(requests,0)
+  // 同一张旧限额表在重启前后都不能恢复已撤销授权。
+  await stop()
+  await start()
+  const prior=(await call('config')).body
+  assert.equal(prior.config.auxJudgeEnabled,true)
+  assert.equal((await save({auxJudgeEnabled:false},prior.configRevision)).status,200)
+  await stop()
+  await start()
+  assert.equal((await save({auxJudgeLimit:40,auxJudgeEnabled:true},prior.configRevision)).status,409)
+  const current=(await call('config')).body
+  assert.notEqual(current.configRevision,prior.configRevision)
+  assert.equal(current.config.auxJudgeEnabled,false)
+  assert.equal(current.config.auxJudgeLimit,3)
   assert.equal(requests,0)
 })

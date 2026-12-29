@@ -38,11 +38,12 @@ export function createDelivery({ store, now, diagnostics }) {
     WHERE id=$id AND phase=$previous`)
   const withdraw = store.prepare(`
     UPDATE contact_delivery SET phase='cancelled', updated=?
-    WHERE scope=? AND phase IN ('generating','generated','submitting','queued')`)
+    WHERE scope=? AND phase IN ('generating','generated','submitting','queued') RETURNING submitted`)
   // 重启时只允许尚未交给宿主的约定重新生成。已经移交的消息可能仍在 DSH 的持久化 inbox 中。
-  store.prepare(`UPDATE contact_delivery SET updated=?, phase=CASE
+  const recovered=store.prepare(`UPDATE contact_delivery SET updated=?, phase=CASE
     WHEN submitted IS NULL THEN 'cancelled' ELSE 'unknown' END
-    WHERE phase IN ('generating','generated','submitting','queued','processing')`).run(now())
+    WHERE phase IN ('generating','generated','submitting','queued','processing') RETURNING submitted`).all(now())
+  diagnostics?.count('delivery','unknown',recovered.filter(row=>row.submitted!==null).length)
 
   function start(windowId, requestId) {
     const id = randomUUID()
@@ -88,7 +89,10 @@ export function createDelivery({ store, now, diagnostics }) {
     }
   }
 
-  function cancel(windowId) { withdraw.run(now(), sessionKey(windowId)) }
+  function cancel(windowId) {
+    const changed=withdraw.all(now(),sessionKey(windowId))
+    diagnostics?.count('delivery','cancelled',changed.filter(row=>row.submitted!==null).length)
+  }
   // 草稿可能正在适配器手中等待离线窗口，按未移交阶段撤销，不消费原始约定。
   function cancelDrafts() {
     store.prepare("UPDATE contact_delivery SET phase='cancelled', updated=? WHERE phase IN ('generating','generated')").run(now())

@@ -984,7 +984,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'aux.muse': '走神、随笔与复盘',
       'aux.speak': '主动拟稿',
       'aux.other': '其他用途',
-      'aux.form': '辅助模型渠道与限额',
+      'aux.invalidId': '模型名格式无效，请填写模型 ID，不要填网址或密钥。',
       'aux.range': '每日上限为 1–999 次，单次输出为 16–32000 个 token。',
       'aux.reset': '重新读取',
       'aux.needsTarget': '先选渠道并填写模型名，再为需要的任务授权。',
@@ -2224,7 +2224,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'aux.muse': 'Reflection, writing and review',
       'aux.speak': 'Outreach draft',
       'aux.other': 'Other tasks',
-      'aux.form': 'Auxiliary provider and limits',
+      'aux.invalidId': 'Invalid model ID. Do not enter an address or API key.',
       'aux.range': 'Set daily limits from 1 to 999 and max output from 16 to 32000 tokens.',
       'aux.reset': 'Reload settings',
       'aux.needsTarget': 'Choose a provider and a model before granting access.',
@@ -9834,38 +9834,46 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tr=(key,args)=>t('aux.'+key,args)
       const [edit,setEdit]=useState(null)
       const [providers,setProviders]=useState(null)
-      const [models,setModels]=useState([])
+      const [choices,setChoices]=useState(null)
       const [requesting,setRequesting]=useState(false)
       const [notice,setNotice]=useState(null)
-      const [confirm,setConfirm]=useState(false)
+      const [confirm,setConfirm]=useState(null)
+      const permission=useRef(null)
+      function dismiss() {
+        permission.current=null
+        setConfirm(null)
+      }
       const [directory,setDirectory]=useState(0)
       const catalog=useRef(null)
       const listing=useRef(null)
       const saving=useRef(null)
       const value=edit?.values ?? config
       const provider=value.auxHostProvider
+      const models=choices?.provider===provider && choices?.revision===revision ? choices.ids : []
       const conflict=edit!==null && edit.revision!==revision
       const busy=pending || !Number.isSafeInteger(revision)
       const list=providers?.find(row=>row.provider===provider)
-      const enabled=value.auxJudgeEnabled || value.auxSleepEnabled
-      const allowed=!!list && !!value.auxModel.trim()
+      const validId=typeof value.auxModel==='string' && value.auxModel.length<=100 &&
+        (value.auxModel==='' || (/^[\p{L}\p{N}][\p{L}\p{N}_:.+@/-]*$/u.test(value.auxModel) &&
+          !value.auxModel.includes('://') && !/^(?:sk-|Bearer|ghp_|github_pat_|AKIA)/i.test(value.auxModel)))
+      const allowed=!!list && validId && !!value.auxModel
       const invalid=name=>{
         const number=Number(value[name])
         return !Number.isInteger(number) || (name==='auxMaxTokens' ? number<16 || number>32000 : number<1 || number>999)
       }
       const changed=auxFields.some(k=>value[k]!==config[k])
       const badLimits=auxNumbers.some(invalid)
-      const cannotSave=busy || conflict || !changed || badLimits || (enabled && !allowed)
       const destinationChanged=provider!==config.auxHostProvider || value.auxModel!==config.auxModel
       const approval=['Judge','Sleep'].filter(name=>value['aux'+name+'Enabled'] &&
         (destinationChanged || !config['aux'+name+'Enabled']))
+      const cannotSave=busy || conflict || !changed || badLimits || (!validId && destinationChanged) || (approval.length>0 && !allowed)
 
       useEffect(()=>statusHub.subscribe(status=>{
         const next=status?.modelCatalogRevision
         if (!Number.isSafeInteger(next)) return
         if (catalog.current!==null && catalog.current!==next) {
           listing.current=null
-          setConfirm(false)
+          dismiss()
           setDirectory(v=>v+1)
         }
         catalog.current=next
@@ -9873,27 +9881,34 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       useEffect(()=>{
         if (!active) return
         const controller=new AbortController()
+        let current=true
         setProviders(null)
-        setModels([])
+        setChoices(null)
         setRequesting(false)
         // 仅获取本地渠道名。模型列表由主人对特定渠道按需获取。
         getJson('/models?providers=1',controller).then(result=>{
-          if (controller.signal.aborted) return
+          if (!current) return
           if (!result.ok || !Array.isArray(result.providers)) { setProviders([]); return }
           if (Number.isSafeInteger(result.modelCatalogRevision)) catalog.current=result.modelCatalogRevision
           setProviders(result.providers.filter(p=>typeof p?.provider==='string' && p.provider))
         })
-        return ()=>{controller.abort();listing.current=null;setConfirm(false)}
+        return ()=>{current=false;controller.abort();listing.current=null;permission.current=null}
       },[active,directory])
       useEffect(()=>()=>{saving.current=null},[])
-      useEffect(()=>{ if (conflict) setConfirm(false) },[conflict])
+      useEffect(()=>{
+        listing.current=null
+        setRequesting(false)
+        setChoices(null)
+        dismiss()
+      },[active,provider,revision,directory])
       function change(name,next) {
+        dismiss()
         setNotice(null)
         const values=Object.fromEntries(auxFields.map(key=>[key,value[key]]))
         if (name==='auxHostProvider') {
           listing.current=null
           setRequesting(false)
-          setModels([])
+          setChoices(null)
           values.auxModel=''
         }
         if ((name==='auxHostProvider'||name==='auxModel') && values[name]!==next) {
@@ -9903,33 +9918,39 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setEdit({values,revision:edit?.revision ?? revision})
       }
       function reset(){
+        dismiss()
         listing.current=null
         setRequesting(false)
         setEdit(null)
-        setModels([])
+        setChoices(null)
         setNotice(null)
       }
       async function fetchList() {
         if (!list || listing.current || busy || conflict) return
         const request=listing.current={}
         setRequesting(true)
-        setModels([])
+        setChoices(null)
         setNotice(null)
         const result=await postJson('/model-models',{channel:'host',hostProvider:provider,configRevision:revision},
           ()=>listing.current===request)
         if (listing.current!==request) return
         listing.current=null
         setRequesting(false)
-        const ids=result.ok && Array.isArray(result.models)
+        const ids=result.ok && result.configRevision===revision && Array.isArray(result.models)
           ? result.models.map(m=>typeof m==='string'?m:m?.id).filter(id=>typeof id==='string' && id && id.length<=100) : []
-        setModels([...new Set(ids)])
+        setChoices({provider,revision,ids:[...new Set(ids)]})
         if (!ids.length) setNotice('fetchFailed')
       }
-      async function save() {
-        setConfirm(false)
-        if (cannotSave || saving.current) return
+      async function save(ticket) {
+        if (!active || cannotSave || saving.current || (approval.length && (!ticket || ticket!==permission.current))) return
+        dismiss()
         const request=saving.current={}
-        const patch=Object.fromEntries(auxFields.map(key=>[key,auxNumbers.includes(key)?Number(value[key]):value[key]]))
+        // 只提交真正变化的值。改限额不能恢复旧授权；换源必须在本单明确重授。
+        const patch={}
+        for (const key of auxFields) {
+          const next=auxNumbers.includes(key)?Number(value[key]):value[key]
+          if (next!==config[key] || (destinationChanged && key.endsWith('Enabled') && next)) patch[key]=next
+        }
         const ok=await onSave(patch)
         if (saving.current!==request) return
         saving.current=null
@@ -9961,14 +9982,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('div',{className:'lx-ops-filter'},
           h('input',{className:'lx-input',type:'text',maxLength:100,autoComplete:'off',spellCheck:false,
             disabled:busy||conflict||!provider,'data-lianxi-aux':'model','aria-label':t('settings.model.name'),
-            placeholder:t('settings.model.namePlaceholder'),value:value.auxModel,onChange:e=>change('auxModel',e.target.value.trim())}),
+            placeholder:t('settings.model.namePlaceholder'),value:typeof value.auxModel==='string'?value.auxModel:undefined,
+            'aria-invalid':!validId,onChange:e=>change('auxModel',e.target.value.trim())}),
           h('button',{type:'button',className:'lx-light-act','data-lianxi-aux':'fetch',disabled:busy||!list||requesting||conflict,
             onClick:fetchList},t(requesting?'settings.model.fetchingModels':'settings.model.fetchModels'))),
         models.length>0 && h('select',{className:'lx-select','aria-label':t('settings.model.pick'),'data-lianxi-aux':'pick',
           value:models.includes(value.auxModel)?value.auxModel:'',disabled:busy||conflict,onChange:e=>change('auxModel',e.target.value)},
           h('option',{value:'',disabled:true},t('settings.model.pick')),models.map(id=>h('option',{key:id,value:id},id))),
         number('auxMaxTokens','max'),
-        !allowed && h('p',{className:'lx-sub'},tr('needsTarget')),
+        !validId ? h('p',{className:'lx-notice',role:'alert'},tr('invalidId'))
+          : !allowed && h('p',{className:'lx-sub'},tr('needsTarget')),
         config.modelEnabled===false && h('p',{className:'lx-notice'},tr('inactive')),
         purpose('Judge','judge',!config.feelEnabled || !config.modelJudgeEnabled),
         purpose('Sleep','sleep',!config.sleepEnabled),
@@ -9980,10 +10003,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           edit && h('button',{type:'button',className:'lx-light-act',disabled:busy,'data-lianxi-aux':'reset',
             onClick:reset},conflict?tr('reset'):t('settings.confirm.cancel')),
           h('button',{type:'button',className:'lx-primary',disabled:cannotSave,'data-lianxi-aux':'save',
-            onClick:()=>approval.length?setConfirm(true):save()},tr('save'))),
+            onClick:()=>{
+              if (!approval.length) return save()
+              permission.current={}
+              setConfirm(permission.current)
+            }},tr('save'))),
         confirm && active && !cannotSave && h(ConfirmDialog,{title:tr('approve'),
           body:tr('confirm',{provider,model:value.auxModel})+' '+approval.map(k=>tr(k.toLowerCase())+' · '+tr(k.toLowerCase()+'Send')).join(' '),
-          confirmLabel:tr('approveSave'),cancelLabel:t('settings.confirm.cancel'),onCancel:()=>setConfirm(false),onConfirm:save}))
+          confirmLabel:tr('approveSave'),cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>save(confirm)}))
     }
 
     function RouteUsage({t,onEdit}) {
@@ -10029,13 +10056,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [report,setReport]=useState(null)
       const [day,setDay]=useState('week')
       const [state,setState]=useState('loading')
-      const [confirm,setConfirm]=useState(false)
+      const [confirm,setConfirm]=useState(null)
+      const permission=useRef(null)
       const request=useRef(null)
       const tr=(key,args)=>t('ops.'+key,args)
       const read=useCallback(async (clear=false)=>{
         if (request.current) return
         const controller=request.current=new AbortController()
-        const active=()=>request.current===controller && !controller.signal.aborted
+        const active=()=>request.current===controller
         setState('loading')
         const path='/ops/diagnostics'
         const result=clear ? await postJson(path,{action:'clear'},active) : await getJson(path,controller)
@@ -10055,7 +10083,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       },[])
       useEffect(()=>{
         read()
-        return ()=>{request.current?.abort();request.current=null}
+        return ()=>{request.current?.abort();request.current=null;permission.current=null}
       },[read])
       const period=report?.days.filter(row=>day==='week'||row.date===day)
       const block=group=>{
@@ -10085,9 +10113,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         report && h('div',{className:'lx-ops-results',key:day},Object.keys(opsKeys).map(block)),
         report && h('div',{className:'lx-time-actions'},
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'clear',
-            disabled:state==='loading',onClick:()=>setConfirm(true)},tr('clear'))),
+            disabled:state==='loading',onClick:()=>{permission.current={};setConfirm(permission.current)}},tr('clear'))),
         confirm && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
-          cancelLabel:t('settings.confirm.cancel'),onCancel:()=>setConfirm(false),onConfirm:()=>{setConfirm(false);read(true)}}))
+          cancelLabel:t('settings.confirm.cancel'),onCancel:()=>{permission.current=null;setConfirm(null)},onConfirm:()=>{
+            if (confirm!==permission.current) return
+            permission.current=null
+            setConfirm(null)
+            read(true)
+          }}))
     }
 
     const services = ['main','embed','image','search']

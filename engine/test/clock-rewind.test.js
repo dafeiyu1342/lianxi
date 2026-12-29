@@ -25,6 +25,25 @@ function fixture(t, create, now) {
   return { brain, elapsed }
 }
 
+test('闹钟整理让步时遇到墙钟回拨，仍按单调时间累计清醒时长',async t=>{
+  let at=base,steady=0
+  t.mock.method(Date,'now',()=>at)
+  t.mock.method(performance,'now',()=>steady)
+  const {brain,elapsed}=fixture(t,createBrain,Date.now)
+  brain.config.sleepEnabled=true
+  brain.config.deepTidyHour=0
+  const job=brain.maybeDeepTidy()
+  assert.ok(job)
+  for(const shift of [-hour,-hour+1000,3000]){
+    steady+=1000
+    at=base+shift
+    await brain.tickAll()
+    assert.equal(brain.clock.snapshot().livedMs,steady)
+  }
+  assert.ok((await job).offline)
+  assert.deepEqual(elapsed,[1000,1000,1000])
+})
+
 for (const create of [boot,createBrain]) {
   test(create.name + ' 注入时钟倒拨后不重复演化，不另计清醒或离线时间', async t => {
     let at = base

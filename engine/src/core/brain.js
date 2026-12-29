@@ -7,6 +7,7 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { defaultDataRoot, loadConfig, loadConfigWithSource, recoverConfig } from './config.js'
 import { getMeta, iterateRows, openStore, setMeta } from './store.js'
 import { getOrCreateAuditSecret, syncSecretEncryption } from './credentials.js'
@@ -541,26 +542,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     emotion.forget(id)
   })
   // 当日尝试只在本进程限次，跨重启只认已完成的闹钟整理。
-  let attemptedTidy = null, lastDeepTidy = null, alarmClock = null
-  function savedClock() {
-    const state = clock.state()
-    if (!alarmClock || !state.asleep) return state
-    return { ...state, asleep:false, awakeMs:alarmClock.awakeMs, awakeHours:alarmClock.awakeHours }
+  let attemptedTidy = null, activeTidy = null, sleepTask = null
+  // 闹钟只整理，不改身体睡态。中止时同时撤销本轮已发请求。
+  function leaveTidy() {
+    if (!activeTidy) return false
+    activeTidy = null
+    sleepTask?.abort()
+    return true
   }
-  function leaveAlarm() {
-    if (!alarmClock) return
-    const { awakeMs } = alarmClock
-    alarmClock = null
-    if (clock.snapshot().asleep) clock.wakeUp()
-    clock.loadState({ ...clock.state(), awakeMs })
-  }
-  // 关闭总开关后即使立即重开，本轮调用和后续批次也不能沿用旧授权。
-  let sleepTask = null
-  function interruptSleep() {
-    if (!sleepTask) return
+  function interruptSleep({alarmOnly = false} = {}) {
+    if (!alarmOnly) waitingBedtime = null
+    if (leaveTidy() || alarmOnly || !sleepTask || sleepTask.signal.aborted) return
     sleepTask.abort()
-    if (alarmClock) leaveAlarm()
-    else if (clock.snapshot().asleep) clock.wakeUp()
+    if (clock.snapshot().asleep) clock.wakeUp()
   }
   lifetime.signal.addEventListener('abort', interruptSleep, { once:true })
   let lastSleepAt = null    // 上次睡醒的时间：刚醒不会立刻又睡（规格 v1.3 G2）
@@ -600,7 +594,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (store.isOpen!==false) outreach.delivery.cancelDrafts()
     }
   }
-  let sleeping = false      // 正在睡（防止心跳重入，async 的 sleepCycle 期间为 true）
+  let sleeping = null       // 正在整理的任务，避免心跳和手动请求重入
+  let waitingBedtime = null // 旧任务释放后到晚安回调执行前，仍可被唤醒取消
   // 兼容独立调用 noteReply(text) 早于第一次 receive 的单会话用法。重启后不推断旧回复归属。
   let firstUnscopedReply = false
   let lastHumanWindow = null
@@ -814,16 +809,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
 
   // watchdog 引用这几个已创建的子系统（brain 完整对象最后才 return）
+  // 批次先落 SQLite，定时快照可能尚未覆盖它。只记录位置，不缓存任何正文。
+  const productFloor = 'alarm_products_after'
+  const completedDay = 'alarm_completed_day'
+  // 清理策略会删除到期的 contextual 行，其 rowid 可以重用。只看不会被它删除的产物层。
+  const highWater = store.prepare("SELECT COALESCE(MAX(rowid),0) AS n FROM nodes WHERE layer IN ('knowledge','self')")
+  const savedSleep = () => ({ ...sleep.state(), productThrough:highWater.get().n })
   const subsystems = {
-    emotion, neurochem, clock:{state:savedClock,loadState:clock.loadState}, loop, experience, recoverExperiences,
-    sleep:{
-      state: () => ({ ...sleep.state(), lastDeepTidy }),
-      loadState(s) {
-        sleep.loadState(s)
-        lastDeepTidy = typeof s.lastDeepTidy === 'string' ? s.lastDeepTidy : null
-      },
-    },
-    psyche, self, tunnel, recaller, consequence, notebook, voice,
+    emotion, neurochem, clock, loop, experience, recoverExperiences,
+    sleep:{state:savedSleep, loadState:sleep.loadState}, psyche, self, tunnel, recaller, consequence, notebook, voice,
   }
   const watchdog = createWatchdog({ dataRoot: root, brain: subsystems })
 
@@ -1051,7 +1045,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   function coreState() {
     return {
-      emotion: emotion.state(), neurochem: neurochem.state(), clock: savedClock(),
+      emotion: emotion.state(), neurochem: neurochem.state(), clock: clock.state(),
       psyche: psyche.state(), voice: voice.state(), consequence: consequence.state(),
       self: self.state(), loop: loop.status(),
     }
@@ -1074,8 +1068,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     emotion.forget(old.id)
   }
 
-  // 正常运行每分钟保存大图。进程若在两份快照之间中断，只补齐已提交而尚未入图的经历。
+  function productsSinceSnapshot(snap) {
+    const floor = getMeta(store, productFloor)
+    if (floor === null) return []
+    const start = Number(floor)
+    const after = snap?.tunnel ? snap.sleep?.productThrough ?? start : start
+    if (!/^\d+$/u.test(floor) || !Number.isSafeInteger(start) || !Number.isSafeInteger(after) || after < 0) {
+      throw new Error('无效的整理位置')
+    }
+    return store.prepare(`SELECT n.rowid AS seq, n.id FROM nodes n WHERE n.rowid > ? AND n.silenced=0
+      AND n.layer IN ('self','knowledge') AND EXISTS (SELECT 1 FROM memory_sources s WHERE s.child=n.id)
+      ORDER BY n.rowid`).all(Math.max(start, after))
+  }
+
+  // 同分近邻按先到顺序贴合。把已提交的新摘要与后续经历按数据库写入顺序交错恢复。
   function recoverExperiences(snap = null) {
+    // 整理可能在最近快照以后已经完整结束。旧库没有日结回执时沿用快照里的原日期。
+    const completed = getMeta(store, completedDay)
+    if (completed !== null) sleep.completeTidy(completed)
     // 大图可能早于一次撤回或归档。恢复时以数据库中的原件状态为准。
     const removed = new Set(tunnel.nodes.map(n => n.memId || n.id).filter(memory.isDetached))
     // 清理过的撤回原件已无行可查。只按经历回执认定库中原件，保留独立的图节点。
@@ -1085,13 +1095,25 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const {id} of iterateRows(missing)) removed.add(id)
     }
     tunnel.detachMemories(removed)
+    const existing = new Set(tunnel.nodes.map(n=>n.memId || n.id))
+    const items = productsSinceSnapshot(snap)
+    const products = sleepProducts()
+    const position = items.length && store.prepare('SELECT rowid AS seq FROM nodes WHERE id=?')
+    let i = 0
+    function plantBefore(seq) {
+      while (i < items.length && items[i].seq < seq) {
+        const {id} = items[i++]
+        if (!existing.has(id)) products.plant(id)
+      }
+    }
     const count = experience.recover(snap, (state, rows, recentRecall) => {
       restoreCore(state)
-      const existing = new Set(tunnel.nodes.map((n) => n.memId || n.id))
       for (const { memoryId, at, tone } of rows) {
         if (existing.has(memoryId)) continue
         const saved = memory.get(memoryId)
-        if (!saved || saved.silenced) continue
+        if (!saved || saved.archived) continue
+        if (saved.silenced && !memory.getForReply(memoryId, [saved.session])?.settled) continue
+        if (i < items.length) plantBefore(position.get(memoryId).seq)
         const prefix = '[' + saved.session + '] '
         const text = saved.content.startsWith(prefix) ? saved.content.slice(prefix.length) : saved.content
         const metadata = memoryMetadata(saved)
@@ -1117,6 +1139,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (r && !node.shell && !node.copyOf && node.at === r.born) node.reevoked = { n: r.n, at: r.at }
       }
     })
+    plantBefore(Infinity)
     // 传输失败可能晚于上一份快照；恢复时不把这些消息算成没有回应。
     for (const row of store.prepare("SELECT id,scope FROM contact_delivery WHERE phase='failed' AND sent IS NOT NULL").all()) {
       self.cancelReach(row.scope, row.id)
@@ -1202,10 +1225,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     input.parallelSignal=input.judgeSignal && seen.parallel===current.parallel ? current.parallel : null
     input.ahead=null
     // 只快返已提交的回执。首条尚未写完的同号重投留在队列中再次验重。
-    if (!store.isTransaction && (readingInput || writer.writing || generating || skills.reviewing)) {
+    if (!store.isTransaction && (activeTidy || waitingBedtime || readingInput || writer.writing || generating || skills.reviewing)) {
       const first=experience.seen(input.inputKey)
       if (first) return Promise.resolve(duplicate(first))
     }
+    waitingBedtime = null
+    leaveTidy()
     queuedInputs.add(input)
     interruptSpeak()
     writer.interrupt()
@@ -1272,7 +1297,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (first) return { ok: true, revision: first.revision, duplicate: true }
     if (config.engineEnabled === false) return { ok: false, reason: 'engine-disabled' }
     if (config.feelEnabled === false) return { ok: false, reason: 'feeling-disabled' }
-    if (sleeping || clock.snapshot().asleep) return { ok: false, reason: 'asleep' }
+    if (clock.snapshot().asleep) return { ok:false, reason:'asleep' }
+    if (activeTidy || sleeping?.reason === 'alarm') return { ok:false, reason:'tidying' }
+    if (sleeping) return { ok:false, reason:'asleep' }
     const at = now()
     const lastAt = experience.lastInteractionAt()
     if (lastAt !== null && at - lastAt < INTERACTION_COOLDOWN_MS) {
@@ -1526,6 +1553,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   function _tickAll({ at } = {}) {
     const nowMs = at === undefined ? now() : at
+    if (activeTidy && (!config.sleepEnabled || config.engineEnabled === false)) leaveTidy()
     const mono = Math.trunc(performance.now())
     // 显式模拟允许第一拍指定独立起点。真实机器校时期间只走单调时间，不回写日界。
     if (firstTick && at !== undefined && now === Date.now) lastTickAt = Math.min(lastTickAt, nowMs)
@@ -1539,13 +1567,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
     if (generating && !canSpeak()) interruptSpeak()
     if (config.engineEnabled === false) return null
-    model.resumeAutoConnect()
+    // 整理期间保留正常的状态演化与计时，仅暂停新冲动和重入整理。
+    if (!activeTidy) model.resumeAutoConnect()
     // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：
     // 否则同一毫秒内被调用（进程刚起、测试紧贴创建）整段跳过，restless 永远停在旧值——面板和走神节奏都会拿到脏值。
     // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
     const emoMax = Math.max(0, ...Object.values(emotion.snapshot().dims))
     const needPull = Math.max(0, ...self.needCandidates().map((c) => c.pull))
-    const canReflect = !clock.snapshot().asleep && config.museEnabled !== false
+    const canReflect = !activeTidy && !clock.snapshot().asleep && config.museEnabled !== false
     const reflected = self.advanceConflicts(nowMs, { reflect: canReflect })
     // 一拍最多一次联想。其余冲突也独立消解，不比较优先级，不触发新发言。
     if (reflected.length) {
@@ -1577,8 +1606,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const busy = Math.min(0.6, conflictPull)
     const daLift = Math.max(0, neurochem.level('da') - 0.5) * 2
     loop.boredom.setEngagement(Math.min(1, Math.max(contact, busy, daLift)))
-    const r = loop.tick({ asleep: clock.snapshot().asleep })   // 欲望按真实时间：求不得/放下/长回来；睡着不长无聊
-    if (r && r.reason === 'urge' && !clock.snapshot().asleep && r.action) {
+    const r = loop.tick({ asleep: clock.snapshot().asleep, pauseActions:!!activeTidy })   // 欲望按真实时间：求不得/放下/长回来；睡着不长无聊
+    if (!activeTidy && r && r.reason === 'urge' && !clock.snapshot().asleep && r.action) {
       // 无聊驱动的「找点新鲜的」走 drift 的找新鲜路径：只从非负面活节点里挑新鲜的想，不翻负面旧账。
       // 没有非负面活节点可想时 drift 返回 null → 安静待着（不然无聊会一直把难受记忆翻出来，
       // 情绪被自己的回想顶住落不下去，stability 回归守护的回路）。心绪乱的走神不在此限。
@@ -1602,10 +1631,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         loop.rest(5)   // 没什么可做 / 走神关着：安静待一会儿，别每秒都掷一次骰子
       }
     }
-    settleOldMemories()
-    try { retention.maybeRun() } catch (cause) { console.error('[retention] 清理失败（不影响主循环）：', cause) }   // 到点（一天一次）才真的跑
-    tunnel.fade(dtMin)                                 // 记忆网褪色（久不用沉睡）
-    tunnel.fadeAffect(nowMs, { isNegative: (n) => (emotion.NATURE[n]?.v ?? 0) < 0, ...AFFECT, settle: (n) => settleIfLight(n, emotion.NATURE) })   // 记忆里的情绪也会自己淡
+    if (!activeTidy) {
+      settleOldMemories()
+      try { retention.maybeRun() } catch (cause) { console.error('[retention] 清理失败（不影响主循环）：', cause) }
+    }
+    tunnel.fade(dtMin)
+    tunnel.fadeAffect(nowMs, { isNegative: (n) => (emotion.NATURE[n]?.v ?? 0) < 0, ...AFFECT, settle: (n) => settleIfLight(n, emotion.NATURE) })
     // 预料自己（规格 2.4）：到点的判断按真实状态核对，对了强化准头，错了会吃惊。
     // 「有没有去做」按经历流核对：那之后种下的神经元里，有一件和它说的事够像，就算做了（对齐原版 stream.since）。
     self.checkForesee({
@@ -1619,9 +1650,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           && similarity({ text: probe }, tokenize(n.text)) >= FORESEE.sameAt)
       },
     })
-    maybeForesee(nowMs)   // 有信号才下新的判断（节流），不是每拍都预料
-    maybeSleep()        // 困了撑不住就睡（主要驱动）
-    maybeDeepTidy()     // 一整天都没睡成，按闹钟兜底整理一次
+    if (!activeTidy) {
+      maybeForesee(nowMs)
+      maybeSleep()
+      maybeDeepTidy()
+    }
     const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
     const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
       nowMs-lastBackupAt>=config.backupIntervalHours*3600e3
@@ -1646,11 +1679,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   /** 睡着的这段结束，醒来。reason：rested 睡够了 / max 睡满了 / called 被叫醒。 */
   function wakeUpNow(reason) {
+    waitingBedtime = null
+    if (leaveTidy()) return true
     sleep.clearManualRest()
     if (!clock.snapshot().asleep) { sleepSince = null; return false }
     sleepTask?.abort()
-    if (alarmClock) leaveAlarm()
-    else clock.wakeUp()
+    clock.wakeUp()
     experience.clearLingering?.()
     sleepSince = null
     if (sleepStats.woke[reason] !== undefined) sleepStats.woke[reason]++
@@ -1663,16 +1697,28 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * @returns {Promise<boolean>} 是否真的入睡了（已经在睡 / 整理出错都会返回 false）
    */
   function goToSleep() {
-    if (clock.snapshot().asleep) return Promise.resolve(false)
-    if (lifetime.signal.aborted || sleeping) return Promise.resolve(false)
-    sleeping = true
+    if (!config.engineEnabled || lifetime.signal.aborted || store.isOpen === false) return Promise.resolve(false)
+    // 晚安可能刚好打断一批整理。等旧任务释放后再入睡，后来的唤醒和新消息优先。
+    if (sleeping?.reason === 'alarm') {
+      leaveTidy()
+      const prior = sleeping
+      const request = {}
+      waitingBedtime = request
+      return prior.done.then(() => {
+        if (waitingBedtime !== request) return false
+        waitingBedtime = null
+        return !queuedInputs.size && !experience.snapshot().processing && goToSleep()
+      })
+    }
+    if (clock.snapshot().asleep || sleeping || sleepTask) return Promise.resolve(false)
+    sleeping = { reason:'manual' }
     return sleepCycle({ reason: 'manual', stayAsleep: true })
       .catch((e) => {
         if (lifetime.signal.aborted || store.isOpen === false) return null
         audit.record('sleep_error', { payload: { message: String(e.message || e), reason: 'manual' } })
         return null
       })
-      .finally(() => { sleeping = false })
+      .finally(() => { sleeping = null })
       .then((r) => r !== null && !r.interrupted && clock.snapshot().asleep)
   }
 
@@ -1688,6 +1734,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function forceAsleep() {
     if (clock.snapshot().asleep) return false
+    leaveTidy()
     interruptSpeak()
     writer.interrupt()
     clock.fallAsleep()
@@ -2014,17 +2061,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function runSleep(reason) {
     if (sleeping) return null
-    sleeping = true
+    sleeping = { reason }
     // 困到撑不住的自动睡眠：整理完保持睡着，睡够了才醒；深度整理的闹钟兜底只整理，不睡
-    const p = sleepCycle({ reason, stayAsleep: reason === 'tired' }).catch((e) => {
+    sleeping.done = sleepCycle({ reason, stayAsleep: reason === 'tired' }).catch((e) => {
       if (lifetime.signal.aborted || store.isOpen === false) return { interrupted: true }
       audit.record('sleep_error', { payload: { message: String(e.message || e), reason } })
       return { error: e.message }
     }).finally(() => {
-      sleeping = false
+      sleeping = null
       lastSleepAt = now()
     })
-    return p
+    return sleeping.done
   }
 
   /**
@@ -2042,7 +2089,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    */
   function maybeSleep({ vetoSleep = null } = {}) {
     if (!config.sleepEnabled) return null
-    if (sleeping) return null
+    if (sleeping || sleepTask) return null
     if (clock.snapshot().asleep) return null                                  // 已经在睡
     if (lastSleepAt !== null && now() - lastSleepAt < SLEEP_COOLDOWN) return null   // 刚醒
     if (!clock.exhausted()) return null                                        // 还没困到 / 被挡着
@@ -2061,12 +2108,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   /** 深度整理兜底：一天一次（困意驱动睡不着的日子，比如免困模式，至少整理一回）。 */
   function maybeDeepTidy() {
-    if (!config.sleepEnabled) return null
-    if (sleeping) return null
+    if (!config.sleepEnabled || !config.engineEnabled || lifetime.signal.aborted || store.isOpen === false) return null
+    if (sleeping || sleepTask) return null
     if (clock.snapshot().asleep) return null
     if (clock.hourOf() !== Number(config.deepTidyHour)) return null
     const today = dayKey(now(), config.timezone)          // 深度整理的“一天”按配置时区，不跟机器
-    if (sameDay(today,lastDeepTidy) || sameDay(today,attemptedTidy)) return null
+    if (sameDay(today,sleep.state().lastDeepTidy) || sameDay(today,attemptedTidy) ||
+        queuedInputs.size || experience.snapshot().processing) return null
     attemptedTidy = today
     return runSleep('alarm')
   }
@@ -2080,21 +2128,41 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     writer.interrupt()
     const tidyOnly = reason === 'alarm' && !stayAsleep
     if (tidyOnly) clock.tick()
-    const alarm = tidyOnly ? { ...clock.state(), day:dayKey(now(), config.timezone) } : null
-    if (alarm) alarmClock = alarm
-    clock.fallAsleep()                                          // 入睡：熬过头记成急债
+    const alarm = tidyOnly ? { day:dayKey(now(),config.timezone) } : null
+    if (alarm) {
+      // 没有新快照证明上一批已覆盖时，连续重启不能把起点向前挪。
+      store.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)').run(productFloor, String(highWater.get().n))
+      activeTidy = alarm
+    } else clock.fallAsleep()                                          // 入睡：熬过头记成急债
     // 模型入口（规格 2.6）：调用方没显式传、而模型真接通了，就用真模型复述/重评/泛化；
     // 没接通就保持规则版（null）。模型说的话是「产出」不是命令：sleep.js 把关（复述只能变短、重评不硬写）。
     sleepTask = new AbortController()
     const { signal } = sleepTask
-    const current = () => !signal.aborted && config.engineEnabled && !lifetime.signal.aborted &&
-      store.isOpen !== false && clock.snapshot().asleep && (!alarm || alarmClock === alarm)
+    const current = () => !signal.aborted && config.engineEnabled && !lifetime.signal.aborted && store.isOpen !== false && (alarm
+      ? alarm === activeTidy && config.sleepEnabled && !clock.snapshot().asleep &&
+        !queuedInputs.size && !experience.snapshot().processing
+      : clock.snapshot().asleep)
+    // 让步和模型等待都可能遇到原话撤回。用等待前的版本复核，失败回执也不能跳过检查。
+    async function waitForTidy(task) {
+      if (!alarm) return task()
+      const revision = memory.version()
+      try { return await task() }
+      finally {
+        if (current() && !isDeepStrictEqual(revision, memory.version())) leaveTidy()
+      }
+    }
+    const pause = alarm && (async () => {
+      if (!current()) return false
+      await waitForTidy(yieldTurn)
+      return current()
+    })
     const online = !model.autoPaused && model.connected()
     const connection = model.signal
     const guard = guardSleepCalls(() => current() && (!online || (!connection?.aborted && !model.autoPaused && model.connected())))
     const session = { call:(prompt, opts) => llmCore.call(prompt,{...opts,signal}) }
-    const sleepLlm = guard(llm || (online ? createSleepLlm(session) : null))
-    const sleepReframe = guard(reframe || (online ? createSleepReframe(session) : null))
+    const protect = call => guard(alarm && call ? input => waitForTidy(() => call(input)) : call)
+    const sleepLlm = protect(llm || (online ? createSleepLlm(session) : null))
+    const sleepReframe = protect(reframe || (online ? createSleepReframe(session) : null))
     if (sleepLlm) modelUse.retell++
     if (sleepReframe) modelUse.reframe++
     try {
@@ -2102,37 +2170,43 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       // 已经不含那些碎片，就补不齐了。这里先把全库（含还没沉寂的碎片）一次性建成向量，
       // 语义召回不再受最近 200 条的限制；建不上只影响语义分，不影响字面兜底。
       settleOldMemories(true)
-      const indexed = await learn.buildIndex(memory.all(),signal)
-      if (!current()) return { interrupted: true }
+      const indexed = config.embedMode === 'off' ? 0 : await waitForTidy(() => learn.buildIndex(memory.all(),signal))
+      if (!current() || (pause && !await pause())) return { interrupted: true }
       const pending = new Set()
-      const generalized = await sleep.generalize({ llm: sleepLlm, pending })   // 同类经历 → 常识（先于 reflect 消费 jot）
+      const products = sleepProducts()
+      const plant = pause ? products.plant : undefined
+      const generalized = await sleep.generalize({ llm: sleepLlm, pending, pause, plant })   // 同类经历 → 常识（先于 reflect 消费 jot）
       if (!current()) return { interrupted: true }
-      const reflected = learn.reflect({ pending })                           // jot 碎片 → 心智模型（过治理闸，随后沉寂）
-      const retold = await sleep.retell({ llm: sleepLlm, pending })        // 复述淡化情绪（趁记录还没被沉淀沉寂）
-      if (!current()) return { interrupted: true }
-      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
+      const reflected = pause ? await learn.reflectInTurns({ pending, pause, plant }) : learn.reflect({ pending })
+      if (!current()) return { interrupted:true }
+      const retold = await sleep.retell({ llm: sleepLlm, pending, pause })
+      if (!current() || (pause && !await pause())) return { interrupted:true }
+      const retoldNodes = await sleep.retellNodes({ llm: sleepLlm, pending, current })        // 想起时打开了改写窗口的记忆，重新讲一遍（只能变短）
       if (!current()) return { interrupted: true }
       const reappraised = await sleep.reappraiseNodes({          // 重评：平静时想起、睡前仍难受的事，换个角度想（看法由模型写）
-        reframe: sleepReframe, pending, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
+        reframe: sleepReframe, pending, current, nature: emotion.NATURE, skill: psyche.reframe(), onSkill: (v) => psyche.practiceReframe(v),
       })
       if (!current()) return { interrupted: true }
-      // 每个同步阶段各提交一次，仍按原窗、来源和写闸逐组核对。
-      const consolidated = memory.transaction(() => sleep.consolidate({ pending }))
-      const grown = plantProducts({ generalized, reflected, consolidated })   // 加工出来的东西长在加工它的脑区
+      // 只有兜底闹钟分段。手动和自然入睡沿用整批提交的约定。
+      let consolidated
+      if (pause) {
+        consolidated = await sleep.consolidateInTurns({ pending, pause, plant })
+        if (!consolidated || !await pause()) return { interrupted:true }
+      } else {
+        consolidated = memory.transaction(() => sleep.consolidate({ pending }))
+        for (const item of generalized.nodes ?? []) products.plant(item.id)
+        for (const id of reflected.nodes ?? []) products.plant(id)
+        for (const item of consolidated.groups ?? []) products.plant(item.node)
+      }
+      const grown = products.finish()
       emotion.endSleep()                                          // 睡一觉：情绪退到三成，心境缓和，反刍的事放下
       const automated = tunnel.automate(now())                    // 隔开练够天/想起够次的经历练成熟练，随后的 relocate 搬去纹状体
       const offline = sleep.offline({ pending })                             // 回放 → 定型 → REM → 搬家（精神网整理）
       for (const m of offline.moved || []) emotion.retarget(m.from, m.to)   // 反刍的那件事搬了家：接着想新的那份
       neurochem.wake()                                            // 刚醒：多巴胺/乙酰胆碱回基线，去甲从低处慢慢回来
-      const { causeReflect, causeFade } = memory.transaction(() => ({
-        causeReflect: cause.reflect(),
-        causeFade: cause.fade(1),
-      }))
-      const consequenceFade = consequence.fade()                  // 做法的预期按真实时间淡化（很久没再印证的不焊死）
       // 睡前认识自己（自我模型）：这一觉距上次反思之间，能动感比对落空的、预料自己猜错的，
       // 以及自己在乎的事/常用做法/心里缺满（原版 cares/wants/habits 材料），有材料才反思，产物过治理闸（self 层）。
       // 没有新材料不重复写同一条。
-      let selfReflected = null
       const direct = [...self.agencyEvidence(lastSelfReflectAt), ...self.foreseeEvidence(lastSelfReflectAt)]
       const cares = psyche.caresView().filter((c) => c.weight >= 0.4).slice(0, 3).map((c) => `我在乎「${c.text}」`)
       const needs = self.snapshot().needs.filter((n) => n.felt).slice(0, 3).map((n) => n.text)
@@ -2140,19 +2214,29 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       // 光有说话习惯（比如都答得短）不算「认识自己」的材料；得真在乎/真缺满/真落空过才带上习惯一起反思
       const material = [...direct, ...cares, ...needs, ...(direct.length || cares.length || needs.length ? habits : [])]
       const signature = material.join('\n')
-      if (material.length && (direct.length || signature !== lastSelfMaterial)) {
-        selfReflected = reflectSelf(material.join('\n'))
+      const reflect = material.length && (direct.length || signature !== lastSelfMaterial)
+      // 因果证据、衰减和完成日期一起提交。整批失败不能提前报完成，重试也不能再衰减一次。
+      const { causeReflect, causeFade, consequenceFade, selfReflected } = memory.transaction(() => {
+        const causeReflect = cause.reflect()
+        const causeFade = cause.fade(1)
+        if (alarm) {
+          setMeta(store, completedDay, alarm.day)
+          if (getMeta(store, completedDay) !== alarm.day) throw new Error('整理日结回执未写入')
+        }
+        return { causeReflect, causeFade, consequenceFade:consequence.fade(), selfReflected:reflect ? reflectSelf(signature) : null }
+      })
+      if (reflect) {
         lastSelfReflectAt = now()
         lastSelfMaterial = signature
       }
-      if (alarm) lastDeepTidy = alarm.day
+      if (alarm) sleep.completeTidy(alarm.day)
       finished = true
       return { generalized, reflected, retold, retoldNodes, reappraised, consolidated, offline, causeReflect, causeFade, consequenceFade, grown, indexed, selfReflected, automated }
     } finally {
       sleepTask = null
       // 整理出错了就醒（不能卡在睡着里）；整理完了：要保持睡着就留在睡着里，从此刻起算这一觉
       if (alarm) {
-        if (alarmClock === alarm) leaveAlarm()
+        if (activeTidy === alarm) leaveTidy()
       } else if (stayAsleep && finished) {
         sleepSince = now()
         if (reason === 'manual') sleep.protectManualRest(sleepSince)
@@ -2164,25 +2248,29 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   // 睡前整理出来的东西（常识/看法/因果心得/自我反思）种进精神网：它们是加工的产物，直接在加工它的脑区
   //   常识、沉淀 → 颞叶（知识）；看法（对用户的认识）、因果心得 → 前额叶（判断）；对自己的认识 → 内侧前额叶（自我）
-  function plantProducts({ generalized, reflected, consolidated } = {}) {
-    const grown = []
+  function sleepProducts() {
+    const grown = new Map()
     const add = (id, text, opts) => {
       if (!id || tunnel.node(id)) return
-      tunnel.plant(String(text || '').replace(/^#.*\n/, ''), { id, origin: 'self', ...opts })
-      grown.push(id)
+      const node = tunnel.plant(text.replace(/^#.*\n/, ''), { id, origin: 'self', ...opts })
+      grown.set(id, node)
     }
-    // 后续阶段等待期间，原件可能已被撤回或更正。重新验源，不从旧回执取正文。
-    const stored = (id, opts) => {
+    // 异步的下一阶段可能已经撤回原文，不能从旧回执把失效内容重新种回网络。
+    const plant = id => {
       const row = memory.get(id)
-      if (!row || row.silenced || row.archived || row.layer==='rejected' || row.verificationState==='rejected' ||
+      if (!row || !['knowledge','self'].includes(row.layer) || row.silenced || row.archived || row.verificationState==='rejected' ||
           superseded(row) || !memory.validParents(row)) return
-      add(id, row.content, opts)
+      const belief = row.layer === 'self'
+      if (belief ? !row.tags.includes('record:reflection') :
+          !row.tags.includes('record:summary') && !row.tags.includes('record:generalization')) return
+      add(id, row.content, belief ? { kind:'belief',at:row.createdAt } : { semantic:true,at:row.createdAt })
     }
-    for (const g of generalized?.nodes ?? []) stored(g.id, { semantic:true })
-    for (const id of reflected?.nodes ?? []) stored(id, { kind:'belief' })
-    for (const g of consolidated?.groups ?? []) stored(g.node, { semantic:true })
-    for (const e of cause.edges()) add(`lesson:${e.cause}>${e.effect}`, `${e.cause}会让人${e.value < 0 ? '难受' : '好受'}（${e.effect}）`, { kind: 'lesson' })
-    return grown
+    const finish = () => {
+      for (const e of cause.edges()) add(`lesson:${e.cause}>${e.effect}`, `${e.cause}会让人${e.value < 0 ? '难受' : '好受'}（${e.effect}）`, { kind:'lesson' })
+      // 已撤回的产物会被摘掉，复用空壳时引用的是 memId 而不是旧神经元编号。
+      return [...grown].filter(([id,n]) => tunnel.node(n.id) === n && (n.memId || n.id) === id).map(([id]) => id)
+    }
+    return { plant, finish }
   }
 
   // 对自己的认识（睡前自我反思）：写进 self 层（过写闸），同时在内侧前额叶长出一个神经元
@@ -2216,6 +2304,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (windowId!==undefined && experience.quiet(windowId)) return 'quiet'
     if (config.engineEnabled===false || config.speakEnabled===false) return 'disabled'
     if (config.workModeEnabled) return 'work'
+    if (activeTidy) return 'busy'
     if (clock.snapshot().asleep) return 'asleep'
     return inSpeakWindow(config,now()) ? null : 'window'
   }
@@ -2602,6 +2691,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function status({ compact = false,countsOnly=false } = {}) {
     const current = experience.snapshot()
     const frame = emotion.snapshot()
+    const clockView = clock.snapshot()
     const { privateSessionGroups, ...publicConfig } = config
     return {
       config: publicConfig,
@@ -2611,14 +2701,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       emotion: frame,
       self: self.snapshot(),
       consequence: consequence.snapshot(),
-      sleeping: { asleep: clock.snapshot().asleep, sinceMs: sleepSince, ...sleepStats, woke: { ...sleepStats.woke } },
+      sleeping: { asleep: clockView.asleep, sinceMs: sleepSince, ...sleepStats, woke: { ...sleepStats.woke } },
       // model：规则 / 模型各用了几次（规矩 2.5 / 2.6 的计数），connected 是「真的接上并且在用」
       model: { ...modelUse, ...model.status() },
       voice: { ...voice.snapshot(), closeness: psyche.closeness(), prompt: voice.prompt(psyche.closeness()) },
       psyche: { ...psyche.snapshot(), coreAffect: affectOf(frame) },
       neurochem: neurochem.snapshot(),
       loop: loop.status(),
-      clock: clock.snapshot(),
+      clock: clockView,
       memory: memory.count(),
       ...memoryStats(),
       tunnel: compact ? tunnel.summary() : tunnel.snapshot(),
@@ -2638,7 +2728,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       opsHealth: {audit:{...auditHealth}},
       llm: llm.usage(),
       cacheUsage: { dialogue: { ...dialogue }, background: { ...background } },
-      lastDeepTidy,
+      lastDeepTidy: sleep.state().lastDeepTidy,
     }
   }
 

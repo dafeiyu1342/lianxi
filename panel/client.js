@@ -878,6 +878,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.feedAck': '尝尝看',
       'portrait.picture': '鲢汐 · 形象 {id}',
       'portrait.sleeping': '睡得正好',
+      'portrait.tidying': '正在整理，稍后再试',
       'portrait.gallery': '形象相册',
       'portrait.pat': '轻摸鲢汐的头',
       'portrait.close': '关闭相册',
@@ -989,7 +990,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.failed': '请求失败',
       'ops.pending': '结果未确认',
       'ops.drafted': '已拟稿',
-      'ops.busy': '正在处理其他消息',
+      'ops.busy': '正在处理其他任务',
       'ops.work': '工作模式',
       'ops.asleep': '睡眠中',
       'ops.window': '静默或非联系时段',
@@ -2076,6 +2077,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.feedAck': 'A treat',
       'portrait.picture': 'Lianxi · Portrait {id}',
       'portrait.sleeping': 'Sleeping',
+      'portrait.tidying': 'Organizing notes. Try again shortly.',
       'portrait.gallery': 'Portraits',
       'portrait.pat': 'Pat Lianxi',
       'portrait.close': 'Close portraits',
@@ -5042,7 +5044,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setFlash({ kind, id })
             timer.current = setTimeout(() => setFlash(null), 2600)
           } else {
-            tell(t(result?.reason === 'cooldown' ? 'portrait.slow' : result?.reason === 'asleep' ? 'portrait.sleeping' : 'portrait.unavailable'))
+            tell(t(result?.reason === 'cooldown' ? 'portrait.slow' : result?.reason === 'asleep' ? 'portrait.sleeping'
+              : result?.reason === 'tidying' ? 'portrait.tidying' : 'portrait.unavailable'))
           }
         } finally {
           busy.current = false

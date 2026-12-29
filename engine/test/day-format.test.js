@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {cpSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {boot} from '../src/index.js'
@@ -78,6 +78,25 @@ for (const initial of [null, zone]) {
     assert.equal(await service.brain.maybeDeepTidy(),null)
     at+=day
     assert.ok(await service.brain.maybeDeepTidy())
+  })
+
+  test('日结已提交但新快照还没写时切换同一时区，不重复整理 '+initial,async t=>{
+    const dir=root(t),copy=root(t)
+    let at=start
+    const first=startBrain(dir,initial,()=>at)
+    try {
+      first.brain.watchdog.snapshot()
+      cpSync(join(dir,'snapshots'),join(copy,'snapshots'),{recursive:true})
+      assert.ok((await first.brain.maybeDeepTidy()).offline)
+    } finally { first.stop() }
+    cpSync(join(dir,'state.db'),join(copy,'state.db'))
+    const recovered=startBrain(copy,next,()=>at)
+    t.after(()=>recovered.stop())
+    assert.ok(recovered.restored.ok)
+    assert.equal(recovered.brain.view().lastDeepTidy,dayKey(start,initial))
+    assert.equal(recovered.brain.maybeDeepTidy(),null)
+    at+=day
+    assert.ok((await recovered.brain.maybeDeepTidy()).offline)
   })
 
   test('聊天、习惯、练习和走神以日期去重，保留旧标签 '+initial,()=>{

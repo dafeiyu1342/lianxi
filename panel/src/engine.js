@@ -656,6 +656,7 @@ export class EngineHost {
         this.brain.interruptJudge?.()
       }
       if (!live.engineEnabled) this.brain.interruptSleep?.()
+      else if (original.sleepEnabled && !live.sleepEnabled) this.brain.interruptSleep?.({alarmOnly:true})
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()

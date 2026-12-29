@@ -42,11 +42,34 @@ async function fixture(t) {
   }
   return {brain,calls,resume:resume.resolve,started:started.promise,
     engine:value=>host.saveConfig({engineEnabled:value},{actor:'owner'}),
+    automatic:value=>host.saveConfig({sleepEnabled:value},{actor:'owner'}),
     async tick(){at+=1000;await brain.tickAll()},
   }
 }
 
 for(const kind of ['alarm','manual']){
+  test(kind+' 自动整理关闭后立即重开，只中断定时整理，不撤销手动晚安',async t=>{
+    const {brain:b,calls,automatic,started,resume}=await fixture(t)
+    const job=kind==='alarm'?b.maybeDeepTidy():b.goToSleep()
+    await Promise.race([started,job.then(()=>assert.fail('未等待首批'))])
+    automatic(false)
+    automatic(true)
+    const cancelled=calls[0].aborted
+    resume()
+    const result=await job
+    assert.equal(cancelled,kind==='alarm')
+    if(kind==='alarm'){
+      assert.ok(result.interrupted)
+      assert.equal(b.view().lastDeepTidy,null)
+      assert.equal(calls.length,1)
+      assert.equal(b.memory.count({layer:'knowledge'}),0)
+    }else{
+      assert.equal(result,true)
+      assert.ok(b.clock.snapshot().asleep)
+    }
+    assert.ok(b.audit.verify().ok)
+  })
+
   for(const action of ['disable','reopen','message','wake','tick']){
     test(kind+' 等待首批期间 '+action+' 正确处理取消、唤醒与后续调用',async t=>{
       const {brain:b,calls,tick,engine,started,resume}=await fixture(t)

@@ -69,7 +69,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
 
   // 主循环一步：判断要不要醒来、醒来做什么。
   // asleep：睡着只推进时间（无聊不长、欲望的求不得/放下照常），不掷骰子、不选动作、不累加 museCalls。
-  function tick({ asleep = false } = {}) {
+  function tick({ asleep = false, pauseActions = false } = {}) {
     // 每日 musing 计数（对齐虚穹枢 noteMuse）
     const today = dayKey(now(), resolveTimezone())
     if (!sameDay(today,lastMuseDay)) { lastMuseDay = today; museCalls = 0 }
@@ -105,7 +105,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
     }
 
     // 醒着：urge 超过阈值 + 概率命中，才"起身做事"
-    if (drive > URGE_THRESHOLD && random() < drive) {
+    if (!pauseActions && drive > URGE_THRESHOLD && random() < drive) {
       museCalls++
       const action = chooseAction(frame, priority)
       return { state: 'awake', urge: drive, action, museCalls, reason: 'urge' }

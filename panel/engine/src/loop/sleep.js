@@ -17,7 +17,7 @@ import { correctionInfo, isAppointment, linkedCorrection, superseded } from '../
 import { sourceText, validSource } from '../memory/reply.js'
 import { containsExpressionCue } from '../core/expression.js'
 // 别名：createSleep 里已经有一个 sqlite 版的 retell()，同名会把这里的遮住
-import { retellBatch, retell as retellNode, reappraiseBatch, reappraise as reappraiseNode, closeWindows } from '../memory/reconsolidate.js'
+import { RETELL, REAPPRAISE, retellBatch, retell as retellNode, reappraiseBatch, reappraise as reappraiseNode, closeWindows } from '../memory/reconsolidate.js'
 
 // 对齐虚穹枢 neuro.js SLEEP / ORDER、memory.js PRACTICE
 const SLEEP = { replayMax: 40, replayGapMinutes: 60, replayUse: 0.15, interleave: 6, scale: 0.95, deepAt: 0.5, remPairs: 2, remReach: 0.3 }
@@ -172,17 +172,18 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   // consolidate：把 contextual 层未归并的零散记录归并成知识，归并后标记源记录
   // 铁律：按来源(origin)分组，user 说的 和 self 想的 绝不合并——
   //       否则她自己的推测会被当成用户说过的话。
-  function consolidate({ pending } = {}) {
+  function selectSummary(pending,topics) {
     // 预算只计能提取主题的记录，避免大量寒暄和符号反复挤占名额。
-    const topics = new Map()
-    const fresh = memory.list({ layer: 'contextual', limit: null, filter: item => {
+    return item => {
       if (pending?.has(item.id) || item.tags.includes('consolidated') || item.tags.includes('jot') || !eligible(item)) return false
       const words = extractKeywords(textOf(item))
       if (!words.length) return false
       topics.set(item.id, words)
       return true
-    } })
-    if (fresh.length === 0) return { merged: 0, skipped: 0 }
+    }
+  }
+
+  function planSummaries(fresh, topics) {
 
     // 同一会话、同一来源才可合并。私聊授权日后可能解除，原始会话边界必须保留。
     const groups = new Map()
@@ -195,20 +196,53 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     }
 
     // 只写精简主题，避免把多条原话拼成新的长文。原话留在有独立 ID 的情景记录里。
-    const produced = []
-    let merged = 0
+    const batches = []
     for (const { origin, items } of groups.values()) {
       for (let i = 0; i < items.length; i += GROUP_LIMIT) {
         const batch = items.slice(i, i + GROUP_LIMIT)
         const keywords = [...new Set(batch.flatMap(item => topics.get(item.id)))]
-        const summary = '# 整理摘要\n提到的主题：' + keywords.join('、')
-        const node = publish(batch, 'summary', origin, summary, 'consolidated')
-        if (!node) continue
-        produced.push({ origin, node, keywords })
-        merged += batch.length
+        batches.push({ origin, batch, keywords })
       }
     }
-    return { merged, groups: produced }
+    return batches
+  }
+
+  function publishSummaries(batches) {
+    if (!batches.length) return { merged:0, skipped:0 }
+    const groups = []
+    let merged = 0
+    for (const { origin, batch, keywords } of batches) {
+      const node = publish(batch, 'summary', origin, '# 整理摘要\n提到的主题：' + keywords.join('、'), 'consolidated')
+      if (!node) continue
+      groups.push({ origin, node, keywords })
+      merged += batch.length
+    }
+    return { merged, groups }
+  }
+
+  function consolidate({ pending } = {}) {
+    const topics = new Map()
+    const fresh = memory.list({layer:'contextual',limit:null,filter:selectSummary(pending,topics)})
+    return publishSummaries(planSummaries(fresh, topics))
+  }
+
+  // 每一批先核验来源并同步提交，再投影到隧道。让步时没有未完成的保存点。
+  async function consolidateInTurns({ pending, pause, plant }) {
+    const topics = new Map()
+    const fresh = await memory.contextualInTurns(selectSummary(pending,topics), pause)
+    if (!fresh) return null
+    const batches = planSummaries(fresh, topics)
+    if (!batches.length) return { merged:0, skipped:0 }
+    const result = { merged:0, groups:[] }
+    const size = 8
+    for (let i = 0; i < batches.length; i += size) {
+      if (!await pause()) return null
+      const part = memory.transaction(() => publishSummaries(batches.slice(i, i+size)))
+      for (const item of part.groups) plant(item.node)
+      result.merged += part.merged
+      result.groups.push(...part.groups)
+    }
+    return result
   }
 
   // reflect：反思成自我认知（写入 self 层，tier 3 需 reflect+verify+human）
@@ -226,25 +260,30 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
-  async function generalize({ llm = null, pending } = {}) {
+  async function generalize({ llm = null, pending, pause, plant } = {}) {
     // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
     const seen = new Set()
-    const jots = memory.list({ layer: 'contextual', limit: null, filter: m => {
+    const select = m => {
       if (!m.tags.includes('jot') || m.tags.includes('generalized')
           || memoryMetadata(m).origin !== 'user' || !eligible(m)) return false
       const id = m.tags.find(tag => tag.startsWith('source-id:'))?.slice(10) ?? m.id
       if (seen.has(id)) return false
       seen.add(id)
       return true
-    } })
+    }
+    const jots = pause ? await memory.contextualInTurns(select,pause) : memory.list({layer:'contextual',limit:null,filter:select})
+    if (!jots) return { interrupted:true }
     if (jots.length < 2) return { generalized: 0 }
 
     // 按共享关键词把「同类事」分组
     const groups = groupBySharedKeyword(jots)
+    let scanned = 0
     let made = 0
     const nodes = []
     let stopped = false
     for (const group of groups) {
+      if (pause && scanned > 0 && scanned % 8 === 0 && !await pause()) return { interrupted:true }
+      scanned++
       if (group.length < 2 || !unchanged(group)) continue
       const key = textOf(group[0]).slice(0, 8)
       let text = `和「${key}」有关的这类事，经历过好几次`
@@ -275,6 +314,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const content = '# 常识\n' + text
       const id = publish(group, 'generalization', 'self', content, 'generalized')
       if (!id) continue
+      plant?.(id)
       made++
       nodes.push({ id, text: content })
     }
@@ -283,15 +323,17 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // retell：复述淡化情绪（对齐虚穹枢 retellMemories）
   // 按会话与来源切批。仅在本地处理过短、过长、转义后单条即超过整批上限的材料。
-  async function retell({ llm = null, maxCalls = 8, pending } = {}) {
+  async function retell({ llm = null, maxCalls = 8, pending, pause } = {}) {
     if (retellActive) return { retold: 0, byModel: 0 }
     retellActive = true
     const callLimit = (typeof maxCalls === 'number' && !Number.isNaN(maxCalls))
       ? Math.max(0, Math.floor(maxCalls))
       : 8
     try {
-      const toRetell = memory.list({ layer: 'contextual', limit: llm ? 100 : null,
-        filter: m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m) })
+      const limit = llm ? 100 : null
+      const select = m => !m.tags.includes('retold') && !m.tags.some(tag => tag.startsWith('source-id:')) && eligible(m)
+      const toRetell = pause ? await memory.contextualInTurns(select,pause,limit) : memory.list({layer:'contextual',limit,filter:select})
+      if (!toRetell) return { interrupted:true }
       if (toRetell.length === 0) return { retold: 0, byModel: 0 }
       const RETELL_BATCH_MAX = 10
       const RETELL_BATCH_CHARS = 700
@@ -318,7 +360,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
       const local = []
       for (const item of toRetell) {
-        if (!unchanged([item])) continue
+        if (llm && !unchanged([item])) continue
         const content = textOf(item).trim()
         if (!llm || !item.session?.trim() || content.length < RETELL_MIN_LEN || content.length > RETELL_MAX_LEN || jsonEscLen(content) > RETELL_BATCH_CHARS) {
           local.push(item)
@@ -331,10 +373,12 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
 
       // 只把本地标记放进同一保存点。提交后才更新待重试队列，等待模型时不占用写锁。
-      if (local.length) {
+      const step = pause ? 32 : local.length
+      for (let i=0; i<local.length; i+=step) {
+        if (pause && !await pause()) return { interrupted:true }
         const marked = memory.transaction(() => {
           const ids = []
-          for (const item of local) {
+          for (const item of local.slice(i,i+step)) {
             if (!unchanged([item])) continue
             mark(item, 'retold')
             ids.push(item.id)
@@ -684,10 +728,19 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 复述：想起时打开了改写窗口的记忆，睡觉时被重新讲一遍（只能变短，不能多出东西；原文留在 raw）。
    * llm({ purpose:'retell', items:[{id,text}] }) → { id: 重讲的版本 }；没有模型就用要旨（gistOf）。
    */
-  async function retellNodes({ llm = null, pending } = {}) {
+  function eligibleBatch(ranked, limit) {
+    const accepted = []
+    for (const node of ranked) {
+      if (!isEligibleTunnelNode(node) || holds(node.memId || node.id)) continue
+      accepted.push(node)
+      if (accepted.length === limit) break
+    }
+    return accepted
+  }
+
+  async function retellNodes({ llm = null, pending, current } = {}) {
     if (!tunnel) return { retold: 0 }
-    const batch = retellBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
-      && !holds(node.memId || node.id)))
+    const batch = eligibleBatch(retellBatch(tunnel.nodes, Infinity), RETELL.batch)
     const told = new Map()
     const skipped = new Set()
     if (llm && batch.length) {
@@ -730,7 +783,8 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       }
       if (group.length) {
         await runGroup(group, true)
-        if (!batchCurrent(group)) return { retold: 0, byModel: 0 }
+        // 这轮已取消时，连其他会话的本地复述也必须停下。
+        if (current?.() === false || !batchCurrent(group)) return { retold: 0, byModel: 0 }
         for (const { id, node } of group) if (skipped.has(id)) pending?.add(node.memId || id)
       }
     }
@@ -748,10 +802,9 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
    * 新的看法由 reframe(items) 给出（模型写；想不通的不硬写，也不自我安慰）。没有 reframe 就不重评，
    * 返回有多少件在等——不造一句固定的「新看法」。skill/onSkill：越练越会的本事（psyche 存）。
    */
-  async function reappraiseNodes({ reframe = null, pending, nature = {}, skill = 0, onSkill = () => {} } = {}) {
+  async function reappraiseNodes({ reframe = null, pending, current, nature = {}, skill = 0, onSkill = () => {} } = {}) {
     if (!tunnel) return { reframed: 0, waiting: 0 }
-    const batch = reappraiseBatch(tunnel.nodes.filter((node) => isEligibleTunnelNode(node)
-      && !holds(node.memId || node.id)), nature, now())
+    const batch = eligibleBatch(reappraiseBatch(tunnel.nodes, nature, now(), Infinity), REAPPRAISE.perSleep)
     if (!reframe || !batch.length) return { reframed: 0, waiting: batch.length }
     const views = new Map()
     // Keep the existing one-call sleep budget while containing each request to
@@ -776,7 +829,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       } catch (error) {
         retry = isTransientFailure(error) || error?.code === 'TRUNCATED'
       }
-      if (!batchCurrent(group)) return { reframed: 0, waiting: batch.length }
+      if (current?.() === false || !batchCurrent(group)) return { reframed: 0, waiting: batch.length }
       if (retry) {
         for (const { id, node } of group) if (!views.has(id)) pending?.add(node.memId || id)
       }
@@ -810,8 +863,11 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
     return { replayed: replayed.size, rem, moved, closedWindows: closed, sleptAt }
   }
 
-  function state() { return { sleptAt, manualRestUntil } }
+  let lastDeepTidy = null
+  function completeTidy(day) { lastDeepTidy = day }
+  function state() { return { sleptAt, manualRestUntil, lastDeepTidy } }
   function loadState(s) {
+    lastDeepTidy = typeof s?.lastDeepTidy === 'string' ? s.lastDeepTidy : null
     if (s && Number.isFinite(Number(s.sleptAt))) sleptAt = Number(s.sleptAt)
     if (s && Number.isFinite(Number(s.manualRestUntil))) manualRestUntil = Number(s.manualRestUntil)
   }
@@ -819,30 +875,30 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   function clearManualRest() { manualRestUntil = 0 }
   function manualRestActive(at = now()) { return Number(at) < manualRestUntil }
 
-  return { isQuiet, consolidate, reflect, generalize, retell, retellNodes, reappraiseNodes, offline, state, loadState,
+  return { isQuiet, consolidate, consolidateInTurns, reflect, generalize, retell, retellNodes, reappraiseNodes, offline, state, loadState, completeTidy,
     protectManualRest, clearManualRest, manualRestActive,
     _replay, _settleTunnels, _rem }
 }
 
 // 按共享关键词把「同类事」分组（粗粒度）
-function groupBySharedKeyword(jots) {
-  const groups = []
+function* groupBySharedKeyword(jots) {
+  // 每条摘记只分词一次，仍按原顺序取与首条相交的同窗摘记。
+  const terms = jots.map(item => jotTerms(textOf(item)))
   const used = new Set()
-  for (const a of jots) {
+  for (let i=0; i<jots.length; i++) {
+    const a = jots[i]
     if (used.has(a.id)) continue
     const group = [a]
-    used.add(a.id)
-    for (const b of jots) {
-      if (used.has(b.id)) continue
-      if ((a.session ?? null) === (b.session ?? null) && shareKeyword(textOf(a), textOf(b))) {
+    for (let j=i+1; j<jots.length && group.length<GROUP_LIMIT; j++) {
+      const b = jots[j]
+      if (used.has(b.id) || (a.session ?? null) !== (b.session ?? null)) continue
+      if (terms[i].some(key => terms[j].includes(key))) {
         group.push(b)
         used.add(b.id)
-        if (group.length === GROUP_LIMIT) break
       }
     }
-    groups.push(group)
+    yield group
   }
-  return groups
 }
 
 const GEN_STOP_WORDS = [
@@ -859,26 +915,15 @@ const GEN_STOP_CHARS = new Set([
   '总', '太', '真', '多', '少', '大', '小',
 ])
 
-function shareKeyword(a, b) {
-  // 剔除高频泛时间/虚词双字词与泛动词/虚字；优先比对实词双字，无命中再比对实词单字（如「鱼」）。
-  const extract = (s) => {
-    const cleaned = String(s).replace(GEN_STOP_RE, ' ')
-    const chars = (cleaned.match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !GEN_STOP_CHARS.has(c))
-    const bigrams = []
-    for (const seg of cleaned.match(/[\u4e00-\u9fa5]{2,}/g) || []) {
-      for (let i = 0; i < seg.length - 1; i++) {
-        const bg = seg.slice(i, i + 2)
-        if (!GEN_STOP_CHARS.has(bg[0]) || !GEN_STOP_CHARS.has(bg[1])) bigrams.push(bg)
-      }
+function jotTerms(text) {
+  const cleaned = String(text).replace(GEN_STOP_RE, ' ')
+  const terms = (cleaned.match(/[\u4e00-\u9fa5]/g) || []).filter(c => !GEN_STOP_CHARS.has(c))
+  for (const seg of cleaned.match(/[\u4e00-\u9fa5]{2,}/g) || []) {
+    for (let i=0; i<seg.length-1; i++) {
+      if (!GEN_STOP_CHARS.has(seg[i]) || !GEN_STOP_CHARS.has(seg[i+1])) terms.push(seg.slice(i,i+2))
     }
-    return { chars, bigrams }
   }
-  const ta = extract(a)
-  const tb = extract(b)
-  const bBigrams = new Set(tb.bigrams)
-  if (ta.bigrams.some((bg) => bBigrams.has(bg))) return true
-  const bChars = new Set(tb.chars)
-  return ta.chars.some((c) => bChars.has(c))
+  return terms
 }
 
 function hhmmToMin(hhmm) {

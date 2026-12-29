@@ -486,3 +486,13 @@ test('默认数据目录隔离：未传 dataRoot 时落盘到隔离 HOME 下的�
     env.cleanup()
   }
 })
+
+test('宿主只读取插件入口时无需提前找到内嵌引擎',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'panel-entry-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  cpSync(join(PANEL_SRC,'package.json'),join(root,'package.json'))
+  cpSync(join(PANEL_SRC,'src'),join(root,'src'),{recursive:true})
+  const entry=await import(join(root,'src/index.js'))
+  assert.equal(typeof entry.apply,'function')
+  assert.equal(existsSync(join(root,'engine')),false)
+})

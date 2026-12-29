@@ -62,7 +62,7 @@ import { createSleep } from '../loop/sleep.js'
 import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sleep-llm.js'
 import { createClock } from './clock.js'
 import { createLLM } from './llm.js'
-import { createAuxModel } from './aux-model.js'
+import { createAuxModel, modelId } from './aux-model.js'
 import { hostInputUsage } from './providers.js'
 import { createModel } from './model.js'
 import { DEFAULT_CHAT_ENDPOINT, mainUpgradeOrigin, permitsChatWithoutKey } from './chat.js'
@@ -2286,10 +2286,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!current() || (pause && !await pause())) return { interrupted: true }
       const pending = new Set()
       const products = sleepProducts()
-      const plant = pause ? products.plant : undefined
+      // 接管闹钟的晚安也可能在下一组等待中被叫醒。快照前先关联每组已提交产物。
+      const plant = pause || sleeping?.tidyDay ? products.plant : undefined
       const generalized = await sleep.generalize({ llm: sleepLlm, pending, pause, plant })   // 同类经历 → 常识（先于 reflect 消费 jot）
       if (!current()) return { interrupted: true }
       const reflected = pause ? await learn.reflectInTurns({ pending, pause, plant }) : learn.reflect({ pending })
+      if (!pause && plant) for (const id of reflected.nodes ?? []) plant(id)
       if (!current()) return { interrupted:true }
       const retry = { pending, requireRetell:!!aux }
       const retold = await sleep.retell({ llm: sleepLlm, pause, ...retry })
@@ -2307,8 +2309,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         if (!consolidated || !await pause()) return { interrupted:true }
       } else {
         consolidated = memory.transaction(() => sleep.consolidate(retry))
-        for (const item of generalized.nodes ?? []) products.plant(item.id)
-        for (const id of reflected.nodes ?? []) products.plant(id)
+        if (!plant) {
+          for (const item of generalized.nodes ?? []) products.plant(item.id)
+          for (const id of reflected.nodes ?? []) products.plant(id)
+        }
         for (const item of consolidated.groups ?? []) products.plant(item.node)
       }
       const grown = products.finish()
@@ -2900,7 +2904,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    auxAvailable:auxiliary.available, interruptAux, auxCatalogChanged,
+    auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     withdrawMedia, hasMediaRecall,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,

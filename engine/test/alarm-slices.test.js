@@ -734,3 +734,38 @@ test('普通晚安不预占今日定时整理，接管中止不登记已完成',
   assert.equal(b.sleep.state().lastDeepTidy,null)
   assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='alarm_completed_day'").get(),undefined)
 })
+
+test('跨日接管的晚安被叫醒，已提交的常识不能落后于快照游标',async t=>{
+  const ctx=setup(t)
+  const {b}=ctx
+  const wait=Promise.withResolvers(),second=Promise.withResolvers()
+  for(let i=0;i<4;i++) {
+    const id='m'+i,session=i<2?'a':'b',content='小桥边的紫罗兰花期观察'+i,tags=['record:speech','origin:user']
+    b.memory.add({id,session,content:'['+session+'] '+content,tags})
+    b.memory.add({id:id+'j',session,content,tags:[...tags,'jot','source-id:'+id]})
+  }
+  b.config.deepTidyHour=23
+  ctx.advance((19*60+49)*60000+59000)
+  b.model.connected=()=>true
+  let calls=0
+  b.llm.useProvider(async()=>{
+    if (++calls===2) {second.resolve();await wait.promise}
+    return '多次观察花期'
+  })
+  const alarm=b.maybeDeepTidy()
+  ctx.advance(2000)
+  const bedtime=b.goToSleep()
+  await Promise.race([second.promise,bedtime.then(()=>assert.fail('没有等待第二批'))])
+  assert.ok(b.wakeUp())
+  wait.resolve()
+  assert.equal((await alarm).interrupted,true)
+  assert.equal(await bedtime,false)
+  function verify(brain) {
+    const rows=brain.memory.list({layer:'knowledge',limit:null}).filter(row=>row.tags.includes('record:generalization'))
+    assert.equal(rows.length,1)
+    assert.equal(brain.tunnel.nodes.filter(n=>!n.shell && (n.memId||n.id)===rows[0].id).length,1)
+    assert.equal(brain.sleep.state().lastDeepTidy,null)
+  }
+  verify(b)
+  verify(ctx.restart())
+})

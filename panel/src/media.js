@@ -1,24 +1,28 @@
 // 媒体只信宿主附件块，或经过版本核验的 OneBot 副本在分段尚未扁平化时给出的来源。
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { oneBotEnvelope } from './onebot.js'
-import { mediaInfo, mediaText } from '../engine/src/core/media.js'
+
+// 宿主可在引擎装好之前单独读取面板清单。缺少媒体规则时不接手附件。
+const rules=new URL('../engine/src/core/media.js',import.meta.url)
+const policy=existsSync(rules) ? await import(rules.href) : null
 
 const annotation = /\[(?:图片(?:内容)?|引用里的图片|表情包|动图分帧|文件|语音|视频|CQ)[：:]/iu
 const identity = /^\d{1,20}$/u
 
 function attachment(kind,description) {
-  const item=mediaInfo({kind,description})
+  const item=policy.mediaInfo({kind,description})
   return item?.quote ? {kind,description:item.quote.text} : {kind}
 }
 
 function captionOf(blocks,value) {
-  return blocks.filter(b=>b?.type==='text').map(b=>mediaText(value(b))).filter(Boolean).join('\n')
+  return blocks.filter(b=>b?.type==='text').map(b=>policy.mediaText(value(b))).filter(Boolean).join('\n')
 }
 
 // 只在独立桥接副本调用。分段里的 text 是本条配文，reply/forward 和媒体描述都不是。
 export function oneBotMediaSource(inbound,segments) {
   const {chatId:chat,userId:sender,messageId:mid}=inbound
-  if (!identity.test(sender) || !Array.isArray(segments)) return
+  if (!policy || !identity.test(sender) || !Array.isArray(segments)) return
   const image=segments.find(s=>s.type==='image' || s.type==='mface')
   const face=segments.some(s=>s.type==='face')
   if (!image && !face && !segments.some(s=>s.type==='reply' || s.type==='forward')) return
@@ -27,17 +31,18 @@ export function oneBotMediaSource(inbound,segments) {
   const caption=captionOf(segments,s=>s.data?.text)
   const summary=image?.data?.summary
   const description=summary===image?.data?.file ? undefined : summary
-  return {version:1,chat,sender,mid:mid ?? '',caption,...(mediaInfo({kind,description}) ?? {kind:'quote'})}
+  return {version:1,chat,sender,mid:mid ?? '',caption,...(policy.mediaInfo({kind,description}) ?? {kind:'quote'})}
 }
 
 function oneBotMedia(windowId,envelope,media,hostId) {
+  if (!policy) return null
   const match=/^onebot-(private|group)-(\d+)(?:-|$)/.exec(windowId)
   if (!match || media.version!==1 || !identity.test(media.sender) || media.chat!==match[1]+':'+match[2] ||
       typeof media.mid!=='string' || envelope.eventId!==(media.mid?'onebot:'+media.mid:null)) return null
-  const text=mediaText(media.caption)
+  const text=policy.mediaText(media.caption)
   const eventId=envelope.eventId ?? (hostId ? 'onebot-host:'+hostId : null)
   if (media.kind==='quote') return text ? {text,eventId} : null
-  if (!mediaInfo(media)) return null
+  if (!policy.mediaInfo(media)) return null
   return {text,eventId,media:attachment(media.kind,media.quote?.trusted===false ? media.quote.text : undefined)}
 }
 
@@ -72,12 +77,13 @@ export function humanInput(windowId,msg,route,text) {
   // 旧 QQ 消息号已有 onebot: 前缀，网页自定义编号不能占用它。
   const eventId=typeof msg.id==='string' && /^(?:onebot|onebot-host|web):/u.test(msg.id) ? 'web:'+msg.id : msg.id
   if (!image) {
-    if (annotation.test(text) && !mediaText(text.replace(annotation,''))) return null
+    if (annotation.test(text) && (!policy || !policy.mediaText(text.replace(annotation,'')))) return null
     return text ? {text,eventId} : null
   }
+  if (!policy) return null
   const caption=captionOf(blocks,b=>b.text)
   const description=image.description ?? image.alt
-  return {text:mediaText(caption),eventId,media:attachment('image',description===image.attachment.name ? undefined : description)}
+  return {text:policy.mediaText(caption),eventId,media:attachment('image',description===image.attachment.name ? undefined : description)}
 }
 
 // 撤回只认宿主交给该 Agent 的同一份 QQ 记录，不从正文提取发送者或消息号。

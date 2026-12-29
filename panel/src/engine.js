@@ -14,7 +14,6 @@
 
 import { join, dirname } from 'node:path'
 import { randomInt } from 'node:crypto'
-import { modelId } from '../engine/src/core/aux-model.js'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
@@ -629,7 +628,7 @@ export class EngineHost {
         }
         // 尚未授权时也不能把网址、密钥或任意参数当成渠道和型号落盘。
         for (const [key,limit] of [['auxHostProvider',80],['auxModel',100]]) {
-          if (Object.hasOwn(patch,key) && patch[key]!=='' && !modelId(patch[key],limit)) throw new Error('invalid-aux')
+          if (Object.hasOwn(patch,key) && patch[key]!=='' && !this.brain.auxModelId?.(patch[key],limit)) throw new Error('invalid-aux')
         }
         patch = { ...patch }
         // 换目的地不能沿用旧的勾选。允许清除不可用渠道的授权。

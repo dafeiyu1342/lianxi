@@ -3657,8 +3657,22 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-ops-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .lx-ops-filter .lx-select{flex:1;min-width:128px;min-height:44px;font-size:16px}
 .lx-ops button,.lx-aux button{min-height:44px}
-.lx-page .lx-aux .lx-ops-filter .lx-input{flex:1;min-width:130px;max-width:none;min-height:44px;font-size:16px}
+.lx-page .lx-aux .lx-ops-filter .lx-input{flex:1;min-width:112px;max-width:none;min-height:44px;font-size:16px;text-align:start}
 .lx-page .lx-aux .lx-select,.lx-page .lx-ops .lx-select{width:100%;max-width:none}
+.lx-page .lx-aux .lx-ops-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}
+.lx-aux .lx-ops-filter>.lx-row-label{grid-column:1/-1}
+.lx-page .lx-aux .lx-ops-filter :is(input,select){min-width:0;width:100%}
+.lx-aux .lx-ops-filter .lx-light-act{min-width:90px;padding-inline:10px}
+.lx-aux .lx-row:last-child{border-bottom:0}
+.lx-aux .lx-dialog-body,.lx-ops .lx-dialog-body{white-space:pre-line;overflow-wrap:anywhere;max-height:49dvh;overflow:auto;font-size:14px}
+.lx-page :is(.lx-aux,.lx-ops) dialog.lx-dialog::backdrop,.lx-page :is(.lx-aux,.lx-ops) .lx-dialog-backdrop{backdrop-filter:none}
+.lx-page .lx-aux .lx-dialog{border-top-color:var(--lx-accent)}
+.lx-page .lx-aux .lx-button-danger{color:var(--lx-accent);border-color:var(--lx-accent);background:var(--lx-accent-soft)}
+.lx-page [data-lianxi-edit-aux]{display:inline-flex;align-items:center;gap:4px;font-size:13px;padding:8px 12px;min-height:44px}
+@media (min-width:900px){
+  .lx-page .lx-aux .lx-ops-filter{grid-template-columns:104px minmax(0,1fr) auto}
+  .lx-aux .lx-ops-filter>.lx-row-label{grid-column:auto}
+}
 .lx-aux [data-lianxi-aux-purpose]{border-top:1px solid var(--lx-line);padding-top:6px}
 .lx-aux .lx-row-label,.lx-page [data-lianxi-route] .lx-row-hint{overflow-wrap:anywhere;white-space:normal}
 .lx-page [data-lianxi-route] .lx-ops-row strong{flex:1;min-width:0}
@@ -9970,7 +9984,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return h('section',{className:'lx-section lx-aux',hidden:!active,'data-lianxi-group':'aux'},
         h('h3',{className:'lx-section-title'},t('prefs.aux')),
         h('p',{className:'lx-sub'},tr('scope')),
-        h('div',{className:'lx-ops-filter'},
+        h('div',{className:'lx-ops-filter'},h('span',{className:'lx-row-label'},tr('channel')),
           h('select',{className:'lx-select','aria-label':tr('channel'),'data-lianxi-aux':'channel',
             value:provider,disabled:busy||conflict||!providers,onChange:e=>change('auxHostProvider',e.target.value)},
             h('option',{value:''},tr('choose')),
@@ -9979,7 +9993,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button',{type:'button',className:'lx-light-act','data-lianxi-aux':'reload',disabled:busy||!providers,
             onClick:()=>setDirectory(n=>n+1)},t('ops.refresh'))),
         providers && !list && (provider || !providers.length) && h('p',{className:'lx-sub',role:'status'},tr(provider?'missing':'empty')),
-        h('div',{className:'lx-ops-filter'},
+        h('div',{className:'lx-ops-filter'},h('span',{className:'lx-row-label'},t('settings.model.name')),
           h('input',{className:'lx-input',type:'text',maxLength:100,autoComplete:'off',spellCheck:false,
             disabled:busy||conflict||!provider,'data-lianxi-aux':'model','aria-label':t('settings.model.name'),
             placeholder:t('settings.model.namePlaceholder'),value:typeof value.auxModel==='string'?value.auxModel:undefined,
@@ -9987,7 +10001,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button',{type:'button',className:'lx-light-act','data-lianxi-aux':'fetch',disabled:busy||!list||requesting||conflict,
             onClick:fetchList},t(requesting?'settings.model.fetchingModels':'settings.model.fetchModels'))),
         models.length>0 && h('select',{className:'lx-select','aria-label':t('settings.model.pick'),'data-lianxi-aux':'pick',
-          value:models.includes(value.auxModel)?value.auxModel:'',disabled:busy||conflict,onChange:e=>change('auxModel',e.target.value)},
+          value:'',disabled:busy||conflict,onChange:e=>{change('auxModel',e.target.value);setChoices(null)}},
           h('option',{value:'',disabled:true},t('settings.model.pick')),models.map(id=>h('option',{key:id,value:id},id))),
         number('auxMaxTokens','max'),
         !validId ? h('p',{className:'lx-notice',role:'alert'},tr('invalidId'))
@@ -10009,7 +10023,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               setConfirm(permission.current)
             }},tr('save'))),
         confirm && active && !cannotSave && h(ConfirmDialog,{title:tr('approve'),
-          body:tr('confirm',{provider,model:value.auxModel})+' '+approval.map(k=>tr(k.toLowerCase())+' · '+tr(k.toLowerCase()+'Send')).join(' '),
+          body:tr('confirm',{provider,model:value.auxModel})+'\n\n'+approval.map(k=>tr(k.toLowerCase())+' · '+tr(k.toLowerCase()+'Send')).join('\n'),
           confirmLabel:tr('approveSave'),cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>save(confirm)}))
     }
 
@@ -10024,7 +10038,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return h('div',{className:'lx-ops-block','data-lianxi-route-usage':true},
         h('div',{className:'lx-pref-limit'},
           h('h4',null,tr(buckets.length?'meter':'routeTitle')),
-          h('button',{className:'lx-pref-jump',type:'button',onClick:onEdit,'data-lianxi-edit-aux':true},
+          h('button',{className:'lx-light-act',type:'button',onClick:onEdit,'data-lianxi-edit-aux':true},
             t('prefs.aux'),h(Glyph,{name:'chevron',size:15}))),
         buckets.map(k=>h('div',{key:k,className:'lx-ops-row','data-lianxi-aux-limit':k},tr(k),
           h('strong',null,number(record[k].used)+' / '+number(record[k].limit)))),
@@ -10393,7 +10407,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const icons = {
         model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
         image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
-        archive:'storage', backup:'restore', retention:'time', diagnostics:'gauge', aux:'nodes',
+        archive:'storage', backup:'restore', retention:'time', diagnostics:'pulse', aux:'cloud',
       }
       const showAux=owner && auxFields.every(key=>Object.hasOwn(config,key))
       const SETTINGS_SEARCH_ITEMS = [

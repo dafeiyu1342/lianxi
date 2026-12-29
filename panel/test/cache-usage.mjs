@@ -264,7 +264,7 @@ test('辅助模型按需读取渠道，授权明示范围，换模型不沿用�
   assert.equal(sw('sleep').props['aria-checked'],false)
   await click(button('save'))
   assert.equal(patches.length,0)
-  assert.match(text(f.find('dialog','confirm')),/local-a.*listed.*引文/)
+  assert.match(text(f.find('dialog','confirm')),/local-a.*listed.*引文/s)
   await click(f.find('confirm','cancel'))
   await click(sw('sleep'))
   await click(button('save'))

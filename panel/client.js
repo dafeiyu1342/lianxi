@@ -927,6 +927,43 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.failed': '未能切换工作模式，请稍后再试。',
       'prefs.model': '对话模型',
       'prefs.budget': '调用预算',
+      'prefs.presets': '场景预设',
+      'preset.scope': '只改后台预算，所有开关和模型选择保持原样。',
+      'preset.economy': '节省调用',
+      'preset.quiet': '少打扰',
+      'preset.economyHint': '日常最多 12 次，睡眠整理最多 3 次。已有更低上限时保留原值。',
+      'preset.quietHint': '主动拟稿份额降为 0，约定提醒也会暂停拟稿。已移交的消息不受影响。',
+      'preset.calls': '每日上限（次）',
+      'preset.before': '当前',
+      'preset.after': '应用后',
+      'preset.daily': '日常总额',
+      'preset.judge': '情绪判读',
+      'preset.speak': '主动拟稿',
+      'preset.muse': '走神与写作',
+      'preset.sleep': '睡眠整理',
+      'preset.auxSleep': '辅助整理',
+      'preset.share': '主动份额',
+      'preset.total': '后台合计上限',
+      'preset.unlimited': '不限',
+      'preset.shared': '判读、主动拟稿和走神共用日常总额。随笔和技能复盘也占走神额度。',
+      'preset.judgeCap': '辅助判读另限 {n} 次，取它和日常上限中的较低值。',
+      'preset.sleepCap': '辅助整理另限 {n} 次，即使睡眠预算不限也受此限制。',
+      'preset.sleepRule': '睡眠预算另计，0 表示不限。任一适用额度不足时，相关请求会停止。',
+      'preset.reset': '每天午夜按 {zone} 换日。应用或撤销不会清空今天的用量。',
+      'preset.system': '宿主系统时区',
+      'preset.price': 'DSH 对话单独计量，绘图、搜索、向量服务和连接测试不在表内。单价未知，调用次数不能换算成账单。',
+      'preset.off': '后台模型当前已停用。这里只预览预算，不会打开模型。',
+      'preset.apply': '应用预设',
+      'preset.approve': '确认应用',
+      'preset.undo': '撤销上次应用',
+      'preset.restore': '确认撤销',
+      'preset.restoreHint': '将恢复上一次的预算，可能增加调用次数和费用。',
+      'preset.saved': '已应用。离开设置或再次修改配置前，可以撤销。',
+      'preset.restored': '已恢复上一次的预算。',
+      'preset.same': '当前设置已符合这个预设。',
+      'preset.invalid': '预算数据缺失或超出可恢复范围，请先在调用预算中核对。',
+      'preset.stale': '设置已变化，请重新核对预览。',
+      'preset.failed': '保存未确认，请重新读取设置后再核对。',
       'prefs.back': '全部设置',
       'prefs.usage': '今日已用 {used} / {limit} 次',
       'prefs.limit': '每日上限 {limit} 次',
@@ -2167,6 +2204,43 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.failed': 'Could not change work mode. Please try again.',
       'prefs.model': 'Chat model',
       'prefs.budget': 'Budget',
+      'prefs.presets': 'Usage presets',
+      'preset.scope': 'Only background budgets change. Models and switches stay the same.',
+      'preset.economy': 'Fewer calls',
+      'preset.quiet': 'Quiet mode',
+      'preset.economyHint': 'Cap daily calls at 12 and sleep processing at 3. Keep any lower limits.',
+      'preset.quietHint': 'Set the outreach share to 0. This pauses drafting, including reminders. Messages already handed off are unaffected.',
+      'preset.calls': 'Calls per day',
+      'preset.before': 'Current',
+      'preset.after': 'Proposed',
+      'preset.daily': 'Daily budget',
+      'preset.judge': 'Assessment',
+      'preset.speak': 'Outreach drafts',
+      'preset.muse': 'Reflection and writing',
+      'preset.sleep': 'Sleep processing',
+      'preset.auxSleep': 'Auxiliary processing',
+      'preset.share': 'Outreach share',
+      'preset.total': 'Background cap',
+      'preset.unlimited': 'Unlimited',
+      'preset.shared': 'Assessment, outreach drafts and reflection share the daily budget. Writing and skill review use the reflection share.',
+      'preset.judgeCap': 'Auxiliary assessment uses the lower of {n} calls and the daily cap.',
+      'preset.sleepCap': 'Auxiliary processing is also capped at {n} calls, even with unlimited sleep processing.',
+      'preset.sleepRule': 'Sleep has a separate budget. Zero means unlimited. A request stops if any applicable budget is insufficient.',
+      'preset.reset': 'Counts reset at midnight in {zone}. Applying or undoing a preset keeps today’s usage.',
+      'preset.system': 'the host time zone',
+      'preset.price': 'DSH chat is metered separately. Images, search, embeddings and connection tests are excluded. Unit prices are unknown, so counts cannot predict a bill.',
+      'preset.off': 'Background models are off. Applying a budget will not enable them.',
+      'preset.apply': 'Apply preset',
+      'preset.approve': 'Confirm',
+      'preset.undo': 'Undo last change',
+      'preset.restore': 'Confirm undo',
+      'preset.restoreHint': 'Restoring the previous budget may increase usage and cost.',
+      'preset.saved': 'Applied. Undo is available until you leave settings or change the configuration.',
+      'preset.restored': 'Previous budget restored.',
+      'preset.same': 'This preset already matches your budget.',
+      'preset.invalid': 'Some limits are missing or cannot be restored. Check the budget first.',
+      'preset.stale': 'Settings changed. Check the updated preview.',
+      'preset.failed': 'Save unconfirmed. Reload settings and check the current limits.',
       'prefs.back': 'All settings',
       'prefs.usage': 'Used {used} / {limit} today',
       'prefs.limit': '{limit} calls per day',
@@ -3683,6 +3757,30 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-ops-row{display:flex;gap:12px;align-items:baseline;justify-content:space-between;color:var(--lx-muted);font-size:14px;overflow-wrap:anywhere}
 .lx-ops-row strong{color:var(--lx-ink);flex-shrink:0;font-weight:600}
 .lx-ops-block h4 strong{color:var(--lx-accent)}
+.lx-presets{min-width:0;font-variant-numeric:tabular-nums}
+.lx-presets .lx-sub{font-size:13px;line-height:1.65}
+.lx-preset-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-block:5px 0;padding:4px;background:var(--lx-bg);border-radius:16px}
+.lx-page .lx-preset-options button{padding:8px 6px;border:1px solid transparent;border-radius:13px;background:transparent;color:var(--lx-muted);font-size:14px;font-weight:550}
+.lx-page .lx-preset-options button[aria-pressed=true]{background:var(--lx-card);border-color:var(--lx-line);color:var(--lx-accent)}
+.lx-preset-limits{table-layout:fixed;width:100%;border-collapse:collapse;margin-block:4px;font-size:14px}
+.lx-preset-limits :is(th,td){text-align:end;padding:6px 5px;overflow-wrap:anywhere;vertical-align:middle;color:var(--lx-ink);border-bottom:1px solid var(--lx-line);font-weight:450}
+.lx-preset-limits th:first-child{width:42%;text-align:start;padding-inline-start:1px}
+.lx-preset-limits tr[data-part=true] th{padding-inline-start:12px;color:var(--lx-muted);font-size:13px}
+.lx-preset-limits thead th{color:var(--lx-muted);font-size:13px}
+.lx-preset-limits [data-changed=true] td:last-child{background:var(--lx-accent-soft);color:var(--lx-accent);font-weight:650;padding-inline-end:6px}
+.lx-preset-limits tbody tr:last-child>*{border:none;font-weight:650}
+.lx-preset-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:4px 10px}
+.lx-page .lx-presets button{min-width:44px;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+.lx-page .lx-presets .lx-dialog-backdrop,.lx-page .lx-presets dialog.lx-dialog::backdrop{backdrop-filter:none}
+.lx-page .lx-presets .lx-dialog{border-top-color:var(--lx-accent)}
+.lx-page .lx-presets .lx-dialog-body{white-space:pre-line;font-size:14px;overflow-wrap:anywhere;max-height:48dvh;overflow:auto}
+.lx-page .lx-presets .lx-dialog-actions{flex-wrap:wrap}
+.lx-page .lx-presets .lx-button-danger{color:var(--lx-accent);background:var(--lx-accent-soft);border-color:var(--lx-accent)}
+@media(prefers-reduced-motion:no-preference){
+  .lx-presets,.lx-preset-limits,.lx-presets .lx-notice,.lx-presets .lx-dialog{animation:lxStatusReveal .18s ease-out}
+  .lx-presets button{transition:transform .14s,opacity .14s}
+  .lx-presets button:not(:disabled):active{transform:scale(.98)}
+}
 @media(prefers-reduced-motion:no-preference){
   .lx-ops-results,.lx-aux .lx-notice{animation:lxStatusReveal .18s ease-out}
   .lx-ops button,.lx-aux button{transition:transform .14s,opacity .14s}
@@ -9030,13 +9128,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             'data-lianxi-budget-action':'save-'+name,onClick:()=>commit(true)},tr(conflict?'replace':'saveLimit'))))
     }
 
+    const budgetShares=value=>({muse:.4,speak:.2,sleep:.2,feel:.2,...value})
+
     // 先在本页完成份额之间的调整，只向宿主发送实际改过的项。
     function BudgetShares({value,pending,onSave,t}) {
       const [edits,setEdits]=useState({})
       const [result,setResult]=useState(null)
       const saving=useRef(false)
       const tr=(key,args)=>t('settings.budget.'+key,args)
-      const stored={muse:.4,speak:.2,sleep:.2,feel:.2,...value}
+      const stored=budgetShares(value)
       const keys=['muse','speak','sleep','feel']
       const raw=key=>edits[key] ? edits[key].text : String(stored[key])
       const invalid=key=>!raw(key) || !Number.isFinite(Number(raw(key))) || Number(raw(key))<0 || Number(raw(key))>1
@@ -9842,6 +9942,131 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }))
     }
 
+    // 仅允许预设和撤销触碰这三个预算值。模型、凭据和授权都不进入预览快照。
+    function presetPatch(before,after) {
+      const patch={}
+      if (before.daily!==after.daily) patch.dailyLimit=after.daily
+      if (before.sleep!==after.sleep) patch.llmLimits={sleep:after.sleep}
+      if (before.share!==after.share) patch.bucketShares={speak:after.share}
+      return patch
+    }
+
+    function ScenePresets({t,config,active,revision,latest,pending,onSave}) {
+      const [mode,setMode]=useState('economy')
+      const [confirm,setConfirm]=useState(null)
+      const [undo,setUndo]=useState(null)
+      const [notice,setNotice]=useState(null)
+      const permission=useRef(null)
+      const saving=useRef(null)
+      const dismiss=()=>{permission.current=null;setConfirm(null)}
+      useEffect(()=>()=>{permission.current=null;saving.current=null},[])
+      useEffect(()=>{
+        if (confirm && (!active || pending || confirm.revision!==revision)) {
+          dismiss()
+          if (active) setNotice('stale')
+        }
+        if (undo && !pending && (undo.revision!==revision || undo.epoch!==statusHub.accessEpoch())) {
+          setUndo(null)
+          setNotice('stale')
+        }
+      },[active,pending,revision,confirm,undo])
+      if (!active) return null
+
+      const tr=(key,args)=>t('preset.'+key,args)
+      const shares=budgetShares(config.bucketShares)
+      const before={daily:config.dailyLimit,sleep:config.llmLimits?.sleep,share:shares.speak}
+      const after=mode==='quiet' ? {...before,share:0} : {...before,
+        daily:Math.min(12,before.daily),sleep:before.sleep===0 ? 3 : Math.min(3,before.sleep)}
+      const limit=(v,min=1)=>Number.isSafeInteger(v) && v>=min && v<=999
+      const judgeAux=config.auxJudgeEnabled===true, sleepAux=config.auxSleepEnabled===true
+      const valid=limit(before.daily) && limit(before.sleep,0) &&
+        (!judgeAux || limit(config.auxJudgeLimit)) && (!sleepAux || limit(config.auxSleepLimit)) &&
+        Object.values(shares).every(n=>Number.isFinite(n) && n>=0 && n<=1) &&
+        Object.values(shares).reduce((n,x)=>n+x,0)<=1+1e-9
+      const locked=pending || !valid || !Number.isSafeInteger(revision)
+      const matches=undo && undo.revision===revision && undo.epoch===statusHub.accessEpoch()
+      const changed=Object.keys(presetPatch(before,after)).length>0
+
+      function limits({daily,sleep,share}) {
+        // 与 core/llm.js 的 bucketLimit 同步。正份额保底一次，精确的整数不丢失一格。
+        const cap=ratio=>{
+          if (ratio===0) return 0
+          const n=Math.floor(daily*ratio)
+          return Math.max(1,(n+1)/daily===ratio ? n+1 : n)
+        }
+        const judge=judgeAux ? Math.min(daily,config.auxJudgeLimit) : daily
+        const night=sleep===0 ? Infinity : sleep
+        const effective=sleepAux ? Math.min(night,config.auxSleepLimit) : night
+        return {daily,judge,speak:cap(share),muse:cap(shares.muse),sleep:night,
+          ...(sleepAux && {auxSleep:effective}),total:daily+effective}
+      }
+      const show=n=>n===Infinity ? tr('unlimited') : String(n)
+      const from=limits(before), to=limits(after)
+      function review(restore) {
+        if (locked || saving.current || (restore ? !matches : !changed) || latest.current!==revision) return
+        const target=restore ? undo.previous : after
+        const next=limits(target)
+        const diff=Object.keys(from).filter(key=>from[key]!==next[key])
+          .map(key=>tr(key)+'  '+show(from[key])+' → '+show(next[key]))
+        if (before.share!==target.share) diff.unshift(tr('share')+'  '+before.share+' → '+target.share)
+        const ticket={revision,epoch:statusHub.accessEpoch(),restore,previous:before,
+          patch:presetPatch(before,target),diff}
+        permission.current=ticket
+        setConfirm(ticket)
+      }
+      async function save(ticket) {
+        if (locked || saving.current || permission.current!==ticket ||
+            ticket.epoch!==statusHub.accessEpoch() || latest.current!==ticket.revision) return
+        dismiss()
+        saving.current=ticket
+        const ok=await onSave(ticket.patch)
+        if (saving.current!==ticket) return
+        saving.current=null
+        if (ticket.epoch!==statusHub.accessEpoch()) return
+        const version=latest.current
+        if (!ok || !Number.isSafeInteger(version) || version===ticket.revision) {
+          setNotice(version!==ticket.revision ? 'stale':'failed')
+          return
+        }
+        setUndo(ticket.restore ? null : {revision:version,epoch:ticket.epoch,previous:ticket.previous})
+        setNotice(ticket.restore?'restored':'saved')
+      }
+      const hint=tr(mode+'Hint')
+      const feedback=!valid ? 'invalid' : notice || (!changed ? 'same' : null)
+      return h('section',{className:'lx-section lx-presets','data-lianxi-group':'presets'},
+        h('h3',{className:'lx-section-title'},t('prefs.presets')),
+        h('p',{className:'lx-sub'},tr('scope')),
+        h('div',{className:'lx-preset-options',role:'group','aria-label':t('prefs.presets')},
+          ['economy','quiet'].map(id=>h('button',{type:'button',key:id,'data-lianxi-preset':id,
+            'aria-pressed':mode===id,disabled:pending,onClick:()=>{dismiss();setMode(id);setNotice(null)}},tr(id)))),
+        h('p',{className:'lx-sub','aria-live':'polite'},hint),
+        valid && before.share!==after.share && h('p',{className:'lx-sub'},tr('share')+'  '+before.share+' → '+after.share),
+        (config.engineEnabled===false || config.modelEnabled===false) && h('p',{className:'lx-notice'},tr('off')),
+        valid && h('table',{className:'lx-preset-limits',key:mode},
+          h('thead',null,h('tr',null,['calls','before','after'].map(key=>h('th',{scope:'col',key},tr(key))))),
+          h('tbody',null,Object.keys(from).map(key=>h('tr',{key,'data-lianxi-preset-limit':key,
+            'data-changed':from[key]!==to[key],'data-part':['judge','speak','muse','auxSleep'].includes(key)},
+            h('th',{scope:'row'},tr(key)),h('td',null,show(from[key])),h('td',null,show(to[key])))))),
+        feedback && h('p',{className:'lx-notice',role:'status','data-lianxi-preset-notice':feedback},tr(feedback)),
+        h('div',{className:'lx-preset-actions'},
+          h('button',{type:'button',className:'lx-primary','data-lianxi-preset':'apply',
+            disabled:locked || !changed,onClick:()=>review(false)},tr('apply')),
+          matches && h('button',{type:'button',className:'lx-light-act','data-lianxi-preset':'undo',
+            disabled:locked,onClick:()=>review(true)},tr('undo'))),
+        h('div',{className:'lx-ops-block'},
+          h('p',{className:'lx-sub'},tr('shared')),
+          valid && judgeAux && h('p',{className:'lx-sub'},tr('judgeCap',{n:config.auxJudgeLimit})),
+          h('p',{className:'lx-sub'},tr('sleepRule')),
+          valid && sleepAux && h('p',{className:'lx-sub'},tr('sleepCap',{n:config.auxSleepLimit})),
+          h('p',{className:'lx-sub'},tr('reset',{zone:config.timezone || tr('system')})),
+          h('p',{className:'lx-sub'},tr('price'))),
+        confirm && !locked && confirm.revision===revision && h(ConfirmDialog,{
+          title:confirm.restore?tr('undo'):tr(mode),
+          body:[confirm.restore?tr('restoreHint'):hint,'',...confirm.diff].join('\n'),
+          confirmLabel:tr(confirm.restore?'restore':'approve'),cancelLabel:t('settings.confirm.cancel'),
+          onCancel:dismiss,onConfirm:()=>save(confirm)}))
+    }
+
     const auxFields=['auxHostProvider','auxModel','auxMaxTokens','auxJudgeLimit','auxSleepLimit','auxJudgeEnabled','auxSleepEnabled']
     const auxNumbers=['auxMaxTokens','auxJudgeLimit','auxSleepLimit']
     function AuxModel({t,config,revision,pending,active,onSave}) {
@@ -10407,15 +10632,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const icons = {
         model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
         image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
-        archive:'storage', backup:'restore', retention:'time', diagnostics:'pulse', aux:'cloud',
+        archive:'storage', backup:'restore', retention:'time', diagnostics:'pulse', aux:'cloud', presets:'sliders',
       }
       const showAux=owner && auxFields.every(key=>Object.hasOwn(config,key))
+      const showPresets=owner && Number.isSafeInteger(checkedRevision) && config.llmLimits?.sleep!==undefined
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
         { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget daily quota willpower sleep cache hit tokens 预算 每日调用上限 额度 意志力 睡眠 缓存 命中率',
           advanced: 'daily allocation bucket share 分桶 份额 每日额度分配' },
+        ...(showPresets?[{id:'presets',pane:'core',title:t('prefs.presets'),hints:'usage presets reduce cost quiet limits 调用次数 场景预设 节省 少打扰 费用'}]:[]),
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key channel 模型 服务商 接口渠道 密钥 连接 测试调用',
           advanced: 'advanced headers token temperature timeout 高级参数 请求头 温度 超时 最大输出 单次输出上限' },
         ...(showAux?[{id:'aux',pane:'ai',title:t('prefs.aux'),hints:'auxiliary model routing DSH 分工 第二模型 双模型 辅助渠道 判读 睡眠 后台 限额'}]:[]),
@@ -10695,6 +10922,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onCommit: (next) => apply({ timezone: next ? next : null }),
             }),
           ),
+
+          showPresets && h(ScenePresets,{t,config,active:current.id==='presets',revision:checkedRevision,
+            latest:configRevisionRef,pending:targetPending,onSave:saveChecked}),
 
           // 预算
           owner && h('section', { className: 'lx-section', 'data-lianxi-group': 'budget', hidden: current.id !== 'budget' },

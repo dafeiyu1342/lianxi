@@ -398,3 +398,159 @@ test('诊断和辅助渠道读取超时可以手动重试',async()=>{
     React.unmountAll()
   }
 })
+
+async function presetFixture(overrides={},owner=true) {
+  let revision=17
+  const config={engineEnabled:true,modelEnabled:true,dailyLimit:30,llmLimits:{sleep:10},willpowerLimit:8,
+    bucketShares:{muse:.4,speak:.2,sleep:.2,feel:.2},auxSleepEnabled:false,auxJudgeEnabled:false,
+    modelJudgeEnabled:true,speakEnabled:true,autoEssayEnabled:false,skillAutoAdoptEnabled:false,
+    chatModel:'unchanged',...overrides}
+  const writes=[]
+  const f=await fixture(owner,(url,init)=>{
+    if (!url.endsWith('/config')) return
+    if (init.method==='POST') {
+      const body=JSON.parse(init.body)
+      writes.push(body)
+      if (body.configRevision!==revision) return Response.json({ok:false,reason:'stale',configRevision:revision},{status:409})
+      const {bucketShares,llmLimits,...rest}=body.patch
+      Object.assign(config,rest)
+      if (bucketShares) Object.assign(config.bucketShares,bucketShares)
+      if (llmLimits) Object.assign(config.llmLimits,llmLimits)
+      revision++
+    }
+    return Response.json({ok:true,config,configRevision:revision,...(owner && {secret:{configured:false}})})
+  })
+  const button=id=>f.find('preset',id)
+  const values=id=>f.find('preset-limit',id).children.slice(1).map(text)
+  async function settle(){
+    f.render()
+    await new Promise(resolve=>setImmediate(resolve))
+    f.render()
+  }
+  async function click(node){
+    assert.ok(node)
+    assert.ok(!node.props.disabled)
+    node.props.onClick()
+    await settle()
+  }
+  function update(change={},notify=true){
+    Object.assign(config,change)
+    revision++
+    if (notify) f.frame(undefined,owner,0,{configRevision:revision,config:{}})
+  }
+  function revoke() {
+    owner=false
+    f.frame(undefined,false,0,{configRevision:revision})
+  }
+  return {f,config,writes,button,values,settle,click,update,revoke}
+}
+
+test('预设只对所有者开放，切换和取消不写配置，重放过期确认无效',async()=>{
+  const guest=await presetFixture({},false)
+  assert.equal(guest.f.find('setting-link','presets'),undefined)
+  const {f,writes,button,click,settle}=await presetFixture()
+  const calls=f.requests.length
+  await click(f.find('setting-link','presets'))
+  assert.match(text(f.find('group','presets')),/单价/)
+  await click(button('quiet'))
+  await click(button('apply'))
+  const old=f.find('confirm','accept').props.onClick
+  await click(f.find('confirm','cancel'))
+  old()
+  await settle()
+  await click(button('economy'))
+  f.locale('en')
+  assert.match(text(f.find('group','presets')),/DSH/)
+  await click(button('apply'))
+  const late=f.find('confirm','accept').props.onClick
+  await click(f.find('settings-back',true))
+  late()
+  await settle()
+  assert.equal(f.requests.length,calls)
+  assert.equal(writes.length,0)
+})
+
+test('节省预设只下调限额，睡眠 0 为不限，辅助上限取交集，撤销也要再次确认',async()=>{
+  const {f,writes,config,button,click,values,settle}=await presetFixture({
+    llmLimits:{sleep:0},auxJudgeEnabled:true,auxJudgeLimit:18,auxSleepEnabled:true,auxSleepLimit:7})
+  const initial=structuredClone(config)
+  await click(f.find('setting-link','presets'))
+  assert.deepEqual(values('daily'),['30','12'])
+  assert.deepEqual(values('speak'),['6','2'])
+  assert.deepEqual(values('muse'),['12','4'])
+  assert.deepEqual(values('judge'),['18','12'])
+  assert.deepEqual(values('sleep'),['不限','3'])
+  assert.deepEqual(values('auxSleep'),['7','3'])
+  assert.deepEqual(values('total'),['37','15'])
+  await click(button('apply'))
+  assert.equal(writes.length,0)
+  const accept=f.find('confirm','accept').props.onClick
+  accept();accept()
+  await settle()
+  assert.deepEqual(writes,[{patch:{dailyLimit:12,llmLimits:{sleep:3}},configRevision:17}])
+  await click(f.find('setting-link','budget'))
+  await click(f.find('setting-link','presets'))
+  await click(button('undo'))
+  assert.match(text(f.find('dialog','confirm')),/不限/)
+  await click(f.find('confirm','cancel'))
+  assert.equal(writes.length,1)
+  await click(button('undo'))
+  await click(f.find('confirm','accept'))
+  assert.deepEqual(writes[1],{patch:{dailyLimit:30,llmLimits:{sleep:0}},configRevision:18})
+  assert.deepEqual(config,initial)
+  assert.equal(button('undo'),undefined)
+})
+
+test('少打扰只改主动份额，零份额、超小正份额和小数取整与引擎一致',async()=>{
+  const {createLLM}=await import('../engine/src/core/llm.js')
+  for(const [dailyLimit,speak,muse] of [[90,.7,.1],[7,.01,.45],[8,0,0],[1,.4,.1]]) {
+    const bucketShares={muse,speak,feel:0,sleep:0}
+    const original={...bucketShares}
+    const {f,button,values,click,writes,config}=await presetFixture({dailyLimit,bucketShares,llmLimits:{sleep:0}})
+    const limits=createLLM({dailyLimit,bucketShares}).usage().buckets
+    await click(f.find('setting-link','presets'))
+    await click(button('quiet'))
+    assert.deepEqual(values('muse'),Array(2).fill(String(limits.muse.limit)))
+    assert.deepEqual(values('speak'),[String(limits.speak.limit),'0'])
+    assert.deepEqual(values('total'),['不限','不限'])
+    if (!speak) {assert.ok(button('apply').props.disabled);continue}
+    await click(button('apply'))
+    assert.match(text(f.find('dialog','confirm')),/提醒/)
+    await click(f.find('confirm','accept'))
+    assert.deepEqual(writes,[{patch:{bucketShares:{speak:0}},configRevision:17}])
+    assert.deepEqual(config.bucketShares,{...original,speak:0})
+    await click(button('undo'));await click(f.find('confirm','accept'))
+    assert.deepEqual(config.bucketShares,original)
+  }
+})
+
+test('已有限额更低时不提额，不把无效配置伪装成可撤销的预设',async()=>{
+  for(const current of [{dailyLimit:4,llmLimits:{sleep:1}},{dailyLimit:0},{auxSleepEnabled:true,auxSleepLimit:null}]) {
+    const {f,button,click,writes}=await presetFixture(current)
+    await click(f.find('setting-link','presets'))
+    assert.equal(button('apply').props.disabled,true)
+    assert.equal(writes.length,0)
+  }
+})
+
+test('多窗更新、拒绝旧版本、撤权与撤销之前的配置变化均不覆盖新值',async()=>{
+  for(const mode of ['push','stale','revoke','undo']){
+    const {f,config,button,click,settle,update,writes,revoke}=await presetFixture()
+    await click(f.find('setting-link','presets'));await click(button('apply'))
+    if (mode==='undo'){await click(f.find('confirm','accept'));await click(button('undo'))}
+    const delayed=f.find('confirm','accept').props.onClick
+    if(mode==='revoke') revoke()
+    else update({dailyLimit:77},mode!=='stale')
+    await settle()
+    delayed()
+    await settle()
+    assert.equal(f.find('dialog','confirm'),undefined)
+    assert.equal(writes.length,mode==='undo'||mode==='stale'?1:0)
+    if(mode==='revoke')assert.equal(f.find('setting-link','presets'),undefined)
+    else {
+      assert.equal(config.dailyLimit,77)
+      assert.equal(button('undo'),undefined)
+      assert.match(text(f.find('group','presets')),/重新核对|已变化/)
+    }
+  }
+})

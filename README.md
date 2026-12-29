@@ -11,7 +11,7 @@
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
-  <a href="docs/design/PREVIEW-1.5.0-6.md">本版验收</a> ·
+  <a href="docs/design/PREVIEW-1.5.0-7.md">本版验收</a> ·
   <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -22,17 +22,22 @@
 
 ## 这次更新了什么
 
-**模型列表可以边加载边选。** 先显示本机已有的渠道，已选渠道优先取型号。其他渠道慢时，可以先用已经返回的候选，也可以手填模型名。
+**她收到图片了吗？** 网页发来的图片有了独立收件记录。纯图只确认类型，配文按原话处理。QQ 需要[配套桥接](integrations/onebot/README.md)才能区分图片、表情和手打占位符。鲢汐插件不会另传图片给视觉服务。
 
-**连发几句话，少等几次。** 同一处理步骤收到多条消息时，鲢汐仍逐条登记，只为最后一条有效新消息等待回复参考。已经收过的同号消息无需排在慢请求后面。
+**为什么没主动联系？** 打开「设置 → 记忆与维护 → 运行诊断」，按天查看判读超时、额度不足、静默时段等原因。拟稿、宿主成文、网关受理和设备送达分开显示。诊断只存最近七天的次数。
 
-**不同私聊可以同时判读。** 在「设置 → 情绪与表达」里可开启「独立私聊并行判读」。默认关闭。开启后，每次最多两个独立私聊同时等待判读，按原顺序记账。取消前已发出的请求仍可能收费。
+**哪些任务可以用另一个模型？** 「设置 → 工具与服务 → 辅助模型」可分别授权情绪判读与睡眠整理。默认都关闭。两项有独立日额，仍受原预算约束。辅助服务失败时不向其他服务转发。主聊、随笔、技能复盘和主动拟稿沿用已有路径。
 
-**切换模型时，旧消息留在原来的授权范围内。** 关闭判读期间的原话和对应回复不会在重开后补发给判读模型。本地记忆继续按原有规则保存和撤回。
+**夜间整理期间也能收件。** 定时整理分批提交。真人消息、撤回和叫醒可中断后续批次。大库同步写入整份快照时仍可能短暂停顿。
 
-**同一天只算一次。** 在“跟随系统”和同一时区之间切换，不再多算聊天日或重领当天的意志力次数。已有历史记录保持原样。
+<p align="center">
+  <img src="assets/settings-aux.png" width="40%" alt="辅助模型页，展示 DSH 渠道和两项独立授权">
+  <img src="assets/settings-diagnostics.png" width="40%" alt="七天运行诊断，展示文字判读和主动联系原因">
+</p>
 
-[性能对照与验收范围](docs/design/PREVIEW-1.5.0-6.md) · [本版源码](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6) · [版本与分支](docs/design/BRANCH-STATUS.md)
+*图中为离线演示数据。辅助模型的判读开关仅在示例中开启。*
+
+[本版验证与限制](docs/design/PREVIEW-1.5.0-7.md) · [上一版提速与授权说明](docs/design/PREVIEW-1.5.0-6.md) · [版本与分支](docs/design/BRANCH-STATUS.md)
 
 ## 调整模型和预算
 
@@ -164,11 +169,11 @@
 
 使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 下载并解压 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。上一个版本为 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)。更早的版本有 [1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 使用 `local-lianxi-panel-1.5.0-preview.7.tgz` 或解压本版源码包。需要回退时可选择 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版继续使用数据库格式 9。由 `preview.7` 或 `preview.8` 升级无需迁表，更早的数据库会逐级升级。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版继续使用数据库格式 9。由 `1.5.0-preview.6` 升级无需迁表，更早的数据库会逐级升级。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 

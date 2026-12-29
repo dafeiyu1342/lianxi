@@ -1,8 +1,12 @@
-# QQ 主动联系的隔离验证
+# QQ 主动联系与图片收件的隔离验证
 
 普通 QQ 入站沿用 [dsh-onebot-qq](https://github.com/mario841859784/dsh-onebot)。原版 0.12.1 会在断线时缓存普通回复文本，重连时无法逐条核对鲢汐的主动联系编号。因此本版面板只向已绑定原会话且能核对回执的适配器移交 QQ 主动稿。没有接线或原窗离线时，稿件留在引擎内等待有效窗口，不改投其他窗口。网页主动联系独立处理。
 
-以下步骤只用于**离线试验**。使用 DSH 0.3.0-rc.4、OneBot 0.12.1 及安装时配套的依赖。两个准备脚本校验受测代码，并且只写新目录。原包、运行中的服务、账号和聊天记录都无需改动。不要把副本放回原安装或共享原数据目录。
+以下步骤只用于**离线试验**。使用 DSH 0.3.0-rc.4 或 0.4.0-rc.1、OneBot 0.12.1 及安装时配套的依赖。两个准备脚本校验受测代码，并且只写新目录。原包、运行中的服务、账号和聊天记录都无需改动。不要把副本放回原安装或共享原数据目录。
+
+## 图片和撤回
+
+单独安装面板不会改写原桥。独立副本在识别本人输入后保留原始媒体类型、配文与来源校验所需的标识。普通入站图片不调用图片描述器。只有能核对原窗、原发送者与消息号的撤回通知才参与取消。手动桥接命令和宿主自身的视觉功能仍受各自配置控制。详见[图片与表情边界](../../docs/design/MEDIA-INPUT.md)。
 
 ## 复验
 
@@ -27,7 +31,7 @@
   done
   node integrations/onebot/prepare.mjs "$BOT_MODULES/dsh-onebot-qq" "$lab/onebot"
   node scripts/verify-agent-loop.mjs --root "$lab/dsh" --request-only
-  node panel/test/nerve-dsh.mjs --root "$lab/dsh" --onebot "$lab/onebot"
+  node panel/test/nerve-dsh.mjs --root "$lab/dsh" --onebot "$lab/onebot" --media
 )
 ```
 

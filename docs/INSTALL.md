@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版源码见 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-6.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版插件为 `local-lianxi-panel-1.5.0-preview.7.tgz`，上一版源码为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-7.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 ## 0. 你需要什么
 
@@ -17,10 +17,10 @@
 
 ## 1. 先在本地确认测试能过
 
-如果尚未下载源码，可在空目录的上一级执行以下命令。
+可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone --branch v1.5.0-preview.6 --single-branch https://github.com/dafeiyu1342/lianxi.git lianxi
+git clone lianxi-1.5.0-preview.7.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -70,6 +70,14 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 - **调用预算**可调整每日上限和睡眠独立预算。上限按回车或离开输入框保存。展开「每日额度分配」调整四项份额，合计不超过 1 后点「保存份额」。遇到其他窗口同时修改时，核对输入和现值后决定要保留哪一份。技能进化的独立限额仍在「技能」中。
 - **权限与审计**位于「记忆与维护」分组，写闸也在这里。
 
+### 辅助模型与运行诊断
+
+1. 在「设置 → 工具与服务 → 辅助模型」选择已配置的 DSH 渠道。点「获取列表」或手填该渠道的模型 ID。这里不填网址、密钥或请求头。手填型号由宿主在实际请求时核对。
+2. 默认判读与整理都使用原后台路径。可单独授权任一项。判读可能发送当轮文字和至多四段获准近文，整理可能发送符合条件的历史原话。核对确认框中的渠道、型号与用途，再点「授权并保存」。这一步不会进行付费试调用。
+3. 判读的辅助日额默认 30 次，另受日常总额约束。整理默认 10 次，另受睡眠预算约束。单次输出默认 800 个 token。更换目的地需重新授权，当日已用次数继续累计。辅助模型不可用时，判读使用本地规则，未完成的整理留待以后。已发出的请求可能计费。
+4. 在「调用预算」核对当前进程的分项统计。未报告缓存的数据单独显示。要停用某个用途，关闭它并保存即可，渠道离线时仍能撤权。详见[辅助模型的发送范围](design/AUX-MODEL.md)。
+5. 在「设置 → 记忆与维护 → 运行诊断」切换近七天与单日。清空前会要求确认。操作不删除记忆、审计、稿件或传送回执，也不恢复模型额度。旧窗口遇到版本冲突时先读回新配置。
+
 ### 选择缓存行为
 
 原版 DSH 0.3.0-rc.4、0.4.0-rc.1 已通过请求与摘要隔离验证。正常安装面板即可使用。插件按方法内容识别受测入口，只在当前实例临时接入。已识别的旧参考不进入后续请求和新摘要。旧对话和既有摘要不会被清除。其他版本或被改过的循环不能保证相同行为，请先做[宿主复验](../integrations/dsh/README.md)。
@@ -83,8 +91,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.6.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.6.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.7.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.7.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -141,6 +149,10 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 4. 升级首次启动会在同一个 SQLite 库创建表达反馈、主动联系和回复参数表。旧库无需上传或导出对话。降级请先停机，按下文恢复配套数据。仅回退两项回复参数可在「回复参数审批」页直接完成。
 
 详见[回复与联系的范围](design/CONTINUITY.md)。面板使用 DSH 的宿主身份。若宿主未提供可信的所有者身份，审批接口会拒绝访问。
+
+### 图片与表情
+
+网页使用 DSH 结构化图片附件。仅有图片时登记收件，不猜画面和情绪。带配文时只使用本人文字。QQ 端需要[独立 OneBot 适配副本](../integrations/onebot/README.md)才能验证原始分段与撤回。只安装 TGZ 不会替换 QQ 桥，也不会更改宿主已启用的视觉能力。见[各渠道边界](design/MEDIA-INPUT.md)。
 
 ### 网页与 QQ 如何共用同一个鲢汐
 

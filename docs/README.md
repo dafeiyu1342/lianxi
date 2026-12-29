@@ -3,6 +3,7 @@
 | 文档 | 内容 |
 |---|---|
 | [../AGENTS.md](../AGENTS.md) | 编程 Agent 与贡献者协作规范、提示词地图与同步铁律 |
+| [1.5.0-preview.7 验收](design/PREVIEW-1.5.0-7.md) | [后台分工](design/AUX-MODEL.md)、[图片收件](design/MEDIA-INPUT.md)、运行诊断与[分段整理](design/ALARM-SLICES.md) |
 | [1.5.0-preview.6 验收](design/PREVIEW-1.5.0-6.md) | 多条收件、独立私聊判读、模型目录和面板采样的延迟对照 |
 | [1.5.0-preview.5 验收](design/PREVIEW-1.5.0-5.md) | 转述和本人感受、多窗预算编辑、技能排队、随笔与画稿回执 |
 | [1.5.0-preview.4 验收](design/PREVIEW-1.5.0-4.md) | DSH 0.4 原生与程序化工具、凭据配对、技能复盘额度与历史升级 |

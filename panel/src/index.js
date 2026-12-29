@@ -655,6 +655,30 @@ export async function apply(ctx, config) {
     },
   }),'lianxi-panel: 所有者审计与备份检查')
 
+  // 打开诊断不重新计算整条审计链，也不向普通状态流发布计数。
+  function showDiagnostics(res,clear=false) {
+    const brain=engine.brain
+    if (typeof brain?.readDiagnostics!=='function') return sendJson(res,503,{ok:false,reason:'unsupported'})
+    let diagnostics
+    try {
+      if (clear) brain.clearDiagnostics()
+      diagnostics=brain.readDiagnostics()
+    } catch { return sendJson(res,500,{ok:false,reason:'diagnostics-unavailable'}) }
+    return sendJson(res,200,{ok:true,diagnostics})
+  }
+  const clearDiagnostics=ownerPost(engine,(_req,res,_peer,body)=>{
+    if (body.action!=='clear' || Object.keys(body).length!==1) return sendJson(res,400,{ok:false,reason:'bad-request'})
+    return showDiagnostics(res,true)
+  })
+  ctx.effect(()=>ctx.webServer.register({
+    kind:'exact', path:API_BASE+'/ops/diagnostics', auth:'required',
+    handler(req,res,peer) {
+      if (!owner(peer) || !sameOrigin(req)) return sendJson(res,403,{ok:false,reason:'forbidden'})
+      if (req.method==='GET') return showDiagnostics(res)
+      return clearDiagnostics(req,res,peer)
+    },
+  }),'lianxi-panel: 所有者运行诊断')
+
   // 状态路由：只读。给面板首屏用，也给 SSE 断线时兜底用。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

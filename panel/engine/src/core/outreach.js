@@ -161,8 +161,8 @@ export function contactDue(text, created, at, zone = null) {
   return today > target || (today === target && minuteIn(at, tz) >= rule.hour * 60 + rule.minute)
 }
 
-export function createOutreach({ store, config, experience, loop, now, affairStatus }) {
-  const delivery = createDelivery({ store, now })
+export function createOutreach({ store, config, experience, loop, now, affairStatus, diagnostics }) {
+  const delivery = createDelivery({ store, now, diagnostics })
   store.exec('CREATE TABLE IF NOT EXISTS contact_requests(memory_id TEXT PRIMARY KEY)')
   const read = store.prepare(`SELECT n.id, n.session AS windowId, n.content, n.created_at AS created
     FROM contact_requests r JOIN nodes n ON n.id = r.memory_id

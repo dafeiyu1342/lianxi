@@ -11,7 +11,7 @@ const text = n => n && typeof n === 'object' ? n.children.map(text).join(' ') : 
 const counts = (reported, unreported, input, cached) => ({ reported, unreported, input, cached })
 const sample = { dialogue: counts(4, 2, 800, 300), background: counts(1, 0, 70, 0) }
 
-async function fixture(owner = true) {
+async function fixture(owner = true, handler) {
   React.resetInstances()
   let factory, Settings, strings, push, tree, language = 'zh'
   const requests = []
@@ -25,6 +25,10 @@ async function fixture(owner = true) {
   const config = { engineEnabled: true, dailyLimit: 40, writeGate: 'warn' }
   const fetch = async (url, init) => {
     requests.push([url, init.method])
+    if (handler) {
+      const reply=handler(url,init)
+      if (reply) return reply
+    }
     if (url === '/api/lianxi/config') return Response.json({ok:true,config,configRevision:1,secret:owner ? {configured:false} : null})
     return Response.json({ok:false,reason:'unavailable'})
   }
@@ -36,9 +40,9 @@ async function fixture(owner = true) {
     }}})
   const render = () => { tree = React.renderToTree(Settings,{t}) }
   const find = (attr, value, parent = tree) => nodes(parent).find(n=>n.props['data-lianxi-'+attr]===value)
-  function frame(cacheUsage, allowed = owner, used) {
+  function frame(cacheUsage, allowed = owner, used, extra={}) {
     owner = allowed
-    const status = {config,configRevision:1,studio:allowed,cacheUsage,llm:{used}}
+    const status = {config,configRevision:1,studio:allowed,cacheUsage,llm:{used},...extra}
     push({data:JSON.stringify({type:'status',status})})
     render()
   }
@@ -163,4 +167,51 @@ test('旧版、非主人、撤权与无效数据不显示缓存读数',async()=>
   assert.ok(f.find('cache-usage',true))
   f.frame(undefined,false)
   assert.equal(f.find('cache-usage',true),undefined)
+})
+
+test('诊断仅主人按需拉取，七天和当日不重计，清理需要确认，撤权立即消失',async()=>{
+  const days=Array.from({length:7},(_,i)=>({date:'2026-12-'+(28-i),judge:{},speak:{},delivery:{},essay:{}}))
+  days[0].judge={model:2,budget:1}
+  days[1].judge={budget:2}
+  days[1].speak={work:1,drafted:2}
+  days[1].delivery={sent:1}
+  const path='/api/lianxi/ops/diagnostics'
+  const f=await fixture(true,(url,init)=>{
+    if(url!==path) return
+    if(init.method==='POST'){
+      assert.deepEqual(JSON.parse(init.body),{action:'clear'})
+      for(const row of days) Object.assign(row,{judge:{},speak:{},delivery:{},essay:{}})
+    }
+    return Response.json({ok:true,diagnostics:{days,incomplete:false}})
+  })
+  const requests=()=>f.requests.filter(([url])=>url===path)
+  const click=async(attr,id)=>{
+    f.find(attr,id).props.onClick()
+    f.render()
+    await new Promise(done=>setImmediate(done))
+    f.render()
+  }
+  assert.equal(requests().length,0)
+  await click('setting-link','diagnostics')
+  assert.equal(requests().length,1)
+  assert.match(text(f.find('metric','judge.budget')),/3 .*60%/)
+  assert.ok(f.find('metric','speak.work'))
+  assert.ok(f.find('metric','delivery.sent'))
+  assert.equal(f.find('metric','delivery.delivered'),undefined)
+  f.find('period',true).props.onChange({target:{value:days[0].date}})
+  f.render()
+  assert.match(text(f.find('metric','judge.budget')),/1 .*33.3%/)
+  assert.equal(f.find('metric','speak.work'),undefined)
+  f.locale('en')
+  assert.match(text(f.find('ops-group','judge')),/Budget/)
+  await click('ops','clear')
+  await click('confirm','cancel')
+  assert.equal(requests().length,1)
+  await click('ops','clear')
+  await click('confirm','accept')
+  assert.equal(requests().length,2)
+  assert.equal(f.find('metric','judge.model'),undefined)
+  f.frame(sample,false)
+  assert.equal(f.find('setting-link','diagnostics'),undefined)
+  assert.equal(f.find('group','diagnostics'),undefined)
 })

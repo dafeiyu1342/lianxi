@@ -199,7 +199,7 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
   const scopeEpochs = new Map()
   const inFlightScopes = new Map()
 
-  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true, deferCache } = {}) {
+  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true, deferCache, onFailure } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function' || signal?.aborted || !valid()) return null
@@ -223,7 +223,7 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     let reply
     let epochOk = false
     try {
-      reply = await ask(prompt, { signal, timeoutMs })
+      reply = await ask(prompt, { signal, timeoutMs, onFailure })
       epochOk = clearAllEpoch === gEpoch && (scopeEpochs.get(sKey) || 0) === sEpoch
     } catch {
       return null      // 超时 / 断线 / 闸满：都退回规则版，不往上抛

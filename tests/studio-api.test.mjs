@@ -110,6 +110,28 @@ test('巡检发现异常记录，仅向所有者返回序号和检查时间，�
   assert.ok(!Object.hasOwn((await call('status',{},member)).body.status,'opsHealth'))
 })
 
+test('按日诊断只限同源所有者读取和清理，清理后保留既有回执和审计', async t=>{
+  const {call}=await host(t,{withDraft:true})
+  const path='ops/diagnostics'
+  const clear={method:'POST',headers:{'content-type':'application/json'},body:'{"action":"clear"}'}
+  for (const peer of forbiddenPeers) {
+    assert.equal((await call(path,{},peer)).status,403)
+    assert.equal((await call(path,clear,peer)).status,403)
+  }
+  assert.equal((await call(path,{headers:{origin:'https://elsewhere.invalid'}})).status,403)
+  assert.equal((await call(path,{...clear,headers:{...clear.headers,'sec-fetch-site':'cross-site'}})).status,403)
+  assert.equal((await call(path,{method:'DELETE'})).status,405)
+  assert.equal((await call(path,{...clear,body:'{"action":"clear","extra":true}'})).status,400)
+  assert.equal((await call(path,{...clear,headers:{}})).status,415)
+  const before=(await call('ops')).body
+  assert.deepEqual((await call(path)).body.diagnostics,before.diagnostics)
+  assert.equal(before.diagnostics.days[0].judge.disabled,1)
+  assert.doesNotMatch(JSON.stringify(before.diagnostics),/晚上好|rain|画稿|[0-9]{11}/)
+  assert.deepEqual((await call(path,clear)).body.diagnostics.days[0].judge,{})
+  assert.equal((await call('ops')).body.audit.checked,before.audit.checked)
+  assert.equal((await call('status')).body.status.diagnostics,undefined)
+})
+
 test('目录和本地图鉴权独立于状态页。正文不从状态泄露，旧链接绝不转交浏览器',async t=>{
   const {post,read,call,remote,sample,imported,orphan}=await host(t,{withArchivedNote:true})
   assert.equal((await call('status')).body.status.studio,true)

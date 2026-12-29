@@ -73,6 +73,7 @@ import { dayKey, sameDay } from './day.js'
 import { createSerial } from './serial.js'
 import { createWillpower } from './willpower.js'
 import { createRollingBackup } from './rolling-backup.js'
+import { createDiagnostics, diagnosticFailure } from './diagnostics.js'
 
 // 图片消息（宿主/QQ 把图片转成文字描述放进 payload）：这类经历算「看到的」，巩固后去腹侧视觉区
 const IMAGE_TEXT = /\[图片(?:内容)?[：:]|\[图片\]/
@@ -246,10 +247,11 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   let auditHealth=inspectAudit()
   let auditDay=clock.hourOf()>=config.deepTidyHour ? dayKey(now(),config.timezone) : null
+  const diagnostics=createDiagnostics({store,config,now})
   function ops() {
     auditHealth=inspectAudit()
     const slots=rollingBackup.list().map(({slot,at,valid})=>({slot,at,valid}))
-    return {audit:{...auditHealth},backup:{enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots}}
+    return {audit:{...auditHealth},backup:{enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots},diagnostics:diagnostics.read()}
   }
   const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
   const loop = createLoop({ now, timezone: () => config.timezone, regulation })
@@ -353,16 +355,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   let judgeConnection
   const judge = createJudge({
     now,
-    ask: async (prompt, { signal, timeoutMs }) => {
+    ask: async (prompt, { signal, timeoutMs, onFailure }) => {
       // 走日常闸：这是「读一句话」的正经用途，和对话、反思共用同一本账
       const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily', signal, timeoutMs, includeMeta: true })
-      if (!r.ok || r.truncated) throw new Error(r.truncated ? 'judge_truncated' : r.reason)
+      if (!r.ok || r.truncated) {
+        onFailure(r.truncated ? 'truncated' : r.errorCode)
+        return null
+      }
       return r.text
     },
   })
 
   // 学习/整理/嵌入/因果：之前只写了模块没接进大脑，这里全接上
-  const outreach = createOutreach({ store, config, experience, loop, now, affairStatus: memory.affairs.status })
+  const outreach = createOutreach({ store, config, experience, loop, now, affairStatus: memory.affairs.status,diagnostics })
   const sleep = createSleep({ memory, audit, config, tunnel, desire: loop.desire, emotion, holds: memory.held, now })
   // 双槽位并存：local（默认 1024 维）与 cloud（OpenAI 兼容 /embeddings）各持一份状态，按 embedMode 热切换。
   // 向量覆盖【全库】，召回才限制条数——这里只负责存/取，不设条数上限。
@@ -904,23 +909,27 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   async function readFeeling(text, windowId, outer, work, ahead=false) {
-    if (config.feelEnabled === false || config.modelJudgeEnabled === false || !model.configured()) return null
-    if (!model.connected() && !llm.checkBudget('daily')) return null
+    const skip=reason=>({value:null,reason})
+    if (config.feelEnabled === false || config.modelJudgeEnabled === false) return skip('disabled')
+    if (!model.configured()) return skip('unavailable')
+    if (!model.connected() && !llm.checkBudget('daily')) return skip('budget')
     const effectiveWork = work || config.workModeEnabled
     const basis = readingContext(windowId,effectiveWork)
     const {context,closeness,lingering} = basis
     // 有限闭集确定性短路：无活跃余韵且规则版无任何情绪/道歉/哄劝/更正线索时，仅跳过固定字面纯查档指令（零自由文本槽位）。
     // 严禁跳过任何自然语言短话或工作模式代码/日志/URL 输入，避免任何情绪/反话/指令漏判。
-    if (!lingering && isPureArchiveInput(text) && !hasRuleEmotionClue(appraiseText(text))) return null
+    if (!lingering && isPureArchiveInput(text) && !hasRuleEmotionClue(appraiseText(text))) return skip('archive')
     const limit = Math.min(5000, Math.max(50, Number(config.judgeWaitMs) || 2500))
     const expires = Date.now() + limit
-    return bounded(async signal => {
+    const outcome=await bounded(async signal => {
       const sameContext=()=>isDeepStrictEqual(basis,readingContext(windowId,effectiveWork))
       if (!model.connected()) {
         await model.ensureConnected({ signal, timeoutMs: limit })
-        if (signal.aborted || !sameContext()) return null
+        if (signal.aborted || !sameContext()) return skip('cancelled')
       }
-      if (!model.connected() || Date.now() >= expires || signal?.aborted) return null
+      if (Date.now() >= expires) return skip('timeout')
+      if (signal.aborted) return skip('cancelled')
+      if (!model.connected()) return skip('unavailable')
       const connection = model.signal
       if (connection !== judgeConnection) {
         judge.clear()
@@ -930,8 +939,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const permitted=()=>!outer?.aborted && !connection.aborted && model.signal===connection && model.connected() &&
         config.feelEnabled!==false && config.modelJudgeEnabled!==false && (work || config.workModeEnabled)===effectiveWork &&
         (!ahead || (config.parallelJudgeEnabled===true && visibleSessions(config,windowId).length===1))
-      let publish, eligible
+      let publish, eligible, failure
       const result = await judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
+        onFailure:code=>{failure=diagnosticFailure(code)},
         deferCache: (save,valid) => { publish=save; eligible=valid },
         valid: () => {
           if (signal.aborted || Date.now()>=expires || !permitted()) return false
@@ -940,14 +950,16 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           return current?.kind === lingering.kind && current.level === lingering.level
         } })
       // 明确声明只是在转述带引号的话时，按引号外的本人表达判断。转折、纠正和未消的余韵仍交给模型。
-      if (result && !result.corrected && !lingering && isQuotedReport(text) && !hasRuleEmotionClue(appraiseText(text))) return null
+      if (!result) return skip(failure ?? (Date.now()>=expires ? 'timeout' : !permitted() ? 'cancelled' : 'invalid'))
+      if (!result.corrected && !lingering && isQuotedReport(text) && !hasRuleEmotionClue(appraiseText(text))) return skip('context')
       // 模型有时复制示例中唯一的「吃醋」。只过滤无关系线索的孤立标签，不动纠正和主情绪。
       if (result && !lingering && result.nuances.length === 1 && result.nuances[0] === 'jealous') {
         const cue = /醋|嫉妒|占有|冷落|在乎|偏心|被取代|撒娇|喜欢|爱|陪|恋|前任|别人|另一个|其他人|她|他|jealous|possessive/iu
         if (!cue.test(text) && !context.slice(-4).some(turn => cue.test(turn.text))) result.nuances = []
       }
-      return result && {value:result,valid:()=>permitted() && eligible() && sameContext(),publish}
+      return {value:result,reason:publish===null?'cached':'model',valid:()=>permitted() && eligible() && sameContext(),publish}
     }, limit, outer)
+    return outcome ?? skip(outer?.aborted ? 'cancelled' : Date.now()>=expires ? 'timeout' : 'failed')
   }
 
   async function semanticCues(payload, signal, ticket) {
@@ -1139,7 +1151,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         !model.signal || !model.connected() || model.autoPaused || config.feelEnabled===false || config.modelJudgeEnabled===false ||
         visibleSessions(config,windowId).length!==1 || experience.seen(inputKey)) return null
     const signal=AbortSignal.any([input.judgeSignal,input.parallelSignal,input.signal,input.turnSignal].filter(Boolean))
-    return await readFeeling(payload,windowId,signal,input.work,true) ?? {value:null}
+    return readFeeling(payload,windowId,signal,input.work,true)
   }
 
   async function assessmentFor(input,signal) {
@@ -1155,7 +1167,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       signal ? AbortSignal.any([signal,input.judgeSignal]) : input.judgeSignal,input.work) : null)
     readingInput=input
     prepareNextFeeling()
-    return input.judged!=null ? {value:await pending} : await pending ?? {value:null}
+    return input.judged!=null ? {value:await pending,reason:'supplied'} : await pending ??
+      {value:null,reason:input.judgeSignal?.aborted ? 'cancelled' : 'disabled'}
   }
 
   function receive(opts = {}) {
@@ -1221,6 +1234,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (cancelled(input)) return { ok:true, disabled:true }
       readingInput = null
       const judged=assessment.valid && !assessment.valid() ? null : assessment.value
+      input.reading=assessment.value && !judged ? 'cancelled' : assessment.reason
       const receipt=commitHuman(input, key, judged, meaning==null && vectorSignal?.aborted ? null : semantic, ticket)
       if (judged && receipt.ok && !input.judgeSignal?.aborted) assessment.publish?.()
       return receipt
@@ -1397,6 +1411,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       skillEligible=!!key && !!memoryId && !sameTurn && !work && !workLocal && !lookingBack && !declined && input.skillEpoch===skills.epoch
       skills.receive(windowId, next.head.revision, payload, at,skillEligible,input.modelConsent)
       if (skillEligible) afterCommit.push(()=>skills.advance(windowId))
+      diagnostics.count('judge',config.feelEnabled===false ? 'disabled' : feedback && judged ? 'context' : input.reading)
       store.exec('RELEASE receive_human')
     } catch (error) {
       finishCapture(false)
@@ -1904,26 +1919,41 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
    * @returns {boolean} 是否接下了这次 urge（接下了就不必再退回去走神）
    */
   function maybeSpeak(action) {
-    if (lifetime.signal.aborted || generating || model.autoPaused || !model.connected() || !canSpeak() || outreach.cooling()) return false
+    if (lifetime.signal.aborted) return false
+    const stop=reason=>{ diagnostics.count('speak',reason); return false }
+    if (generating) return stop('busy')
+    if (model.autoPaused || !model.connected()) return stop('unavailable')
+    const blocked=speakBlock()
+    if (blocked) return stop(blocked)
+    if (outreach.cooling()) return stop('cooling')
     // 一次生成只看一次宿主名册。直连引擎仍可自行接管交付。
     let reachable
-    try { reachable = speakTargets?.() } catch { return false }
+    try { reachable = speakTargets?.() } catch { return stop('offline') }
     // 只绕过已经失效的离线稿。在线或独立宿主还没取走时不重复付费重写。
     if (speakQueue.length && reachable && !reachable(speakQueue[0].windowId)) expireIntents()
-    if (speakQueue.length) return false
+    if (speakQueue.length) return stop('busy')
     const reason = action?.type === 'promised' ? 'promised' : 'desire'
-    const request = reason === 'promised' ? outreach.next(null,false,reachable) : null
-    if (reason === 'promised' && !request) { outreach.reconcile(); return false }
+    let offline=false
+    const request = reason === 'promised' ? outreach.next(null,false,reachable && (id=>{
+      if (reachable(id)) return true
+      offline=true
+      return false
+    })) : null
+    if (reason === 'promised' && !request) { outreach.reconcile(); return stop(offline?'offline':'recipient') }
     const targetWindow = request?.windowId ?? lastHumanWindow
-    if (!request && reachable && !reachable(targetWindow)) return false
-    if (!targetWindow || !canSpeak(targetWindow) || !llm.checkBudget('daily')) return false
+    if (!targetWindow) return stop('recipient')
+    if (!request && reachable && !reachable(targetWindow)) return stop('offline')
+    const blockedTarget=speakBlock(targetWindow)
+    if (blockedTarget) return stop(blockedTarget)
+    if (!llm.checkBudget('daily')) return stop('budget')
     const bucket = llm.usage().buckets.speak
-    if (bucket.used === null || (bucket.limit !== null && bucket.used >= bucket.limit)) return false
+    if (bucket.used === null || (bucket.limit !== null && bucket.used >= bucket.limit)) return stop('bucket')
     const topic = request?.text ?? '想问候对方'
     const revision = experience.snapshot().revision
     const prompt = buildSpontaneousPrompt(topic, reason, targetWindow)
     outreach.attempted()
     const id = outreach.delivery.start(targetWindow, request?.id)
+    const finish=diagnostics.startDraft()
     const started = now()
     const timeoutMs = Math.min(SPEAK_TTL, config.modelTimeoutMs)
     const task = generating = new AbortController()
@@ -1935,25 +1965,30 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         const elapsed = now() - started
         if (task.signal.aborted || elapsed < 0 || elapsed >= timeoutMs) {
           outreach.delivery.move(id, targetWindow, 'cancelled')
+          finish(task.signal.aborted || elapsed<0 ? 'cancelled' : 'timeout')
           return
         }
         const text = typeof r.text === 'string' ? r.text.trim() : ''
         if (!r.ok || r.truncated || !text || text.length > 400) {
           outreach.delivery.move(id, targetWindow, 'failed')
+          finish(r.truncated ? 'truncated' : !r.ok ? diagnosticFailure(r.errorCode) : text.length>400 ? 'tooLong' : 'invalid')
           return
         }
         if (experience.snapshot().revision !== revision || !canSpeak(targetWindow) ||
             (request && outreach.next(request.id)?.windowId !== targetWindow)) {
           outreach.delivery.move(id, targetWindow, 'cancelled')
+          finish('cancelled')
           return
         }
         const key = reason === 'desire' && eventKey(targetWindow,
           text.normalize('NFKC').toLowerCase().replace(/[\p{P}\s\p{Cf}]+/gu, '') || text, 'greeting')
         if (key && sentGreetings(targetWindow).some(row => row.key === key)) {
           outreach.delivery.move(id, targetWindow, 'cancelled')
+          finish('repeated')
           return
         }
         const queued = enqueueSpeak(text, { kind: 'spontaneous', reason, windowId: targetWindow, requestId: request?.id, revision }, id)
+        finish(queued ? 'drafted' : 'cancelled')
         if (queued && key) {
           greetings.push({ id, key, scope: sessionKey(targetWindow), at: now() })
           if (greetings.length > 64) greetings.shift()
@@ -1961,6 +1996,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       } catch {
         if (lifetime.signal.aborted || store.isOpen === false) return
         try { outreach.delivery.move(id, targetWindow, 'failed') } catch {}
+        finish('failed')
         console.error('[speak] 主动说话生成失败（不影响心跳）')
       }
       finally { generating = null }
@@ -2174,11 +2210,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   /** 生成、交给宿主和宿主取件时分别核对当前窗口。 */
+  function speakBlock(windowId) {
+    if (store.isOpen===false || experience.snapshot().processing) return 'busy'
+    if (windowId!==undefined && !contactWindow(windowId)) return 'recipient'
+    if (windowId!==undefined && experience.quiet(windowId)) return 'quiet'
+    if (config.engineEnabled===false || config.speakEnabled===false) return 'disabled'
+    if (config.workModeEnabled) return 'work'
+    if (clock.snapshot().asleep) return 'asleep'
+    return inSpeakWindow(config,now()) ? null : 'window'
+  }
   function canSpeak(windowId) {
-    return store.isOpen !== false && !experience.snapshot().processing &&
-      (windowId === undefined || (contactWindow(windowId) && !experience.quiet(windowId))) &&
-      config.engineEnabled !== false && config.speakEnabled !== false && !config.workModeEnabled &&
-      !clock.snapshot().asleep && inSpeakWindow(config, now())
+    return speakBlock(windowId)===null
   }
 
   function staleIntent(intent) {
@@ -2629,7 +2671,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     essayInbox = check
     return () => { if (essayInbox === check) essayInbox = null }
   }
-  const writer=createEssayWriter({store,notebook,artistKey,config,model,llm,now,notify:notifyStudio,
+  const writer=createEssayWriter({store,notebook,artistKey,config,model,llm,now,notify:notifyStudio,diagnostics,
     frame() {
       const {hour,asleep,tired}=clock.snapshot()
       return {hour,mood:emotion.snapshot().mood,idle:clock.gapHours()>=.3,
@@ -2653,7 +2695,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
   const brain = {
-    embedInputPermit, interruptEmbedding, interruptSleep,
+    embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

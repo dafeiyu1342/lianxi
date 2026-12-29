@@ -15,7 +15,7 @@ const TRANSITIONS = {
   sent: ['delivered', 'failed'],
 }
 
-export function createDelivery({ store, now }) {
+export function createDelivery({ store, now, diagnostics }) {
   store.exec(`
     CREATE TABLE IF NOT EXISTS contact_delivery (
       id TEXT PRIMARY KEY, scope TEXT NOT NULL, request_key TEXT,
@@ -65,7 +65,12 @@ export function createDelivery({ store, now }) {
     const row = find(id, windowId)
     if (!row || !TRANSITIONS[row.phase]?.includes(phase)) return false
     if (phase === 'submitting' && row.request_key !== sessionKey(requestId)) return false
-    return transition.run({ id, previous: row.phase, phase, at: now() }).changes === 1
+    if (transition.run({ id, previous: row.phase, phase, at: now() }).changes !== 1) return false
+    // 首次移交后的确证才属于传输阶段。拟稿失败、重复回执与事务回滚不计。
+    if (phase==='submitting' || (row.submitted!==null && !['queued','processing'].includes(phase))) {
+      diagnostics?.count('delivery',phase)
+    }
+    return true
   }
 
   function status(id, windowId) {

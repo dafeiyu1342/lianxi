@@ -948,6 +948,64 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.governance': '权限与审计',
       'prefs.archive': '记忆沉淀',
       'prefs.backup': '自动备份',
+      'prefs.diagnostics': '运行诊断',
+      'ops.scope': '只统计最近七天的次数，不记录原话、会话或具体时间。',
+      'ops.range': '统计日期',
+      'ops.week': '近七天',
+      'ops.today': '今天',
+      'ops.refresh': '刷新',
+      'ops.busy': '正在读取统计…',
+      'ops.error': '暂时无法读取诊断，请刷新重试。',
+      'ops.partial': '部分计数缺失，以下结果可能不完整。',
+      'ops.clear': '清空诊断',
+      'ops.confirm': '清空七天的诊断计数？',
+      'ops.impact': '仅删除本机运行诊断。保留记忆、随笔、审计和发送回执，调用额度不变。',
+      'ops.cleared': '诊断计数已清空。',
+      'ops.clearError': '无法确认清理结果，请先刷新。',
+      'ops.judge': '情绪判读',
+      'ops.judgeHint': '按已登记的文字消息计，每条只记一次。',
+      'ops.speak': '主动联系',
+      'ops.speakHint': '只有产生联系意图才计数。每次只记第一个停止原因或最终拟稿结果。',
+      'ops.delivery': '传送进度',
+      'ops.deliveryHint': '一条消息可经过多个阶段。没有送达回执时，设备是否收到仍未知。',
+      'ops.essay': '随笔重试',
+      'ops.essayHint': '写作截断后最多重试一次，额度不足会停止。',
+      'ops.judgeEmpty': '还没有已登记的文字消息',
+      'ops.speakEmpty': '这段时间没有产生联系意图',
+      'ops.deliveryEmpty': '暂时没有移交或回执记录',
+      'ops.count': '{n} 次',
+      'ops.model': '模型判读',
+      'ops.cached': '复用本窗判读',
+      'ops.supplied': '已提供判读',
+      'ops.disabled': '功能未开启',
+      'ops.archive': '查档指令走规则',
+      'ops.context': '转述或反馈走规则',
+      'ops.unavailable': '模型不可用',
+      'ops.budget': '调用额度不足或不可读',
+      'ops.timeout': '等待超时',
+      'ops.truncated': '输出截断',
+      'ops.invalid': '输出无效',
+      'ops.cancelled': '取消或已失效',
+      'ops.failed': '请求失败',
+      'ops.pending': '结果未确认',
+      'ops.drafted': '已拟稿',
+      'ops.busy': '正在处理其他消息',
+      'ops.work': '工作模式',
+      'ops.asleep': '睡眠中',
+      'ops.window': '静默或非联系时段',
+      'ops.quiet': '已要求勿扰',
+      'ops.cooling': '冷却期',
+      'ops.offline': '会话离线',
+      'ops.recipient': '没有可联系的窗口',
+      'ops.bucket': '主动联系份额不足',
+      'ops.tooLong': '草稿超过 400 字符',
+      'ops.repeated': '已说过相同的问候',
+      'ops.submitting': '开始移交宿主',
+      'ops.output': '宿主已成文',
+      'ops.sent': '网关已受理',
+      'ops.delivered': '设备已确认送达',
+      'ops.unknown': '传送结果未知',
+      'ops.retryBudget': '额度不足，未能重试',
       'prefs.retention': '日志清理',
       'prefs.shares': '每日额度分配',
       'overview.settingsTitle': '设置与偏好',
@@ -2088,6 +2146,64 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.governance': 'Permissions & audit',
       'prefs.archive': 'Memory archive',
       'prefs.backup': 'Backups',
+      'prefs.diagnostics': 'Activity diagnostics',
+      'ops.scope': 'Daily counts for the last seven days. No messages, chat IDs or exact times.',
+      'ops.range': 'Period',
+      'ops.week': 'Last 7 days',
+      'ops.today': 'Today',
+      'ops.refresh': 'Refresh',
+      'ops.busy': 'Reading counters…',
+      'ops.error': 'Diagnostics unavailable. Try refreshing.',
+      'ops.partial': 'Some counts are unavailable. Totals may be incomplete.',
+      'ops.clear': 'Clear counters',
+      'ops.confirm': 'Clear seven days of counters?',
+      'ops.impact': 'Only local diagnostic counters are cleared. Memories, journals, audit records, delivery receipts and budgets are unchanged.',
+      'ops.cleared': 'Counters cleared.',
+      'ops.clearError': 'Clear not confirmed. Refresh to check.',
+      'ops.judge': 'Emotion assessment',
+      'ops.judgeHint': 'One result per registered text message.',
+      'ops.speak': 'Reaching out',
+      'ops.speakHint': 'One result per contact opportunity, counted at the first stop or when the draft finishes.',
+      'ops.delivery': 'Delivery stages',
+      'ops.deliveryHint': 'One message can reach several stages. Arrival is unknown without a device receipt.',
+      'ops.essay': 'Journal retries',
+      'ops.essayHint': 'A cut-off entry can retry once if budget remains.',
+      'ops.judgeEmpty': 'No registered text messages',
+      'ops.speakEmpty': 'No contact opportunities in this period',
+      'ops.deliveryEmpty': 'No handoffs or receipts',
+      'ops.count': '{n} total',
+      'ops.model': 'Model',
+      'ops.cached': 'Same-chat cache',
+      'ops.supplied': 'Provided assessment',
+      'ops.disabled': 'Feature off',
+      'ops.archive': 'Archive command handled locally',
+      'ops.context': 'Reported speech or local feedback',
+      'ops.unavailable': 'Model unavailable',
+      'ops.budget': 'Budget exhausted or unreadable',
+      'ops.timeout': 'Timed out',
+      'ops.truncated': 'Output cut short',
+      'ops.invalid': 'Invalid response',
+      'ops.cancelled': 'Cancelled or expired',
+      'ops.failed': 'Request failed',
+      'ops.pending': 'Unconfirmed result',
+      'ops.drafted': 'Draft ready',
+      'ops.busy': 'Other work in progress',
+      'ops.work': 'Work mode',
+      'ops.asleep': 'Asleep',
+      'ops.window': 'Quiet hours or outside contact hours',
+      'ops.quiet': 'Do not disturb',
+      'ops.cooling': 'Cooldown',
+      'ops.offline': 'Chat offline',
+      'ops.recipient': 'No eligible chat',
+      'ops.bucket': 'Contact allocation exhausted',
+      'ops.tooLong': 'Draft over 400 characters',
+      'ops.repeated': 'Repeated greeting',
+      'ops.submitting': 'Handoff started',
+      'ops.output': 'Host composed reply',
+      'ops.sent': 'Gateway accepted',
+      'ops.delivered': 'Device confirmed',
+      'ops.unknown': 'Transmission unknown',
+      'ops.retryBudget': 'Retry stopped by budget',
       'prefs.retention': 'Log cleanup',
       'prefs.shares': 'Daily allocation',
       'overview.settingsTitle': 'Preferences',
@@ -3453,6 +3569,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-row-hint{color:var(--lx-muted);font-size:10.5px;line-height:1.55}
 .lx-cache-usage{padding:12px 14px 6px;border-radius:12px;background:var(--lx-bg);font-variant-numeric:tabular-nums}
 .lx-cache-usage h4{margin:0 0 2px;font-weight:600}
+.lx-ops,.lx-aux{min-width:0;font-variant-numeric:tabular-nums}
+.lx-ops-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lx-ops-filter .lx-select{flex:1;min-width:128px;min-height:44px;font-size:16px}
+.lx-ops button,.lx-aux button{min-height:44px}
+.lx-ops-results{display:grid;gap:16px}
+.lx-ops-block{display:grid;gap:8px;min-width:0;border-top:1px solid var(--lx-line);padding-top:15px}
+.lx-ops-block h4,.lx-ops-block p{margin:0}
+.lx-ops-row{display:flex;gap:12px;align-items:baseline;justify-content:space-between;color:var(--lx-muted);font-size:14px;overflow-wrap:anywhere}
+.lx-ops-row strong{color:var(--lx-ink);flex-shrink:0;font-weight:600}
+.lx-ops-block h4 strong{color:var(--lx-accent)}
+@media(prefers-reduced-motion:no-preference){
+  .lx-ops-results,.lx-aux .lx-notice{animation:lxStatusReveal .18s ease-out}
+  .lx-ops button,.lx-aux button{transition:transform .14s,opacity .14s}
+  .lx-ops button:active,.lx-aux button:active{transform:scale(.98)}
+}
 .lx-cache-usage [data-lianxi-cache-rate]{flex:none;color:var(--lx-accent);font-size:16px}
 @media (prefers-reduced-motion:no-preference){.lx-cache-usage{animation:lxFadeIn .18s ease-out}}
 .lx-row-note{margin:2px 0 0;font-size:10.5px;color:var(--lx-mood-color);font-family:ui-monospace,Consolas,monospace}
@@ -9606,6 +9737,78 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }))
     }
 
+    const opsKeys={
+      judge:['model','cached','supplied','disabled','archive','context','unavailable','budget','timeout','truncated','invalid','cancelled','failed'],
+      speak:['drafted','pending','work','window','quiet','asleep','cooling','offline','recipient','busy','disabled',
+        'unavailable','budget','bucket','timeout','truncated','tooLong','invalid','repeated','cancelled','failed'],
+      delivery:['submitting','output','sent','delivered','unknown','failed','cancelled'],
+      essay:['truncated','retryBudget'],
+    }
+    function Diagnostics({ t }) {
+      const [report,setReport]=useState(null)
+      const [day,setDay]=useState('week')
+      const [state,setState]=useState('busy')
+      const [confirm,setConfirm]=useState(false)
+      const request=useRef(null)
+      const tr=(key,args)=>t('ops.'+key,args)
+      const read=useCallback(async (clear=false)=>{
+        if (request.current) return
+        const controller=request.current=new AbortController()
+        const active=()=>request.current===controller && !controller.signal.aborted
+        setState('busy')
+        const path='/ops/diagnostics'
+        const result=clear ? await postJson(path,{action:'clear'},active) : await getJson(path,controller)
+        if (!active()) return
+        request.current=null
+        const data=result.diagnostics
+        if (!result.ok || !Array.isArray(data?.days) || data.days.length!==7 ||
+            !data.days.every(row=>/^\d{4}-\d{2}-\d{2}$/.test(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
+              Object.values(row[k]).every(n=>Number.isSafeInteger(n) && n>=0)))) {
+          setReport(null)
+          setState(clear?'clearError':'error')
+          return
+        }
+        setReport(data)
+        setDay(old=>data.days.some(row=>row.date===old)?old:'week')
+        setState(clear?'cleared':'ready')
+      },[])
+      useEffect(()=>{
+        read()
+        return ()=>{request.current?.abort();request.current=null}
+      },[read])
+      const period=report?.days.filter(row=>day==='week'||row.date===day)
+      const block=group=>{
+        const rows=opsKeys[group].map(key=>[key,period.reduce((n,row)=>n+(row[group][key]??0),0)]).filter(([,n])=>n)
+        const total=rows.reduce((sum,[,n])=>sum+n,0)
+        if (!total && group==='essay') return null
+        const exclusive=group==='judge'||group==='speak'
+        return h('section',{className:'lx-ops-block',key:group,'data-lianxi-ops-group':group},
+          h('h4',{className:'lx-item-head'},tr(group),exclusive && h('strong',null,tr('count',{n:total}))),
+          h('p',{className:'lx-sub'},tr(group+(total?'Hint':'Empty'))),
+          rows.map(([key,n])=>h('div',{className:'lx-ops-row',key,'data-lianxi-metric':group+'.'+key},
+            h('span',null,tr(key)),h('strong',null,n.toLocaleString(t('status.experience.locale')),
+              exclusive && ' · '+(Math.round(n/total*1000)/10)+'%'))))
+      }
+      return h('section',{className:'lx-section lx-ops','data-lianxi-group':'diagnostics'},
+        h('h3',{className:'lx-section-title'},t('prefs.diagnostics')),
+        h('p',{className:'lx-sub'},tr('scope')),
+        h('div',{className:'lx-ops-filter'},
+          report && h('select',{className:'lx-select','aria-label':tr('range'),value:day,'data-lianxi-period':true,
+            disabled:state==='busy',onChange:e=>setDay(e.target.value)},
+            h('option',{value:'week'},tr('week')),
+            report.days.map((row,i)=>h('option',{key:row.date,value:row.date},(i===0?tr('today')+' · ':'')+row.date))),
+          h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'refresh',
+            disabled:state==='busy',onClick:()=>read()},tr('refresh'))),
+        state!=='ready' && h('p',{role:'status',className:'lx-sub'},tr(state)),
+        report?.incomplete && h('p',{className:'lx-notice','data-lianxi-notice':'error'},tr('partial')),
+        report && h('div',{className:'lx-ops-results',key:day},Object.keys(opsKeys).map(block)),
+        report && h('div',{className:'lx-time-actions'},
+          h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'clear',
+            disabled:state==='busy',onClick:()=>setConfirm(true)},tr('clear'))),
+        confirm && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
+          cancelLabel:t('settings.confirm.cancel'),onCancel:()=>setConfirm(false),onConfirm:()=>{setConfirm(false);read(true)}}))
+    }
+
     const services = ['main','embed','image','search']
     function savedTarget(config,name) {
       const address = config?.[(name === 'main' ? 'chat' : name) + 'ApiEndpoint']
@@ -9876,7 +10079,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const icons = {
         model:'spark', budget:'gauge', features:'sliders', emotion:'heart', windows:'moon', embed:'nodes',
         image:'gallery', search:'search', governance:'shield', evolution:'check', 'skill-evolution':'spark',
-        archive:'storage', backup:'restore', retention:'time',
+        archive:'storage', backup:'restore', retention:'time', diagnostics:'gauge',
       }
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
@@ -9889,6 +10092,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
+        { id:'diagnostics',pane:'gov',title:t('prefs.diagnostics'),hints:'diagnostics timeout receipt delivery fallback quiet 运行诊断 为什么没说话 主动联系 判读 截断 超时 冷却 送达 回执' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'skill-evolution', pane: 'gov', title: t('settings.skills.title'), hints: 'skill draft 技能 进化 限额 整理 草案 回测 采纳 撤回' },
         { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'write gate 写闸 写入 闸门 review audit encryption governance approval 审批 审计 加密 治理' },
@@ -10373,6 +10577,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
         // ─── 设置子屏 03：治理·清理（治理 + 日志清理） ───
         owner && h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'gov', hidden: subTab !== 'gov' },
+          current.id==='diagnostics' && h(Diagnostics,{t}),
           // 治理
           h('section', { className: 'lx-section', 'data-lianxi-group': 'governance', hidden: current.id !== 'governance' },
             h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),

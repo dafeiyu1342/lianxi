@@ -49,7 +49,7 @@ function parsePage(raw,limit) {
   return { title, text }
 }
 
-export function createEssayWriter({store,notebook,artistKey,config,model,llm,now=Date.now,frame,notify}) {
+export function createEssayWriter({store,notebook,artistKey,config,model,llm,now=Date.now,frame,notify,diagnostics}) {
   ensureStudioSchema(store)
   const started=now()
   let pen=null, closed=false
@@ -132,7 +132,10 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
         }
         if (attempt>0) {
           const b=llm.usage().buckets.muse
-          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) return fail('budget')
+          if (!llm.checkBudget('daily') || (b.limit!==null && b.used>=b.limit)) {
+            diagnostics?.count('essay','retryBudget')
+            return fail('budget')
+          }
         }
         result=await llm.call(topic,{purpose:'muse',gate:'daily',timeoutMs:remainingMs,signal,includeMeta:true})
         const elapsed=now()-at
@@ -140,7 +143,9 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
           stateAfter='cancelled'
           return fail('cancelled')
         }
+        if (attempt && result?.errorCode==='budget') diagnostics?.count('essay','retryBudget')
         if (result?.truncated===true && (result.ok===true || result.errorCode==='bad_response')) {
+          diagnostics?.count('essay','truncated')
           if (attempt===0) continue
           return fail('bad_response')
         }

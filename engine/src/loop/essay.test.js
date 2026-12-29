@@ -123,9 +123,10 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
     let nowVal = 1_000_000
     let used = 0
     let limit = overrides.limit ?? 12
-    const calls = []
+    const calls = [], metrics=[]
     const writer = createEssayWriter({
       store, notebook, artistKey, config,
+      diagnostics:{count:(group,reason)=>metrics.push([group,reason])},
       now: () => nowVal,
       model: { connected: () => true },
       llm: {
@@ -141,7 +142,7 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
       notify: () => {},
     })
     t.after(() => { writer.close(); store.close(); rmSync(dir, { recursive: true, force: true }) })
-    return { writer, notebook, calls }
+    return { writer, notebook, calls, metrics }
   }
 
   // 1. 首次非空截断不落库，重试 1 次成功
@@ -191,6 +192,7 @@ test('essay：截断不保存残缺随笔，按预算/超时/取消有界重试�
   })
   assert.deepEqual(await noBud.writer.write('essay_retry_budget_001'), { ok: false, reason: 'budget' })
   assert.equal(noBud.calls.length, 1)
+  assert.deepEqual(noBud.metrics,[['essay','truncated'],['essay','retryBudget']])
   assert.equal(noBud.notebook.count(), 0)
 
   // 5. 首次截断后已超时不重试并返回 cancelled

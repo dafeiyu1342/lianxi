@@ -102,9 +102,9 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
   /**
    * 先用空槽，再替换最旧的快照，重启后仍按磁盘上的时间选择。
    * 新槽位完整写入后才切换，切换失败时保留上一份。
-   * @returns {{ slot: number, at: number, file: string }}
+   * @returns {{ slot: number, at: number, file: string, cleanupPending?: boolean }}
    */
-  function backup() {
+  function backup({beforePublish}={}) {
     if (!lstatSync(dataRoot).isDirectory()) throw new Error('无效数据目录')
     mkdirSync(backupRoot, { recursive:true, mode:0o700 })
     if (!lstatSync(backupRoot).isDirectory()) throw new Error('无效备份目录')
@@ -117,7 +117,7 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     const dirs = readdirSync(backupRoot,{withFileTypes:true})
     const temp = mkdtempSync(join(backupRoot,'.writing-'))
     const next = join(temp,'next'), previous = join(temp,'previous'), meta = join(temp,'meta')
-    let done = false
+    let published = null
     try {
       // 即使只读打开再关闭同一 inode，也可能释放本进程持有的 POSIX 文件锁。
       const exclude = /^(?:state\.db|\.writer\.sqlite|\.studio\.sqlite)(?:-wal|-shm|-journal)?$/u
@@ -149,11 +149,13 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
       const receipt = {slot:i,job:basename(temp),next:treeStamp(next),meta:treeStamp(meta),
         previous:existsSync(target)?treeStamp(target):null}
       writeFileSync(join(temp,'.rotation-v1'),JSON.stringify(receipt),{flag:'wx',mode:0o600})
+      // 仅自动任务在本库登记本次准备发布的两项文件身份。记录失败则保留原槽。
+      beforePublish?.({slot:i,at,next:receipt.next,meta:receipt.meta})
       if (existsSync(target)) renameSync(target,previous)
       try {
         renameSync(next,target)
         renameSync(meta,metaFile(i))
-        done = true
+        published = {slot:i,at,file:target}
       } catch (error) {
         if (!existsSync(next)) renameSync(target,next)
         if (existsSync(previous)) renameSync(previous,target)
@@ -161,10 +163,24 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
       }
       if (inspectBackupSlot(target,metaFile(i),i).valid) reclaim(backupRoot,dirs,i)
       cursor = (i+1)%rows.length
-      return {slot:i,at,file:target}
+      return published
     } finally {
-      if (done || !existsSync(previous)) rmSync(temp,{recursive:true,force:true})
+      if (published) {
+        // 两次改名都已完成。清理失败不能把成功轮换伪装成需要再次复制的失败。
+        try { rmSync(temp,{recursive:true,force:true}) }
+        catch { published.cleanupPending=true }
+      } else if (!existsSync(previous)) rmSync(temp,{recursive:true,force:true})
     }
+  }
+
+  // 只在上次发布与时间记账之间中断时调用。单看时间和槽号不能证明是同一次轮换。
+  function confirms(receipt) {
+    const i=receipt?.slot
+    if (!Number.isInteger(i) || i<0 || i>=resolveSlots() || !Number.isSafeInteger(receipt.at) ||
+        !lstatSync(backupRoot,{throwIfNoEntry:false})?.isDirectory()) return false
+    const dir=slotDir(i),meta=metaFile(i)
+    const row=inspectBackupSlot(dir,meta,i)
+    return row.valid && row.at===receipt.at && treeStamp(meta)===receipt.meta && treeStamp(dir)===receipt.next
   }
 
   /** ok 表示存在槽位目录，valid 表示元数据与数据库文件初检通过。 */
@@ -207,5 +223,5 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
   }
 
   // 运行中的引擎绝不暴露旧版覆盖接口。停机恢复走显式离线命令。
-  return { backup, list, ...(!store ? {restore} : {}), backupRoot: () => backupRoot }
+  return { backup, list, confirms, ...(!store ? {restore} : {}), backupRoot: () => backupRoot }
 }

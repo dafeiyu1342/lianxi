@@ -142,6 +142,19 @@ test('写满、权限、审计、标记、快照清理异常只展示可信分�
   }
 })
 
+test('全量备份清理失败仍显示最近合格时间，不提示重复写入或重试',async()=>{
+  const f=await fixture()
+  const data=healthy()
+  data.backup.problem={at,reason:'cleanup'}
+  data.backup.retryAt=null
+  await f.open()
+  await f.click(f.check())
+  await f.respond(data)
+  assert.match(f.report(),/已写入，旧文件清理失败/)
+  assert.match(f.report(),/最近合格/)
+  assert.doesNotMatch(f.report(),/写入失败|最早重试/)
+})
+
 test('配置变化、离开、撤权与卸载丢弃迟到结果，重新检查和超时不会自动重试',async()=>{
   for(const kind of ['changed','back','revoked','unmount','timeout','forbidden']){
     const f=await fixture()

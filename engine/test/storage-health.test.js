@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+import {spawnSync} from 'node:child_process'
 import test from 'node:test'
 import {join} from 'node:path'
 import {mkdtempSync,rmSync,writeFileSync,renameSync} from 'node:fs'
@@ -12,14 +15,18 @@ function fixture(t) {
   let time=Date.UTC(2026,10,1,5)
   writeFileSync(join(root,'config.json'),JSON.stringify({timezone:'UTC',backupEnabled:true,backupIntervalHours:1,
     modelEnabled:false,embedMode:'off',localDrawingEnabled:false,speakEnabled:false,museEnabled:false,sleepEnabled:false}))
-  const brain=createBrain({dataRoot:root,now:()=>time})
+  const open=()=>createBrain({dataRoot:root,now:()=>time})
+  let brain=open()
+  function close() {
+    if (brain.store.isOpen!==false) {brain.studio.close();brain.store.close()}
+  }
   t.after(()=>{
-    brain.studio.close()
-    brain.store.close()
+    close()
     rmSync(root,{recursive:true,force:true})
     rmSync(root+'.backup',{recursive:true,force:true})
   })
-  return {brain,root,now:()=>time,async advance(ms){time+=ms;await brain.tickAll()}}
+  return {get brain(){return brain},root,now:()=>time,async advance(ms){time+=ms;await brain.tickAll()},
+    close,restart(){close();brain=open()}}
 }
 
 test('分钟快照写入失败保留上次时间，恢复后清掉当前异常，只向主人报告无正文的分类',t=>{
@@ -129,4 +136,98 @@ test('备份已发布而记录时间失败，只补记时间，不以五分钟�
   assert.equal(saved.problem,null)
   assert.equal(saved.retryAt,null)
   assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_at'").get().value,String(at))
+})
+
+test('三槽已满时补记前重启，不能立刻多覆盖一个健康恢复点',async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  f.brain.store.exec("CREATE TEMP TRIGGER no_mark BEFORE UPDATE ON meta WHEN new.key='rolling_backup_at' BEGIN SELECT RAISE(IGNORE); END")
+  await f.advance(60*minute)
+  const prior=f.brain.ops().backup
+  const publishedAt=f.now()
+  assert.equal(prior.problem.reason,'marker')
+  f.restart()
+  await f.advance(1000)
+  assert.deepEqual(f.brain.ops().backup.slots,prior.slots)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_at'").get().value,String(publishedAt))
+  assert.equal(f.brain.ops().backup.problem,null)
+  f.restart()
+  await f.advance(59*minute)
+  assert.deepEqual(f.brain.ops().backup.slots,prior.slots)
+  await f.advance(minute)
+  assert.equal(f.brain.ops().backup.slots.filter(s=>s.at===f.now()).length,1)
+})
+
+test('发布后清理暂存失败不改变提交时间，也不会五分钟后重复轮换',async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  const remove=fs.rmSync
+  const stub=t.mock.method(fs,'rmSync',(path,opts)=>{
+    if (String(path).startsWith(f.root+'.backup/.writing-')) {
+      throw Object.assign(Error('temporary cleanup failure'),{code:'EACCES'})
+    }
+    return remove(path,opts)
+  })
+  syncBuiltinESMExports()
+  try { await f.advance(60*minute) } finally {stub.mock.restore();syncBuiltinESMExports()}
+  const r=f.brain.ops().backup
+  assert.equal(r.problem.reason,'cleanup')
+  assert.equal(r.retryAt,null)
+  assert.equal(r.slots.filter(s=>s.valid && s.at===f.now()).length,1)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_at'").get().value,String(f.now()))
+  await f.advance(5*minute)
+  assert.deepEqual(f.brain.ops().backup.slots,r.slots)
+  f.restart()
+  await f.advance(1000)
+  assert.deepEqual(f.brain.ops().backup.slots,r.slots)
+})
+
+for (const edge of ['before','after']) test('外部回执改名前后直接退出，重开只轮换一次 '+edge,async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  const previous=f.brain.ops().backup.slots
+  const at=f.now()+60*minute
+  f.close()
+  const child=spawnSync(process.execPath,['--input-type=module','-e',[
+    "import fs from 'node:fs'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "const [entry,root,instant,edge]=process.argv.slice(1)",
+    "const move=fs.renameSync",
+    "fs.renameSync=(a,b)=>{",
+    "  const marker=b===root+'.backup/slot-0.meta.json'",
+    "  if(marker && edge==='before')process.exit(73)",
+    "  move(a,b)",
+    "  if(marker)process.exit(74)",
+    "}",
+    "syncBuiltinESMExports()",
+    "const {createBrain}=await import(entry)",
+    "let time=Number(instant)-1000",
+    "const b=createBrain({dataRoot:root,now:()=>time})",
+    "time+=1000",
+    "await b.tickAll()",
+  ].join('\n'),new URL('../src/core/brain.js',import.meta.url).href,f.root,String(at),edge],{timeout:15000,encoding:'utf8'})
+  assert.ifError(child.error)
+  assert.equal(child.status,edge==='before'?73:74,child.stderr)
+  f.restart()
+  await f.advance(60*minute+1000)
+  const report=f.brain.ops().backup
+  assert.deepEqual(report.slots.slice(1),previous.slice(1))
+  assert.equal(report.slots[0].at,edge==='before'?at+1000:at)
+  assert.equal(report.slots[0].valid,true)
+  assert.equal(report.problem,null)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_prepared'").get(),undefined)
+})
+
+test('补记失败后若清除准备记录报错，不得再覆盖其他槽',async t=>{
+  const f=fixture(t)
+  f.brain.store.exec("CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON meta WHEN old.key='rolling_backup_prepared' BEGIN SELECT RAISE(ABORT,'synthetic'); END")
+  await f.advance(60*minute)
+  const slots=f.brain.ops().backup.slots
+  assert.equal(slots.filter(s=>s.valid).length,1)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_at'").get().value,String(f.now()-60*minute))
+  f.brain.store.exec('DROP TRIGGER fail_cleanup')
+  f.restart()
+  await f.advance(5*minute)
+  assert.deepEqual(f.brain.ops().backup.slots,slots)
+  assert.equal(f.brain.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_prepared'").get(),undefined)
 })

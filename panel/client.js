@@ -2055,7 +2055,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'storage.access': '写入受限，请检查数据库和目录权限。',
       'storage.write': '写入失败，请检查存储状态。',
       'storage.marker': '备份已写入，记录备份时间失败。',
-      'storage.cleanup': '快照已写入，旧文件清理失败。',
+      'storage.cleanup': '已写入，旧文件清理失败。请检查可用空间和权限。',
       'storage.retry': '最早重试 {time}',
       'storage.unknown': '当前版本未提供完整状态。',
       'storage.scope': '时间按此设备的时区显示。初检不能保证备份可恢复。',
@@ -3396,7 +3396,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'storage.access': 'Write access denied. Check database and folder permissions.',
       'storage.write': 'Write failed. Check storage.',
       'storage.marker': 'Backup saved, but its timestamp could not be recorded.',
-      'storage.cleanup': 'Snapshot saved, but old files could not be removed.',
+      'storage.cleanup': 'Saved. Older files could not be removed. Check free space and permissions.',
       'storage.retry': 'Earliest retry · {time}',
       'storage.unknown': 'This version did not report full status.',
       'storage.scope': 'Times use this device’s time zone. An initial check does not guarantee recovery.',
@@ -10667,7 +10667,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         backup:{enabled:backup.enabled,total:slots.length,passed:passed.length,
           latest:passed.length ? Math.max(...passed.map(s=>s.at)) : null,
           empty:slots.every(s=>s.present===false),broken:slots.filter(s=>s.present && !s.valid).length,
-          problem:problem(backup.problem,['space','access','write','audit','marker']),
+          problem:problem(backup.problem,['space','access','write','audit','marker','cleanup']),
           retry:backup.enabled && backup.problem && validTime(backup.retryAt) ? backup.retryAt : null},
         snapshot:Number.isSafeInteger(snapshot?.failures) && snapshot.failures>=0 &&
           (snapshot.lastSavedAt===null || validTime(snapshot.lastSavedAt))

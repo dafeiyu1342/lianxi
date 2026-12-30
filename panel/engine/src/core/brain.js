@@ -138,12 +138,19 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     slots: () => config.backupSlots,
   })
   const backupMark = 'rolling_backup_at'
+  const stagedKey = 'rolling_backup_prepared'
+  const readStaged = store.prepare('SELECT value FROM meta WHERE key=? AND length(value)<=512 AND json_valid(value)')
+  function stageBackup(receipt) {
+    const value=JSON.stringify(receipt)
+    setMeta(store,stagedKey,value)
+    if (getMeta(store,stagedKey)!==value) throw Error('备份准备记录未保存')
+  }
   const savedAt = getMeta(store,backupMark)
   let lastBackupAt = savedAt===null ? now() : Number(savedAt)
   if (!Number.isSafeInteger(lastBackupAt) || lastBackupAt>now()) lastBackupAt=now()
   if (savedAt===null && config.backupEnabled) setMeta(store,backupMark,lastBackupAt)
   let retryBackupAt = 0
-  let pendingBackupAt=null, backupProblem=null
+  let backupProblem=null
 
   const bus = createBus()
   const experience = createExperience({ store, config })
@@ -204,7 +211,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     auditHealth=inspectAudit()
     const slots=rollingBackup.list().map(({slot,at,valid,ok})=>({slot,at,valid,present:ok}))
     const backup={enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots,
-      problem:backupProblem && {...backupProblem},retryAt:config.backupEnabled && backupProblem ? retryBackupAt : null}
+      problem:backupProblem && {...backupProblem},retryAt:config.backupEnabled && retryBackupAt>0 ? retryBackupAt : null}
     return {audit:{...auditHealth},backup,snapshot:watchdog.health(),diagnostics:diagnostics.read()}
   }
   const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
@@ -1507,7 +1514,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
     const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
-      (pendingBackupAt!==null || nowMs-lastBackupAt>=config.backupIntervalHours*3600e3)
+      (backupProblem?.reason==='marker' || nowMs-lastBackupAt>=config.backupIntervalHours*3600e3)
     if (backupDue || (maintenanceDay && !sameDay(maintenanceDay,auditDay))) {
       auditHealth=inspectAudit()
       if (maintenanceDay) auditDay=maintenanceDay
@@ -1518,17 +1525,25 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       if (!auditHealth.ok) {
         backupProblem={at:nowMs,reason:'audit'}
       } else {
+        let published
         try {
           // 槽位已发布后若回执写入失败，重试只补记这一份，不重复轮换。
-          if (pendingBackupAt===null) pendingBackupAt=rollingBackup.backup().at
-          setMeta(store,backupMark,pendingBackupAt)
-          if (getMeta(store,backupMark)!==String(pendingBackupAt)) throw Error('备份时间未保存')
-          lastBackupAt=pendingBackupAt
-          pendingBackupAt=null
-          backupProblem=null
+          const saved=readStaged.get(stagedKey)
+          const staged=saved && JSON.parse(saved.value)
+          published=staged && staged.at>lastBackupAt && staged.at<=nowMs && rollingBackup.confirms(staged)
+            ? staged : rollingBackup.backup({beforePublish:stageBackup})
+          memory.transaction(()=>{
+            setMeta(store,backupMark,published.at)
+            store.prepare('DELETE FROM meta WHERE key=?').run(stagedKey)
+            if (getMeta(store,backupMark)!==String(published.at) || getMeta(store,stagedKey)!==null) {
+              throw Error('备份时间未保存')
+            }
+          })
+          lastBackupAt=published.at
+          backupProblem=published.cleanupPending ? {at:nowMs,reason:'cleanup'} : null
           retryBackupAt=0
         } catch (error) {
-          backupProblem={at:nowMs,reason:pendingBackupAt===null ? storageProblem(error) : 'marker'}
+          backupProblem={at:nowMs,reason:published ? 'marker' : storageProblem(error)}
           console.error('[backup] 全量备份或回执未确认，五分钟后再试')
         }
       }

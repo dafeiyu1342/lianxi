@@ -96,7 +96,10 @@ export function createDelivery({ store, now, diagnostics }) {
   }
 
   function cancel(windowId) {
-    const changed=withdraw.all(now(),sessionKey(windowId))
+    // 与同刻的心跳和按编号查询一致。已经过期的移交仍可能收到真实传输回执。
+    const at=now()
+    if (at>=checkAt) markUnknown(at)
+    const changed=withdraw.all(at,sessionKey(windowId))
     const submitted=changed.filter(row=>row.submitted!==null).length
     diagnostics?.count('delivery','cancelled',submitted)
     return submitted
@@ -105,11 +108,14 @@ export function createDelivery({ store, now, diagnostics }) {
   function cancelDrafts() {
     store.prepare("UPDATE contact_delivery SET phase='cancelled', updated=? WHERE phase IN ('generating','generated')").run(now())
   }
-  // 不依赖主人按 ID 查询。只有最早的移交可能超时才查库，已经成文或发出的状态不改。
-  function expireStalled(at) {
-    if (at<checkAt) return
+  function markUnknown(at) {
     const {changes}=expire.run(at,at-SPEAK_TTL)
     diagnostics?.count('delivery','unknown',changes)
+  }
+  // 收件的保存点可能回滚，只有独立心跳推进检查时刻。最早的移交到期前不查库。
+  function expireStalled(at) {
+    if (at<checkAt) return
+    markUnknown(at)
     const first=earliest.get().at
     checkAt=first===null ? Infinity : first+SPEAK_TTL
   }

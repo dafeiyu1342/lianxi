@@ -4,6 +4,7 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {boot} from '../src/index.js'
+import {SPEAK_TTL} from '../src/core/contact-delivery.js'
 import {EngineHost} from '../../panel/src/engine.js'
 import * as configModule from '../src/core/config.js'
 
@@ -88,6 +89,39 @@ for(const phase of ['new','withdraw','closed','changed','cancel','forbid','off',
     assert.equal(f.b.store.prepare('SELECT count(*) n FROM contact_requests').get().n,0)
   })
 }
+
+for (const lead of ['receive','status','heartbeat']) test('排队超时与新收件同刻，结算不依赖先后顺序 '+lead,async t=>{
+  const f=fixture(t)
+  const draft=await f.draft()
+  assert.ok(f.b.beginSpeak(draft))
+  assert.ok(f.b.acceptSpeak(draft))
+  f.advance(SPEAK_TTL)
+  if (lead==='status') f.b.speakStatus(draft.id,A)
+  if (lead==='heartbeat') await f.b.tickAll()
+  await f.send('new','我回来了')
+  await f.b.tickAll()
+  assert.deepEqual(f.b.readDiagnostics().days[0].delivery,{submitting:1,unknown:1})
+  f.restart()
+  assert.equal(f.b.reportSpeak(draft.id,A,'delivered'),true)
+  assert.equal(f.b.reportSpeak(draft.id,A,'delivered'),false)
+  assert.deepEqual(f.b.readDiagnostics().days[0].delivery,{submitting:1,unknown:1,delivered:1})
+  assert.equal(f.b.self.snapshot().pending,0)
+  assert.equal(f.b.pendingSpeak(),0)
+})
+
+test('新来信撤销排队时事务失败，下一心跳仍能按原期限结算超时',async t=>{
+  const f=fixture(t)
+  const draft=await f.draft()
+  assert.ok(f.b.beginSpeak(draft))
+  assert.ok(f.b.acceptSpeak(draft))
+  f.advance(SPEAK_TTL)
+  f.b.store.exec("CREATE TEMP TRIGGER abort_input BEFORE INSERT ON experiences BEGIN SELECT RAISE(ABORT,'synthetic rejection'); END")
+  await assert.rejects(f.send('new','我回来了'),/synthetic rejection/)
+  f.b.store.exec('DROP TRIGGER abort_input')
+  assert.deepEqual(f.b.readDiagnostics().days[0].delivery,{submitting:1})
+  await f.b.tickAll()
+  assert.deepEqual(f.b.readDiagnostics().days[0].delivery,{submitting:1,unknown:1})
+})
 
 test('正常延迟越过草稿有效期，另一私聊新件和重启不剥夺已提交联系的归因',async t=>{
   const f=fixture(t)

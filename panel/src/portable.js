@@ -51,9 +51,10 @@ function inventory(brain,peer,secret) {
   if (!cards.ok || !works.ok) throw Error('unavailable')
   const entries=new Map()
   const labels=new Set()
-  const add=(id,revision,label,row)=>{
-    // 同秒同题时沿本子和画册的显示顺序编号，复核时连同所见标签一并确认。
-    const name=label
+  const add=(id,revision,caption,row)=>{
+    // 按列表与确认框实际显示的文字编号，包内仍保留原文和标题。
+    const name=caption.replace(/\s+/gu,' ').trim()
+    let label=name
     for (let n=2;labels.has(label);n++) label=name+' · '+n
     labels.add(label)
     const key=createHmac('sha256',secret).update(JSON.stringify([id,revision,label,row])).digest('hex')

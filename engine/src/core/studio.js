@@ -402,16 +402,20 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
       const receipts=new Map()
       const check=store.prepare("SELECT request_id,fingerprint,result_id FROM studio_requests WHERE kind='note' AND state='succeeded' AND result_id IN (SELECT 'n'||seq FROM notebook_entries WHERE kind='note')")
       for (const r of iterateRows(check)) receipts.set(r.result_id,receipts.has(r.result_id)?null:r)
-      return pages.filter(row=>{
-        if (row.source!=='lianxi') return false
+      return pages.flatMap(row=>{
+        if (row.source!=='lianxi') return []
         const receipt=receipts.get(row.id)
-        if (!receipt) return false
+        if (!receipt) return []
         if (receipt.request_id.startsWith('essay:')) {
-          return createHash('sha256').update(row.text.replace(/\s+/gu,'')).digest('hex')===receipt.fingerprint
+          return createHash('sha256').update(row.text.replace(/\s+/gu,'')).digest('hex')===receipt.fingerprint ? [row] : []
         }
-        const auto=Array.from(row.text.replace(/\s+/gu,' ')).slice(0,12).join('')
         const matches=title=>hash(['lianxi','note',row.book,title,row.text,null,null])===receipt.fingerprint
-        return matches(row.title) || (row.title===auto && matches(''))
+        if (matches(row.title)) return [row]
+        // 只对确实省略了标题的原始回执兼容旧版截断在空格上的情形，不回写原件。
+        if (!matches('')) return []
+        const oldTitle=Array.from(row.text.replace(/\s+/gu,' ')).slice(0,12).join('')
+        const title=oldTitle.trimEnd()
+        return row.title===oldTitle || row.title===title ? [{...row,title}] : []
       })
     },
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,

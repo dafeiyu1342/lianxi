@@ -46,6 +46,12 @@ async function fixture(t,observe,install=apply,duplicates=false) {
         assert.ok(studio.jot({...note,title:'同题',text},randomUUID(),artistKey).ok)
       }
       assert.ok(studio.saveLocal({medium:'local',title:'竹影',description:'另一种构图'},image,artistKey).ok)
+      for (const [title,text] of [['山 风  月','夜雨'],['山  风 月','晚霞'],['山 风 月','春雪'],
+        ['','青山远水白云微风落叶飞 甲'],['','青山远水白云微风落叶飞 乙']]) {
+        assert.ok(studio.jot({...note,title,text},randomUUID(),artistKey).ok)
+      }
+      // 旧版的自动标题有时会以第 12 个字符的空格结尾。
+      store.prepare('UPDATE notebook_entries SET title=? WHERE text=?').run('青山远水白云微风落叶飞 ','青山远水白云微风落叶飞 甲')
     }
   } finally { studio.close();store.close() }
   const brain=createBrain({dataRoot,chatFetch:()=>assert.fail('offline')})
@@ -97,6 +103,30 @@ test('同一毫秒同题同大小也能分辨，选择码始终只对应选中�
     }
   }
   assert.deepEqual(selected.sort(),['晨雾','暮雨'])
+})
+
+test('清单按浏览器折叠空白后的标题判重，迁移保留手填标题中的原始空格',async t=>{
+  const call=await fixture(t,null,apply,true)
+  const {items}=await (await call(list)).json()
+  const notes=items.filter(item=>item.label.includes('山 ') && item.label.includes('月'))
+  assert.equal(notes.length,3)
+  assert.equal(new Set(notes.map(item=>item.label.replace(/\s+/gu,' '))).size,3)
+  const records=decodeTransfer(Buffer.from(await (await call(submit(notes))).arrayBuffer()))
+  assert.deepEqual(records.map(r=>r.title).sort(),['山 风  月','山  风 月','山 风 月'].sort())
+})
+
+test('自动标题恰好截到空白时新旧作品都可迁移，原库的旧标题不被改写',async t=>{
+  const call=await fixture(t,null,apply,true)
+  const title='青山远水白云微风落叶飞'
+  const pages=async()=>(await (await call({action:'notes.list'},{route:'studio'})).json()).items.filter(p=>p.title.startsWith(title))
+  const before=await pages()
+  assert.deepEqual(before.map(p=>p.title).sort(),[title,title+' '])
+  const selection=(await (await call(list)).json()).items.filter(item=>item.label.includes(title))
+  assert.equal(selection.length,2)
+  const records=decodeTransfer(Buffer.from(await (await call(submit(selection))).arrayBuffer()))
+  assert.deepEqual(records.map(r=>r.title),[title,title])
+  assert.deepEqual(records.map(r=>r.text).sort(),[title+' 甲',title+' 乙'].sort())
+  assert.deepEqual(await pages(),before)
 })
 
 test('随笔回执与实际保存的空白处理一致，重复请求不增页，画稿仍排除',t=>{

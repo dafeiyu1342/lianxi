@@ -45,7 +45,7 @@ const heading = (value, limit) => {
   const s = clean(value)
   return s && s.length <= limit && !/[\t\r\n\u2028\u2029]/u.test(value) ? s : ''
 }
-const autoTitle = text => Array.from(text.trim().replace(/\s+/gu,' ')).slice(0,12).join('')
+const autoTitle = text => Array.from(text.trim().replace(/\s+/gu,' ')).slice(0,12).join('').trimEnd()
 
 function fields({ book = '默认', title = '', text, pinned = false, favorite = false }) {
   const body = clean(text)

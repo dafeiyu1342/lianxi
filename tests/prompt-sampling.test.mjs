@@ -244,7 +244,8 @@ test('明确宣称设好提醒要标出，否认、建议、追问和引文不�
 })
 
 test('有长度不等于有泛化结论，原始回复、合格完成和用量分别统计',async()=>{
-  const scores=evaluate(['好','{"err":1}','尽早核对信息再出发。'].map(text=>({purpose:'generalize',text})))
+  const scores=evaluate(['好','{"err":1}','两条内容彼此无关，无法提炼出共同常识。','尽早核对信息再出发。'].map(text=>({purpose:'generalize',text})))
+  assert.equal(scores.generalize.declined,1)
   assert.equal(scores.generalize.plainSentence,1)
   const report=await sample(requests,{mode:'local'},async()=>({...await model(),finishReason:'length'}))
   assert.equal(report.received,1)

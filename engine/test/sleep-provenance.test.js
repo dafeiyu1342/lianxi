@@ -181,6 +181,25 @@ test('来源标注或审计写入失败会回退整批，不会留下未标注�
   assert.ok(!memory.get('rain').tags.includes('retold'))
 })
 
+test('明确没有共同规律时不发布拒答、不消费证据，也不把它当作故障反复请求', async t => {
+  const { memory, sleep, jot, pending } = fixture(t)
+  jot('peach', '后院桃花比去年晚开了两周。')
+  jot('chair', '后院的椅子修好了。')
+  const ids=['peach','chair','peach-jot','chair-jot']
+  const original=ids.map(id=>memory.get(id))
+  for (const answer of ['两条内容彼此无关，无法提炼出共同常识。', {text:'没有共同规律。'}, {text:'无法从中归纳出稳定的规律。'}]) {
+    let calls=0
+    const result=await sleep.generalize({pending,llm:async()=>{ calls++; return answer },plant:()=>assert.fail('拒答不建节点')})
+    assert.equal(result.generalized,0)
+    assert.equal(calls,1)
+    assert.equal(pending.size,0)
+    assert.deepEqual(ids.map(id=>memory.get(id)),original)
+    assert.equal(memory.list({layer:'knowledge'}).length,0)
+  }
+  const result=await sleep.generalize({llm:async()=>({text:'后院的花期和椅子的修缮没有固定的先后顺序。'})})
+  assert.equal(result.generalized,1)
+})
+
 test('正常沉淀后原件仍可核对，主动撤回连同摘记、复述、归纳和摘要一起失效', async t => {
   const { memory, sleep, jot } = fixture(t)
   jot('peach', '后院桃花比去年晚开了两周')

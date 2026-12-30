@@ -8,7 +8,7 @@ import {EMOTIONS} from '../engine/src/emotion/emotion.js'
 import {buildJudgePrompt,parseJudgeReply} from '../engine/src/emotion/judge.js'
 import {finishInfo} from '../engine/src/core/providers.js'
 import {claimsCompletion} from '../engine/src/core/outreach.js'
-import {parseIdMap} from '../engine/src/loop/sleep-llm.js'
+import {declinedGeneralization,parseIdMap} from '../engine/src/loop/sleep-llm.js'
 import {renderPerspectiveHint} from '../panel/src/cognition.js'
 
 const cap=192
@@ -106,7 +106,7 @@ export function evaluate(rows) {
   const mapping={calls:0,expected:0,retold:0,unknownIds:0,omitted:0,oversized:0,firstPerson:0,
     shorter:0,withinLimit:0,sourceChars:0,outputChars:0,factTargets:0,factChecks:0,reversalFlags:0}
   const sleep={...mapping},reframe={...mapping}
-  const generalize={total:0,withinLimit:0,plainSentence:0}
+  const generalize={total:0,withinLimit:0,plainSentence:0,declined:0}
   const spontaneous={total:0,validLength:0,falseCompletion:0,serviceTone:0}
   for (const row of rows) {
     const {purpose,kind,expected,notes}=row
@@ -152,7 +152,8 @@ export function evaluate(rows) {
       generalize.total++
       if (text && text.length<=40 && !/[\r\n]/u.test(text)) {
         generalize.withinLimit++
-        if (!/^[\[{"`]/u.test(text) && /\p{L}{2}/u.test(text)) generalize.plainSentence++
+        if (declinedGeneralization(text)) generalize.declined++
+        else if (!/^[\[{"`]/u.test(text) && /\p{L}{2}/u.test(text)) generalize.plainSentence++
       }
     } else if (purpose==='spontaneous') {
       spontaneous.total++

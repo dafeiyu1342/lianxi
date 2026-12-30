@@ -84,6 +84,11 @@ export function buildReframePrompt(items) {
   ].join('\n')
 }
 
+// 模型有时直接说明材料无共同点。这种答复不提供可写入的结论。
+export function declinedGeneralization(text) {
+  return /(?:^|[，,。；;：:\n])\s*(?:我)?(?:(?:无法|不能|难以)(?:从中)?(?:提炼|归纳|总结|概括)出?|无|没有|找不到|未发现)(?:任何|一条)?(?:共同|稳定|通用|可靠)的?(?:常识|规律|经验|结论|特点|之处|点)[。.!！\s]*$/u.test(text)
+}
+
 /** 泛化的提示词：把同类经历总结成一条常识。 */
 export function buildGeneralizePrompt(contents) {
   const lines = contents.map((c) => `- ${quoteLine(c, 200)}`)

@@ -9,7 +9,7 @@
 // 这是「记忆整理交给谁」的答案：交给「晚上那个我」——内循环的睡眠阶段。
 // 走预算闸限流，受写闸 + 审计约束（整理产物是写入，不是绕过治理）。
 
-import { isTransientFailure } from './sleep-llm.js'
+import { declinedGeneralization, isTransientFailure } from './sleep-llm.js'
 import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
@@ -318,6 +318,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             const answer = typeof result === 'string' ? result : result?.text
             const trimmed = typeof answer === 'string' ? answer.trim() : ''
             if (trimmed.length > 240) skip = true
+            else if (declinedGeneralization(trimmed)) continue
             else if (trimmed) text = trimmed
           }
         } catch (err) {

@@ -117,7 +117,7 @@ export function claimsCompletion(text) {
   return own.split(/[,。!;\n]|(?<=\?)/u).some(part=>{
     const line=part.trim().replace(/^(?:但是?|不过|可是)/u,'')
     if (INDIRECT.test(line) || /没有|还没|并没|尚未|不会|并未|不能|没法|无法|不是|还要|打算|记得|别忘|等到|了没|^(?:请|等|你|他|她)/u.test(line)) return false
-    if (!/已|刚|了/u.test(line)) return false
+    if (!/已|刚|了|啦[~.]*$/u.test(line)) return false
     const action=line.replace(/^.{1,16}(?:那边|这边)(?=我)/u,'')
       .replace(/^(?:我|刚刚?|这边|已经?|帮你|替你|为你|给你|都|把){1,6}/u,'')
     if (/^(?:预?[订定]|预约|预留)(?:好|妥)?了?(?:.{1,12}的)?(?:座位|位子|餐位)了?[啦哦啊~.]*$/u.test(action) ||

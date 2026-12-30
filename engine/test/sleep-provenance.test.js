@@ -187,7 +187,10 @@ test('明确没有共同规律时不发布拒答、不消费证据，也不把�
   jot('chair', '后院的椅子修好了。')
   const ids=['peach','chair','peach-jot','chair-jot']
   const original=ids.map(id=>memory.get(id))
-  for (const answer of ['两条内容彼此无关，无法提炼出共同常识。', {text:'没有共同规律。'}, {text:'无法从中归纳出稳定的规律。'}]) {
+  for (const answer of ['两条内容彼此无关，无法提炼出共同常识。', {text:'没有共同规律。'}, {text:'无法从中归纳出稳定的规律。'},
+    {text:'不同情境下的偶发记录未必有共同规律，应各自据实对待，不宜强行概括。'},
+    {text:'两条记录为彼此无关的偶发片段，不存在可泛化的共同规律。'},
+    {text:'两条素材均属独立偶发信息，并无共同规律，不足以总结为恒定常识。'}]) {
     let calls=0
     const result=await sleep.generalize({pending,llm:async()=>{ calls++; return answer },plant:()=>assert.fail('拒答不建节点')})
     assert.equal(result.generalized,0)

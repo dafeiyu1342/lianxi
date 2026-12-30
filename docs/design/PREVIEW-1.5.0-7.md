@@ -59,9 +59,13 @@
 
 ### 主动联系和模型采样
 
-提醒草稿移交前识别部分明确的虚报完成措辞，原约定仍保留。详见[传输和真人验收进度](LIVE-ACCEPTANCE-CHECKLIST.md)。[模型采样和短时演练](EVAL-AND-SOAK-REPORT.md)将缺报、截断、无感受的空判定和事实方向未核实分别计数。未改变运行时的情绪判读、模型发送额度或记忆阈值。
+提醒草稿生成后和 QQ 发送前分别检查虚报完成的常见措辞。拦下草稿后保留原约定。详见[传输与手机观察](LIVE-ACCEPTANCE-CHECKLIST.md)。[模型采样和压力验收](EVAL-AND-SOAK-REPORT.md)将缺报、截断、无感受的空判定和事实方向未核实分别计数。未改变运行时的情绪判读、模型发送额度或记忆阈值。
 
 ### 快照、技能与陪伴
+
+在「技能」中可以[自己写或请鲢汐起草](SKILL-EVOLUTION.md#自己写或让鲢汐起草)。改写会保留原测试题、判据和例外。自定义稿通过模型同题回测后才能采纳。委托鲢汐采纳还需要至少一道适用题改善。仅在指定私聊中使用，可在「使用中」撤回。
+
+修订版对三组旧库做了升级和回退。使用 `v1.4.0-preview.8`、`v1.5.0-preview.6` 和早期同版 `55bba99` 各自生成合成记录和一条已启用的倾听规则，在 Node 22 和 24 上分别打开。原记录数、活动规则和技能额度一致。原私聊可以使用，未绑定私聊和模拟群聊不生效。重新启动后新建的本机草稿仍未启用。换回旧程序和升级前的数据副本，原状态一致，备份内容校验值未变。
 
 以 `3f0fb99` 为同版对照。快照仍同步写入临时文件后原子改名。浮现状态直接分块，整份和增量按 UTF-8 字节数分配缓冲区。重启后首次清理只用标准 v2 文件头判断保留的增量依赖哪份整份，旧版或不同字段顺序会顺序读完。读取依赖失败时暂停本次清理，保留新快照并显示清理告警。真正恢复时仍读取并核对完整内容。
 
@@ -114,7 +118,7 @@ Node 22.13、24.24 各比较 240 份新旧快照，覆盖中文、跨块变更�
 npm run check
 node scripts/check-engine.mjs
 node --test engine/src/core/snapshot-incremental.test.js engine/src/core/skill-*.test.js \
-  engine/test/companion-boundaries.test.js tests/skill-cycle.test.mjs tests/companion-calibration.test.mjs
+  engine/test/companion-boundaries.test.js tests/skill-cycle.test.mjs tests/skill-writing.test.mjs tests/companion-calibration.test.mjs
 node --test engine/test/background-cost.test.js engine/test/contact-attribution.test.js \
   engine/test/storage-health.test.js engine/src/core/rolling-backup.test.js \
   tests/runtime-storage.test.mjs tests/restore-backup.test.mjs panel/test/storage-ui.mjs
@@ -129,4 +133,4 @@ npm run test:scripts
 npm test
 ```
 
-以上离线项目使用本机合成数据、隔离宿主和模拟网关，未接入真实账号或付费评测。单独的私聊直发只列入[分通道记录](LIVE-ACCEPTANCE-CHECKLIST.md)。原版宿主的直接跟进队列仍有[已知边界](../../integrations/dsh/README.md)。恢复旧版需要原版代码与对应的升级前备份。
+以上命令使用合成数据、隔离宿主和模拟网关。独立的模型订阅回测见[合成评测](EVAL-AND-SOAK-REPORT.md)，授权私聊的发送与人工确认见[分通道记录](LIVE-ACCEPTANCE-CHECKLIST.md)。原版宿主的直接跟进队列仍有[已知边界](../../integrations/dsh/README.md)。恢复旧版需要原版代码与对应的升级前备份。

@@ -4213,7 +4213,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-page [data-lianxi-group=skill-evolution] .lx-row{min-height:44px}
 .lx-skill-item{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding-top:12px;border-top:1px solid var(--lx-line)}
 .lx-skill-item .lx-evolution-actions{justify-content:flex-end}
-.lx-skill-panel .lx-primary{background:color-mix(in srgb,var(--lx-accent-hi) 75%,#361863)}
+.lx-skill-panel .lx-primary{--lx-skill-action:color-mix(in srgb,var(--lx-accent-hi) 75%,#361863);background:var(--lx-skill-action)}
 .lx-skill-examples :is(.lx-sub,dt),.lx-method-field :is(input,textarea)::placeholder{color:color-mix(in srgb,var(--lx-muted) 68%,var(--lx-ink))}
 .lx-method-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .lx-method-pair button,.lx-method-fields>.lx-primary{display:flex;gap:7px;align-items:center;justify-content:center}

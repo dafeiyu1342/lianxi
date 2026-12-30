@@ -216,6 +216,143 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
   assert.equal(f.find('group','diagnostics'),undefined)
 })
 
+async function calendarFixture() {
+  let today='2026-12-31',fault
+  const calls=[]
+  const reply=(date=today)=>Response.json({ok:true,diagnostics:{days:Array.from({length:7},(_,i)=>{
+    const key=new Date(Date.parse(date+'T00:00Z')-i*86400000).toISOString().slice(0,10)
+    return {date:key,judge:{},speak:{},essay:{},delivery:key==='2026-12-31'?{submitting:1}:{failed:1}}
+  })}})
+  const f=await fixture(true,(url,init)=>{
+    if(!url.endsWith('/ops/diagnostics'))return
+    calls.push(init)
+    const result=fault?.promise
+    fault=null
+    return result || reply()
+  })
+  async function settle(){
+    f.render()
+    await new Promise(resolve=>setImmediate(resolve))
+    f.render()
+  }
+  async function click(attr,id) {
+    const node=f.find(attr,id)
+    assert.ok(node && !node.props.disabled)
+    node.props.onClick()
+    await settle()
+  }
+  const frame=(day,owner=true)=>{
+    today=day
+    f.frame(undefined,owner,0,{llm:{day,used:0}})
+  }
+  frame(today)
+  await click('setting-link','diagnostics')
+  return {...f,frame,settle,click,reply,calls,delay:()=>fault=Promise.withResolvers(),
+    select:date=>{f.find('period',true).props.onChange({target:{value:date}});f.render()}}
+}
+
+test('诊断跟随宿主日期，跨年仅刷新一次，旧清空确认不能删除新日记录',async()=>{
+  const f=await calendarFixture()
+  f.select('2026-12-31')
+  await f.click('ops','clear')
+  const old=f.find('confirm','accept').props.onClick
+  f.frame('2027-01-01')
+  f.frame('2027-01-01')
+  await f.settle()
+  assert.equal(f.find('dialog','confirm'),undefined)
+  old()
+  await f.settle()
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','GET'])
+  assert.equal(f.find('period',true).props.value,'2027-01-01')
+  assert.ok(f.find('metric','delivery.failed'))
+  assert.equal(f.find('metric','delivery.submitting'),undefined)
+  await f.click('ops','refresh')
+  assert.equal(f.find('period',true).props.value,'2027-01-01')
+  f.select('2026-12-31')
+  f.frame('2027-01-02')
+  await f.settle()
+  assert.equal(f.find('period',true).props.value,'2026-12-31')
+  assert.ok(f.find('metric','delivery.submitting'))
+  f.frame('2027-01-09')
+  await f.settle()
+  assert.equal(f.find('period',true).props.value,'2026-12-31')
+  assert.equal(f.find('metric','delivery.failed'),undefined)
+  assert.match(text(f.find('group','diagnostics')),/超过|超出/)
+})
+
+test('时区切回前一天时旧日迟到响应无效，离页和撤权后不再请求',async()=>{
+  for (const reason of ['back','revoke','unmount']) {
+    const f=await calendarFixture()
+    const past=f.delay()
+    await f.click('ops','refresh')
+    f.frame('2026-12-30')
+    await f.settle()
+    assert.ok(f.calls[1].signal.aborted)
+    past.resolve(f.reply('2026-12-31'))
+    await f.settle()
+    assert.equal(f.find('period',true).children[1].props.value,'2026-12-30')
+    const last=f.delay()
+    await f.click('ops','refresh')
+    if(reason==='back') await f.click('settings-back',true)
+    if(reason==='revoke') f.frame('2026-12-30',false)
+    if(reason==='unmount') React.unmountAll()
+    assert.ok(f.calls.at(-1).signal.aborted)
+    last.resolve(new Response(null,{status:403}))
+    await new Promise(resolve=>setImmediate(resolve))
+    if(reason==='back'){
+      f.frame('2027-01-01')
+      await f.settle()
+      assert.ok(f.find('setting-link','diagnostics'))
+    }
+    assert.equal(f.calls.length,4)
+  }
+})
+
+test('清空进行中换日等待写入完成后重读一次，不重发写入或短暂显示旧结果',async()=>{
+  const f=await calendarFixture()
+  const old=f.delay()
+  await f.click('ops','clear')
+  await f.click('confirm','accept')
+  f.frame('2027-01-01')
+  f.frame('2027-01-02')
+  await f.settle()
+  assert.equal(f.find('metric','delivery.submitting'),undefined)
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','POST'])
+  old.resolve(f.reply('2026-12-31'))
+  await f.settle()
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','POST','GET'])
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-02')
+})
+
+test('预算从真实日账显示使用量与上限，主动零份额不冒充不限，缺失或撤权不残留',async()=>{
+  const {createLLM}=await import('../engine/src/core/llm.js')
+  const llm=createLLM({dailyLimit:30,limits:{sleep:0},bucketShares:{speak:0,muse:.1}})
+  await llm.call('synthetic',{purpose:'reframe'})
+  await llm.call('synthetic',{purpose:'judge'})
+  await llm.call('synthetic',{purpose:'muse'})
+  const f=await fixture()
+  f.frame(sample,true,0,{llm:llm.usage()})
+  const line=name=>text(f.find('day-limit',name))
+  assert.match(line('speak'),/0 \/ 0/)
+  assert.match(line('muse'),/1 \/ 3/)
+  assert.match(line('sleep'),/1 \/ 不限/)
+  assert.match(line('feel'),/1/)
+  f.locale('en')
+  assert.match(line('sleep'),/1 \/ Unlimited/)
+  const damaged=llm.usage()
+  damaged.gates.sleep.used=null
+  damaged.buckets.speak.used=undefined
+  damaged.buckets.muse.limit=null
+  f.frame(sample,true,0,{llm:damaged})
+  assert.match(line('speak'),/unknown/i)
+  assert.match(line('sleep'),/unknown/i)
+  assert.doesNotMatch(line('muse'),/unlimited/i)
+  f.frame(sample,true,1)
+  assert.equal(f.find('day-limit','speak'),undefined)
+  f.frame(sample,false,0,{llm:llm.usage()})
+  assert.equal(f.find('day-limit','sleep'),undefined)
+})
+
 async function auxiliary(options={}) {
   let rev=1
   const config={engineEnabled:true,modelEnabled:true,modelJudgeEnabled:true,feelEnabled:true,sleepEnabled:true,

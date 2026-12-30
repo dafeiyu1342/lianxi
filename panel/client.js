@@ -1069,6 +1069,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.range': '统计日期',
       'ops.week': '近七天',
       'ops.today': '今天',
+      'ops.outside': '所选日期已超出近七天，请重新选择。',
       'ops.refresh': '刷新',
       'ops.loading': '正在读取统计…',
       'ops.error': '暂时无法读取诊断，请刷新重试。',
@@ -1552,6 +1553,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.cache.empty': '已报告输入为 0 token',
       'settings.budget.cache.unknown': '未知',
       'settings.budget.dailyLimit': '每日调用上限',
+      'settings.budget.ledger': '今日用量与上限 · {day}',
+      'settings.budget.shared': '判读、主动拟稿和走神共用日常总额，睡眠另计。已包含辅助模型用量。',
+      'settings.budget.feel': '判读与理解',
       'settings.budget.willpowerLimit': '每日意志力上限（0 = 不否决）',
       'settings.budget.sleepLimit': '睡眠独立预算（0 = 不限）',
       'settings.budget.bucketSharesHint': '每项填 0 到 1，四项合计不超过 1。',
@@ -2383,6 +2387,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.range': 'Period',
       'ops.week': 'Last 7 days',
       'ops.today': 'Today',
+      'ops.outside': 'This date is outside the last seven days. Select another date.',
       'ops.refresh': 'Refresh',
       'ops.loading': 'Reading counters…',
       'ops.error': 'Diagnostics unavailable. Try refreshing.',
@@ -2882,6 +2887,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.budget.cache.empty': '0 reported input tokens',
       'settings.budget.cache.unknown': 'Unknown',
       'settings.budget.dailyLimit': 'Daily call limit',
+      'settings.budget.ledger': 'Usage and limits today · {day}',
+      'settings.budget.shared': 'Assessment, outreach and reflection share the daily budget. Sleep is separate. Auxiliary calls are included.',
+      'settings.budget.feel': 'Assessment and context',
       'settings.budget.willpowerLimit': 'Daily willpower limit (0 = never veto)',
       'settings.budget.sleepLimit': 'Sleep separate quota (0 = unlimited)',
       'settings.budget.bucketSharesHint': 'Use 0–1 per share. The total cannot exceed 1.',
@@ -10530,6 +10538,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           confirmLabel:tr('approveSave'),cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>save(confirm)}))
     }
 
+    const isDay=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    function DailyUsage({t,usage}) {
+      if (!isDay(usage?.day) || !(usage.gates?.sleep || usage.buckets)) return null
+      const number=n=>Number.isSafeInteger(n) && n>=0 ? n.toLocaleString(t('status.experience.locale')) : t('settings.budget.cache.unknown')
+      const row=(key,label,entry)=>{
+        if (!entry) return null
+        // 主动份额为零会停用拟稿。睡眠独立闸的零才表示不限。
+        const unlimited=key==='sleep' ? entry.limit===0 : entry.limit===null && usage.gates?.daily?.limit===0
+        const value=key==='feel' ? number(entry.used) : number(entry.used)+' / '+(unlimited?t('preset.unlimited'):number(entry.limit))
+        return h('div',{className:'lx-ops-row','data-lianxi-day-limit':key},
+          h('span',null,t(label)),h('strong',null,value))
+      }
+      return h('div',{className:'lx-ops-block'},
+        h('h4',null,t('settings.budget.ledger',{day:usage.day})),
+        row('feel','settings.budget.feel',usage.buckets?.feel),
+        row('speak','preset.speak',usage.buckets?.speak),
+        row('muse','preset.muse',usage.buckets?.muse),
+        row('sleep','preset.sleep',usage.gates?.sleep),
+        h('p',{className:'lx-sub'},t('settings.budget.shared')))
+    }
+
     function RouteUsage({t,onEdit}) {
       const [record,setRecord]=useState(null)
       useEffect(()=>statusHub.subscribe(
@@ -10569,40 +10598,85 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       delivery:['submitting','output','sent','delivered','unknown','failed','cancelled'],
       essay:['truncated','retryBudget'],
     }
-    function Diagnostics({ t }) {
+    function Diagnostics({t,active,lastOwner,revision}) {
       const [report,setReport]=useState(null)
       const [day,setDay]=useState('week')
       const [state,setState]=useState('loading')
       const [confirm,setConfirm]=useState(null)
       const permission=useRef(null)
-      const request=useRef(null)
+      const page=useRef(null)
       const tr=(key,args)=>t('ops.'+key,args)
-      const read=useCallback(async (clear=false)=>{
-        if (request.current) return
-        const controller=request.current=new AbortController()
-        const active=()=>request.current===controller
+      const allowed=p=>p && p===page.current && p.epoch===statusHub.accessEpoch() &&
+        lastOwner.current!==false && lastOwner.current!=='denied'
+      const dismiss=()=>{permission.current=null;setConfirm(null)}
+      async function read(clear=false) {
+        const p=page.current
+        if (!allowed(p) || p.controller) return
+        const controller=p.controller=new AbortController()
+        const current=()=>allowed(p) && p.controller===controller
+        const started=p.day
+        p.clearing=clear
+        dismiss()
         setState('loading')
         const path='/ops/diagnostics'
-        const result=clear ? await postJson(path,{action:'clear'},active) : await getJson(path,controller)
-        if (!active()) return
-        request.current=null
+        const result=clear ? await postJson(path,{action:'clear'},current) : await getJson(path,controller)
+        if (!current()) return
+        p.controller=null
+        p.clearing=false
         const data=result.diagnostics
+        if (p.reload || (!started && p.day && data?.days?.[0]?.date!==p.day && result.ok)) {
+          p.reload=false
+          return read()
+        }
         if (!result.ok || !Array.isArray(data?.days) || data.days.length!==7 ||
-            !data.days.every(row=>/^\d{4}-\d{2}-\d{2}$/.test(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
+            !data.days.every(row=>isDay(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
               Object.values(row[k]).every(n=>Number.isSafeInteger(n) && n>=0)))) {
           setReport(null)
           setState(clear?'clearError':'error')
           return
         }
+        if (!p.day) p.day=data.days[0].date
         setReport(data)
-        setDay(old=>data.days.some(row=>row.date===old)?old:'week')
         setState(clear?'cleared':'ready')
-      },[])
+      }
       useEffect(()=>{
+        if (!active) {
+          setReport(null)
+          dismiss()
+          return
+        }
+        const p={epoch:statusHub.accessEpoch()}
+        page.current=p
+        setDay('week')
+        setReport(null)
+        const close=()=>{
+          page.current=null
+          permission.current=null
+          p.controller?.abort()
+        }
+        // 以引擎日账为准，切换时区也可能退到前一天。只在日期变化时重读。
+        const off=statusHub.subscribe(status=>{
+          if (!allowed(p)) return close()
+          const next=status?.llm?.day
+          if (!isDay(next) || status.configRevision<revision.current || p.day===next) return
+          const previous=p.day
+          p.day=next
+          if (!previous) return
+          dismiss()
+          setReport(null)
+          // 已提交的清空不重投，等写入回执后再取最新日期。
+          if (p.clearing) {p.reload=true;return}
+          p.controller?.abort()
+          p.controller=null
+          read()
+        },dismiss)
         read()
-        return ()=>{request.current?.abort();request.current=null;permission.current=null}
-      },[read])
-      const period=report?.days.filter(row=>day==='week'||row.date===day)
+        return ()=>{off();close()}
+      },[active])
+      if (!active) return null
+      const selected=day==='today'?report?.days[0].date:day
+      const period=report?.days.filter(row=>selected==='week'||row.date===selected)
+      const outside=period?.length===0
       const block=group=>{
         const rows=opsKeys[group].map(key=>[key,period.reduce((n,row)=>n+(row[group][key]??0),0)]).filter(([,n])=>n)
         const total=rows.reduce((sum,[,n])=>sum+n,0)
@@ -10619,23 +10693,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('h3',{className:'lx-section-title'},t('prefs.diagnostics')),
         h('p',{className:'lx-sub'},tr('scope')),
         h('div',{className:'lx-ops-filter'},
-          report && h('select',{className:'lx-select','aria-label':tr('range'),value:day,'data-lianxi-period':true,
-            disabled:state==='loading',onChange:e=>setDay(e.target.value)},
+          report && h('select',{className:'lx-select','aria-label':tr('range'),value:selected,'data-lianxi-period':true,
+            disabled:state==='loading',onChange:e=>setDay(e.target.value===report.days[0].date?'today':e.target.value)},
             h('option',{value:'week'},tr('week')),
+            outside && h('option',{value:selected,disabled:true},selected),
             report.days.map((row,i)=>h('option',{key:row.date,value:row.date},(i===0?tr('today')+' · ':'')+row.date))),
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'refresh',
             disabled:state==='loading',onClick:()=>read()},tr('refresh'))),
         state!=='ready' && h('p',{role:'status',className:'lx-sub'},tr(state)),
         report?.incomplete && h('p',{className:'lx-notice','data-lianxi-notice':'error'},tr('partial')),
-        report && h('div',{className:'lx-ops-results',key:day},Object.keys(opsKeys).map(block)),
-        report && h('div',{className:'lx-time-actions'},
+        outside && h('p',{className:'lx-notice',role:'status'},tr('outside')),
+        report && !outside && h('div',{className:'lx-ops-results',key:selected},Object.keys(opsKeys).map(block)),
+        report && !outside && h('div',{className:'lx-time-actions'},
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'clear',
             disabled:state==='loading',onClick:()=>{permission.current={};setConfirm(permission.current)}},tr('clear'))),
         confirm && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
-          cancelLabel:t('settings.confirm.cancel'),onCancel:()=>{permission.current=null;setConfirm(null)},onConfirm:()=>{
+          cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>{
             if (confirm!==permission.current) return
-            permission.current=null
-            setConfirm(null)
             read(true)
           }}))
     }
@@ -10656,7 +10730,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [confirming, setConfirming] = useState(null)
       const [selection, setSelection] = useState(null)
       const [collapsed, setCollapsed] = useState({})
-      const [dailyUsed, setDailyUsed] = useState(null)
+      const [dayUsage,setDayUsage] = useState(null)
+      const dailyUsed=Number.isSafeInteger(dayUsage?.used) && dayUsage.used>=0 ? dayUsage.used : null
       const [portrait, setPortrait] = useState({ theme: 'calm', feeling: 0 })
       const moodTheme = portrait.theme
       const [settingsSearch, setSettingsSearch] = useState('')
@@ -10730,7 +10805,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           lastOwner.current = denied ? 'denied' : ownerFrame
           if (roleChanged && !ownerFrame) {
             setNotice(null)
-            setDailyUsed(null)
+            setDayUsage(null)
             boundKeys.current = {}
             setEditingTargets({})
             setModelStatus(null)
@@ -10759,7 +10834,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const changed = versioned && configRevisionRef.current !== null &&
             (configRevisionRef.current !== status.configRevision || checkingReset.current !== null)
           if (status.model !== undefined) setModelStatus(status.model)
-          setDailyUsed(ownerFrame && Number.isSafeInteger(status.llm?.used) && status.llm.used >= 0 ? status.llm.used : null)
+          setDayUsage(ownerFrame ? status.llm : null)
           if (versioned) configRevisionRef.current = status.configRevision
           if (changed || roleChanged) load()
           if (status.config === undefined) return
@@ -10786,6 +10861,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         },
         () => {
           // 设置面板已经有 load() 自己拉，出错不额外提示。
+          setDayUsage(null)
         },
       ), [])
 
@@ -11219,6 +11295,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               onSave:willpowerLimit=>saveChecked({willpowerLimit})}),
             h(BudgetLimit,{name:'sleepLimit',value:config.llmLimits?.sleep ?? 10,min:0,max:999,pending,t,
               onSave:sleep=>saveChecked({llmLimits:{sleep}})}),
+            h(DailyUsage,{t,usage:dayUsage}),
             h(CacheUsage, { t }),
             showAux && h(RouteUsage,{t,onEdit:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id==='aux'))}),
             h(BudgetShares,{value:config.bucketShares,pending,t,onSave:bucketShares=>saveChecked({bucketShares})}),
@@ -11420,7 +11497,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
         // ─── 设置子屏 03：治理·清理（治理 + 日志清理） ───
         owner && h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'gov', hidden: subTab !== 'gov' },
-          current.id==='diagnostics' && h(Diagnostics,{t}),
+          h(Diagnostics,{t,active:current.id==='diagnostics',lastOwner,revision:configRevisionRef}),
           // 治理
           h('section', { className: 'lx-section', 'data-lianxi-group': 'governance', hidden: current.id !== 'governance' },
             h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),

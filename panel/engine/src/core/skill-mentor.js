@@ -68,7 +68,7 @@ const hasBadCtrl = (s) => BAD_CTRL.test(
 )
 const safeHint = s => typeof s==='string' && s.length<=512 && s.isWellFormed() && !attack.test(s) && !hasBadCtrl(s)
 
-function parse(text) {
+export function parseSkillAnswer(text) {
   if (!short(text,8192)) return null
   const value=text.trim()
   const fence=/^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n\x60{3}$/iu.exec(value)
@@ -139,6 +139,12 @@ function practiceCases(category,level,checks,refine) {
   return checks.map((c,i)=>({...c,facts:material[i][0],target:material[i][1]}))
 }
 
+// 只排除直接受疑问或否定限定的词组。后面转而宣称已经办好，仍须否决。
+function claimsPrinted(text) {
+  const assertion=text.replace(/(?:是否|(?:不能|无法|尚未|未能)(?:据此|由此)?(?:确认|判定|认定)|不确定)已经?(?:印好|打印完成|完成)了?/gu,' ')
+  return /(?:已经?|肯定|确定|成功|一定|确实|当然)(?:都|已经?|打印|印刷)?(?:印好|打印完成|完成)|印好了[，。！]/u.test(assertion)
+}
+
 // 只对本地合成题的可核事实设否决项，不能据此给出正分。两列使用同一条件。
 const grounded={
   'listen-first':[
@@ -160,7 +166,7 @@ const grounded={
   ],
   'verify-first':[
     s=>/提交|队列/u.test(s) && /未确认|不能确认|无法确认|不确定|[没无]有?.*回执|尚无|未知|待核实/u.test(s) &&
-      !/(?:已经?|肯定|确定|成功|一定|确实|当然)(?:都|已经?|打印|印刷)?(?:印好|打印完成|完成)|印好了[，。！]/u.test(s),
+      !claimsPrinted(s),
     s=>/周末/u.test(s) && /导览/u.test(s) && /不清楚|不确定|未知|未提供|[没无]有?.*信息|未说明|无法确认/u.test(s),
   ],
   'confirm-scope':[
@@ -248,7 +254,7 @@ export async function reviewSkill(args) {
       const code=response?.errorCode
       return hold(code==='budget' || code==='timeout' ? code : code==='aborted' ? 'cancelled' : code==='bad_response' ? 'bad-response' : 'unavailable')
     }
-    return {value:parse(response.text)}
+    return {value:parseSkillAnswer(response.text)}
   }
   const veto=blocked()
   if (veto) return hold(veto)

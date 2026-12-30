@@ -11,7 +11,7 @@
 - [x] **P0-2：`feat/lianxi-notes-studio`（本子/画室/本地画师）收尾、内嵌同步与合入** — [设计提示词](design/ROADMAP-PROMPTS.md#2-p0-2featlianxi-notes-studio-收尾内嵌同步与合入)
   - `brain.drawOwn` 和内嵌画笔已接通，工作室测试通过原稿确认、重启、并发与旧资料隔离回归。真实服务商质量另验。
 - [ ] **P0-3：授权测试账号网页 / QQ 真实入站与主动联系送达回执闭环验收** — [设计提示词](design/ROADMAP-PROMPTS.md#3-p0-3授权测试账号网页--qq-真实入站与主动联系送达回执闭环验收)
-  - 隔离网页、模拟 QQ 和中断回放已验证。单独的一次授权私聊直发只核实到发送端受理。插件真实入站、主动联系、封闭群隔离、设备送达和语气仍待验收。见[分通道记录](design/LIVE-ACCEPTANCE-CHECKLIST.md)。
+  - 隔离网页、模拟 QQ 和中断回放已验证。授权私聊的单条主动联系已核对网关受理、回查和手机端人工确认，未重复发送。真实入站、日常自主触发和语气仍需另验，群测暂缓。见[分通道记录](design/LIVE-ACCEPTANCE-CHECKLIST.md)。
 
 ## P1（近期推进）
 
@@ -20,7 +20,7 @@
 - [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
   - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
-  - preview.7 已完成[短时跨日演练和 30 个虚拟日验证](design/PREVIEW-1.5.0-7.md#同版修订验证)。新增[合成题交叉核查、2,080 条记录压力测试与阈值边界](design/EVAL-AND-SOAK-REPORT.md)。尚需独立服务商采样和跨天实机观察。沿用原参数。另有 preview.3 的[两组 120 虚拟日、4 小时 10 分钟真实时钟和恢复演练](design/PREVIEW-1.5.0-3.md)。
+  - 已完成[订阅模型合成回测、上海真实午夜、三槽恢复和四轮 120 个虚拟日验证](design/EVAL-AND-SOAK-REPORT.md)。受控样本不足以推算服务商月费或长期陪伴效果。保留原参数，跨多日实机观察和基于实际账单的成本核对仍待完成。历史结果见 [preview.7 短时演练](design/PREVIEW-1.5.0-7.md#同版修订验证)与 [preview.3 记录](design/PREVIEW-1.5.0-3.md)。
 - [x] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
   - 默认关闭，所有者可在「设置 → 日常节律」切换。[八题对照和代理盲审](design/LOCAL-PROMPT-REVIEW.md)已完成，切题表现有波动，不能保证某个模型的回复质量。
 - [x] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)

@@ -2,7 +2,19 @@
 
 这次对照关注两个问题。鲢汐怎么从纠正里改进陪伴和做事方法，又怎么让所有者核对依据，同时让私聊材料留在获准的范围里？
 
-## 对照版本
+## 1.5.0-preview.7 与 Mnemon 1.0.10
+
+本轮核对 [Mnemon v1.0.10](https://github.com/omdsh-dev/dsh-mnemon/tree/v1.0.10)。在 v1.0.8 和 v1.0.10 标签之间，技能扩展、宿主技能接线和技能页没有源码差异。对照后增加了[可编辑草稿和模型同题回测](SKILL-EVOLUTION.md#自己写或让鲢汐起草)。
+
+| 源码依据 | 鲢汐的处理 |
+|---|---|
+| [宿主编排](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.10/src/host/skill-evolution.ts) | 允许从零写、按意见改写，编辑期间旧版继续工作。模型任务只能返回结构化内容 |
+| [技能服务](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.10/plugins/dsh-mnemon-source-skills/src/service.ts) | 保存私聊归属、正文、版本和用例。改稿或编辑测试后原成绩失效。历史版本取回后重新验收 |
+| [对照判据](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.10/plugins/dsh-mnemon-source-skills/src/auto-adoption.ts) | 草稿与当前版同题比较，任一关键项失败即阻止采纳。委托自动采纳还要求实际改善，双零分不能通过 |
+| [审阅界面](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.10/plugins/dsh-mnemon-source-skills/src/client/evolution-page.tsx) | 同页编辑正文、按意见重写、查看原版差异与逐题结果。窄屏纵向展开 |
+| [文件格式](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.10/plugins/dsh-mnemon-source-skills/src/frontmatter.ts) | 已采纳的做法可单独导出兼容的 Markdown 文档，不自动安装到宿主技能目录 |
+
+## 早期对照版本
 
 - 鲢汐基线为 [1.4.0-preview.5，提交 0850d3b](https://github.com/dafeiyu1342/lianxi/tree/0850d3beeac251443a4633eb1ff28cf453b5e2f4)。本文把当时的行为和 preview.6 的改动分开记录。
 - 上游依据为 [dsh-mnemon 1.0.6，提交 bb3781b](https://github.com/omdsh-dev/dsh-mnemon/tree/bb3781be30b1be4301757357d03bd5cdc8895b6c)。同时核对过配套安装的 1.0.5 版本。两者的 [source-skills 模块](https://github.com/omdsh-dev/dsh-mnemon/blob/bb3781be30b1be4301757357d03bd5cdc8895b6c/plugins/dsh-mnemon-source-skills/package.json) 均标为 0.6.5。下文描述的宿主调度取自固定的 1.0.6 源码，模块版本相同不能证明两个宿主的调度完全一致。

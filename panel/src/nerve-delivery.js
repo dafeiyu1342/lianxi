@@ -40,9 +40,10 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
     let claimed = false, finished = false
     transport.begin(session, {
       id, turn: input.turn,
-      canSend() {
+      canSend(text) {
         if (claimed || finished || lifetime !== generation || input.signal?.aborted) return false
-        if (channel(session) !== transport || !brain.canTransmitSpeak(id, windowId, revision)) return false
+        if (typeof text !== 'string' || !text.trim() || text.length > 400) return false
+        if (channel(session) !== transport || !brain.canTransmitSpeak(id, windowId, revision, text)) return false
         claimed = true
         return true
       },

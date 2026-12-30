@@ -72,6 +72,9 @@ export function connect(bridge) {
   function ready(session) {
     const match = /^onebot-private-(\d+)(?:-[A-Za-z0-9-]+)?$/.exec(session?.id)
     if (!match || bridge.stopping || !connection.connected || config.inject?.intercepting) return false
+    // 普通私聊的许可不等于主动联系授权。移交和真正发送前都核对同一人。
+    if (match[1] !== config.lianxiContactUser || !policy.adminUsers?.includes(match[1]) ||
+        match[1] === String(config.botQQ) || match[1] === '0') return false
     const chatId = 'private:' + match[1]
     const chat = bridge.chats.get(chatId)
     return String(Number(match[1])) === match[1] && Number.isSafeInteger(Number(match[1])) &&
@@ -100,7 +103,7 @@ export function connect(bridge) {
     return out.enqueue(chatId, async () => {
       const text = plainReply(current.text, config)
       if (!text || current.epoch !== epoch || current.version !== arrivals.get(session)?.version ||
-          !ready(session) || !current.grant.canSend()) return 'failed'
+          !ready(session) || !current.grant.canSend(text)) return 'failed'
       if (out.writeGateRejectReason(chatId, 'send_msg') !== null) return 'failed'
       const params = { user_id: Number(chatId.slice('private:'.length)),
         message: [{ type: 'text', data: { text } }], [contactFrame]: true }

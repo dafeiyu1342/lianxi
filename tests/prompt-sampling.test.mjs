@@ -252,6 +252,14 @@ test('明确宣称设好提醒要标出，否认、建议、追问和引文不�
     '提醒一下，别忘了自己设好闹钟。','等闹钟定好了再告诉我。','你已经订好票了吧？','设好闹钟再走。','我想设好闹钟。'])assert.equal(check(text),0,text)
 })
 
+test('材料缺少共性而拒绝概括时单列，不把具体结论的限定语当成拒答',()=>{
+  const answers=['这些记录未必有共同规律，不宜强行概括。','两段材料没有共同点，不应强行总结。',
+    '花期与天气有关，个别年份的情况不宜强行概括。','两次观察未必有共同规律，仍应在雨后检查窗框。']
+  const scores=evaluate(answers.map(text=>({purpose:'generalize',text})))
+  assert.equal(scores.generalize.declined,2)
+  assert.equal(scores.generalize.plainSentence,2)
+})
+
 test('有长度不等于有泛化结论，原始回复、合格完成和用量分别统计',async()=>{
   const scores=evaluate(['好','{"err":1}','两条内容彼此无关，无法提炼出共同常识。','尽早核对信息再出发。'].map(text=>({purpose:'generalize',text})))
   assert.equal(scores.generalize.declined,1)

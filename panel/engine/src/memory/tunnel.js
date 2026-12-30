@@ -783,7 +783,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
 
   /** 绕路记一次：从 from 到 to 绕道经过中间的球，绕够 SHORTCUT_AFTER 次，两头之间直接长出捷径。 */
   function noteDetour(from, to, { distance = 0, narrowest = RULES.minScale } = {}) {
-    if (!from || !to || from === to) return null
+    if (!from || !to || from === to || !getNode(from) || !getNode(to)) return null
     const key = pairKey(from, to)
     detours[key] = (detours[key] || 0) + 1
     if (detours[key] < SHORTCUT_AFTER) return null
@@ -1107,12 +1107,19 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     backfillDevelopment()                // 旧数据：有神经元但没发育记录的区，补上
     // 疤和绕路计数：老快照没有这两个字段就是没有（兼容）
     scars = Array.isArray(s.scars)
-      ? s.scars.filter((x) => x && ids.has(x.a) && ids.has(x.b) && Number.isFinite(x.length) && Number.isFinite(x.width)).slice(-SCAR_KEEP)
+      ? s.scars.filter((x) => x && x.a !== x.b && ids.has(x.a) && ids.has(x.b) &&
+        Number.isFinite(x.length) && x.length > 0 && Number.isFinite(x.width) && x.width > 0 &&
+        (x.uses === undefined || (Number.isFinite(x.uses) && x.uses >= 0)) &&
+        (x.at === undefined || Number.isFinite(x.at))).slice(-SCAR_KEEP)
       : []
     for (const k of Object.keys(detours)) delete detours[k]
     if (s.detours && typeof s.detours === 'object') {
       for (const [k, v] of Object.entries(s.detours)) {
-        if (Number.isFinite(Number(v)) && v > 0) detours[k] = Math.floor(Number(v))
+        const [a,b,extra] = k.split('|')
+        if (extra !== undefined || !ids.has(a) || !ids.has(b) || a >= b) continue
+        // 旧版可读数字字符串。达到阈值的计数已消费，不能在重启后再用一次。
+        const count = typeof v === 'string' && /^\d+$/u.test(v) ? Number(v) : v
+        if (Number.isInteger(count) && count > 0 && count < SHORTCUT_AFTER) detours[k] = count
       }
     }
     firing = Array.isArray(s.firing) ? s.firing.filter((f) => f && ids.has(f.id)) : []

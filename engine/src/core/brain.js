@@ -317,6 +317,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
 
   const skills=createSkillEvolution({store,config,audit,dataRoot:root,now,llm,model,
+    privateScopes:peer=>profiles.scopes(peer,{methodsOnly:true}).scopes,
     canRead(id,session) {
       const original=memory.getForReply(id,[session])
       return !!original && !localWork(original) && validSource(original,memory,[session])
@@ -530,7 +531,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         !contactWindow(windowId) || !activeTurns.has(windowId) || activeTurns.get(windowId).mediaOnly || activeTurns.get(windowId).turnSignal?.aborted) return ''
     return currentFeeling(config.feelEnabled === false ? null : emotion.snapshot(),clock.snapshot(),feelCtx().energy)
   }
-  // 只把固定表达约束用于本轮原私聊。不会加载导出文件或把纠正原文交回模型。
+  // 只把已采纳、符合本轮要求的做法用于原私聊。不加载导出文件或纠正原文。
   function skillHint(windowId,onOffer) {
     const turn=activeTurns.get(windowId)
     if (!turn?.id || turn.localReply || turn.blocked || !turn.skillRevision || turn.skillEpoch!==skills.epoch ||

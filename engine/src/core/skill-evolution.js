@@ -12,6 +12,7 @@ import {draftFile} from './skill-store.js'
 import {getMeta,setMeta} from './store.js'
 import {dateIn} from './tz.js'
 import {createSerial} from './serial.js'
+import {createSkillWriting} from './skill-writing.js'
 
 const states = {draft:'drafted', evaluate:'evaluated', retry:'evaluated', approve:'approved', activate:'approved', reject:'rejected', rollback:'rolled_back'}
 const transitions = {candidate:['draft','reject'],drafted:['evaluate','reject'],evaluated:['approve','activate','reject','retry'],
@@ -28,7 +29,8 @@ const lifetime=30*60000
 const generation=row=>row.policy ? row.policy.version : 1
 const fixedText=row=>row.policy ? draftText(planOf(row),row.slug) : skillMarkdown(row.category,row.slug)
 const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft',
-  'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model','budget'].includes(error.message)?error.message:'verification-failed')
+  'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model','budget',
+  'invalid','duplicate','unchanged','cancelled','incomplete','unavailable','not-connected','timeout','bad-response'].includes(error.message)?error.message:'verification-failed')
 
 function valid(body) {
   if (!body || typeof body!=='object' || Array.isArray(body) || typeof body.action!=='string' ||
@@ -38,7 +40,7 @@ function valid(body) {
   return (!decision || body.confirmed===true) && Object.keys(body).length===(decision?4:3)
 }
 
-export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,model,llm,canRead}) {
+export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,model,llm,canRead,privateScopes}) {
   const pending=new Map(), excerpts=new Map(), jobs=new Map()
   // 复盘共用一份日常与走神余额，串行执行整轮，不占用收件和心跳的写入队列。
   const reviews=createSerial()
@@ -65,7 +67,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
     return null
   }
-  const scopeLabel=scope=>sign(['skill-scope',scope]).slice(0,6).toUpperCase()
+  const scopeOf=scope=>sign(['skill-scope',scope])
+  const scopeLabel=scope=>scopeOf(scope).slice(0,6).toUpperCase()
   const get=id=>store.prepare('SELECT * FROM skill_proposals WHERE id=?').get(id)
   function checked(row) {
     if (!row) throw Error('integrity')
@@ -139,6 +142,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
   }
 
+  const writing=createSkillWriting({store,config,model,llm,audit,privateScopes,sign,enabled:collect,automatic,
+    ticket,saveMeta,record,changed:()=>{sequence++},reviews,now})
+
   // 只认仍可见的同一私聊原件、已收录的助手输出和独立真人回执。解绑不合并历史样本。
   const evidenceSource=
     ' FROM skill_feedback f '+
@@ -172,6 +178,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const issues=policyIssues(text,question)
     if (offered.length) sequence++
     for (const id of offered) {
+      if (typeof id==='object' && id) {
+        writing.offered(scopeOf(sessionKey(windowId)),id,revision)
+        continue
+      }
       const row=get(id)
       if (row && row.owner_hash===sessionKey(windowId) && row.state==='approved') {
         store.prepare('INSERT OR IGNORE INTO skill_usage(proposal_id,reply_key,offered_at) VALUES(?,?,?)').run(id,replyKey,now())
@@ -366,13 +376,17 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   function resolve(windowId,message) {
     if (!collect() || !contactWindow(windowId)) return {hint:'',ids:[],categories:[]}
     try {
-      const rules=eligibleRules(sessionKey(windowId))
-      if (!rules.length) return {hint:'',ids:[],categories:[]}
+      const scope=sessionKey(windowId)
+      const rules=eligibleRules(scope)
+      const extra=message!==undefined && privateScopes ? writing.resolve(scopeOf(scope),message) : null
+      if (!rules.length && !extra) return {hint:'',ids:[],categories:[]}
       if (!audit.verify().ok) throw Error('integrity')
       const categories=rules.map(r=>r.category)
       if (message===undefined) return {categories}
       const result=decideSkills(rules.map(planOf),message)
-      return {hint:result.hint,ids:rules.filter(r=>result.applied.includes(r.category)).map(r=>r.id),categories}
+      const ids=rules.filter(r=>result.applied.includes(r.category)).map(r=>r.id)
+      if (extra) ids.push({id:extra.id,version:extra.version})
+      return {hint:[result.hint,extra?.hint].filter(Boolean).join('\n'),ids,categories}
     } catch (error) {report(error);return {hint:'',ids:[],categories:[]}}
   }
   const activeRules=windowId=>resolve(windowId).categories
@@ -380,9 +394,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 自我档案与回复使用同一原窗和权限判断，展示方法，不复制草案、纠正记录或会话号。
   function methods(windowId) {
     if (!collect() || !contactWindow(windowId) || !audit.verify().ok) return []
-    return eligibleRules(sessionKey(windowId)).map(row=>({
+    const scope=sessionKey(windowId)
+    return eligibleRules(scope).map(row=>({
       category:row.category,method:method(planOf(row)),version:generation(row),
-    }))
+    })).concat(privateScopes?writing.methods(scopeOf(scope)):[])
   }
 
   function prune() {
@@ -497,6 +512,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       const rows=list.rows.all(pageSize,(currentPage-1)*pageSize)
       const healthy=on && audit.verify().ok
       const state={enabled:on,items:rows.map(row=>view(row,healthy))}
+      if (privateScopes) {
+        const authored=writing.view(peer,healthy && collect())
+        if (authored) state.authored=authored
+      }
       if (pages>1 || page>1) state.pagination={page:currentPage,pages,total}
       if (!on) return {ok:true,state}
       state.autoAdopt=automatic()
@@ -508,6 +527,16 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     } catch { return fail('integrity') }
   }
 
+  async function author(body,peer,page=1,progressPage=1) {
+    if (!owner(peer)) return fail('forbidden')
+    if (!privateScopes || !validPage(page) || !validPage(progressPage)) return fail('invalid')
+    try {
+      if (body?.action==='download') return {ok:true,document:writing.download(body)}
+      const focus=await writing.edit(body,peer)
+      if (!owner(peer)) return fail('forbidden')
+      return {...overview(peer,page,progressPage),focus}
+    } catch (error) {return failure(error)}
+  }
   function act(body,peer,page=1,progressPage=1) {
     if (!owner(peer)) return fail('forbidden')
     if (!validPage(page) || !validPage(progressPage) || !valid(body)) return fail('invalid')
@@ -617,6 +646,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
 
   // 模型任务不占有数据库写锁。重启后不补发，任何过期回调都不能替换新版本。
   function reset() {
+    writing.reset()
     sequence++
     epoch++
     pending.clear()
@@ -640,6 +670,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     sequence++
   }
   function interrupt(windowId) {
+    if (writing.busy) writing.interrupt(scopeOf(sessionKey(windowId)))
     for (const job of jobs.values()) {
       if (job.scope===sessionKey(windowId) && job.started) cancel(job)
     }
@@ -756,6 +787,6 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       for (const job of jobs.values()) if (job.scope===entry.scope) cancel(job)
     }
   }
-  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get reviewing(){return jobs.size>0},get epoch(){return epoch},
-    api:{overview,act,activeRules,get sequence(){return sequence}}}
+  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get reviewing(){return jobs.size>0 || writing.busy},get epoch(){return epoch},
+    api:{overview,act,author,activeRules,get sequence(){return sequence}}}
 }

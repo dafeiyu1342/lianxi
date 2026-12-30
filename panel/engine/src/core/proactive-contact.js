@@ -22,7 +22,10 @@ export function createProactiveContact({
     if (lifetime.signal.aborted || !config.engineEnabled || !config.speakEnabled || config.workModeEnabled) {
       handed = null
       speakQueue.length=0
-      if (store.isOpen!==false) outreach.delivery.cancelDrafts()
+      if (store.isOpen!==false) {
+        if (!lifetime.signal.aborted) outreach.clearAttribution()
+        outreach.delivery.cancelDrafts()
+      }
     }
   }
 
@@ -215,12 +218,38 @@ export function createProactiveContact({
     if (!handed || handed.id !== id || handed.windowId !== windowId) return false
     return !handed.requestId || handed.stamp === requestStamp(handed.requestId,windowId)
   }
+  const sourceRevision = store.prepare('SELECT revision FROM experiences WHERE session_hash=? AND memory_id=? AND day IS NOT NULL')
+  const original = store.prepare('SELECT memory_id FROM experiences WHERE session_hash=? AND revision=? AND day IS NOT NULL')
+  const proofOf = (windowId,id,revision,source,stamp) =>
+    eventKey(windowId,JSON.stringify([id,revision,source,stamp]),'contact-attribution')
+
+  // 可信的迟到回执只证明真实发送。重新归因另验原私聊、交接后新件及最初的约定。
+  function attributable(id,windowId,proof) {
+    if (!proof || !config.engineEnabled || !config.speakEnabled || config.workModeEnabled || experience.quiet(windowId)) return false
+    const {revision,source,seal} = proof
+    const scope = sessionKey(windowId)
+    if (!Number.isSafeInteger(revision) || revision<0 || revision>experience.snapshot().revision ||
+        newerHuman.get(scope,revision)) return false
+    let stamp = null
+    if (source!==null) {
+      if (!Number.isSafeInteger(source) || source<1 || source>revision) return false
+      const requestId = original.get(scope,source)?.memory_id
+      if (!requestId) return false
+      stamp=requestStamp(requestId,windowId)
+      if (!stamp) return false
+    }
+    return seal===proofOf(windowId,id,revision,source,stamp)
+  }
+
   function beginSpeak(intent) {
     if (!intent || !canSpeak(intent.windowId) || staleIntent(intent)) return false
     const {id,windowId,requestId} = intent
     const stamp = requestId ? requestStamp(requestId,windowId) : null
-    if ((requestId && !stamp) || !outreach.begin(intent)) return false
-    handed = {id,windowId,requestId,stamp,revision:experience.snapshot().revision}
+    const revision=experience.snapshot().revision
+    const source=requestId ? sourceRevision.get(sessionKey(windowId),requestId)?.revision : null
+    const proof=source===undefined ? null : {revision,source,seal:proofOf(windowId,id,revision,source,stamp)}
+    if ((requestId && !stamp) || !outreach.begin(intent,proof)) return false
+    handed = {id,windowId,requestId,stamp,revision}
     return true
   }
 
@@ -238,7 +267,7 @@ export function createProactiveContact({
     if (!row || !['submitting', 'queued'].includes(row.state)) return false
     if (!canSpeak(windowId) || now() < row.generatedAt || now() - row.generatedAt >= SPEAK_TTL ||
         !currentHandoff(id,windowId) || (!handed.requestId && newerHuman.get(sessionKey(windowId), handed.revision))) {
-      outreach.delivery.move(id, windowId, 'cancelled')
+      outreach.report(id, windowId, 'cancelled')
       return false
     }
     return outreach.delivery.move(id, windowId, 'processing')
@@ -261,7 +290,7 @@ export function createProactiveContact({
     const transition = outreach.report(id, windowId, state)
     if (!transition) return false
     if (transition.firstSend) {
-      if (!experience.quiet(windowId)) self.reachOut(sessionKey(windowId), id)
+      if (attributable(id,windowId,transition.proof)) self.reachOut(sessionKey(windowId), id)
       bus.emit('spontaneous', { id, state })
     } else if (state === 'failed') self.cancelReach(sessionKey(windowId), id)
     return true

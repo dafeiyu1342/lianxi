@@ -17,6 +17,7 @@ const normalize = s => s.normalize('NFKC').trim().replace(/[。.!…~]+$/u,'').t
 const ATTEMPT = 'outreach:attempt'
 const SENT = 'outreach:sent'
 const HANDOFF = 'outreach:handoff'
+const ATTRIBUTION = 'outreach:attribution'
 const COOLDOWN = 4 * 3600e3
 
 export function contactWindow(id) {
@@ -281,7 +282,9 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     }
     // 同一私聊已有新输入，撤回尚未进入宿主回合的旧话。不撤销无关会话的约定。
     const sessions = visibleSessions(config, windowId)
-    for (const session of sessions) delivery.cancel(session)
+    let cancelled = 0
+    for (const session of sessions) cancelled += delivery.cancel(session)
+    if (declined || cancelled) attribution(null,null,declined ? new Set(sessions.map(sessionKey)) : null)
     if (declined) {
       for (const session of sessions) cancel.run(session)
     } else if (memoryId && contactWindow(windowId)
@@ -291,8 +294,34 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     reconcile()
   }
 
+  // 归因凭据只随账本中仍可能收到首次成功回执的行保留（至多 256 条）。
+  // 只记交接、来源修订号和摘要，不复制原话、窗口或原件号。旧库缺证据时仍可记真实投递。
+  const activeReceipts = store.prepare(`SELECT id,scope FROM contact_delivery WHERE submitted IS NOT NULL
+    AND phase IN ('submitting','queued','processing','output','unknown')`)
+  const savedProofs = store.prepare('SELECT value FROM meta WHERE key=? AND json_valid(value)')
+  const clearProofs = store.prepare('DELETE FROM meta WHERE key=?')
+  function attribution(id, proof, revoked) {
+    const row = savedProofs.get(ATTRIBUTION)
+    if (!proof && !row) return null
+    const before = row ? JSON.parse(row.value) : {}
+    const key = sessionKey(id)
+    const keep = {}
+    for (const receipt of activeReceipts.all()) {
+      if (revoked?.has(receipt.scope)) continue
+      const name = sessionKey(receipt.id)
+      if (name===key && proof) keep[name]=proof
+      else if (before?.[name]) keep[name]=before[name]
+    }
+    if (Object.keys(keep).length) {
+      const value = JSON.stringify(keep)
+      setMeta(store,ATTRIBUTION,value)
+      if (getMeta(store,ATTRIBUTION)!==value) throw Error('无法登记联系归因')
+    } else clearProofs.run(ATTRIBUTION)
+    return before?.[key]
+  }
+
   // 先原子地消耗唯一的移交权，再调宿主。两步间断电可能漏发，不能因此向对方重复发。
-  function begin(intent) {
+  function begin(intent, proof) {
     if (!contactWindow(intent.windowId) || cooling(false)) return false
     if (intent.requestId && next(intent.requestId)?.windowId !== intent.windowId) return false
     store.exec('SAVEPOINT handoff_outreach')
@@ -300,6 +329,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       const started = delivery.move(intent.id, intent.windowId, 'submitting', intent.requestId)
       if (started) {
         const at = now()
+        attribution(intent.id,proof)
         setMeta(store, HANDOFF, at)
         if (getMeta(store, HANDOFF) !== String(at)) throw new Error('无法记录移交时间')
         if (intent.requestId && remove.run(intent.requestId).changes !== 1) throw new Error('无法完成约定移交')
@@ -329,17 +359,18 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     const previous = delivery.status(id, windowId)
     if (!previous || previous.submittedAt == null) return null
     const firstSend = (state === 'sent' || state === 'delivered') && previous.sentAt == null
-    if (!firstSend) return delivery.move(id, windowId, state) ? { firstSend } : null
+    if (!firstSend && state!=='failed' && state!=='cancelled') return delivery.move(id, windowId, state) ? { firstSend } : null
     store.exec('SAVEPOINT outreach_receipt')
     try {
       const moved = delivery.move(id, windowId, state)
-      if (moved) {
+      const proof = moved && attribution(id)
+      if (moved && firstSend) {
         const at = now()
         setMeta(store, SENT, at)
         if (getMeta(store, SENT) !== String(at)) throw new Error('无法记录发送时间')
       }
       store.exec('RELEASE outreach_receipt')
-      return moved ? { firstSend } : null
+      return moved ? { firstSend, proof } : null
     } catch (error) {
       store.exec('ROLLBACK TO outreach_receipt; RELEASE outreach_receipt')
       throw error
@@ -347,6 +378,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   }
 
   return { observe, next, reconcile, refreshSchedule:schedule, retireClosed, delivery, begin, cooling, report,
+    clearAttribution:()=>clearProofs.run(ATTRIBUTION),
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

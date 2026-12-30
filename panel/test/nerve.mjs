@@ -886,7 +886,7 @@ async function deliveryFixture(t, handler = () => {}) {
   return { brain, inbox, intent, agent, ctx, nerve, state, emit, admit, advance: ms => { time += ms } }
 }
 
-test('宿主受理、开始处理、输出文本和发送送达各有证据，聊天文字与工具事件不能代替回执', async t => {
+for (const newer of [false,true]) test('原窗回执证明发送和送达，聊天文字和工具事件不作凭据，新来信='+newer, async t => {
   const { brain, inbox, intent, agent, nerve, state, emit, admit } = await deliveryFixture(t)
   await nerve.drainSpeak()
   assert.equal(inbox.length, 1)
@@ -911,15 +911,16 @@ test('宿主受理、开始处理、输出文本和发送送达各有证据，�
   await emit('session-log-deepseek/delivery-accepted', ack)
   await emit('team/message/delivered', ack)
   await emit('tool/result', ack)
-  await emit('user/message', { role: 'user', source: { kind: 'user' }, id: 'ordinary',
+  if (newer) await emit('user/message', { role: 'user', source: { kind: 'user' }, id: 'ordinary',
     content: [{ type: 'text', text: JSON.stringify(ack) }] })
   assert.equal(state().state, 'output')
   assert.equal(nerve.transportReceipt({ id: 'other' }, ack), false)
   assert.equal(nerve.transportReceipt(agent.session, { ...ack, state: 'sent' }), true)
-  assert.equal(brain.self.snapshot().pending, 1)
+  assert.equal(state().state, 'sent')
+  assert.equal(brain.self.snapshot().pending, newer ? 0 : 1)
   assert.equal(nerve.transportReceipt(agent.session, ack), true)
   assert.equal(nerve.transportReceipt(agent.session, ack), false)
-  assert.equal(brain.self.snapshot().pending, 1)
+  assert.equal(brain.self.snapshot().pending, newer ? 0 : 1)
   assert.equal(state().state, 'delivered')
 })
 

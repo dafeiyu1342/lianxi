@@ -279,8 +279,10 @@ export function createProactiveContact({
   }
 
   // 真正写入通道之前再核对一次。生成期间同一人已经发来新消息时，旧稿不再适用。
-  function canTransmitSpeak(id, windowId, revision) {
+  function canTransmitSpeak(id, windowId, revision, text) {
     if (typeof id !== 'string' || !Number.isSafeInteger(revision) || !canSpeak(windowId)) return false
+    // 三参数调用只查询原件状态。QQ 在拿一次性发送许可时必须传入最终正文。
+    if (text !== undefined && claimsCompletion(text)) return false
     const row = outreach.delivery.status(id, windowId)
     if (row?.state !== 'output' || row.generatedAt == null || !currentHandoff(id,windowId)) return false
     const age = now() - row.generatedAt

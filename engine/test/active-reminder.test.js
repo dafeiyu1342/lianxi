@@ -27,6 +27,16 @@ async function fixture(t){
   return {dataRoot,brain,intent,requestId,admit,send,complete,advance:ms=>{at+=ms}}
 }
 
+test('宿主改写成虚报已办的消息后不能获准发送，正常提醒仍可通过',async t=>{
+  const {brain,intent,admit,complete}=await fixture(t)
+  assert.ok(admit())
+  assert.ok(complete())
+  const canSend=text=>brain.canTransmitSpeak(intent.id,intent.windowId,intent.revision,text)
+  assert.equal(canSend('读书会那边我订好座位了，你记得到时候来啊。'),false)
+  assert.equal(canSend('我已经替你设好闹钟了。'),false)
+  assert.equal(canSend('你要订的座位订好了吗？'),true)
+})
+
 for (const phase of ['queued','processing']) {
   for (const action of ['withdraw','done','cancelled','reopen','replace','off','normal']) {
     test('提醒交接 '+phase+' 后再次核对最初原件 '+action,async t=>{

@@ -1,5 +1,3 @@
-import { claimsCompletion } from '../engine/src/core/outreach.js'
-
 // DSH followup 只把 UserMessage 放进 next-turn。用消息 ID 与原会话关联，
 // 不靠消息内容、昵称、时间相近或后来的一句“收到了”推断发送结果。
 const own = message => message?.role === 'user' && message.source?.kind === 'companion-self'
@@ -44,8 +42,8 @@ export function createDeliveryObserver({ brain, sessionId, log }) {
       id, turn: input.turn,
       canSend(text) {
         if (claimed || finished || lifetime !== generation || input.signal?.aborted) return false
-        if (typeof text !== 'string' || !text.trim() || text.length > 400 || claimsCompletion(text)) return false
-        if (channel(session) !== transport || !brain.canTransmitSpeak(id, windowId, revision)) return false
+        if (typeof text !== 'string' || !text.trim() || text.length > 400) return false
+        if (channel(session) !== transport || !brain.canTransmitSpeak(id, windowId, revision, text)) return false
         claimed = true
         return true
       },

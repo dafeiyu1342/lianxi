@@ -73,7 +73,6 @@ test('传输端只拿到原件的单次权限，不能越级确认送达或卸�
   assert.equal(grant.canSend(), false)
   assert.equal(grant.canSend('  '), false)
   assert.equal(grant.canSend('长'.repeat(401)), false)
-  assert.equal(grant.canSend('我订好座位了。'), false)
   assert.equal(grant.report('sent'), false)
   assert.equal(grant.canSend('你要订的座位订好了吗？'), true)
   assert.equal(grant.canSend('再提醒你一下。'), false)

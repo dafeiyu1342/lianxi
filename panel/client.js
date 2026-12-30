@@ -4174,6 +4174,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-evolution .lx-light-act,.lx-evolution .lx-primary{padding:8px 12px;min-height:44px;border-radius:12px;font-size:13px}
 .lx-evolution button:disabled{cursor:default;opacity:.5;box-shadow:none;transform:none}
 .lx-skill-panel{font-size:14px;line-height:1.6}
+.lx-shell[data-lianxi-view=skills] .lx-signature small{font-size:12px;letter-spacing:.17em;margin-top:2px}
+.lx-shell[data-lianxi-view=skills]{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
+@media(max-width:720px){
+  .lx-shell[data-lianxi-view=skills] .lx-shell-top{padding-top:max(18px,env(safe-area-inset-top,0px))}
+}
 .lx-skill-panel[data-standalone=true]{width:100%;max-width:880px;margin-inline:auto}
 .lx-skill-panel .lx-sub{font-size:13px}
 .lx-skill-panel p{margin:0}
@@ -4208,7 +4213,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-page [data-lianxi-group=skill-evolution] .lx-row{min-height:44px}
 .lx-skill-item{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;padding-top:12px;border-top:1px solid var(--lx-line)}
 .lx-skill-item .lx-evolution-actions{justify-content:flex-end}
-.lx-method-anchor{height:0;margin:0!important;scroll-margin-top:76px}
+.lx-skill-panel .lx-primary{background:color-mix(in srgb,var(--lx-accent-hi) 75%,#361863)}
+.lx-skill-examples :is(.lx-sub,dt),.lx-method-field :is(input,textarea)::placeholder{color:color-mix(in srgb,var(--lx-muted) 68%,var(--lx-ink))}
 .lx-method-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .lx-method-pair button,.lx-method-fields>.lx-primary{display:flex;gap:7px;align-items:center;justify-content:center}
 .lx-method-pair button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px currentColor;background:var(--lx-accent-soft);color:var(--lx-accent)}
@@ -4217,12 +4223,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-method-field{display:grid;gap:6px;min-width:0;font-weight:600;font-size:14px;grid-template-columns:minmax(0,1fr)}
 .lx-page .lx-method-field :is(input,textarea,select){box-sizing:border-box;width:100%;min-width:0;min-height:46px;border-radius:12px;padding:10px 12px;border:1px solid var(--lx-line);background:var(--lx-soft);color:var(--lx-ink);font:400 16px/1.5 var(--lx-sans)}
 .lx-page .lx-method-field textarea{resize:vertical}
-.lx-method-field :is(input,textarea)::placeholder{color:var(--lx-muted);opacity:1}
+.lx-method-field :is(input,textarea)::placeholder{opacity:1}
 .lx-method-field :focus-visible{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-method-case{margin:10px 0;padding:12px;border-radius:14px;border:1px solid var(--lx-line)}
 .lx-method-case .lx-skill-head b{color:var(--lx-accent);font-size:14px;font-variant-numeric:tabular-nums}
 .lx-method-editor .lx-sub,.lx-method-notes,.lx-method-preview span,.lx-method-example span{margin:0;font-size:13px;line-height:1.55;color:color-mix(in srgb,var(--lx-muted),var(--lx-ink) 20%)}
-.lx-method-notes:empty,.lx-method-diff:not([open])>.lx-method-preview,.lx-skill-options:not([open])>.lx-skill-controls{display:none}
+.lx-method-notes:empty,.lx-skill-panel details:not([open])>:not(summary){display:none}
 .lx-method-preview,.lx-method-help,.lx-method-wait{border-radius:14px;padding:12px 14px;display:grid;gap:6px;min-width:0;overflow-wrap:anywhere;color:var(--lx-ink);background:var(--lx-soft);font-size:14px;line-height:1.6}
 .lx-method-preview p,.lx-method-example p,.lx-method-notes p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-method-example,.lx-method-results p{display:grid;gap:4px;padding:8px 0;margin:0;border-top:1px solid var(--lx-line);font-size:14px}
@@ -4236,12 +4242,6 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-method-results[data-pass=false]{background:var(--lx-pink)}
 .lx-method-results summary,.lx-method-results b{color:color-mix(in srgb,var(--lx-mint),var(--lx-ink) 35%);font-weight:600}
 .lx-method-results[data-pass=false] summary,.lx-method-results [data-pass=false] b{color:color-mix(in srgb,var(--lx-danger),var(--lx-ink) 25%)}
-@media(prefers-reduced-motion:no-preference){
-  .lx-method-editor,.lx-method-item,.lx-method-case,.lx-method-item details[open]>:not(summary),.lx-method-start,.lx-method-wait{animation:lx-method-in .18s ease-out}
-  .lx-skill-panel [data-lianxi-write]{transition:transform .14s ease,opacity .14s ease}
-  .lx-skill-panel [data-lianxi-write]:active:not(:disabled){transform:scale(.97)}
-  @keyframes lx-method-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-}
 .lx-skill-panel summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:11px 0;color:var(--lx-accent);font-size:13px}
 .lx-skill-options{border-top:1px solid var(--lx-line)}
 .lx-skill-options>summary{font-weight:600}
@@ -4255,7 +4255,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-skill-checks span{font-size:12px;font-weight:600;color:var(--lx-ink)}
 @container lx (max-width:500px){.lx-skill-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:no-preference){
-  .lx-skill-item,.lx-skill-meter,.lx-skill-panel [role=status],.lx-skill-panel details[open]>:not(summary),.lx-skill-examples{animation:lx-skill-enter .18s ease-out}
+  .lx-skill-item,.lx-skill-meter,.lx-skill-panel [role=status],.lx-skill-panel details[open]>:not(summary),.lx-skill-examples,
+  .lx-method-editor,.lx-method-case,.lx-method-start{animation:lx-skill-enter .18s ease-out}
   .lx-skill-panel button,.lx-skill-panel summary{transition:transform .15s,opacity .15s}
   .lx-skill-panel button:active:not(:disabled),.lx-skill-panel summary:active{transform:scale(.97)}
 }
@@ -10341,11 +10342,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             tr('enable',{feature:t('settings.'+label)}))))) : h('p',{className:'lx-sub'},tr('disabled'))),
         standalone && !editor && h('details',{className:'lx-skill-options'},h('summary',null,tr('options')),controls),
         enabled && suspended && h('p',{className:'lx-notice',role:'status'},tr('pausedMode')),
-        quota && !review.quotaError && h('p',{className:'lx-skill-meter'},
+        quota && !review.quotaError && h('p',{className:'lx-skill-meter',ref:editorStart},
           tr('usage',{used:quota.used,limit:quota.limit,left:quota.remaining})),
         enabled && (review?.quotaError || exhausted) && h('p',{className:'lx-notice',role:'status'},
           tr(review?.quotaError?'meterError':'exhausted')),
-        h('div',{ref:editorStart,className:'lx-method-anchor'}),
         modelBusy ? h('div',{className:'lx-method-wait',role:'status'},wt('working'),
           h('button',{type:'button',className:'lx-light-act','data-lianxi-write':'stop',onClick:()=>request.current?.abort()},wt('stop'))) :
           busy && h('p',{className:'lx-sub',role:'status'},t('settings.evolution.loading')),

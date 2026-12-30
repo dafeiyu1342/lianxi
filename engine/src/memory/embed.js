@@ -9,6 +9,7 @@
 // 体积是 float32 的 1/4，余弦相似度差不到千分之几。
 
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { embed as requestEmbeddings, ProviderError } from '../core/providers.js'
 
 export const MEANING = {
@@ -138,7 +139,9 @@ function fromRow(row) {
  * @returns {{ cacheDir: string, localModelPath: string, allowRemoteModels: boolean }}
  */
 export function modelEnv(root) {
-  const dir = `${root}/models`
+  // 数据盘的独立权重不随个人数据滚动备份。保留已有实例的库内目录优先级。
+  const original = `${root}/models`
+  const dir = !existsSync(original) && existsSync(`${root}.models`) ? `${root}.models` : original
   return { cacheDir: dir, localModelPath: dir, allowRemoteModels: false }
 }
 
@@ -188,10 +191,11 @@ export function createEmbedder({
   let cloudReady = false
   let broken = null
   let dim = activeMode === 'cloud' ? validDim : knownLocalDim(localModel)
+  const fixedDim = activeMode==='local' && !load && MEANING.localPresets.includes(localModel) ? dim : null
   const store = { vectors: {} }
   for (const [id, row] of Object.entries(vectors || {})) {
     const v = fromRow(row)
-    if (v && row.t === template) {
+    if (v && row.t === template && (fixedDim === null || v.q.length === fixedDim)) {
       store.vectors[id] = v
       if (dim === null && v.q.length > 0) dim = v.q.length
     }
@@ -230,7 +234,7 @@ export function createEmbedder({
           } else {
             const lib = await import('@huggingface/transformers')
             Object.assign(lib.env, modelEnv(root))
-            extractor = await lib.pipeline('feature-extraction', localModel, { dtype: 'int8' })
+            extractor = await lib.pipeline('feature-extraction', localModel, { dtype: 'int8',local_files_only:true })
           }
           return extractor
         } catch {
@@ -263,6 +267,10 @@ export function createEmbedder({
     })
     if (!result.ok) {
       if (result.errorCode !== 'aborted') broken = new ProviderError(result)
+      return null
+    }
+    if (fixedDim !== null && result.vectors.some(vector => vector.length !== fixedDim)) {
+      broken = new ProviderError({errorCode:'bad_response'})
       return null
     }
     if (activeMode === 'cloud') cloudReady = true

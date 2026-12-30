@@ -3,7 +3,9 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createEmbedder, quantize, fromRow, toRow, hashOf, MEANING, modelEnv } from './embed.js'
 
 test('联想和回复共用同一句的本地编码，当前筛选、撤回与重试仍独立',async()=>{
@@ -73,6 +75,23 @@ test('embed：本地模型目录指向 <root>/models，且不联网找模型', a
   assert.equal(env.localModelPath, '/data/lianxi/models', '应只在数据目录下找模型')
   assert.equal(env.cacheDir, '/data/lianxi/models', '缓存也落这儿，不留一份在包里')
   assert.equal(env.allowRemoteModels, false, '不许偷偷联网下模型')
+})
+
+test('embed：独立权重目录避开滚动备份，已有库内目录优先，不联网', t => {
+  const tmp=mkdtempSync(join(tmpdir(),'model-path-'))
+  t.after(()=>rmSync(tmp,{recursive:true,force:true}))
+  const root=join(tmp,'data')
+  mkdirSync(root+'.models')
+  assert.deepEqual(modelEnv(root),{cacheDir:root+'.models',localModelPath:root+'.models',allowRemoteModels:false})
+  mkdirSync(join(root,'models'),{recursive:true})
+  assert.equal(modelEnv(root).localModelPath,join(root,'models'))
+})
+
+test('embed：已知本地模型的旧向量即使指纹被沿用，也不能把 512 维算入 1024 维覆盖',()=>{
+  const row=n=>({...toRow(hashOf('旧资料'),quantize(Array(n).fill(1))),t:MEANING.model+'|q=|d=|c='+MEANING.chars})
+  const e=createEmbedder({model:MEANING.model,vectors:{wrong:row(512),current:row(1024)}})
+  assert.equal(e.status().dim,1024)
+  assert.equal(e.status().vectors,1)
 })
 
 test('embed：装了真模型 → 1024 维、已归一化的向量（没有模型/库就跳过）', async (t) => {

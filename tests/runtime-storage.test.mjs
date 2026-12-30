@@ -69,6 +69,42 @@ for(const fault of ['none','read','delete','removed']) test('长测只接收成�
   assert.equal(last.stopSaved,true)
 })
 
+for(const blocked of [false,true]) test('虚拟长测核对收件和回复编号，恢复失败不能报告通过 '+blocked,t=>{
+  const root=mkdtempSync(join(tmpdir(),'lx-virtual-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const dataRoot=join(root,'data')
+  const args=[]
+  if(blocked) {
+    const hook=join(root,'unreadable.mjs')
+    writeFileSync(hook,[
+      "import fs from 'node:fs'",
+      "import {syncBuiltinESMExports} from 'node:module'",
+      "import {basename} from 'node:path'",
+      "const read=fs.readFileSync",
+      "fs.readFileSync=(path,...rest)=>{",
+      "  if(typeof path==='string' && basename(path).startsWith('snapshot-'))throw Error('unreadable test snapshot')",
+      "  return read(path,...rest)",
+      "}",
+      "syncBuiltinESMExports()",
+    ].join('\n'))
+    args.push('--import',hook)
+  }
+  args.push(resolve(import.meta.dirname,'../engine/scripts/soak-virtual.mjs'),'--days','1','--seed','7','--tick-min','2','--out',root)
+  const run=spawnSync(process.execPath,args,{cwd:root,timeout:30000,encoding:'utf8',
+    env:{HOME:root,LIANXI_DATA_ROOT:dataRoot,LANG:'C.UTF-8',NODE_NO_WARNINGS:'1'}})
+  assert.ifError(run.error)
+  assert.equal(run.status,blocked?1:0,run.stderr)
+  const {summary}=JSON.parse(readFileSync(join(root,'soak-report.json'),'utf8'))
+  assert.equal(summary.restore.ok,!blocked)
+  assert.equal(summary.received,42)
+  const db=new DatabaseSync(join(dataRoot,'state.db'),{readOnly:true})
+  try {
+    assert.equal(db.prepare('SELECT count(DISTINCT event_key) n FROM experiences').get().n,summary.received)
+    assert.ok(summary.replies>0 && summary.replies<summary.received)
+    assert.equal(db.prepare('SELECT count(*) n FROM observed_replies').get().n,summary.replies)
+  } finally {db.close()}
+})
+
 for(const entry of ['engine/src/index.js','engine/scripts/soak-live.mjs']) {
   test(entry+' 停机快照失败要让调用者知道，保留上一份并释放写锁',t=>{
     const root=mkdtempSync(join(tmpdir(),'lx-storage-'))

@@ -150,7 +150,7 @@ const noteError = (where, e) => {
 const hr = () => Number(process.hrtime.bigint()) / 1e6
 
 const days = []
-let totalReceived = 0
+let totalReceived = 0, replies = 0
 const t0Real = Date.now ? hr() : 0
 console.error(`[soak] 数据目录 ${DATA}；虚拟 ${DAYS} 天，种子 ${SEED}，心跳 ${TICK_MIN} 分钟`)
 
@@ -178,11 +178,18 @@ for (let d = 0; d < DAYS; d++) {
       V = Math.max(V, Math.round(e.at))
       try {
         const t = hr()
-        await brain.receive({ windowId: 'soak', payload: e.text })
+        const turnSignal=new AbortController().signal
+        const eventId='input-'+d+'-'+ei, turnId='reply-'+d+'-'+ei
+        const receipt=await brain.receive({ windowId:'soak',payload:e.text,eventId,turnSignal })
+        if (receipt.source!=='human' || receipt.duplicate || !receipt.ok) throw Error('虚拟输入未提交')
         recvMs.push(hr() - t)
         totalReceived++
         V = Math.round(V) + 3000
-        if (reply) brain.noteReply(reply)        // 她回一句（后果学习要有「做法」）
+        if (reply) {
+          brain.noteReply(reply,{windowId:'soak',eventId:turnId,excludeId:receipt.memoryId})
+          replies++
+        }
+        await brain.endTurn('soak',reply ? {turnId} : null,turnSignal)
         if (takeNote) brain.notebook.write(`记一笔：${e.text.slice(0, 20)}`, { title: '随手' })
       } catch (err) { noteError('receive', err) }
     }
@@ -254,7 +261,7 @@ for (let d = 0; d < DAYS; d++) {
     nodes: sum.nodes, silent: sum.silent, shells: sum.shells, tunnels: sum.tunnels, dormant: sum.dormant, contacts: sum.contacts,
     cares: brain.psyche.caresView(99).length, desires: brain.status().loop.desires.length,
     habits: brain.consequence.habits().length, lessons: brain.consequence.lessons().length, notes: brain.notebook.list().length,
-    speakQueue: (brain.pendingSpeak ? brain.pendingSpeak().length ?? 0 : 0),
+    speakQueue: brain.pendingSpeak(),
     experience: (() => { const s = brain.status().experience; return { revision: s.revision, source: s.source, processing: s.processing } })(),
     dbMB: mb(fileSize(join(DATA, 'state.db')) + fileSize(join(DATA, 'state.db-wal'))),
     snapshotsMB: mb(dirSize(join(DATA, 'snapshots'))),
@@ -275,14 +282,24 @@ for (let d = 0; d < DAYS; d++) {
 let restore = null
 try {
   brain.watchdog.snapshot()
+  const nodes=brain.tunnel.nodes.map(n=>n.id)
+  const contacts=JSON.stringify(brain.tunnel.contacts)
+  const habits=JSON.stringify(brain.consequence.state())
+  brain.studio.close()
+  brain.store.close()
   const t = hr()
   const fresh = createBrain({ dataRoot: DATA })
   const r = fresh.watchdog.restore()
   restore = {
     ok: r.ok, ms: Math.round((hr() - t) * 10) / 10, skipped: r.skipped,
-    sameNodes: fresh.tunnel.nodes.length === brain.tunnel.nodes.length,
-    sameContacts: JSON.stringify(fresh.tunnel.contacts) === JSON.stringify(brain.tunnel.contacts),
-    sameHabits: JSON.stringify(fresh.consequence.state()) === JSON.stringify(brain.consequence.state()),
+    sameNodes: fresh.tunnel.nodes.length===nodes.length && fresh.tunnel.nodes.every((n,i)=>n.id===nodes[i]),
+    sameContacts: JSON.stringify(fresh.tunnel.contacts) === contacts,
+    sameHabits: JSON.stringify(fresh.consequence.state()) === habits,
+  }
+  fresh.studio.close()
+  fresh.store.close()
+  if (!r.ok || r.skipped || !restore.sameNodes || !restore.sameContacts || !restore.sameHabits) {
+    noteError('restore',Error('最后一份快照未通过恢复核对'))
   }
 } catch (err) { noteError('restore', err); restore = { ok: false, error: String(err).slice(0, 200) } }
 
@@ -293,7 +310,7 @@ const everStuckZero = [...new Set(days.flatMap((x) => x.stuckZero))]
 // 恒零要看整段时间：某个维度 N 天里每一天都恒零才算「一直没起来过」
 const neverMoved = DIMS.filter((k) => days.every((x) => x.emo[k][1] <= 0.001))
 const summary = {
-  days: DAYS, seed: SEED, inputHash: inputHash.digest('hex'), received: totalReceived, realSeconds: Math.round((hr() - t0Real) / 100) / 10,
+  days: DAYS, seed: SEED, inputHash: inputHash.digest('hex'), received: totalReceived, replies, realSeconds: Math.round((hr() - t0Real) / 100) / 10,
   errors,
   emotion: { moodLowDays: days.filter((x) => x.moodLow).length, stuckHighDims: everStuckHigh, stuckHighDays: days.filter((x) => x.stuckHigh.length).length, neverMovedDims: neverMoved, moodRange: [Math.min(...days.map((x) => x.mood[0])), Math.max(...days.map((x) => x.mood[1]))] },
   growthPerDay: {

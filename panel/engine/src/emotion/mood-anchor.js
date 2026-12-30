@@ -164,6 +164,13 @@ export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } =
 
   const exp = st.experience && typeof st.experience === 'object' ? st.experience : null
   const freshExp = !!(exp && Number.isFinite(exp.at) && now >= exp.at && now - exp.at < NUANCE_MS)
+  const cue=freshExp ? st.companion : null
+  if (cue?.kind==='goodnight') return '轻声道晚安，不追问，不推断对方的心情。'
+  if (cue?.boundary==='mild') return '自然接受对方的好意，不反复确认。'
+  if (cue?.boundary==='quiet' || cue?.boundary==='close' || cue?.boundary==='direct') {
+    if (cue.seek) return '直接按已知信息回答问题，不追问原因，不猜缺失的细节。'
+    return cue.boundary==='close' ? '顺着对方收住话题，不追问，不再给建议。' : '听对方愿意说的部分，不追问。'
+  }
   const nuances = freshExp ? normalizeNuances(exp.nuances) : []
 
   const rawLing = exp?.lingering
@@ -183,8 +190,7 @@ export function composeMoodAnchor(st, now = Date.now(), { includeTail = true } =
   const g = GUIDES[level]
   const soothed = lingering?.soothed === true
   const key = pickKey({ soothed, sleepy, nuances, dims, lingering })
-  const cue=st.companion
-  if (cue && !sleepy && freshExp) {
+  if (cue && !sleepy) {
     if (cue.feeling && Object.hasOwn(CARE_GUIDES,cue.kind)) {
       const directions=CARE_GUIDES[cue.seek?'help':cue.kind]
       const style=level==='vivid'?'语气自然亲近。':level==='restrained'?'平静简短。':''

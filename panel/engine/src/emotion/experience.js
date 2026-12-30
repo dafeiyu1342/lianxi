@@ -5,20 +5,40 @@
 // 产出简短自然、不含原文与个人信息的 expression（表达倾向）和 reason（变化原因）。
 
 import { EMOTIONS, NATURE, PENT, resolveImpulse } from './emotion.js'
-import { appraiseText, normalizeJudged, normalizeNuances, withoutReports } from './appraise.js'
+import { appraiseText, normalizeJudged, normalizeNuances, ownClauses } from './appraise.js'
 import { CONTAGION, HABIT } from './psyche.js'
 
 // 只看本人最后明确的要求。“不用安慰”不妨碍后面求助，“别告诉我怎么办”也不是提问。
-const HELP = /怎么办|怎么做|下一步|给我.{0,4}建议|帮我想|怎么处理/u
-function seeksHelp(text) {
-  if (!HELP.test(text)) return false
-  let seek=false
-  for (const part of withoutReports(text).split(/[，,。！？!?；;\n]+|但是?|可是|不过|然后/u)) {
-    if (/(?:别|不要|不需要|不用|不必|不想|不是|没在)(?:你|再|先|在|急着|跟我|给我|来){0,3}(?:问|教|说|讲|告诉|给|提|建议|分析|帮我想|怎么|下一步)|等我(?:把话)?说完(?:以后|后)?再/u.test(part)) seek=false
+const HELP = /怎么办|怎么做|下一步|给我.{0,4}建议|给(?:一?个|点)建议|想听听?你的建议|帮我(?:想|改|写|整理)|怎么处理|再给(?:我)?(?:结论|答案)/u
+function careRequest(text,asked) {
+  if (!HELP.test(text) && !/问|打听|安慰|陪|不想|不用|不必|不需要|换个话题|聊点别的|直接|结论|答案/u.test(text)) return {seek:false}
+  let seek=false, boundary
+  for (const part of ownClauses(text).split(/[，,。！？!?；;\n]+|但是?|可是|不过|然后/u)) {
+    const line=part.trim().replace(/^(?:我|你|请|现在|先|今天|这次|这件事|这个问题|暂时|其实|也|能不能|可不可以){1,4}/u,'')
+    if (/^(?:别|不要|不需要|不用|不必|不想被|不想让你)(?:你|一直|再|接着|继续){0,2}(?:追问|问|打听|担心我|为我担心|替我担心)(?:我|原因|背景|细节|怎么了|了|为什么|为啥|下去|$)/u.test(line)) {
+      boundary='quiet'
+      if (/(?:原因|为什么|细节|追问|了)(?:就|直接|请)(?:告诉我|给|回答|帮我想)/u.test(line) && HELP.test(line)) seek=true
+      continue
+    }
+    if (/^(?:直接先?)?(?:给我?|说|告诉我|讲)(?:个|一下)?(?:结论|答案|结果)|^直接(?:回答|改|写|帮我|告诉我)/u.test(line)) {
+      seek=true
+      if (boundary!=='quiet') boundary='direct'
+      continue
+    }
+    if (/^(?:可以|能|请)(?:继续|再)?(?:追问|问我)/u.test(line)) boundary=null
+    if (/^(?:(?:不用|不必|不需要|不要)(?:你|再|一直|继续){0,2}(?:安慰|陪伴|陪我)|不想(?:再|继续)?(?:说|聊|谈)(?:这个|这件事|了)|(?:换个话题|聊点别的))/u.test(line)
+        || ((seek || asked) && /^(?:不用|不需要|不必)了[吧啦]?$/u.test(line))) {
+      seek=false
+      boundary='close'
+    } else if (/(?:别|不要|不需要|不用|不必|不想|不是|没在)(?:你|再|先|在|急着|忙着|跟我|给我|来){0,3}(?:问|教|说|讲|告诉|给|提|(?:听听?)?(?:你的|任何)?建议|分析|帮我想|怎么|下一步)|等我(?:把话)?说完(?:以后|后)?再/u.test(part)
+        || /^(?:我)?(?:现在|已经|早就)?(?:知道|清楚|想好|明白)了?(?:下一步|怎么做|怎么办)/u.test(part.trim())) seek=false
     else if (HELP.test(part)) seek=true
-    else if (/(?:先|只想|只要|就)(?:让)?你?听|只想说说|算了/u.test(part)) seek=false
+    else if (/(?:先|只想|只要|就)(?:让)?你?听|只想说说|算了/u.test(part)) {
+      seek=false
+      if (boundary==='close') boundary=null
+    }
   }
-  return seek
+  return {seek,boundary}
 }
 
 // 同窗连续倾诉可能换措辞。只保留受控类别、时间和强度，当前新情况仍按第一轮处理。
@@ -27,6 +47,11 @@ export function companionCue(text, reading, judged, userFeels, previous, at) {
   const has=(...types)=>types.some(k=>signals.includes(k))
   if (judged.corrected || has('wrong','reproach','insult','jealous','possessive') ||
       /紧急|救命|伤害自己|想死|自杀|火灾|流血不止|呼吸困难/u.test(text)) return
+  // 明确收尾只约束当轮语气。带问题、请求或引用的结束语不能盖住正事。
+  if (has('sleepy') && /(?:^|[，,。！!；;])\s*(?:那)?(?:晚安|我(?:先|要)?(?:去)?睡(?:觉)?了|先睡了)(?:啦|啊|哦|哈)?[。.!！~～…]*$/u.test(text.trim()) &&
+      !/[?？]|帮我|请你|告诉我|记得|提醒我|想问|怎么办|能不能|可不可以/u.test(text)) {
+    return {kind:'goodnight',at,repeat:0,feeling:false,seek:false,strength:0,scale:1}
+  }
   const incoming=cleanDims(userFeels ?? judged.userFeels,NATURE)
   const distressed=Object.keys(incoming).some(k=>NATURE[k].v<0 && !['内疚','羞愧'].includes(k))
   const support=has('appeal')
@@ -34,18 +59,32 @@ export function companionCue(text, reading, judged, userFeels, previous, at) {
   const empathy=firstPerson || (distressed && !has('apology','comfort','affection') &&
     !judged.nuances?.some(x=>['jealous','possessive','furious','sulking'].includes(x)))
   const feeling=empathy || (support && !has('affection'))
-  const seek=feeling && seeksHelp(text)
+  const gap=previous ? at-previous.at : -1
+  const recent=gap>=0 && gap<3*60000
+  let {seek,boundary}=feeling || /问|打听/u.test(text) ? careRequest(text,recent && previous.seek) : {seek:false}
+  // 单独说“别问了”时原话已经足够。只有还要处理事情或想继续讲才补一句分寸提示。
+  if (!feeling && boundary==='quiet' && (seek || /(?:只想|就想|就|接着)(?:说|讲|聊|念叨|吐槽)/u.test(ownClauses(text)))) {
+    return {kind:'request',at,repeat:0,feeling,seek,boundary,strength:0,scale:1}
+  }
+  if (!feeling && judged.feelings?.喜 && /没怪你|不怪你|翻篇/u.test(text) && !has('goodnews') &&
+      /(?:没怪你|不怪你|翻篇).{0,24}(?:帮上忙|有帮助|省心|省事|谢谢)/u.test(ownClauses(text))) {
+    return {kind:'warm',at,repeat:0,feeling,seek:false,boundary:'mild',strength:0,scale:1}
+  }
   const pace=/快点|赶时间|急用|来不及|抓紧|好慢/u.test(text)
   const kind=feeling
     ? !empathy ? 'company' : incoming.喜 ? 'mixed' : pace ? 'pace' : has('worry','fear') && !has('sad') ? 'worry' : 'listen'
     : has('apology') ? 'apology' : has('thanks','praise') ? 'warm' : has('affection') ? 'affection' : null
   if (!kind) return
   const strength=Math.max(0,...Object.values(incoming),...Object.values(cleanDims(judged.feelings,NATURE)))
-  const gap=previous ? at-previous.at : -1
-  const same=previous?.kind===kind && previous.seek===seek && gap>=0 && gap<3*60000 &&
+  const continuing=recent && previous.kind===kind &&
     strength<=previous.strength*1.5 && !/出了新情况|另一件事|刚刚发生|突然|还有件事/u.test(text)
+  const same=continuing && previous.seek===seek
   const repeat=same ? previous.repeat+1 : 0
-  return {kind,at,repeat,strength:same?Math.max(strength,previous.strength):strength,feeling,seek,scale:1/(1+HABIT.burstWeight*Math.min(12,repeat))}
+  // 只给同窗短时内明确继续倾诉的这一句沿用“不追问”，改口或另起话题立即让路。
+  if (feeling && boundary===undefined && continuing && previous.boundary==='quiet' &&
+      /^我?(?:还是|依然|仍然)/u.test(text.trim())) boundary='quiet'
+  return {kind,at,repeat,strength:same?Math.max(strength,previous.strength):strength,feeling,seek,
+    ...(boundary && {boundary}),scale:1/(1+HABIT.burstWeight*Math.min(12,repeat))}
 }
 
 const MARKER_WORRY = 0.05
@@ -569,7 +608,8 @@ export function evaluateExperience({
   if (companion?.feeling && !isWork && !soothed && !apology) {
     narrative.reason = companion.kind==='company' ? '对方希望有人陪着'
       : companion.kind==='mixed' ? '听见对方同时有几种感受' : '听见对方的难处，心里有些牵挂'
-    narrative.expression = companion.seek ? '先回应对方的感受，再帮忙理清下一步'
+    narrative.expression = companion.boundary ? (companion.seek ? '直接回答问题，不追问' : '尊重对方的分寸，不追问')
+      : companion.seek ? '先回应对方的感受，再帮忙理清下一步'
       : companion.kind==='pace' ? '直接回应眼下最急的事' : '耐心听，不急着给建议'
   }
   return {

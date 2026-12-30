@@ -50,6 +50,44 @@ function fixture(t,patch={}) {
       ...(['approve','activate','rollback','reject','retry'].includes(action)?{confirmed:true}:{})},owner)}
 }
 
+test('同轮心境与已学方法服从眼前要求，二选一仅在学习过的原窗生效',async t=>{
+  const f=fixture(t,{feelEnabled:true,liveMoodEnabled:true})
+  for(const key of ['listen','direct','next']) await f.train(key,6)
+  assert.equal(f.state().items.filter(row=>row.active).length,3)
+  const used=f.state().quota.used
+  f.restart()
+  const probe=async(message,id=a)=>{
+    await f.send(message,id)
+    const mood=f.brain.cognition.renderMood({windowId:id})
+    const style=f.brain.skillHint(id)
+    f.brain.endTurn(id)
+    return {mood,style}
+  }
+  const direct=await probe('我今天很难过，别光安慰，先说结论，我该不该留痕？')
+  assert.match(direct.style,/先说结论/)
+  assert.doesNotMatch(direct.mood+direct.style,/先听|先回应|先接住|先简短回应/)
+  for(const text of ['我真的很委屈，先别问我为什么，这件事请你直接给我结论。',
+    '我这会儿很难过，先给我结论，然后再听我说。']){
+    const row=await probe(text)
+    assert.match(row.mood,/直接.*回答问题/,text)
+    assert.match(row.style,/先说结论/,text)
+    assert.doesNotMatch(row.style,/先听|先回应/,text)
+  }
+  const reverse=await probe('我很难过，先听我说完，再告诉我下一步怎么做。')
+  assert.match(reverse.mood,/回应感受.*再答/)
+  assert.match(reverse.style,/感受.*再回应/)
+  assert.doesNotMatch((await probe('我今天还是难过吗？')).style,/先说结论/)
+  assert.match((await probe('我该怎么做？先给第一步。')).style,/只给眼前/)
+  assert.doesNotMatch((await probe('我该怎么做？这次一次性都列出来。')).style,/只给眼前/)
+  for(const id of [a,b,'unrelated','onebot-group-77']){
+    const {style}=await probe('周末看展还是爬山？',id)
+    if(id===a)assert.match(style,/先说结论/)
+    else assert.equal(style,'')
+  }
+  assert.equal(f.state().quota.used,used)
+  assert.equal(f.brain.llm.usage().used,0)
+})
+
 test('可看 1/3、2/3 和原窗，未完成输出不计，证据不回显原话',async t=>{
   const f=fixture(t)
   await f.cycle('listen',a,false)

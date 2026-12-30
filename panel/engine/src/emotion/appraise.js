@@ -59,8 +59,8 @@ const SOOTHING_IDS = new Set(['comfort', 'apology', 'affection', 'praise', 'than
 const CAP = 0.4
 
 // 只排除明确属于他人或被引用的内容，转折后用户自己的感受仍参与判断。
-const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他们|她们|他|她|别人|有人|朋友|同事|同学|老板|用户|对方|老师|同桌|家人|妹妹|哥哥|姐姐|弟弟)/gu
-const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经|在群里|发消息)*(?:让我转告你|转告你|告诉我|提到|表示|(?:(?:跟|对|向)我)?说过?|觉得|写道|问我)(?:[ \t　]*[，,：:])?/u
+const REPORTER = /(?:我(?:妈|妈妈|爸|爸爸|朋友|同事|同学|老板|家人|对象)|他们|她们|他|她|别人|有人|朋友|同事|同学|闺蜜|室友|老板|用户|对方|老师|同桌|家人|妹妹|哥哥|姐姐|弟弟)/gu
+const REPORT_VERB = /^(?:\s|刚才|刚刚|之前|曾经|在群里|发消息)*(?:让我转告你|转告你|告诉我|提到|表示|(?:(?:跟|对|向)我)?(?:说过?|吐槽|抱怨)|觉得|写道|问我)(?:[ \t　]*[，,：:])?/u
 const QUOTES = [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"]]
 
 // 仅认可引号外、末句明确声明的转述。仍需调用方确认是否夹有个人感受或纠正。
@@ -125,7 +125,7 @@ function reportedRanges(text) {
       if (to < 0) break
       const before = text.slice(Math.max(0, from - 16), from)
       const after = text.slice(to + close.length, Math.min(text.length, to + close.length + 16))
-      const attributed = /(?:他|她|他们|她们|你|用户|对方|朋友|同事|同学|老板|家人|对象|妈妈?|爸爸?|老师|妹妹|姐姐|哥哥|弟弟|有人).{0,9}(?:说过?|写道|表示|觉得|提到|告诉我|问我|转告你|发来.{0,5})[：:，,\s]*$/u.test(before)
+      const attributed = /(?:他|她|他们|她们|你|用户|对方|朋友|同事|同学|闺蜜|室友|老板|家人|对象|妈妈?|爸爸?|老师|妹妹|姐姐|哥哥|弟弟|有人).{0,9}(?:说过?|写道|表示|觉得|提到|告诉我|问我|吐槽|抱怨|转告你|发来.{0,5})[：:，,\s]*$/u.test(before)
       const cited = /(?:原话|台词|引用|转述|复述|示例|例句|举例|翻译|文案|提示|日志|报错|显示|模板|按钮|写着|写道|发来|留言|转发|摘录|解释|替换|改成|改为|设为|设置为|断行|排版|换行|字号|选项|默认表情)/u.test(before+after)
         || /(?:这句话|这个词|是什么意思|怎么说|怎么翻|是玩笑|是说笑|开个玩笑|别当真)/u.test(after)
       const own=/(?:^|[，。！？])我(?:刚刚?|刚才|之前)?(?:对|向|跟)你说[，,：:\s]*$/u.test(before)
@@ -231,7 +231,7 @@ const RULES = [
     re: /担心|焦虑|发愁|紧张|不安|着急/g,
     her: { 忧: 0.15 }, user: { 忧: 0.5 } },
   { id: 'sad', subject: true,
-    re: /不开心|不高兴|难过|难受|伤心|失落|委屈|失望|哭|痛苦|崩溃|心碎|绝望|失恋|郁闷|低落|想死|去世/g,
+    re: /不开心|不高兴|难过|难受|伤心|失落|委屈|失望|哭|痛苦|崩溃|心碎|心累|心里(?:还是|有点|一直)?发堵|绝望|失恋|郁闷|低落|想死|去世/g,
     her: { 悲: 0.15, 忧: 0.1 }, user: { 悲: 0.6 } },
   { id: 'pity', subject: true, label: '心疼对方', nuances: ['pity'],
     re: /(?:发烧|生病|胃[痛疼]|头[痛疼]|感冒|受伤|流血|被欺负|受委屈|没吃饭|饿坏|熬夜|通宵|加班到|累垮|累死|好可怜|真可怜|心疼)/gu,
@@ -246,7 +246,7 @@ const RULES = [
     re: /无聊|没意思|闲得慌/g,
     her: { 无聊: 0.15 }, user: { 无聊: 0.5 } },
   { id: 'sleepy', subject: true,
-    re: /晚安|困了|想睡|睡觉|睡了|睡不着|(?<!积|连|拖|劳|受)累(?!计|积|加|赘|乘|进)|休息|歇会/g,
+    re: /晚安|困了|想睡|睡觉|睡了|睡不着|(?<!积|连|拖|劳|受|心)累(?!计|积|加|赘|乘|进)|休息|歇会/g,
     her: { 思: 0.1 }, user: { 思: 0.4 } },
 ]
 
@@ -345,6 +345,7 @@ export function aboutOf(text, hits = []) {
 // 转述不等于本人表态。判定前先分开转述者、引文和引号外的个人意见。
 const QUOTED = /“[^”]{1,400}”|「[^」]{1,400}」|『[^』]{1,400}』|‘[^’]{1,400}’|"[^"]{1,400}"/gu
 const outsideQuotes = text => text.replace(QUOTED, '')
+export const ownClauses = text => withoutReports(text).replace(QUOTED,'。')
 const personalStance = text => /我(?:很|也|却|自己|真|好|太|十分|并不|不|没|想|觉得|认为|挺|倒|才|其实|的(?:看法|要求|问题)|同意|反对|喜欢|由衷)|不同意|不是我的|并不是|没有在|真心|对不起|抱歉|谢谢|失望|难过|伤心|生气|其实|但是|不过我|感谢|感激|辛苦|多亏|没关系|别自责|别难过|承认|认错|补救|道歉|愿意再试|(?:说|记|听|搞|弄|写)错了/u.test(text)
 const PRAISE = /(?:靠谱|可靠|靠得住|放心|贴心|用心|细心|省心|省事|准时|周到|周全|机灵|高效|效率|仔细|专业|利落|严谨|合适|尊重|守信|保密|帮手|能干|能耐|本事|了不起|厉害|给力|漂亮|听话|体贴|巴适|犀利|得劲|叻|巴闭|好样的|不愧是)|(?:真|太|很|好|挺|蛮|怪|忒|够|咁|几|幾)(?:有|会|懂|能|好|行|棒|牛|强|快|准|稳|可以|不错)|(?:做|干|办|处理)得.{0,4}(?:好|棒|漂亮|妙)/u
 const EVALUATION = /(?:真|确实|挺|好|蛮|太|怪|够|幾|得很|名不虚传|不愧|了不起)/u
@@ -376,6 +377,9 @@ function violated(request, part) {
     const ban = m[1].replace(/^(?:提前|主动|随便|直接|擅自|再|去|给我|帮我)+/u,'')
       .replace(/[了啊哦呀啦]+$/u,'').replace(/[我你]的/gu,'')
     const actual = part.replace(/[了过]/gu,'').replace(/[我你]的/gu,'')
+    const topic=/^(?:提起?|说|讲)(?:我|你)?(.{2,16}?)(?:这件事|的事)?$/u.exec(ban)
+    if (topic && !privateOnly && SHARED.test(part) && actual.includes(topic[1]) &&
+        !/(?:没|未|不)(?:有|会|曾)?(?:说|提|讲|透露|公开|告诉)/u.test(part)) return true
     if (ban.length >= 2 && actual.includes(ban)) return true
     // 时间、地点、选项等常带“定在、写的是、改成”等不同补语，不能只比较动词。
     const target = /^(定|设|约|选|订|买|安排|写|填|改|换|放|用|坐)(?:成|为|在|到)?(.{2,12})$/u.exec(ban)
@@ -460,18 +464,33 @@ export function contextualPraise(text, context, judged) {
   return null
 }
 
-// 只在明确改口或说明当前状态时让较早的表述让路。并列感受仍可共存。
-function presentSpeech(text) {
+// 只收起本人明确说已缓过来的那一段。后续仍有顾虑、请求或其他感受时保留原句。
+const earlierFeeling=/^\s*(?:(?:我)?(?:昨天|昨晚|刚才|刚刚|先前|之前|本来|当时)(?:我)?|我)(?:心里|自己|真的?|很|挺|有点|非常|特别){0,3}(?:难过|难受|伤心|委屈|焦虑|紧张|担心|害怕|失落|生气)(?:的|了)?[，,。；;]\s*/u
+const recovered=/^(?:但是?|不过|可是|可)?(?:我)?(?:现在|这会儿|已经|终于|总算)(?:我|已经|真的|心里|完全){0,3}(?:好多|好些|缓过来|缓过劲|没事|好了)(?:了|啦|啊|呀){0,2}(?=$|[，,。！!；;])/u
+export function presentSpeech(text) {
+  // 当事人明确好转并主动转向新话题时，保留新话题中的真实感受。
+  const switchTopic=/(?:^|[，,。])(?:我|现在|已经|心里|感觉){0,3}(?:松快|轻松|舒服|好受)多了[，,。](?=聊聊|说说|换个话题|聊点)/u.exec(text)
+  if (switchTopic) return text.slice(switchTopic.index+switchTopic[0].length)
+  if (/好[多些了]|缓过|没事/u.test(text)) {
+    const earlier=earlierFeeling.exec(text)
+    const rest=earlier ? text.slice(earlier[0].length) : text
+    const settled=recovered.exec(rest)
+    if ((earlier || settled) && /才怪|个鬼|逞强|反话|骗你|装的|假的|开玩笑/u.test(rest)) return text
+    if (settled) return rest.slice(settled[0].length)
+  }
   const change=/(?:前天|昨天|上周|前几天|上一句|上一条|原先|本来|刚才|刚刚|先前|之前|以前|起初|一开始|方才|刚刚?还)[^。！？!?\n]{0,64}?[，,。；;]\s*(?:但是?|可是|可|不过|而)?(?:我)?(?:现在|如今|这会儿|此刻|眼下|其实|只是|应该是|已经|好多了)/u.exec(text)
   if (!change) return text
   const first=change[0].split(/[，,。；;]/u)[0]
-  if (!/难过|生气|崩溃|开心|担心|紧张|害怕|伤心|焦虑|恐惧|失落|不安|委屈|愤怒|说反|口误|好累/u.test(first)) return text
+  if (!/难过|难受|生气|崩溃|开心|担心|紧张|害怕|伤心|焦虑|恐惧|失落|不安|委屈|愤怒|说反|口误|好累/u.test(first)) return text
+  const after=text.slice(change.index+change[0].length)
+  if (/^(?:他|她|如果|要是|假如|(?:我|也|依然|仍然|还是|还|并){0,3}没(?:有)?(?:缓过|好|放下|走出来|恢复))/u.test(after)) return text
   return text.slice(0,change.index)+text.slice(change.index+first.length)
 }
 
 function mention(id,word,left,right) {
   const pre=left.split(/[，,。！？!?；;\n]/u).at(-1)
   const post=right.split(/[，,。！？!?；;\n]/u)[0]
+  if (id==='worry' && word==='担心' && /(?:不用|不必|无需|不需要|别|不要)(?:你|再|太|一直|总是|为我|替我){0,3}$/u.test(pre)) return true
   if (id==='praise' && (/(?:没(?:有)?在|并非|不是在|到时|然后|以后|再|我就|我才|才会|就会)$/u.test(pre) || /^(?:才怪|不太可能)/u.test(post))) return true
   if (['jealous','possessive','affection','appeal','insult','praise','thanks','comfort','apology'].includes(id) &&
       /^(?:效果|开关|按钮|标签|动效|表情包|模式|图标|设置|模板|文案|这[个两三四]字|这个词)/u.test(post)) return true
@@ -515,8 +534,12 @@ export function appraiseText(text) {
   const reported = reportedRanges(raw)
   const joke=/(?<!不(?:是|在))开(?:个|个小)?玩笑|逗你(?:玩|的)|别当真|不要当真|说笑的/u.test(outsideQuotes(raw)) && !/没开玩笑|不是开玩笑|没在开玩笑/u.test(raw)
   const selfCorrection=/(?:是我|我自己|我)(?:刚才|之前|前面)?(?:说反|说错|搞错|弄错|记错|写错|理解错|口误)/u.test(raw)
-  const sarcastic=/才怪|说的是反话|在说反话/u.test(raw) && !/不是(?:说|在说)?反话/u.test(raw)
-  let constrained = original!==raw || reported.some(([from,to,addressed])=>addressed && /[你您]/u.test(raw.slice(from,to)))
+  // 称赞和明确违背保密要求出现在同一句时，不单凭前半句认定夸奖或愤怒。
+  const disclosure=raw.length<=120 && PRAISE.test(raw) &&
+    /[你您][^。！？!?\n]{0,28}(?:别|不要|不许)(?:再)?(?:提|说|讲|透露|公开)[^。！？!?\n]{0,16}(?:却|倒|还是|结果|反而)([^。！？!?\n]+)/u.exec(outsideQuotes(withoutReports(raw)))
+  const contradicted=!!disclosure && SHARED.test(disclosure[1]) && !/没|不曾|未曾|幸好|差点/u.test(disclosure[1])
+  const sarcastic=contradicted || (/才怪|说的是反话|在说反话/u.test(raw) && !/不是(?:说|在说)?反话/u.test(raw))
+  let constrained = original!==raw || contradicted || reported.some(([from,to,addressed])=>!addressed || /[你您]/u.test(raw.slice(from,to)))
   const feelings = {}
   const userFeels = {}
   const taken = new Uint8Array(raw.length)
@@ -575,6 +598,7 @@ export function appraiseText(text) {
     hold: false,
     nuances: normalizeNuances(rawNuances),
     soothing: hits.some((hit) => SOOTHING_IDS.has(hit.id)),
+    ...(contradicted && {feedback:'irony'}),
     ...(constrained && {constrained:true}),
     ...(hits.length && {signals:[...new Set(hits.map(hit=>hit.id))]}),
     cues: [],

@@ -20,6 +20,7 @@
 import { mkdirSync, appendFileSync, statSync, readdirSync, writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { boot } from '../src/index.js'
 
@@ -99,6 +100,23 @@ const noteErr = (where, e) => {
 }
 
 // ---------- 喂对话 ----------
+// 使用与宿主等价的事件编号和回合身份。旧计时器不得回复到后来者或另一个窗口。
+async function receiveSample(windowId,payload,reply) {
+  const turnSignal=new AbortController().signal
+  const receipt=await brain.receive({windowId,payload,eventId:randomUUID(),turnSignal})
+  if (receipt.source!=='human' || receipt.duplicate || !receipt.ok) throw Error('合成输入未提交')
+  received++
+  setTimeout(async ()=>{
+    if (stopping) return
+    const turnId=randomUUID()
+    try {
+      const text=reply()
+      if (text) brain.noteReply(text,{windowId,eventId:turnId,excludeId:receipt.memoryId})
+      await brain.endTurn(windowId,text ? {turnId} : null,turnSignal)
+    } catch (e) { noteErr('noteReply',e) }
+  },3000)
+}
+
 let feedTimer = null
 function scheduleFeed() {
   const awakeHours = (h) => h >= 8 && h < 24
@@ -109,9 +127,7 @@ function scheduleFeed() {
   feedTimer = setTimeout(async () => {
     try {
       const kind = sample()
-      await brain.receive({ windowId: 'soak-live', payload: pick(SAY[kind]) })
-      received++
-      setTimeout(() => { try { if (Math.random() < 0.85) brain.noteReply(pick(REPLIES)) } catch (e) { noteErr('noteReply', e) } }, 3000)
+      await receiveSample('soak-live',pick(SAY[kind]),()=>Math.random()<0.85 ? pick(REPLIES) : null)
     } catch (e) { feedErrors++; noteErr('receive', e) }
     scheduleFeed()
   }, delay)
@@ -148,9 +164,7 @@ async function pollInbox() {
       try { unlinkSync(p) } catch { /* 别的进程删了 */ }
       for (const line of text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
         try {
-          await brain.receive({ windowId: 'soak-inbox', payload: line })
-          received++
-          setTimeout(() => { try { brain.noteReply('嗯嗯，我在听。') } catch (e) { noteErr('noteReply', e) } }, 3000)
+          await receiveSample('soak-inbox',line,()=>'嗯嗯，我在听。')
         } catch (e) { feedErrors++; noteErr('inbox', e) }
       }
       log(`收件箱 ${f}：已处理`)
@@ -183,7 +197,7 @@ function metric() {
   const sum = brain.tunnel.summary()
   const snap = brain.watchdog.stats()
   const cpu = process.cpuUsage()
-  const status = brain.status()
+  const status = brain.view({countsOnly:true})
   const usage = brain.llm.usage()
   const resources = Object.groupBy(process.getActiveResourcesInfo(), kind => kind)
   const row = {
@@ -198,11 +212,12 @@ function metric() {
     // monitorEventLoopDelay 的值含 20ms 的采样分辨率底值：减掉才是真正多出来的延迟
     loopLagMs: { mean: lag(loopDelay.mean), p99: lag(loopDelay.percentile(99)), max: lag(loopDelay.max) },
     nodes: sum.nodes, tunnels: sum.tunnels, contacts: sum.contacts, shells: sum.shells,
-    cares: brain.psyche.caresView(99).length, notes: brain.notebook.list().length,
+    cares: brain.psyche.caresView(99).length, notes: status.notebook.count,
     dbMB: mb(sizeOf(join(DATA, 'state.db')) + sizeOf(join(DATA, 'state.db-wal'))),
     snapshotsMB: mb(dirBytes(join(DATA, 'snapshots'))), dataMB: mb(dirBytes(DATA)),
     backupsMB: mb(dirBytes(DATA + '.backup')), backupSlots: brain.rollingBackup.list().filter(slot => slot.valid).length,
     snap: snap ? { kind: snap.kind, KB: Math.round(snap.bytes / 1024), fullKB: Math.round(snap.fullBytes / 1024) } : null,
+    snapshotFailures: brain.watchdog.health().failures,
     top: top ? [top[0], Math.round(top[1] * 100) / 100] : null, mood: emo.mood,
     pressure: clk.pressure, debtH: clk.debtHours, asleep: clk.asleep, sleeping: status.sleeping,
     experience: (() => { const s = status.experience; return { revision: s.revision, source: s.source, processing: s.processing } })(),

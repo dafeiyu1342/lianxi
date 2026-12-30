@@ -2036,6 +2036,29 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.backup.enabled': '开启定时滚动备份',
       'settings.backup.interval': '备份间隔（小时，1~168）',
       'settings.backup.slots': '保留份数（1~10）',
+      'storage.check': '检查备份与快照',
+      'storage.checking': '正在检查…',
+      'storage.failed': '无法确认存储状态，请稍后再检查。',
+      'storage.snapshot': '分钟快照 · 本次启动',
+      'storage.saved': '最近写入 {time}',
+      'storage.waiting': '本次启动后尚未写入快照。',
+      'storage.failures': '累计失败 {n} 次',
+      'storage.backup': '全量备份',
+      'storage.valid': '初检合格 {n} / {slots}',
+      'storage.latest': '最近合格 {time}',
+      'storage.empty': '未找到全量备份。',
+      'storage.broken': '{n} 份备份未通过初检。',
+      'storage.off': '定时备份已关闭。',
+      'storage.audit': '审计未通过，已跳过备份。',
+      'storage.warning': '审计有异常，请先核查。',
+      'storage.space': '磁盘空间不足，请腾出空间。',
+      'storage.access': '缺少写入权限，请检查存储目录。',
+      'storage.write': '写入失败，请检查存储状态。',
+      'storage.marker': '备份已写入，记录备份时间失败。',
+      'storage.cleanup': '快照已写入，旧文件清理失败。',
+      'storage.retry': '最早重试 {time}',
+      'storage.unknown': '当前版本未提供完整状态。',
+      'storage.scope': '时间按此设备的时区显示。初检不能保证备份可恢复。',
       'settings.search.title': '搜索',
       'settings.search.hint': '没配密钥就降级免费搜索（必应 / 360），不报错；密钥独立，不跟主对话共用',
       'settings.search.provider': '服务',
@@ -3354,6 +3377,29 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.backup.enabled': 'Enable rolling backups',
       'settings.backup.interval': 'Backup interval (hours, 1–168)',
       'settings.backup.slots': 'Slots to keep (1–10)',
+      'storage.check': 'Check backups and snapshots',
+      'storage.checking': 'Checking…',
+      'storage.failed': 'Could not verify storage status. Check again later.',
+      'storage.snapshot': 'Minute snapshots since startup',
+      'storage.saved': 'Last saved {time}',
+      'storage.waiting': 'No snapshots saved since startup.',
+      'storage.failures': 'Failures since startup · {n}',
+      'storage.backup': 'Full backups',
+      'storage.valid': 'Passed initial check · {n} / {slots}',
+      'storage.latest': 'Latest passing backup · {time}',
+      'storage.empty': 'No full backup found.',
+      'storage.broken': 'Failed initial check · {n}',
+      'storage.off': 'Scheduled backups are off.',
+      'storage.audit': 'Backup skipped after a failed audit.',
+      'storage.warning': 'The audit found an issue. Review it before proceeding.',
+      'storage.space': 'Disk full. Free up storage space.',
+      'storage.access': 'Write access denied. Check folder permissions.',
+      'storage.write': 'Write failed. Check storage.',
+      'storage.marker': 'Backup saved, but its timestamp could not be recorded.',
+      'storage.cleanup': 'Snapshot saved, but old files could not be removed.',
+      'storage.retry': 'Earliest retry · {time}',
+      'storage.unknown': 'This version did not report full status.',
+      'storage.scope': 'Times use this device’s time zone. An initial check does not guarantee recovery.',
       'settings.search.title': 'Search',
       'settings.search.hint': 'Without a key it falls back to free web search (Bing / 360), no errors; the key is separate from the main chat',
       'settings.search.provider': 'Service',
@@ -3839,6 +3885,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-ops-row{display:flex;gap:12px;align-items:baseline;justify-content:space-between;color:var(--lx-muted);font-size:14px;overflow-wrap:anywhere}
 .lx-ops-row strong{color:var(--lx-ink);flex-shrink:0;font-weight:600}
 .lx-ops-block h4 strong{color:var(--lx-accent)}
+.lx-storage{display:grid;gap:14px;min-width:0}
+.lx-page .lx-storage button{justify-self:start;padding-inline:12px;white-space:normal;overflow-wrap:anywhere}
+.lx-storage .lx-sub{margin:0;font-size:13px}
+.lx-storage .lx-notice time{display:block;font-size:12px}
 .lx-presets{min-width:0;font-variant-numeric:tabular-nums}
 .lx-presets .lx-sub{font-size:13px;line-height:1.65}
 .lx-preset-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-block:5px 0;padding:4px;background:var(--lx-bg);border-radius:16px}
@@ -10598,6 +10648,91 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       delivery:['submitting','output','sent','delivered','unknown','failed','cancelled'],
       essay:['truncated','retryBudget'],
     }
+    // 只保留检查摘要。不要把审计记录、诊断明细或未知错误原文带到卡片里。
+    function storageSummary({backup,snapshot,audit}) {
+      const validTime=n=>Number.isSafeInteger(n) && n>=0 && n<=8640000000000000
+      const slots=backup?.slots
+      if (!Array.isArray(slots) || !slots.length || slots.length>10 || typeof backup.enabled!=='boolean' ||
+          !slots.every(s=>Number.isInteger(s?.slot) && s.slot>=0 && s.slot<slots.length &&
+            typeof s.valid==='boolean' && (s.present===undefined || typeof s.present==='boolean') &&
+            (!s.valid || (s.present!==false && validTime(s.at)))) ||
+          new Set(slots.map(s=>s.slot)).size!==slots.length) return null
+      const problem=(value,reasons)=>{
+        if (value===null) return null
+        return validTime(value?.at) && reasons.includes(value.reason)
+          ? {reason:value.reason,at:value.at} : {reason:'unknown'}
+      }
+      const passed=slots.filter(s=>s.valid)
+      return {
+        backup:{enabled:backup.enabled,total:slots.length,passed:passed.length,
+          latest:passed.length ? Math.max(...passed.map(s=>s.at)) : null,
+          empty:slots.every(s=>s.present===false),broken:slots.filter(s=>s.present && !s.valid).length,
+          problem:problem(backup.problem,['space','access','write','audit','marker']),
+          retry:backup.enabled && backup.problem && validTime(backup.retryAt) ? backup.retryAt : null},
+        snapshot:Number.isSafeInteger(snapshot?.failures) && snapshot.failures>=0 &&
+          (snapshot.lastSavedAt===null || validTime(snapshot.lastSavedAt))
+          ? {saved:snapshot.lastSavedAt,failures:snapshot.failures,problem:problem(snapshot.problem,['space','access','write','cleanup'])}
+          : null,
+        auditFailed:audit?.ok===false,
+      }
+    }
+
+    function StorageCheck({t,active,pending,revision,latest,lastOwner,enabled,hours,slots}) {
+      const [state,setState]=useState(null)
+      const page=useRef(null)
+      const allowed=p=>p && p===page.current && p.epoch===statusHub.accessEpoch() &&
+        lastOwner.current!==false && lastOwner.current!=='denied' &&
+        (!Number.isSafeInteger(revision) || revision===latest.current)
+      useEffect(()=>{
+        setState(null)
+        if (!active || pending) return
+        const p={epoch:statusHub.accessEpoch()}
+        page.current=p
+        const close=()=>{page.current=null;p.request?.abort()}
+        // 原状态流只作失效通知。检查整条审计链和备份槽位必须由主人点击触发。
+        const off=statusHub.subscribe(()=>{if (!allowed(p)) close()},()=>{})
+        return ()=>{off();close()}
+      },[active,pending,revision,enabled,hours,slots])
+      if (!active) return null
+      const tr=(key,params)=>t('storage.'+key,params)
+      async function check() {
+        const p=page.current
+        if (!allowed(p) || p.request) return
+        const controller=p.request=new AbortController()
+        setState('checking')
+        const result=await getJson('/ops',controller)
+        if (!allowed(p)) return
+        p.request=null
+        const report=!controller.signal.aborted && result?.ok===true ? storageSummary(result) : null
+        setState(report || 'failed')
+      }
+      const when=ms=>new Date(ms).toLocaleString(t('status.experience.locale'),{dateStyle:'medium',timeStyle:'medium',hourCycle:'h23'})
+      const line=(key,params)=>h('p',{className:'lx-sub'},tr(key,params))
+      const issue=problem=>problem && h('p',{className:'lx-notice','data-lianxi-notice':'error'},tr(problem.reason),
+        problem.at!==undefined && h('time',{dateTime:new Date(problem.at).toISOString()},when(problem.at)))
+      const backup=state?.backup,snap=state?.snapshot
+      return h('div',{className:'lx-ops lx-storage'},
+        h('button',{type:'button',className:'lx-light-act','data-lianxi-storage':'check',disabled:pending || state==='checking',
+          onClick:check},tr(state==='checking'?'checking':'check')),
+        state==='failed' && h('p',{role:'status',className:'lx-notice','data-lianxi-notice':'error'},tr('failed')),
+        backup && h('div',{className:'lx-ops-results',role:'status','data-lianxi-storage':'result'},
+          h('div',{className:'lx-ops-block'},
+            h('h4',null,tr('backup')),
+            !backup.enabled && line('off'),
+            backup.empty ? line('empty') : line('valid',{n:backup.passed,slots:backup.total}),
+            backup.latest!==null && line('latest',{time:when(backup.latest)}),
+            backup.broken>0 && line('broken',{n:backup.broken}),
+            state.auditFailed && backup.problem?.reason!=='audit' && issue({reason:'warning'}),
+            issue(backup.problem),
+            backup.retry!==null && line('retry',{time:when(backup.retry)})),
+          h('div',{className:'lx-ops-block'},
+            h('h4',null,tr('snapshot')),
+            !snap ? line('unknown') : snap.saved===null ? line('waiting') : line('saved',{time:when(snap.saved)}),
+            snap && line('failures',{n:snap.failures}),
+            issue(snap?.problem)),
+          line('scope')))
+    }
+
     function Diagnostics({t,active,lastOwner,revision}) {
       const [report,setReport]=useState(null)
       const [day,setDay]=useState('week')
@@ -11010,7 +11145,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
         { id:'portable',pane:'gov',title:t('prefs.portable'),hints:'export keepsake transfer download offline restore html json 导出 下载 迁移 留念 换机 档案 随笔 画作' },
-        { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval 备份 滚动 槽位 间隔' },
+        { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval storage disk 备份 滚动 槽位 间隔 快照 存储 磁盘' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
       ].filter(item => owner || (item.pane === 'core' && item.id !== 'budget'))
       const current = SETTINGS_SEARCH_ITEMS.find(item => item.id === selection)
@@ -11574,6 +11709,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending || config.backupEnabled !== true,
               onCommit: (next) => apply({ backupSlots: next }),
             }),
+            h(StorageCheck,{t,active:current.id==='backup',pending:targetPending,revision:checkedRevision,
+              latest:configRevisionRef,lastOwner,enabled:config.backupEnabled,hours:config.backupIntervalHours,slots:config.backupSlots}),
           ),
 
           // 日志清理：每类单独设保留天数，0 = 这一类永不清理

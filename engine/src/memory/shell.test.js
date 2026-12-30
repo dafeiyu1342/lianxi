@@ -204,3 +204,30 @@ test('疤和绕路计数进快照，重启后还在', () => {
   // 恢复后再绕一次就长捷径（计数接着算）
   assert.ok(t2.noteDetour('a', 'b', { distance: 6 }), '恢复后第 3 次长捷径')
 })
+
+test('恢复时丢弃失去端点或计数损坏的绕路，不能为已移除的记忆长捷径', () => {
+  const t = createTunnel()
+  const nodes = ['a','b','c','d','e'].map(id => ({ id, text:id }))
+  t.loadState({ nodes, tunnels:[], detours:{
+    'a|b': 2, 'a|c': '1', 'd|a': 1, 'a|removed': 2, 'b|b': 1,
+    'b|c': 0.5, 'b|d': 3, 'b|e': true, 'c|e': [1], 'c|d|e': 1,
+  } })
+  assert.deepEqual(t.state().detours, {'a|b':2,'a|c':1})
+  assert.ok(t.noteDetour('b','a'))
+  t.detachMemories(new Set(['c']))
+  for (let i=0;i<3;i++) assert.equal(t.noteDetour('a','c'),null)
+  assert.deepEqual(t.state().detours,{})
+  assert.equal(t.edge('a','c'),undefined)
+})
+
+test('损坏的疤不占旧记录名额，也不把非数值带进重新生长的隧道', () => {
+  const t = createTunnel()
+  const nodes = ['a','b','c'].map(id => ({ id, text:id }))
+  const old = { a:'a', b:'b', length:2, width:3 }
+  const broken = { ...old, b:'c' }
+  t.loadState({ nodes, tunnels:[], scars:[old,{...old,b:'a'},{...broken,uses:'bad'},
+    {...broken,length:-1},{...broken,width:0},{...broken,uses:-1},{...broken,at:'unknown'}] })
+  assert.deepEqual(t.scars,[old])
+  assert.ok(Number.isFinite(t._grow('a','c',3,2,'learn').uses))
+  assert.ok(Number.isFinite(t._grow('a','b',3,2,'learn').uses))
+})

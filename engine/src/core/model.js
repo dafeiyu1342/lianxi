@@ -69,7 +69,10 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
   const RETRY_MS = 30_000
   const AUTO_PROBE = 'model:auto-probe'
   let lastAuto = null
-  let deferredUntil = null
+  let deferred = null
+  // 持久化只记墙钟。同一进程回拨时让单调时钟继续走完原来的等待，不重启计时。
+  const stamp = () => ({at:now(),steady:performance.now()})
+  const cooling = (start,at) => at-start.at < RETRY_MS && performance.now()-start.steady < RETRY_MS
 
   async function probeChannel(attempt, { signal, timeoutMs }) {
     const { config, key, controller } = attempt
@@ -80,7 +83,7 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
         : config.chatChannel === 'host' ? '未指定宿主渠道' : !endpointOk(config.chatApiEndpoint) ? '端点不合法' : '没有密钥'
       const code = !config.chatModel ? 'missing_model' : config.chatChannel === 'host' ? 'unavailable'
         : !endpointOk(config.chatApiEndpoint) ? 'invalid_request' : 'missing_credential'
-      last = { ok:false, reason, code, at:now() }
+      last = { ok:false, reason, code, ...stamp() }
       return false
     }
     // 探针不占业务预算。旧配置、取消或迟到的探针都不能改变现行状态。
@@ -90,7 +93,7 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
     } catch (error) {
       if (!pending.aborted && current(attempt)) {
         const code = error instanceof ProviderError ? (error.truncated ? 'truncated' : error.errorCode) : 'network'
-        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', code, at:now() }
+        last = { ok:false, reason:error instanceof ProviderError ? error.message : '模型连接失败', code, ...stamp() }
       }
       return false
     }
@@ -114,7 +117,7 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
       } catch (error) {
         if (error instanceof ProviderError && error.errorCode === 'auth' && mayUpdate()) {
           settled=order
-          last = {ok:false, code:'auth', reason:error.message, at:now()}
+          last = {ok:false, code:'auth', reason:error.message, ...stamp()}
         }
         throw error
       }
@@ -141,7 +144,7 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
     const was = active !== null
     // 引擎宿主提交事务前只能预备断开。撤回配置时，原信号仍然可用。
     if (defer) return disconnect
-    deferredUntil = null
+    deferred = null
     probe?.controller.abort()
     active?.controller.abort()
     active = probe = null
@@ -164,31 +167,33 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
     }
     if (!configured()) return false
     const at = now()
-    if (last.ok === false && last.at !== null && at >= last.at && at - last.at < RETRY_MS) return false
+    if (last.ok === false && cooling(last,at)) return false
     // 探针不占业务额度。只在本数据根记最近一次自动尝试，先记再发，超时或中止也退避。
     const c = cfg()
     const route = createHash('sha256').update(JSON.stringify([c.chatChannel, c.chatHostProvider, c.chatApiEndpoint, c.chatModel])).digest('hex')
-    const previous = store ? getMeta(store, AUTO_PROBE) : lastAuto
+    const previous = store ? getMeta(store, AUTO_PROBE) : lastAuto?.mark
     // 主人明确断开一次成功的连接后，仍允许本实例立即重连。取消未完成的探针不获豁免。
     if (!last.released && previous?.startsWith(route + ':')) {
-      const sent = Number(previous.slice(route.length + 1))
-      if (at >= sent && at - sent < RETRY_MS) {
-        if (options.startup) deferredUntil = sent + RETRY_MS
+      if (lastAuto?.mark !== previous) {
+        // 重启保留已经过去的部分。若旧时间在未来，至多等待一个完整窗口。
+        const sent = Number(previous.slice(route.length + 1))
+        lastAuto = {mark:previous,at:sent,steady:performance.now()-Math.max(0,at-sent)}
+      }
+      if (cooling(lastAuto,at)) {
+        if (options.startup) deferred = lastAuto
         return false
       }
     }
     const mark = route + ':' + at
     if (store) setMeta(store, AUTO_PROBE, mark)
-    else lastAuto = mark
+    lastAuto = {mark,at,steady:performance.now()}
     return connect(options)
   }
 
   // 快速重启不能继承“已连接”。由现有心跳补一次启动探测，不循环重连。
   function resumeAutoConnect() {
-    if (deferredUntil === null) return
-    const wait = deferredUntil - now()
-    if (wait > 0 && wait <= RETRY_MS) return
-    deferredUntil = null
+    if (!deferred || cooling(deferred,now())) return
+    deferred = null
     void ensureConnected({ startup:true }).catch(() => {})
   }
 

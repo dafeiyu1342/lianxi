@@ -130,14 +130,15 @@ export function echoedSecret(text, { apiKey, headers }) {
 }
 
 const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null
+// DSH 推理用量已计入输出，不能重复加总，明确超出也不能按正常截断再发一次。
+const validReasoning = (value,output) => value === undefined || (tokens(value)!==null && (output==null || value<=output))
 
 // DSH 的 inputTokens、cacheReadTokens 和 cacheWriteTokens 互斥。未报告读取量不等于零命中。
 export function hostInputUsage(usage) {
   if (!usage || typeof usage !== 'object' || !Object.hasOwn(usage,'cacheReadTokens')) return null
   const {inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,totalTokens,reasoningTokens} = usage
   if ([inputTokens,outputTokens,cacheReadTokens].some(n=>tokens(n)===null)) return null
-  if ([cacheWriteTokens,totalTokens,reasoningTokens].some(n=>n!==undefined && tokens(n)===null)) return null
-  if (reasoningTokens > outputTokens) return null
+  if ([cacheWriteTokens,totalTokens].some(n=>n!==undefined && tokens(n)===null) || !validReasoning(reasoningTokens,outputTokens)) return null
   const known = inputTokens + cacheReadTokens
   // 未给写入数时只认可精确总数减输出，不把缺失的写入桶填成 0。
   if (cacheWriteTokens === undefined && totalTokens === undefined) return null
@@ -235,6 +236,9 @@ async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, tem
     }
     input += cached
   }
+  // 输出缺报时，合计减已知输入只是上界，不能拿来填补缺失的统计。
+  const ceiling = usage?.outputTokens ?? (input!=null && usage?.totalTokens!=null ? usage.totalTokens-input : usage?.totalTokens)
+  if (!validReasoning(usage?.reasoningTokens,ceiling)) return failed('bad_response')
   const text = Array.from(blocks.values(),block=>block.text).join('')
   const sample = hostInputUsage(usage)
   const result = answer(text, sample ? sample.input : input, usage?.outputTokens, usage?.totalTokens, reason)

@@ -44,6 +44,10 @@ export function createDelivery({ store, now, diagnostics }) {
     WHEN submitted IS NULL THEN 'cancelled' ELSE 'unknown' END
     WHERE phase IN ('generating','generated','submitting','queued','processing') RETURNING submitted`).all(now())
   diagnostics?.count('delivery','unknown',recovered.filter(row=>row.submitted!==null).length)
+  const pending="phase IN ('submitting','queued','processing')"
+  const expire=store.prepare(`UPDATE contact_delivery SET phase='unknown', updated=? WHERE ${pending} AND updated<=?`)
+  const earliest=store.prepare(`SELECT min(updated) AS at FROM contact_delivery WHERE ${pending}`)
+  let checkAt=Infinity
 
   function start(windowId, requestId) {
     const id = randomUUID()
@@ -66,7 +70,9 @@ export function createDelivery({ store, now, diagnostics }) {
     const row = find(id, windowId)
     if (!row || !TRANSITIONS[row.phase]?.includes(phase)) return false
     if (phase === 'submitting' && row.request_key !== sessionKey(requestId)) return false
-    if (transition.run({ id, previous: row.phase, phase, at: now() }).changes !== 1) return false
+    const at=now()
+    if (transition.run({ id, previous: row.phase, phase, at }).changes !== 1) return false
+    if (phase==='submitting' || phase==='queued' || phase==='processing') checkAt=Math.min(checkAt,at+SPEAK_TTL)
     // 首次移交后的确证才属于传输阶段。拟稿失败、重复回执与事务回滚不计。
     if (phase==='submitting' || (row.submitted!==null && !['queued','processing'].includes(phase))) {
       diagnostics?.count('delivery',phase)
@@ -91,11 +97,21 @@ export function createDelivery({ store, now, diagnostics }) {
 
   function cancel(windowId) {
     const changed=withdraw.all(now(),sessionKey(windowId))
-    diagnostics?.count('delivery','cancelled',changed.filter(row=>row.submitted!==null).length)
+    const submitted=changed.filter(row=>row.submitted!==null).length
+    diagnostics?.count('delivery','cancelled',submitted)
+    return submitted
   }
   // 草稿可能正在适配器手中等待离线窗口，按未移交阶段撤销，不消费原始约定。
   function cancelDrafts() {
     store.prepare("UPDATE contact_delivery SET phase='cancelled', updated=? WHERE phase IN ('generating','generated')").run(now())
   }
-  return { start, move, status, cancel, cancelDrafts }
+  // 不依赖主人按 ID 查询。只有最早的移交可能超时才查库，已经成文或发出的状态不改。
+  function expireStalled(at) {
+    if (at<checkAt) return
+    const {changes}=expire.run(at,at-SPEAK_TTL)
+    diagnostics?.count('delivery','unknown',changes)
+    const first=earliest.get().at
+    checkAt=first===null ? Infinity : first+SPEAK_TTL
+  }
+  return { start, move, status, cancel, cancelDrafts, expireStalled }
 }

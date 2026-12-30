@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {createBrain} from '../src/core/brain.js'
 import {openStore} from '../src/core/store.js'
 import {createDiagnostics} from '../src/core/diagnostics.js'
-import {createDelivery} from '../src/core/contact-delivery.js'
+import {createDelivery,SPEAK_TTL} from '../src/core/contact-delivery.js'
 
 function fixture(t, options={}) {
   const root=mkdtempSync(join(tmpdir(),'lianxi-ops-days-'))
@@ -21,6 +21,55 @@ function fixture(t, options={}) {
   return {get brain(){return b}, advance(ms){at+=ms}, restart(){close();b=open()},
     stats:()=>b.ops().diagnostics.days[0],send:(text,eventId)=>b.receive({windowId:'web:hidden',payload:text,eventId})}
 }
+
+test('无需按编号查消息，心跳也会结算超时移交，只算一次并保留迟到回执',async t=>{
+  for (const phase of ['submitting','queued','processing','output','sent']) {
+    const f=fixture(t,{speakEnabled:true,speakStart:'00:00',speakEnd:'23:59'})
+    const b=f.brain, windowId='web:receipt'
+    const intent=b.enqueueSpeak('合成提醒',{windowId})
+    const {id}=intent
+    assert.equal(b.beginSpeak(b.speakIntent().intent),true)
+    if (phase!=='submitting') assert.ok(b.acceptSpeak(intent))
+    if (['processing','output','sent'].includes(phase)) assert.ok(b.admitSpeak(id,windowId))
+    if (['output','sent'].includes(phase)) assert.ok(b.reportSpeak(id,windowId,'output'))
+    if (phase==='sent') assert.ok(b.reportSpeak(id,windowId,'sent'))
+    const actual=()=>b.store.prepare('SELECT phase FROM contact_delivery WHERE id=?').get(id).phase
+    const stuck=!['output','sent'].includes(phase)
+    f.advance(SPEAK_TTL-1)
+    await b.tickAll()
+    assert.equal(actual(),phase)
+    f.advance(1)
+    await b.tickAll()
+    assert.equal(actual(),stuck?'unknown':phase)
+    f.advance(SPEAK_TTL)
+    await b.tickAll()
+    assert.equal(f.stats().delivery.unknown,stuck?1:undefined)
+    assert.equal(b.pendingSpeak(),0)
+    if (stuck) {
+      assert.ok(b.reportSpeak(id,windowId,'sent'))
+      assert.equal(b.reportSpeak(id,windowId,'sent'),false)
+      assert.deepEqual(f.stats().delivery,{submitting:1,unknown:1,sent:1})
+      f.restart()
+      assert.equal(f.stats().delivery.unknown,1)
+    }
+  }
+})
+
+for(const delay of [SPEAK_TTL-10,-60_000]) test('移交从最后一次状态改变起算，时间变化 '+delay,async t=>{
+  const f=fixture(t,{speakEnabled:true})
+  const b=f.brain, windowId='web:receipt'
+  const intent=b.enqueueSpeak('合成提醒',{windowId})
+  assert.ok(b.beginSpeak(b.speakIntent().intent))
+  f.advance(delay)
+  assert.ok(b.acceptSpeak(intent))
+  f.advance(10)
+  await b.tickAll()
+  assert.equal(f.stats().delivery.unknown,undefined)
+  f.advance(SPEAK_TTL-10)
+  await b.tickAll()
+  assert.equal(f.stats().delivery.unknown,1)
+  assert.equal(b.speakStatus(intent.id,windowId).state,'unknown')
+})
 
 test('清空计数后旧连接的结果不能覆盖新连接的未决任务',t=>{
   const root=mkdtempSync(join(tmpdir(),'lianxi-ops-clear-'))

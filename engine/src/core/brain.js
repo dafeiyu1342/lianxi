@@ -1416,6 +1416,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 宿主 DSH 照常；神经接线层也按它停止转发（两层都守，这里兜底）。
     if (speech.generating && !canSpeak()) interruptSpeak()
     if (config.engineEnabled === false) return null
+    outreach.delivery.expireStalled(nowMs)
     // 整理期间保留正常的状态演化与计时，仅暂停新冲动和重入整理。
     if (!rest.tidying) model.resumeAutoConnect()
     // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：

@@ -124,6 +124,22 @@ test('空槽、初检失败、已关定时与旧版本缺报不混用，坏槽�
   assert.doesNotMatch(f.report(),/失败 0|正常运行/)
 })
 
+test('无法读取的槽单列，不能据此断言文件损坏或没有备份',async()=>{
+  const f=await fixture()
+  await f.open()
+  const data=healthy()
+  data.backup.slots.forEach(s=>Object.assign(s,{valid:false,unreadable:true,present:false}))
+  await f.click(f.check());await f.respond(data)
+  assert.match(f.report(),/暂时无法检查 3 份/)
+  assert.doesNotMatch(f.report(),/未通过初检|未找到全量备份/)
+  f.english()
+  assert.match(f.report(),/Unable to check 3/)
+  data.backup.slots[0]=healthy().backup.slots[0]
+  data.backup.slots[0].unreadable=true
+  await f.click(f.check());await f.respond(data)
+  assert.equal(f.find('storage','result'),undefined)
+})
+
 test('写满、权限、审计、标记、快照清理异常只展示可信分类与时间，禁回显日志和路径',async()=>{
   const f=await fixture()
   await f.open()

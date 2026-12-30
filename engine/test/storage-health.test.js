@@ -158,6 +158,68 @@ test('三槽已满时补记前重启，不能立刻多覆盖一个健康恢复�
   assert.equal(f.brain.ops().backup.slots.filter(s=>s.at===f.now()).length,1)
 })
 
+for (const recovering of [false,true]) test('临时读不到健康槽时不得覆盖任何恢复点 '+(recovering?'重启补记':'选槽'),async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  if (recovering) {
+    f.brain.store.exec("CREATE TEMP TRIGGER no_mark BEFORE UPDATE ON meta WHEN new.key='rolling_backup_at' BEGIN SELECT RAISE(IGNORE); END")
+    await f.advance(60*minute)
+    f.restart()
+  }
+  const b=f.brain,prior=b.ops().backup.slots
+  const i=recovering ? 0 : 2, file=f.root+'.backup/slot-'+i+'.meta.json'
+  const ids=()=>prior.map(s=>fs.statSync(f.root+'.backup/slot-'+s.slot).ino)
+  const before=ids()
+  const read=fs.readFileSync
+  const stub=t.mock.method(fs,'readFileSync',(path,...args)=>{
+    if (path===file) throw Object.assign(Error('unavailable '+file),{code:'EACCES'})
+    return read(path,...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    await f.advance(recovering?1000:60*minute)
+    const report=b.ops().backup
+    assert.deepEqual(ids(),before)
+    assert.equal(report.problem.reason,'access')
+    assert.equal(report.retryAt,f.now()+5*minute)
+    assert.equal(report.slots[i].unreadable,true)
+    assert.equal(report.slots.filter(s=>s.valid).length,2)
+    assert.ok(!JSON.stringify(report).includes(file))
+  } finally {stub.mock.restore();syncBuiltinESMExports()}
+  await f.advance(5*minute-1)
+  assert.deepEqual(b.ops().backup.slots,prior)
+  await f.advance(1)
+  const result=b.ops().backup
+  assert.equal(result.problem,null)
+  assert.deepEqual(result.slots.slice(1),prior.slice(1))
+  assert.equal(result.slots[0].at,recovering ? prior[0].at : f.now())
+  assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_prepared'").get(),undefined)
+})
+
+test('数据库头短读时暂缓轮换，元数据确实损坏时可重新使用坏槽',async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  const prior=f.brain.ops().backup.slots
+  const read=fs.readSync
+  let missed=false
+  const stub=t.mock.method(fs,'readSync',(fd,buf,...rest)=>{
+    if (!missed && buf.length===16) {missed=true;return 0}
+    return read(fd,buf,...rest)
+  })
+  syncBuiltinESMExports()
+  try {await f.advance(60*minute)} finally {stub.mock.restore();syncBuiltinESMExports()}
+  assert.deepEqual(f.brain.ops().backup.slots,prior)
+  assert.equal(f.brain.ops().backup.problem.reason,'write')
+  writeFileSync(f.root+'.backup/slot-2.meta.json','{')
+  assert.equal(f.brain.ops().backup.slots[2].valid,false)
+  assert.equal(f.brain.ops().backup.slots[2].unreadable,undefined)
+  await f.advance(5*minute)
+  const report=f.brain.ops().backup
+  assert.equal(report.problem,null)
+  assert.deepEqual(report.slots.slice(0,2),prior.slice(0,2))
+  assert.equal(report.slots[2].at,f.now())
+})
+
 test('发布后清理暂存失败不改变提交时间，也不会五分钟后重复轮换',async t=>{
   const f=fixture(t)
   for (let i=0;i<3;i++) await f.advance(60*minute)

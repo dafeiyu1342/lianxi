@@ -209,7 +209,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const diagnostics=createDiagnostics({store,config,now})
   function ops() {
     auditHealth=inspectAudit()
-    const slots=rollingBackup.list().map(({slot,at,valid,ok})=>({slot,at,valid,present:ok}))
+    const slots=rollingBackup.list().map(({slot,at,valid,ok,unreadable})=>
+      ({slot,at,valid,present:ok,...(unreadable ? {unreadable:true} : {})}))
     const backup={enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots,
       problem:backupProblem && {...backupProblem},retryAt:config.backupEnabled && retryBackupAt>0 ? retryBackupAt : null}
     return {audit:{...auditHealth},backup,snapshot:watchdog.health(),diagnostics:diagnostics.read()}

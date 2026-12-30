@@ -2048,12 +2048,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'storage.latest': '最近合格 {time}',
       'storage.empty': '未找到全量备份。',
       'storage.broken': '{n} 份备份未通过初检。',
+      'storage.unreadable': '暂时无法检查 {n} 份备份，请检查读取权限和磁盘。',
       'storage.off': '定时备份已关闭。',
       'storage.audit': '审计未通过，已跳过备份。',
       'storage.warning': '审计有异常，请先核查。',
       'storage.space': '数据库或磁盘空间不足，请检查容量。',
-      'storage.access': '写入受限，请检查数据库和目录权限。',
-      'storage.write': '写入失败，请检查存储状态。',
+      'storage.access': '读写受限，请检查数据库和目录权限。',
+      'storage.write': '读取或写入失败，请检查存储状态。',
       'storage.marker': '备份已写入，记录备份时间失败。',
       'storage.cleanup': '已写入，旧文件清理失败。请检查可用空间和权限。',
       'storage.retry': '最早重试 {time}',
@@ -3389,12 +3390,13 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'storage.latest': 'Latest passing backup · {time}',
       'storage.empty': 'No full backup found.',
       'storage.broken': 'Failed initial check · {n}',
+      'storage.unreadable': 'Unable to check {n} backups. Check read permissions and disk access.',
       'storage.off': 'Scheduled backups are off.',
       'storage.audit': 'Backup skipped after a failed audit.',
       'storage.warning': 'The audit found an issue. Review it before proceeding.',
       'storage.space': 'Disk full or database size limit reached. Check capacity.',
-      'storage.access': 'Write access denied. Check database and folder permissions.',
-      'storage.write': 'Write failed. Check storage.',
+      'storage.access': 'Access denied. Check database and folder permissions.',
+      'storage.write': 'Read or write failed. Check storage.',
       'storage.marker': 'Backup saved, but its timestamp could not be recorded.',
       'storage.cleanup': 'Saved. Older files could not be removed. Check free space and permissions.',
       'storage.retry': 'Earliest retry · {time}',
@@ -10655,6 +10657,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       if (!Array.isArray(slots) || !slots.length || slots.length>10 || typeof backup.enabled!=='boolean' ||
           !slots.every(s=>Number.isInteger(s?.slot) && s.slot>=0 && s.slot<slots.length &&
             typeof s.valid==='boolean' && (s.present===undefined || typeof s.present==='boolean') &&
+            (s.unreadable===undefined || typeof s.unreadable==='boolean' && !(s.unreadable && s.valid)) &&
             (!s.valid || (s.present!==false && validTime(s.at)))) ||
           new Set(slots.map(s=>s.slot)).size!==slots.length) return null
       const problem=(value,reasons)=>{
@@ -10666,7 +10669,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return {
         backup:{enabled:backup.enabled,total:slots.length,passed:passed.length,
           latest:passed.length ? Math.max(...passed.map(s=>s.at)) : null,
-          empty:slots.every(s=>s.present===false),broken:slots.filter(s=>s.present && !s.valid).length,
+          empty:slots.every(s=>s.present===false && !s.unreadable),
+          broken:slots.filter(s=>s.present && !s.valid && !s.unreadable).length,
+          unreadable:slots.filter(s=>s.unreadable).length,
           problem:problem(backup.problem,['space','access','write','audit','marker','cleanup']),
           retry:backup.enabled && backup.problem && validTime(backup.retryAt) ? backup.retryAt : null},
         snapshot:Number.isSafeInteger(snapshot?.failures) && snapshot.failures>=0 &&
@@ -10722,6 +10727,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             backup.empty ? line('empty') : line('valid',{n:backup.passed,slots:backup.total}),
             backup.latest!==null && line('latest',{time:when(backup.latest)}),
             backup.broken>0 && line('broken',{n:backup.broken}),
+            backup.unreadable>0 && line('unreadable',{n:backup.unreadable}),
             state.auditFailed && backup.problem?.reason!=='audit' && issue({reason:'warning'}),
             issue(backup.problem),
             backup.retry!==null && line('retry',{time:when(backup.retry)})),

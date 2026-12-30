@@ -15,12 +15,14 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 
 // 轻量巡检不打开 SQLite，不创建目录、WAL 或临时文件。完整性与审计另由离线 CLI 核验。
-export function inspectBackupSlot(dir, outer, slot) {
+export function inspectBackupSlot(dir, outer, slot, {strict=false}={}) {
   const result = { slot, at: null, ok: false, valid: false, dir }
   function metadata(path) {
     const stat = lstatSync(path)
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return null
-    const value = JSON.parse(readFileSync(path, 'utf8'))
+    const bytes = readFileSync(path)
+    if (bytes.length!==stat.size) throw new Error('备份元数据读取不完整')
+    const value = JSON.parse(bytes.toString('utf8'))
     return value?.slot === slot && Number.isSafeInteger(value.slots) && value.slots > slot &&
       Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= 8.64e15 ? value : null
   }
@@ -41,9 +43,16 @@ export function inspectBackupSlot(dir, outer, slot) {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const header = Buffer.alloc(16)
-      result.valid = readSync(fd, header, 0, 16, 0) === 16 && header.toString() === 'SQLite format 3\0'
+      if (readSync(fd, header, 0, 16, 0)!==16) throw new Error('数据库头读取不完整')
+      result.valid = header.toString() === 'SQLite format 3\0'
     } finally { closeSync(fd) }
-  } catch { /* 单个文件丢失或损坏不妨碍列出其他槽位。 */ }
+  } catch (error) {
+    if (error instanceof SyntaxError || error.code==='ENOENT' || error.code==='ENOTDIR') return result
+    // 暂时无法读取不等于空槽或坏槽。只读巡检可继续，轮换和补记必须停止。
+    if (strict) throw error
+    result.valid=false
+    result.unreadable=true
+  }
   return result
 }
 
@@ -109,7 +118,7 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     mkdirSync(backupRoot, { recursive:true, mode:0o700 })
     if (!lstatSync(backupRoot).isDirectory()) throw new Error('无效备份目录')
     if (typeof checkpoint === 'function') checkpoint()
-    const rows = list()
+    const rows = list({strict:true})
     const ordered = rows.slice(cursor).concat(rows.slice(0,cursor))
     const {slot:i} = ordered.find(row=>!row.ok) || ordered.find(row=>!row.valid) ||
       ordered.sort((a,b)=>a.at-b.at)[0]
@@ -145,7 +154,7 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
       const json = JSON.stringify({at,slot:i,slots:rows.length})
       writeFileSync(join(next,'.backup-meta.json'),json)
       writeFileSync(meta,json)
-      if (!inspectBackupSlot(next,meta,i).valid) throw new Error('备份初检失败')
+      if (!inspectBackupSlot(next,meta,i,{strict:true}).valid) throw new Error('备份初检失败')
       const receipt = {slot:i,job:basename(temp),next:treeStamp(next),meta:treeStamp(meta),
         previous:existsSync(target)?treeStamp(target):null}
       writeFileSync(join(temp,'.rotation-v1'),JSON.stringify(receipt),{flag:'wx',mode:0o600})
@@ -179,26 +188,26 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
     if (!Number.isInteger(i) || i<0 || i>=resolveSlots() || !Number.isSafeInteger(receipt.at) ||
         !lstatSync(backupRoot,{throwIfNoEntry:false})?.isDirectory()) return false
     const dir=slotDir(i),meta=metaFile(i)
-    const row=inspectBackupSlot(dir,meta,i)
+    const row=inspectBackupSlot(dir,meta,i,{strict:true})
     return row.valid && row.at===receipt.at && treeStamp(meta)===receipt.meta && treeStamp(dir)===receipt.next
   }
 
   /** ok 表示存在槽位目录，valid 表示元数据与数据库文件初检通过。 */
-  function list() {
+  function list({strict=false}={}) {
     const slotCount = resolveSlots()
     const root = lstatSync(backupRoot, { throwIfNoEntry: false })
     const out = []
     let pending
     for (let i = 0; i < slotCount; i++) {
-      let entry=root?.isDirectory() ? inspectBackupSlot(slotDir(i),metaFile(i),i)
+      let entry=root?.isDirectory() ? inspectBackupSlot(slotDir(i),metaFile(i),i,{strict})
         : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)}
       // 轮换中断时仅承认与正式外部回执匹配的上一份，从不采用未提交的 next。
-      if (!entry.valid && root?.isDirectory() && existsSync(metaFile(i))) {
+      if (!entry.valid && !entry.unreadable && root?.isDirectory() && lstatSync(metaFile(i),{throwIfNoEntry:false})?.isFile()) {
         pending ??= readdirSync(backupRoot,{withFileTypes:true}).filter(e=>
           e.isDirectory() && /^\.writing-[a-zA-Z0-9]{6}$/.test(e.name))
         for (const e of pending) {
-          const old=inspectBackupSlot(join(backupRoot,e.name,'previous'),metaFile(i),i)
-          if (old.valid) {entry=old;break}
+          const old=inspectBackupSlot(join(backupRoot,e.name,'previous'),metaFile(i),i,{strict})
+          if (old.valid || old.unreadable) {entry=old;break}
         }
       }
       out.push(entry)

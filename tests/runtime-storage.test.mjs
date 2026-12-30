@@ -69,12 +69,12 @@ for(const fault of ['none','read','delete','removed']) test('长测只接收成�
   assert.equal(last.stopSaved,true)
 })
 
-for(const blocked of [false,true]) test('虚拟长测核对收件和回复编号，恢复失败不能报告通过 '+blocked,t=>{
+for(const fault of ['normal','unreadable','invalid-number']) test('虚拟长测核对收件和回复编号，恢复和数值异常不得漏报 '+fault,t=>{
   const root=mkdtempSync(join(tmpdir(),'lx-virtual-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const dataRoot=join(root,'data')
   const args=[]
-  if(blocked) {
+  if(fault==='unreadable') {
     const hook=join(root,'unreadable.mjs')
     writeFileSync(hook,[
       "import fs from 'node:fs'",
@@ -88,14 +88,27 @@ for(const blocked of [false,true]) test('虚拟长测核对收件和回复编号
       "syncBuiltinESMExports()",
     ].join('\n'))
     args.push('--import',hook)
+  } else {
+    const hook=join(root,'status.mjs')
+    writeFileSync(hook,[
+      "const encode=JSON.stringify",
+      "JSON.stringify=(value,...args)=>{",
+      "  if(value?.emotion && value.llm && value.experience){",
+      "    value={...value,sample:process.env.SAMPLE==='normal'?'NaN':Number.NaN}",
+      "  }",
+      "  return encode(value,...args)",
+      "}",
+    ].join('\n'))
+    args.push('--import',hook)
   }
   args.push(resolve(import.meta.dirname,'../engine/scripts/soak-virtual.mjs'),'--days','1','--seed','7','--tick-min','2','--out',root)
   const run=spawnSync(process.execPath,args,{cwd:root,timeout:30000,encoding:'utf8',
-    env:{HOME:root,LIANXI_DATA_ROOT:dataRoot,LANG:'C.UTF-8',NODE_NO_WARNINGS:'1'}})
+    env:{HOME:root,LIANXI_DATA_ROOT:dataRoot,LANG:'C.UTF-8',NODE_NO_WARNINGS:'1',SAMPLE:fault}})
   assert.ifError(run.error)
-  assert.equal(run.status,blocked?1:0,run.stderr)
+  assert.equal(run.status,fault==='normal'?0:1,run.stderr)
   const {summary}=JSON.parse(readFileSync(join(root,'soak-report.json'),'utf8'))
-  assert.equal(summary.restore.ok,!blocked)
+  assert.equal(summary.restore.ok,fault!=='unreadable')
+  assert.equal(summary.anyNaN,fault==='invalid-number')
   assert.equal(summary.received,42)
   assert.ok(summary.sleeps.total>0,'分段整理必须有机会在虚拟时钟下执行')
   assert.equal(summary.sleeps.daysWithNone,0)

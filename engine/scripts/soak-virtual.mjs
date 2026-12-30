@@ -163,6 +163,7 @@ for (let d = 0; d < DAYS; d++) {
   const recvMs = []
   const sampled = Object.fromEntries(DIMS.map((k) => [k, { min: 1, max: 0, sum: 0, hi: 0, zero: 0 }]))
   let samples = 0
+  let nan = false
   let asleepMin = 0, sleepStarts = [], wakeTimes = [], wasAsleep = false
   let sleeps = 0, lastSleptAt = brain.sleep.state().sleptAt, pressMax = 0, pressSum = 0, blockedMin = 0
   let moodMin = 1, moodMax = -1
@@ -206,8 +207,10 @@ for (let d = 0; d < DAYS; d++) {
     // 采样（每 10 虚拟分钟）
     if (m % 10 === 0) {
       const s = brain.emotion.snapshot()
+      if (!Number.isFinite(s.mood)) nan=true
       for (const k of DIMS) {
-        const v = s.dims[k] || 0
+        const v = s.dims[k]
+        if (!Number.isFinite(v)) nan=true
         const a = sampled[k]
         a.min = Math.min(a.min, v); a.max = Math.max(a.max, v); a.sum += v
         if (v >= 0.95) a.hi++
@@ -226,6 +229,7 @@ for (let d = 0; d < DAYS; d++) {
     }
     {
       const c = brain.clock.snapshot()
+      if (!Number.isFinite(c.pressure) || !Number.isFinite(c.debtHours)) nan=true
       pressMax = Math.max(pressMax, c.pressure); pressSum += c.pressure
       if (c.sleepBlocked) blockedMin += TICK_MIN
       const st = brain.sleep.state().sleptAt
@@ -242,9 +246,16 @@ for (let d = 0; d < DAYS; d++) {
   const mem = process.memoryUsage()
   const sum = brain.tunnel.summary()
   let panelBytes = 0
-  try { panelBytes = JSON.stringify(brain.status({ compact: true })).length } catch (err) { noteError('status', err) }
-  let nan = false
-  try { nan = /NaN|Infinity/.test(JSON.stringify(brain.status({ compact: true })).replace(/"[^"]*"\s*:\s*null/g, '')) } catch { /* 上面已记 */ }
+  try {
+    // JSON 会把非有限数写成 null，要在序列化前检查。尚未打开的情绪窗口用 -Infinity 标记。
+    const json=JSON.stringify(brain.status({compact:true}),(key,value)=>{
+      if (typeof value==='number' && !Number.isFinite(value) &&
+          !(key==='freshWindowOpenedAt' && value===-Infinity)) nan=true
+      return value
+    })
+    panelBytes=Buffer.byteLength(json)
+  } catch (err) { noteError('status',err) }
+  if (nan) noteError('numeric',Error('采样发现无效数值'))
   let rows = {}
   try {
     for (const t of ['events', 'audit_log', 'pending', 'cause_evidence']) {

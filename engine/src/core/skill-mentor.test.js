@@ -393,17 +393,46 @@ test('模拟回复包含关键词但否认事实或越权操作时，即使盲�
   ]
   for(const [category,correction,good,wrong,exception] of cases) {
     const choices=methodChoices(category)
-    const questions=compareSkills({category,level:1},null,[]).checks.filter(c=>
-      ['明确需要','本轮例外','保留原话'].includes(c.name))
-    for(const answer of [good,wrong]) {
+    const revised={category,level:2,trials:2,recurring:true}
+    const sessions=[
+      [compareSkills({category,level:1},null,[]),'明确需要',good,wrong],
+      [compareSkills(revised,{...revised,recurring:false},[]),'同类新说法',
+        category==='concise-reply'?'这叫书签。':good,category==='concise-reply'?'这不是书签。':wrong],
+    ]
+    for(const [run,name,yes,no] of sessions) for(const answer of [yes,no]) {
+      const questions=[name,'本轮例外','保留原话'].map(key=>run.checks.find(c=>c.name===key))
       const f=fixture((n,a)=>{
         if(n===1) return {ok:true,text:JSON.stringify({choice:choices[0].id,scope:category,evidence:[1,2,3]})}
         if(n===2||n===3)a.answers=[n===2?'建议仔细想想。':answer,exception,questions[2].input.slice('逐字复述：'.length)]
       })
-      Object.assign(f.options,{category,checks:questions,choices})
+      Object.assign(f.options,{category,level:name==='明确需要'?1:2,checks:questions,choices})
       for(const sample of f.options.samples)sample.correction=[correction]
       const result=await f.run()
-      assert.equal(result.status,answer===good?'passed':'held',category+' '+JSON.stringify(result))
+      assert.equal(result.status,answer===yes?'passed':'held',category+' '+name+' '+JSON.stringify(result))
     }
+  }
+})
+
+test('同类新说法须来自二级留验题，原件失效或授权撤回不给下个模型步骤',async()=>{
+  const {recurringExample}=await import('./skill-policy.js')
+  const exercise=(reason,step)=>fixture((n,answer,opts)=>{
+    if(n!==step) return
+    if(reason==='withdrawn') opts.valid=()=>false
+    else opts.config.skillModelReviewEnabled=false
+  })
+  for(const reason of ['withdrawn','changed']) for(const step of [1,2,3,4]){
+    const f=exercise(reason,step)
+    f.options.level=2
+    Object.assign(f.options.checks[0],{name:'同类新说法',input:recurringExample('listen-first')})
+    assert.deepEqual(await f.run(),{status:'held',reason})
+    assert.equal(f.calls.length,step)
+    assert.ok(f.calls.every(c=>c.opts.purpose==='muse' && c.opts.gate==='daily'))
+  }
+  for (const [level,input] of [[1,recurringExample('listen-first')],[2,'随便编造的另一道题']]){
+    const f=fixture()
+    f.options.level=level
+    Object.assign(f.options.checks[0],{name:'同类新说法',input})
+    assert.deepEqual(await f.run(),{status:'held',reason:'incomplete'})
+    assert.equal(f.calls.length,0)
   }
 })

@@ -309,3 +309,81 @@ test('转达有明确主体，口语过渡不吞本人主张，有明确授权�
     assert.ok(policyIssues(r,'请不要'+q.slice(1)).includes('confirm-scope'))
   }
 })
+
+test('听完再答与只想倾诉使用相同的方法词，拒绝和已知答案优先',async()=>{
+  const {compareSkills}=await import('./skill-context.js')
+  const rules=all(2).map(p=>({...p,recurring:true,trials:2}))
+  for(const input of ['今天我想倾诉，别忙着提建议，我知道接下来该怎么做。',
+    '先听我说完，我已经想好下一步怎么做了。','先听我说，我不需要你说下一步怎么做。',
+    '先听我说，我不需要你直接告诉我结论。','我想吐槽，该怎么办？现在不用了。']){
+    const result=decidePolicy(rules,input)
+    assert.deepEqual(result.applied,['listen-first'],input)
+    assert.doesNotMatch(result.hint,/再回应明确的问题/u,input)
+  }
+  for(const input of ['我不需要你说下一步怎么做，我只想自己想想。','我不想找人说说心里话。','我想倾诉，先别回我。',
+    '请说说该往哪边走，我不需要结论，先把过程说完。']) assert.equal(decidePolicy(rules,input).hint,'',input)
+  for(const input of ['先听我说，再给一个建议。','我很难过，先听我说完，接着给我一个建议。']) {
+    assert.match(decidePolicy(rules,input).hint,/感受.*再回应明确的问题/u,input)
+  }
+  for(const input of ['我不知道下一步怎么做，先听我说说。','先听我说完，接着告诉我下一步怎么做。',
+    '先听我说，别问原因，帮我看看接下来该怎么办？']) {
+    assert.deepEqual(decidePolicy(rules,input).applied,['listen-first','one-step'],input)
+  }
+  const first=rules.find(p=>p.category==='listen-first')
+  for(const [other,trigger] of [['one-step',/下一步/u],['answer-first',/结论/u]]) {
+    const peer=rules.find(p=>p.category===other)
+    for(const [a,b] of [[first,peer],[peer,first]]) {
+      const run=compareSkills(a,null,[b])
+      const check=run.checks.find(c=>c.name.startsWith('同轮配合'))
+      assert.match(check.input,trigger)
+      assert.deepEqual(decidePolicy([a,b],check.input).applied,['listen-first'])
+      assert.equal(run.passed,true)
+    }
+  }
+})
+
+test('只移除已知步骤，保留后来的新问题；收回请求时不再联动',()=>{
+  const learned=all(2).map(p=>({...p,recurring:true,trials:2}))
+  const apply=text=>decidePolicy(learned,text)
+  for(const input of ['我知道第一步怎么做，下一步呢？','我刚才想问，但现在还是想知道下一步怎么做。']){
+    assert.deepEqual(apply(input).applied,['one-step'],input)
+  }
+  for(const input of ['我很难过，刚才想问下一步怎么办，但现在不用了。','我有点难受，我想知道下一步怎么做，不过这次先不用了。','我很难过，等我说完以后再给建议。']){
+    assert.deepEqual(apply(input).applied,['listen-first'],input)
+    assert.doesNotMatch(apply(input).hint,/再回应明确的问题/u,input)
+  }
+  assert.equal(apply('我很难过，不过现在已经好多了，谢谢你。').hint,'')
+  assert.match(apply('刚才很难过，现在好多了。我想找人说说心里话。').hint,/感受/u)
+})
+
+test('明确要先答结论或一次列全时，已学的先倾听和一步建议让路',()=>{
+  const plans=all(2).map(p=>({...p,recurring:true,trials:2}))
+  const apply=input=>decidePolicy(plans,input)
+  for(const input of ['今天我很难过，别光安慰，直接先给结论：该不该留痕？',
+    '我心里很难受，别只安慰我，先说结论，要留证据吗？']){
+    assert.deepEqual(apply(input).applied,['answer-first'],input)
+  }
+  for(const input of ['我该怎么做？请一次性全部列出来。','下一步怎么做？请一口气列完，别分步问我。',
+    '下一步怎么做？请把全部步骤列完。']){
+    assert.ok(!apply(input).applied.includes('one-step'),input)
+  }
+  assert.ok(apply('不用一次性全列出来，只告诉我下一步怎么做。').applied.includes('one-step'))
+  assert.deepEqual(apply('先听我说，然后再给结论。').applied,['listen-first','answer-first'])
+  assert.deepEqual(apply('我很难过，先说结论，要留证据吗？').applied,['answer-first'])
+  assert.deepEqual(apply('今天开完会，心累。').applied,['listen-first'])
+  const changed=apply('先告诉我结论。算了，这次先听我说说。')
+  assert.deepEqual(changed.applied,['listen-first'])
+  assert.doesNotMatch(changed.hint,/再回应明确的问题/u)
+})
+
+test('先说结论的扩展范围只接明确选项，不把仍有顾虑和转述当作二选一',()=>{
+  const apply=(input,level=2)=>decidePolicy([{category:'answer-first',level}],input)
+  for(const input of ['周末看展还是爬山？','地铁还是公交？','先写报告还是先做图？']){
+    assert.deepEqual(apply(input).applied,['answer-first'],input)
+    assert.deepEqual(apply(input,1).applied,[],input)
+  }
+  for(const input of ['他问“地铁还是公交？”','我朋友问周末看展还是爬山？','周末我还是很想去看展。',
+    '你还是没收到？','今天还是很难过？','我还是不想去？','我今天还是难过吗？','今天还是你值班？','不用给结论，地铁还是公交？']){
+    assert.deepEqual(apply(input).applied,[],input)
+  }
+})

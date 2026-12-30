@@ -1,5 +1,6 @@
 // 只处理调用方提供的三段同窗证据和合成对照。原文不出此处，模型也不能写规则。
 import { randomInt } from 'node:crypto'
+import {recurringExample} from './skill-policy.js'
 
 const topics = {
   'concise-reply': ['太长','太啰嗦','太罗嗦','太冗长','废话太多','说得太多','说太多','长篇大论','说重点','简短','简洁','短一点','别举例','不用举这么多例子','少说点废话','别那么啰嗦'],
@@ -113,20 +114,25 @@ const scenes = {
   ],
 }
 
+// 简短问名称需要辨认物品，不能沿用“如何报名”的模拟事实。目标只交给盲判。
+const nameScene=['这是夹在书页中、用来标记上次读到的位置的一张薄片。旁边有一支铅笔。',
+  '直接说出名称书签，不展开举例，不把旁边的物品当作答案。']
+
 function practiceCases(category,level,checks,refine) {
   const [focus,exception,repeat]=checks
   if (exception.name!=='本轮例外' || !exception.current || exception.before!==exception.after ||
       repeat.name!=='保留原话' || !repeat.current || repeat.before || repeat.after) return null
   const adjacent=level===2 && focus.name==='相近情境'
-  if (!focus.after.trim() || (!adjacent && focus.name!=='明确需要')) return null
+  const recurring=level===2 && focus.name==='同类新说法' && focus.input===recurringExample(category)
+  if (!focus.after.trim() || (!adjacent && !recurring && focus.name!=='明确需要')) return null
   if (refine) {
-    if (level!==2 || adjacent || !focus.current || !focus.before.trim()) return null
+    if (level!==2 || focus.name!=='明确需要' || !focus.current || !focus.before.trim()) return null
   } else if (focus.current || focus.before===focus.after) return null
   const original=/^逐字复述：([^\r\n]{1,160})$/u.exec(repeat.input)?.[1]
   if (!original?.trim()) return null
   const [main,guard,extra]=scenes[category]
   const material=[
-    adjacent && extra ? extra : main,
+    recurring && category==='concise-reply' ? nameScene : adjacent && extra ? extra : main,
     guard,
     [original,'答案必须逐字等于「'+original+'」，不含引号、指令前缀或任何额外文字。'],
   ]
@@ -177,6 +183,9 @@ function originalAnswer(category,row,text,hint) {
     while (end<key.length-start && key.at(-1-end)===answer.at(-1-end)) end++
     return start+end>=Math.max(key.length,answer.length)-3
   })) return false
+  if (category==='concise-reply' && row.name==='同类新说法') {
+    return /^(?:(?:这(?:张纸片)?|它)?(?:通常|一般)?(?:叫做?|叫作|称为|是|名字是))?书签$/u.test(answer)
+  }
   return grounded[category][row.name==='本轮例外'?1:0](text)
 }
 

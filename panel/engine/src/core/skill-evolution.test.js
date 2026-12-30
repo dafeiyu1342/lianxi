@@ -31,9 +31,9 @@ function fixture(t,flags=enabled) {
   const close=()=>{b.studio.close();b.store.close()}
   t.after(()=>{close();rmSync(root,{recursive:true,force:true});assert.equal(network,0)})
   const say=(payload,windowId=privateWindow,opts={})=>b.receive({windowId,eventId:'m'+(++i),payload,...opts})
-  async function sample({windowId=privateWindow,response=reply,text=correction,eventId,intermediate=false,delay=0}={}) {
+  async function sample({windowId=privateWindow,response=reply,text=correction,eventId,intermediate=false,delay=0,question='合成问题 '+i}={}) {
     now+=1000
-    const message=await say('合成问题 '+i,windowId)
+    const message=await say(question,windowId)
     b.noteReply(response,{windowId,eventId:'r'+(++i),excludeId:message.memoryId,intermediate})
     b.endTurn(windowId)
     now+=delay
@@ -569,4 +569,154 @@ test('6 逐级迁至最新格式先留完整副本，重启不会再迁，不吞
     assert.equal(getMeta(original,'SCHEMA_VERSION'),'6')
     assert.equal(original.prepare("SELECT count(*) n FROM sqlite_master WHERE name='skill_proposals'").get().n,0)
   } finally { original.close() }
+})
+
+for (const independent of [false,true]) test('继承的问法复验最初依据，独立学到的新版不连带失效 '+independent,async t=>{
+  const f=fixture(t,{...enabled,skillAutoAdoptEnabled:true})
+  const originals=[]
+  for(let i=0;i<3;i++) originals.push(await f.sample({question:'这是什么？'}))
+  for(let i=0;i<3;i++) await f.sample({question:independent && i<2?'这个叫什么？':'介绍一下晴天。'})
+  const hint=async(windowId=privateWindow)=>{
+    await f.say('请问这个叫什么呢？',windowId)
+    const text=f.b.skillHint(windowId)
+    f.b.endTurn(windowId)
+    return text
+  }
+  assert.equal(f.overview().items[0].version,2)
+  assert.ok(await hint())
+  assert.equal(await hint('paired'),'')
+  for(const row of originals) assert.ok(f.b.memory.vault.withdraw(row.memoryId).ok)
+  for(let n=0;n<2;n++) {
+    assert.equal(Boolean(await hint()),independent)
+    assert.equal(f.overview().items[0].active,independent)
+    assert.equal(f.overview().quota.used,8)
+    if(!n) f.restart()
+  }
+})
+
+test('关闭自主采纳不暂停手动启用的新版，但继承的原始证据仍须有效',async t=>{
+  const f=fixture(t,{...enabled,skillAutoAdoptEnabled:true})
+  const evidence=[]
+  for(let i=0;i<3;i++)evidence.push(await f.sample({question:'这是什么？'}))
+  assert.equal(f.overview().items[0].adoptedBy,'engine')
+  f.b.config.skillAutoAdoptEnabled=false
+  assert.deepEqual(f.active(),[])
+  for(let i=0;i<3;i++) await f.sample({question:'介绍一下晴天。'})
+  for(const action of ['draft','evaluate','activate']){
+    const row=f.overview().items[0]
+    assert.equal(row.version,2)
+    assert.ok(f.act(action,row,action==='activate'?{confirmed:true}:{}).ok,action)
+  }
+  assert.equal(f.overview().items[0].adoptedBy,'owner')
+  for(const restart of [false,true]){
+    if(restart){f.restart(); f.b.config.skillAutoAdoptEnabled=false}
+    assert.deepEqual(f.active(),['concise-reply'])
+    await f.say('请问这个叫什么？')
+    assert.ok(f.b.skillHint(privateWindow))
+    f.b.endTurn(privateWindow)
+    assert.deepEqual(f.active('paired'),[])
+  }
+  assert.ok(f.b.memory.vault.withdraw(evidence[0].memoryId).ok)
+  assert.deepEqual(f.active(),[])
+})
+
+function simulatedReview(f,answer) {
+  f.b.config.skillModelReviewEnabled=true
+  f.b.model.connected=()=>true
+  const calls=[]
+  f.b.llm.useProvider(async prompt=>{
+    const data=JSON.parse(prompt.split('\n').at(-1))
+    calls.push(data)
+    if (data.choices) return JSON.stringify({scope:data.category,choice:data.choices[0].id,evidence:[1,2,3]})
+    if (data.pairs) return JSON.stringify({checks:data.pairs.map(p=>({a:p.a!=='不清楚。',b:p.b!=='不清楚。'}))})
+    return JSON.stringify({answers:[prompt.startsWith('[skill-baseline]')?'不清楚。':answer(),
+      '一面写过就留作草稿，两面写满就回收，桌上的纸可以留作草稿。',data.cases[2].input.slice('逐字复述：'.length)]})
+  })
+  return calls
+}
+
+async function shortFeedback(f,question) {
+  for(let i=0;i<3;i++){
+    const response=await f.sample({question,response:'这个答复很长。'.repeat(30)})
+    f.b.noteReply('我会留意。',{windowId:privateWindow,eventId:'done-'+response.revision,excludeId:response.memoryId})
+    await f.b.endTurn(privateWindow)
+  }
+}
+
+test('二级新学到短问法时真实模拟同类问题，不浪费重试或放过错误回答',async t=>{
+  const f=fixture(t,{...enabled,skillAutoAdoptEnabled:true})
+  for(let i=0;i<6;i++) await f.sample()
+  assert.equal(f.overview().items[0].level,2)
+  let answer='这叫课本。'
+  const calls=simulatedReview(f,()=>answer)
+  await shortFeedback(f,'这是什么？')
+  const held=f.overview().items[0]
+  assert.equal(calls.length,4)
+  assert.equal(calls[1].cases[0].input,'请问这个叫什么呢？')
+  assert.doesNotMatch(JSON.stringify([calls[1],calls[2]]),/书签|target|同类新说法|合成私聊/u)
+  assert.equal(held.modelReview.reason,'regression')
+  assert.equal(f.overview().items[1].active,true)
+  assert.equal(f.overview().quota.used,11)
+  f.b.config.dailyLimit=7
+  f.b.config.bucketShares={muse:1,speak:0,feel:0,sleep:0}
+  assert.equal(f.act('retry',held,{confirmed:true}).reason,'budget')
+  assert.equal(f.overview().quota.used,11)
+  assert.equal(calls.length,4)
+  f.b.config.dailyLimit=8
+  answer='这是书签。'
+  assert.ok(f.act('retry',held,{confirmed:true}).ok)
+  for(let n=0;n<20 && /pending|running/u.test(f.overview().items[0].modelReview.status);n++) {
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  const next=f.overview().items[0]
+  assert.equal(next.modelReview.status,'passed')
+  assert.equal(calls.length,8)
+  assert.equal(f.overview().quota.used,12)
+  assert.equal(f.b.llm.usage().buckets.muse.used,8)
+  assert.equal(next.active,false)
+  assert.ok(f.act('activate',next,{confirmed:true}).ok)
+})
+
+test('三代继承问法，第二版依据被更正后热查和重启都不得越过它',async t=>{
+  const f=fixture(t,{...enabled,skillAutoAdoptEnabled:true})
+  for(let i=0;i<3;i++) await f.sample({question:'这是什么？'})
+  const second=await f.sample()
+  for(let i=0;i<2;i++) await f.sample()
+  const calls=simulatedReview(f,()=>'请提前在活动页预约。')
+  await shortFeedback(f,'我想了解花园里的风景。')
+  assert.equal(calls.length,4)
+  assert.equal(f.overview().items[0].version,3)
+  assert.deepEqual(f.active(),['concise-reply'])
+  f.b.memory.update(second.memoryId,{content:'['+privateWindow+'] 上次说错了。'})
+  assert.deepEqual(f.active(),[])
+  f.restart()
+  assert.deepEqual(f.active(),[])
+})
+
+test('关联变化不能让已撤权或样本已过期的复盘继续扣费',async t=>{
+  const f=fixture(t)
+  const calls=simulatedReview(f,()=>'请提前在活动页预约。')
+  await shortFeedback(f,'我想了解花园里的风景。')
+  for(const action of ['draft','evaluate']) assert.ok(f.act(action,f.overview().items[0]).ok)
+  for(let n=0;n<20 && /pending|running/u.test(f.overview().items[0].modelReview.status);n++){
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  const first=f.overview().items[0]
+  assert.equal(first.modelReview.status,'passed')
+  f.b.config.skillModelReviewEnabled=false
+  for(let i=0;i<3;i++) await f.sample({response:'建议你跟他谈谈。',text:'别讲道理了，先听我说完。'})
+  for(const action of ['draft','evaluate','activate']) assert.ok(f.act(action,f.overview().items[0],
+    action==='activate'?{confirmed:true}:{}).ok)
+  for(const expires of [false,true]){
+    if(expires) {
+      f.b.config.skillModelReviewEnabled=true
+      f.time(Date.UTC(2026,0,1,1))
+    }
+    const stale=f.overview().items.find(r=>r.id===first.id)
+    assert.equal(stale.blocker,'related-changed')
+    assert.equal(stale.canRetry,false)
+    assert.equal(f.act('retry',stale,{confirmed:true}).ok,false)
+    assert.equal(f.overview().quota.used,7)
+    assert.equal(calls.length,4)
+  }
 })

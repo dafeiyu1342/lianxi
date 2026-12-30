@@ -300,8 +300,26 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
 
   const refsOf=row=>evidence(row.owner_hash,row.category,row.id)
+  // 只缓存这组三条纠正是否独立支持该问法。每次仍按签名父版逐条验源，不跨过中间许可。
+  const independent=new Map()
   function sourcesValid(row,refs=refsOf(row)) {
-    return refs.length===row.evidence_count && (!row.policy || proof(refs)===row.policy.proof)
+    while (refs.length===row.evidence_count && (!row.policy || proof(refs)===row.policy.proof)) {
+      if (!row.policy?.recurring || !row.policy.base?.recurring) return true
+      if (!independent.has(row.seal)) {
+        independent.set(row.seal,recurringNeed(row.category,refs))
+        if (independent.size>96) independent.delete(independent.keys().next().value)
+      }
+      if (independent.get(row.seal)) return true
+      const parent=get(row.policy.parent)
+      if (!parent || parent.seal!==row.policy.parentSeal || parent.owner_hash!==row.owner_hash ||
+          parent.category!==row.category || parent.state!=='approved') return false
+      checked(parent)
+      // 继承核对的是父版当时的许可。当前开关只约束当前版本，不能连带停掉手动采纳的新版。
+      if (!parent.policy?.recurring || generation(parent)>=generation(row) || !hasGrant(parent)) return false
+      row=parent
+      refs=refsOf(row)
+    }
+    return false
   }
   const newest=row=>hasGrant(row) ? current(row.owner_hash,row.category)?.id===row.id
     : approved.get(row.owner_hash,row.category)?.id===row.id
@@ -445,7 +463,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       canActivate:online && valid && latest && !active && !relatedChanged && config.skillDailyLimit!==0 &&
         (state==='approved'||state==='evaluated') && passed(row),
       canRetry:!!(online && state==='evaluated' && !jobs.has(id) && valid && policy && !parentChanged(row) &&
-        (relatedChanged || (modelReview?.status==='held' && samplesFor(row,refs)))),
+        (policy.review==='local' ? relatedChanged :
+          policy.review==='waiting' && (relatedChanged || modelReview?.status==='held') &&
+          config.skillModelReviewEnabled && model?.connected() && samplesFor(row,refs))),
       evidence:refs.map(({at})=>({at})),usage:{...useStats.get(id)},links}
     if (modelReview) result.modelReview=modelReview
     if (row.redaction_ok) result.markdown=row.draft_markdown
@@ -600,6 +620,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     sequence++
     epoch++
     pending.clear()
+    independent.clear()
     excerpts.clear()
     for (const job of jobs.values()) job.controller.abort()
     jobs.clear()

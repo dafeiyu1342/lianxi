@@ -71,8 +71,8 @@ export function decideSkills(plans,message) {
 
 // 仅复核可能同时发生作用的方法。是否让路由当轮需要决定，不从另一私聊继承。
 const pairs=[
-  ['listen-first','one-step','今天只想倾诉，先听我说完，别给建议。'],
-  ['listen-first','answer-first','我想倾诉，先听我说完，不要分析。'],
+  ['listen-first','one-step','先听我说完，别忙着提建议，我已经知道下一步怎么做。'],
+  ['listen-first','answer-first','先听我说完，我不需要你直接告诉我结论。'],
   ['listen-first','verify-first','先听我说完，再核实一下。'],
   ['listen-first','confirm-scope','先听我说完，再跟我确认范围。'],
   ['listen-first','concise-reply','先听我说完，简短一点。'],
@@ -134,7 +134,8 @@ export function compareSkills(plan,baseline,peers) {
         const [a,b,input]=link
         const prior=decideSkills(before,input), next=decideSkills(after,input)
         const listenOnly=a==='listen-first' && (b==='one-step' || b==='answer-first')
-        const ok=({applied})=>applied.includes(a) && applied.includes(b)!==listenOnly
+        const ok=({applied,hint})=>applied.includes(a) && (listenOnly
+          ? !applied.includes(b) && !hint.includes('再回应明确的问题') : applied.includes(b))
         const current=ok(prior), draft=ok(next) && prior.applied.every(c=>next.applied.includes(c))
         run.checks.push({name:'同轮配合 · '+policySummary(peer).title,input,before:prior.hint,after:next.hint,current,draft})
         if (current) run.currentScore++

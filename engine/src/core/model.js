@@ -70,9 +70,9 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
   const AUTO_PROBE = 'model:auto-probe'
   let lastAuto = null
   let deferred = null
-  // 持久化只记墙钟。同一进程回拨时让单调时钟继续走完原来的等待，不重启计时。
+  // 墙钟只用于重启时估算已过时间。进程内等待不受系统校时影响。
   const stamp = () => ({at:now(),steady:performance.now()})
-  const cooling = (start,at) => at-start.at < RETRY_MS && performance.now()-start.steady < RETRY_MS
+  const cooling = start => performance.now()-start.steady < RETRY_MS
 
   async function probeChannel(attempt, { signal, timeoutMs }) {
     const { config, key, controller } = attempt
@@ -167,7 +167,7 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
     }
     if (!configured()) return false
     const at = now()
-    if (last.ok === false && cooling(last,at)) return false
+    if (last.ok === false && cooling(last)) return false
     // 探针不占业务额度。只在本数据根记最近一次自动尝试，先记再发，超时或中止也退避。
     const c = cfg()
     const route = createHash('sha256').update(JSON.stringify([c.chatChannel, c.chatHostProvider, c.chatApiEndpoint, c.chatModel])).digest('hex')
@@ -177,22 +177,22 @@ export function createModel({ getConfig, getApiKey, canOmitKey = () => false, ll
       if (lastAuto?.mark !== previous) {
         // 重启保留已经过去的部分。若旧时间在未来，至多等待一个完整窗口。
         const sent = Number(previous.slice(route.length + 1))
-        lastAuto = {mark:previous,at:sent,steady:performance.now()-Math.max(0,at-sent)}
+        lastAuto = {mark:previous,steady:performance.now()-Math.max(0,at-sent)}
       }
-      if (cooling(lastAuto,at)) {
+      if (cooling(lastAuto)) {
         if (options.startup) deferred = lastAuto
         return false
       }
     }
     const mark = route + ':' + at
     if (store) setMeta(store, AUTO_PROBE, mark)
-    lastAuto = {mark,at,steady:performance.now()}
+    lastAuto = {mark,steady:performance.now()}
     return connect(options)
   }
 
   // 快速重启不能继承“已连接”。由现有心跳补一次启动探测，不循环重连。
   function resumeAutoConnect() {
-    if (!deferred || cooling(deferred,now())) return
+    if (!deferred || cooling(deferred)) return
     deferred = null
     void ensureConnected({ startup:true }).catch(() => {})
   }

@@ -69,6 +69,39 @@ test('中止后回拨仍退避，不阻止主人明确手动重连',async t=>{
   assert.equal(f.brain.llm.usage().used,0)
 })
 
+test('系统时间大幅前跳不能提前结束同一进程的失败退避',async t=>{
+  const f=fixture(t,()=>retryable)
+  const {model}=f.brain
+  assert.equal(await model.ensureConnected(),false)
+  f.step(3600e3,1000)
+  assert.equal(await model.ensureConnected(),false)
+  assert.equal(f.calls,1)
+  f.step(5000,28999)
+  assert.equal(await model.ensureConnected(),false)
+  assert.equal(f.calls,1)
+  f.step(1000,1)
+  assert.equal(await model.ensureConnected(),false)
+  assert.equal(f.calls,2)
+})
+
+test('重启已确定剩余退避时间，之后的墙钟前跳不能令心跳提前补发',async t=>{
+  const f=fixture(t,()=>connected)
+  assert.ok(await f.brain.model.ensureConnected({startup:true}))
+  f.step(12000,12000)
+  f.restart()
+  const {model}=f.brain
+  assert.equal(await model.ensureConnected({startup:true}),false)
+  f.step(3600e3,17999)
+  model.resumeAutoConnect()
+  await turn()
+  assert.equal(f.calls,1)
+  f.step(0,1)
+  model.resumeAutoConnect()
+  await turn()
+  assert.equal(f.calls,2)
+  assert.equal(f.brain.llm.usage().used,0)
+})
+
 for (const shift of [-3600e3,0,20e3]) test('重启时按剩余窗口等待，回拨时心跳仅补一次 '+shift,async t=>{
   const f=fixture(t,()=>connected)
   assert.ok(await f.brain.model.ensureConnected({startup:true}))

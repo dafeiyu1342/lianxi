@@ -506,6 +506,8 @@ test('后台自动探针按数据根退避，重启后心跳可恢复，暂停�
   await import('../engine/src/core/providers.js')
   let at = Date.parse('2026-12-02T10:00:00Z'), calls = 0
   t.mock.method(Date,'now',() => at)
+  let elapsed=0
+  t.mock.method(performance,'now',()=>elapsed)
   const boot = async dir => {
     const host = new EngineHost({ engineRoot:engine, dataRoot:dir, fetchFn:async () => {
       calls++
@@ -542,6 +544,10 @@ test('后台自动探针按数据根退避，重启后心跳可恢复，暂停�
     off.stop()
     assert.equal(calls, 2)
     at += 30000
+    await repeat.brain.tickAll()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls, 2)
+    elapsed += 30000
     await repeat.brain.tickAll()
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(calls, 3)

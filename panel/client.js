@@ -10802,7 +10802,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           permission.current=null
           p.controller?.abort()
         }
-        // 以引擎日账为准，切换时区也可能退到前一天。只在日期变化时重读。
+        function reload() {
+          dismiss()
+          setReport(null)
+          // 已提交的清空不重投，等写入回执后再取最新日期。
+          if (p.clearing) {p.reload=true;return}
+          p.controller?.abort()
+          p.controller=null
+          read(false,true)
+        }
+        // 以引擎日账为准，切换时区也可能退到前一天。相同日期的常规推送不重读。
         const off=statusHub.subscribe(async status=>{
           if (!allowed(p)) return close()
           let next=status?.llm?.day
@@ -10817,9 +10826,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             if (!allowed(p) || p.review!==trial) return
             p.review=null
             setVerifying(false)
-            if (confirmed!==trial.version || revision.current!==confirmed) {
-              if (confirmed!==previous) dismiss()
+            if (confirmed===previous && revision.current===previous) return
+            if (!Number.isSafeInteger(confirmed) || revision.current!==confirmed) {
+              dismiss()
+              if (!p.clearing) {
+                p.controller?.abort()
+                p.controller=null
+                setReport(null)
+                setState(p.clearFailed?'clearError':'error')
+              }
               return
+            }
+            if (confirmed!==trial.version || !isDay(trial.llm?.day)) {
+              // 核对时可能又保存过配置。丢弃无法匹配的推送，以当前诊断接口读回的日期为准。
+              p.frame=null
+              p.day=null
+              return reload()
             }
             dismiss()
             next=trial.llm?.day
@@ -10836,13 +10858,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           const previous=p.day
           p.day=next
           if (!previous) return
-          dismiss()
-          setReport(null)
-          // 已提交的清空不重投，等写入回执后再取最新日期。
-          if (p.clearing) {p.reload=true;return}
-          p.controller?.abort()
-          p.controller=null
-          read(false,true)
+          reload()
         },dismiss)
         read()
         return ()=>{off();close()}
@@ -10952,10 +10968,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setSelection(id => ['features','emotion','windows'].includes(id) ? id : null)
             setConfirming(null)
           } else {
-            if (trial?.llm && trial.version===result.configRevision) setDayUsage(trial.llm)
+            if (trial && previous!==result.configRevision) {
+              setDayUsage(trial.version===result.configRevision ? trial.llm : null)
+            }
             return result.configRevision
           }
         } else {
+          if (trial) setDayUsage(null)
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
         }
       }, [])

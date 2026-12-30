@@ -217,7 +217,7 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
 })
 
 async function calendarFixture() {
-  let today='2026-12-31',revision=1,fault,checking
+  let today='2026-12-31',revision=100,fault,checking
   const calls=[]
   const reply=(date=today)=>Response.json({ok:true,diagnostics:{days:Array.from({length:7},(_,i)=>{
     const key=new Date(Date.parse(date+'T00:00Z')-i*86400000).toISOString().slice(0,10)
@@ -227,8 +227,8 @@ async function calendarFixture() {
     if(url.endsWith('/config')) {
       const gate=checking
       checking=null
-      const reply=Response.json({ok:true,configRevision:revision,config:{engineEnabled:true,dailyLimit:40},secret:{configured:false}})
-      return gate ? gate.promise.then(()=>reply) : reply
+      const reply=()=>Response.json({ok:true,configRevision:revision,config:{engineEnabled:true,dailyLimit:40},secret:{configured:false}})
+      return gate ? gate.promise.then(reply) : reply()
     }
     if(!url.endsWith('/ops/diagnostics'))return
     calls.push(init)
@@ -255,8 +255,9 @@ async function calendarFixture() {
   await click('setting-link','diagnostics')
   return {...f,frame,settle,click,reply,calls,delay:()=>fault=Promise.withResolvers(),
     check:()=>checking=Promise.withResolvers(),
-    lower:(day,restarted)=>{
-      const next=revision-1
+    savedElsewhere:()=>{revision++},
+    lower:(day,restarted,step=1)=>{
+      const next=revision-step
       if(restarted){revision=next;today=day}
       f.frame(undefined,true,0,{configRevision:next,llm:{day,used:2}})
     },
@@ -400,6 +401,46 @@ test('较低版本的换日帧先核实，只有重启后的单帧更新用量�
     assert.deepEqual(f.calls.map(c=>c.method),['GET',restarted?'GET':'POST'])
     assert.equal(f.requests.filter(([url])=>url.endsWith('/config')).length,2)
   }
+})
+
+test('重启帧核对中另一次保存改变版本，重读实际日账并隐藏不匹配的已用量',async()=>{
+  const f=await calendarFixture()
+  await f.click('ops','clear')
+  const old=f.find('confirm','accept').props.onClick
+  const checking=f.check()
+  f.lower('2027-01-01',true,10)
+  f.savedElsewhere()
+  f.advance('2027-01-02')
+  checking.resolve()
+  await f.settle()
+  old()
+  await f.settle()
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','GET'])
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-02')
+  assert.doesNotMatch(text(f.find('setting-link','budget')),/已用/)
+  assert.equal(f.find('confirm','accept'),undefined)
+  f.frame('2027-01-02')
+  await f.settle()
+  assert.match(text(f.find('setting-link','budget')),/已用 0/)
+  assert.equal(f.calls.length,2)
+})
+
+test('重启核对失败时不沿用旧确认，不额外轮询，手动刷新仍能取回新日账',async()=>{
+  const f=await calendarFixture()
+  await f.click('ops','clear')
+  const old=f.find('confirm','accept').props.onClick
+  const checking=f.check()
+  f.lower('2027-01-01',true)
+  checking.reject(Error('offline'))
+  await f.settle()
+  old()
+  await f.settle()
+  assert.deepEqual(f.calls.map(c=>c.method),['GET'])
+  assert.equal(f.find('ops','clear'),undefined)
+  assert.doesNotMatch(text(f.find('setting-link','budget')),/已用/)
+  await f.click('ops','refresh')
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-01')
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','GET'])
 })
 
 test('跨日清空失败仍提示结果未确认，自动重读不抹去失败，不再写第二次',async()=>{

@@ -1,5 +1,7 @@
 # 鲢汐重构候选版验收记录
 
+2026-12-30 · preview.7 同版修订的[主动提醒和通道验证](LIVE-ACCEPTANCE-CHECKLIST.md)与[合成题和短时运行数据](EVAL-AND-SOAK-REPORT.md)分开记录。以下保留各历史版本当时的结论。
+
 2026-12-21 · 分支 `feat/lianxi-emotion` · 总仓库基线 `9654361`
 
 本页按提交保留各阶段的历史结果。1.3.0 的正式安装步骤见[安装说明](../INSTALL.md)。

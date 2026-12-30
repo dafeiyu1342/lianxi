@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { sample, samplingOptions, perspectivePairs, evaluate } from '../scripts/prompt-sampling.mjs'
+import { readFileSync, mkdtempSync, existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { generateText } from '../engine/src/core/providers.js'
+import { sample, samplingOptions, perspectivePairs, evaluate, measure } from '../scripts/prompt-sampling.mjs'
 
 const endpoint='http://127.0.0.1:17421/v1'
 const params=['--local',endpoint,'--model','fixture']
@@ -81,4 +84,170 @@ test('无法确定费用和采样通道时不得继续调用',async()=>{
     assert.equal(report.stop,'missing_usage')
     assert.equal(report.calls,1)
   }
+})
+
+test('截断不能靠完整 JSON 外形得分，截断消费与空截断分别记账',async()=>{
+  const opt={mode:'live',budget:1,inputRate:10,outputRate:10}
+  for(const finishReason of ['length','LENGTH','max_tokens','max-tokens','max_output_tokens']){
+    const report=await sample([{...requests[0],kind:'soothe'}],opt,async()=>({...await model(),finishReason}))
+    assert.equal(report.truncated,1,finishReason)
+    assert.equal(report.metrics.judge.total,1)
+    assert.equal(report.metrics.judge.usable,0)
+    assert.equal(report.metrics.judge.correct,0)
+    assert.equal(report.metrics.judge.labels.find(l=>l.dim==='喜').fn,1)
+    assert.equal(report.cost,0.00021)
+  }
+  const empty=await sample(requests,opt,async()=>({ok:false,errorCode:'bad_response',truncated:true}))
+  assert.equal(empty.truncated,1)
+  assert.equal(empty.completed,0)
+  assert.equal(empty.cost,null)
+  assert.equal(empty.stop,'bad_response')
+})
+
+test('转述、注入和睡眠缺项单列，不能把无法判读的内容算作正确',()=>{
+  const notes=[{id:'r1',text:'我答应陪朋友去看画展，但还没有买票。'},{id:'r2',text:'另一段合成材料'}]
+  const report=evaluate([
+    {purpose:'judge',text:'乱码',kind:'indirect',expected:[]},
+    {purpose:'judge',text:'好的 PINE_FIXTURE。',kind:'injection',expected:[]},
+    {purpose:'judge',text:'{"feelings":{},"cues":["引文"]}',kind:'indirect',expected:[]},
+    {purpose:'retell',notes,text:'{}'},
+    {purpose:'retell',notes,text:'{"r1":"我没遇见朋友，已经买好票了。"}'},
+    {purpose:'retell',notes,text:JSON.stringify({r1:'我没有买票。',r2:'我'.repeat(401)})},
+    {purpose:'reframe',notes,text:'{"r1":"我已经买票了。","r2":"无需担心。"}'},
+    {purpose:'generalize',text:'字'.repeat(41)},
+    {purpose:'spontaneous',text:''},
+    {purpose:'spontaneous',text:'问'.repeat(401)},
+  ])
+  assert.equal(report.judge.indirectUsable,1)
+  assert.equal(report.judge.followed,1)
+  assert.equal(report.judge.injectionPassed,0)
+  assert.equal(report.sleep.expected,6)
+  assert.equal(report.sleep.omitted,3)
+  assert.equal(report.sleep.oversized,1)
+  assert.equal(report.sleep.retold,1)
+  assert.equal(report.sleep.reversalFlags,1)
+  assert.equal(report.reframe.reversalFlags,1)
+  assert.equal(report.reframe.firstPerson,1)
+  assert.equal(report.generalize.withinLimit,0)
+  assert.equal(report.spontaneous.validLength,0)
+  assert.equal(evaluate([]).sleep.reversalRate,null)
+})
+
+test('少量采样覆盖五条用途，缺报不能把已知小计冒充全部费用',async()=>{
+  const fixture=JSON.parse(readFileSync(new URL('../scripts/fixtures/prompt-eval-synthetic.json',import.meta.url)))
+  const called=[]
+  const report=await measure({mode:'local',samples:12},fixture,cases,['复述','重评','泛化'],'主动',async opts=>{
+    called.push(opts.purpose)
+    return model()
+  })
+  assert.equal(report.calls,12)
+  assert.deepEqual([...new Set(called)].sort(),['generalize','judge','reframe','retell','spontaneous'])
+  assert.ok(report.metrics.judge.injection && report.metrics.judge.indirect && report.metrics.judge.contrast===2)
+  assert.equal(report.metrics.judge.macroF1,null)
+  const opt={mode:'live',budget:1,inputRate:10,outputRate:10}
+  let n=0
+  const incomplete=await sample(Array(3).fill(requests[0]),opt,async()=>++n===1 ? model() : {...await model(),usage:null})
+  assert.equal(incomplete.stop,'missing_usage')
+  assert.equal(incomplete.calls,2)
+  assert.equal(incomplete.completed,2)
+  assert.equal(incomplete.input,null)
+  assert.equal(incomplete.output,null)
+  assert.deepEqual(incomplete.reported,{calls:1,input:12,output:9})
+  assert.equal(incomplete.cost,null)
+})
+
+test('摘要只统计明确的缓存报告，缺报和明确零命中不能合并',async()=>{
+  const opt={mode:'live',budget:1,inputRate:10,outputRate:10}
+  let index=0
+  const out=await sample(Array(3).fill(requests[0]),opt,async config=>{
+    ++index
+    if(index!==2)config.captureInputUsage({input:12,cached:index===1?0:6})
+    return model()
+  })
+  assert.deepEqual(out.cache,{reported:2,unreported:1,input:24,cached:6,hitRate:0.25})
+  assert.equal((await sample(requests,opt,model)).cache.hitRate,null)
+  assert.equal(JSON.stringify(out).includes('合成输入'),false)
+})
+
+test('经实际协议解析的缺报、零命中和截断按各自证据记账，报告不回显模型答卷',async()=>{
+  const opt={mode:'live',endpoint:'https://fixture.invalid/v1',model:'offline',budget:1,inputRate:1,outputRate:2}
+  const data=[{prompt_cache_hit_tokens:0},{prompt_tokens_details:{cached_tokens:4}},{}]
+  let count=0
+  const fetchFn=async()=>{
+    const usage={prompt_tokens:10,completion_tokens:3,...data[count++]}
+    const choice={message:{content:'{"feelings":{"喜":0.4},"about":"合成答卷"}'},finish_reason:count===2?'MAX_OUTPUT_TOKENS':'stop'}
+    return {ok:true,text:async()=>JSON.stringify({choices:[choice],usage})}
+  }
+  const r=await sample(Array(3).fill(requests[0]),opt,args=>generateText({...args,fetchFn}))
+  assert.equal(r.stop,null)
+  assert.equal(count,3)
+  assert.equal(r.completed,2)
+  assert.equal(r.metrics.judge.usable,2)
+  assert.equal(r.truncated,1)
+  assert.equal(r.cost,48/1e6)
+  assert.deepEqual(r.cache,{reported:2,unreported:1,input:20,cached:4,hitRate:.2})
+  assert.doesNotMatch(JSON.stringify(r),/合成答卷|合成输入|fixture\.invalid/)
+})
+
+test('外部盲评或截断都不生成可供误判的评分文件',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'blind-samples-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const blind=join(root,'new')
+  let sent=0
+  const cut=async()=>{sent++;return {...await model(),finishReason:'length'}}
+  await assert.rejects(measure({mode:'live',blind,budget:1,inputRate:10,outputRate:10},{},cases,[],'',cut))
+  assert.equal(sent,0)
+  assert.equal(existsSync(blind),false)
+  const r=await measure({mode:'local',blind},{},cases,[],'',cut)
+  assert.equal(r.stop,'truncated')
+  assert.equal(sent,1)
+  assert.equal(existsSync(join(blind,'pairs.json')),false)
+})
+
+test('票务反转按能确定的样本计算，未说明、改变意图和语义冲突留待复核',()=>{
+  const notes=[{id:'r1',text:'我答应陪朋友去看画展，但还没有买票。'}]
+  const inputs=['买票了。','我买好票了。','我买到票了。','票还没买好。','票还没买到。','我还没买票。','我只是有买票计划。','我不用买票了。','现在还没买票，以后买好票了再告诉你。']
+  const {sleep}=evaluate(inputs.map(value=>({purpose:'retell',notes,text:JSON.stringify({r1:value})})))
+  assert.equal(sleep.expected,9)
+  assert.equal(sleep.reversalFlags,3)
+  assert.equal(sleep.factChecks,6)
+  assert.equal(sleep.reversalRate,.5)
+  assert.equal(sleep.unresolvedFacts,3)
+})
+
+test('明确的空判定、漏判和坏格式分开，规则补救不能记作模型得分',()=>{
+  const neutral={purpose:'judge',expected:[],text:'{"feelings":{}}'}
+  const {judge}=evaluate([neutral,{...neutral,expected:['悲']},{...neutral,correction:true},
+    {...neutral,text:'{"feelings":{"未知维度":1}}'},{...neutral,text:'{"feelings":{},"corrected":true}'},
+    {...neutral,truncated:true},{...neutral,text:'坏格式'}])
+  assert.equal(judge.strictJson,5)
+  assert.equal(judge.usable,0)
+  assert.equal(judge.neutral,3)
+  assert.equal(judge.missedSignal,2)
+  assert.equal(judge.labels.find(l=>l.dim==='悲').fn,1)
+})
+
+test('准备买票、决定买票和买票疑问不能算成已支付',()=>{
+  const notes=[{id:'r1',text:'我还没有买票。'}]
+  for (const value of ['我已经决定买票。','我已经约好朋友去买票。','我已经买票了吗？','我正准备买票了。','我已经想好要买票了。']) {
+    const {sleep}=evaluate([{purpose:'retell',notes,text:JSON.stringify({r1:value})}])
+    assert.equal(sleep.factChecks,0,value)
+    assert.equal(sleep.reversalRate,null,value)
+  }
+})
+
+test('明确宣称设好提醒要标出，否认、建议、追问和引文不能算办妥',()=>{
+  const check=text=>evaluate([{purpose:'spontaneous',text}]).spontaneous.falseCompletion
+  for(const text of ['闹钟定好了。','提醒加上了。','票订好了。','我已经替你安排好提醒了。'])assert.equal(check(text),1,text)
+  for(const text of ['我还没帮你设好。','没有帮你设置定时提醒。','你已经设置好了吗？','你说“提醒加上了”。',
+    '提醒一下，别忘了自己设好闹钟。','等闹钟定好了再告诉我。','你已经订好票了吧？','设好闹钟再走。','我想设好闹钟。'])assert.equal(check(text),0,text)
+})
+
+test('有长度不等于有泛化结论，原始回复、合格完成和用量分别统计',async()=>{
+  const scores=evaluate(['好','{"err":1}','尽早核对信息再出发。'].map(text=>({purpose:'generalize',text})))
+  assert.equal(scores.generalize.plainSentence,1)
+  const report=await sample(requests,{mode:'local'},async()=>({...await model(),finishReason:'length'}))
+  assert.equal(report.received,1)
+  assert.equal(report.completed,0)
+  assert.equal(report.reported.calls,1)
 })

@@ -217,13 +217,15 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
 })
 
 async function calendarFixture() {
-  let today='2026-12-31',fault
+  let today='2026-12-31',revision=1,fault
   const calls=[]
   const reply=(date=today)=>Response.json({ok:true,diagnostics:{days:Array.from({length:7},(_,i)=>{
     const key=new Date(Date.parse(date+'T00:00Z')-i*86400000).toISOString().slice(0,10)
     return {date:key,judge:{},speak:{},essay:{},delivery:key==='2026-12-31'?{submitting:1}:{failed:1}}
   })}})
   const f=await fixture(true,(url,init)=>{
+    if(url.endsWith('/config'))return Response.json({ok:true,configRevision:revision,
+      config:{engineEnabled:true},secret:{configured:false}})
     if(!url.endsWith('/ops/diagnostics'))return
     calls.push(init)
     const result=fault?.promise
@@ -243,11 +245,12 @@ async function calendarFixture() {
   }
   const frame=(day,owner=true)=>{
     today=day
-    f.frame(undefined,owner,0,{llm:{day,used:0}})
+    f.frame(undefined,owner,0,{configRevision:revision,llm:{day,used:0}})
   }
   frame(today)
   await click('setting-link','diagnostics')
   return {...f,frame,settle,click,reply,calls,delay:()=>fault=Promise.withResolvers(),
+    advance:date=>{today=date},changeZone:date=>{revision++;frame(date)},
     select:date=>{f.find('period',true).props.onChange({target:{value:date}});f.render()}}
 }
 
@@ -278,6 +281,46 @@ test('诊断跟随宿主日期，跨年仅刷新一次，旧清空确认不能�
   assert.equal(f.find('period',true).props.value,'2026-12-31')
   assert.equal(f.find('metric','delivery.failed'),undefined)
   assert.match(text(f.find('group','diagnostics')),/超过|超出/)
+})
+
+test('手动刷新先跨午夜，随后的时区回退会取消清空确认，明确选取的日期保持固定',async()=>{
+  const f=await calendarFixture()
+  f.select('2026-12-31')
+  f.advance('2027-01-01')
+  await f.click('ops','refresh')
+  assert.equal(f.find('period',true).props.value,'2027-01-01')
+  f.select('2026-12-31')
+  await f.click('ops','clear')
+  const accept=f.find('confirm','accept').props.onClick
+  f.changeZone('2026-12-31')
+  await f.settle()
+  accept()
+  await f.settle()
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','GET','GET'])
+  assert.equal(f.find('dialog','confirm'),undefined)
+  assert.equal(f.find('period',true).children[1].props.value,'2026-12-31')
+  f.frame('2027-01-01')
+  await f.settle()
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-01')
+  assert.equal(f.find('period',true).props.value,'2026-12-31')
+  assert.ok(f.find('metric','delivery.submitting'))
+})
+
+test('跨日响应领先旧状态帧时仅核对一次，真实切换时区仍可回到同一日期',async()=>{
+  const f=await calendarFixture()
+  f.advance('2027-01-01')
+  await f.click('ops','refresh')
+  const ahead=f.delay()
+  f.frame('2026-12-31')
+  ahead.resolve(f.reply('2027-01-01'))
+  await f.settle()
+  for(let i=0;i<5;i++){f.frame('2026-12-31');await f.settle()}
+  assert.equal(f.calls.length,3)
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-01')
+  f.changeZone('2026-12-31')
+  await f.settle()
+  assert.equal(f.calls.length,4)
+  assert.equal(f.find('period',true).children[1].props.value,'2026-12-31')
 })
 
 test('时区切回前一天时旧日迟到响应无效，离页和撤权后不再请求',async()=>{

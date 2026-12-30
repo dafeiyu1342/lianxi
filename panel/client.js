@@ -10744,7 +10744,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const allowed=p=>p && p===page.current && p.epoch===statusHub.accessEpoch() &&
         lastOwner.current!==false && lastOwner.current!=='denied'
       const dismiss=()=>{permission.current=null;setConfirm(null)}
-      async function read(clear=false) {
+      async function read(clear=false,automatic=false) {
         const p=page.current
         if (!allowed(p) || p.controller) return
         const controller=p.controller=new AbortController()
@@ -10761,7 +10761,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const data=result.diagnostics
         if (p.reload || (!started && p.day && data?.days?.[0]?.date!==p.day && result.ok)) {
           p.reload=false
-          return read()
+          return read(false,true)
         }
         if (!result.ok || !Array.isArray(data?.days) || data.days.length!==7 ||
             !data.days.every(row=>isDay(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
@@ -10770,7 +10770,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setState(clear?'clearError':'error')
           return
         }
-        if (!p.day) p.day=data.days[0].date
+        // 主动刷新可能比跨日推送更早。下一帧必须和实际展示的首日比较。
+        p.day=data.days[0].date
+        if (!automatic) p.frame=null
         setReport(data)
         setState(clear?'cleared':'ready')
       }
@@ -10793,7 +10795,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const off=statusHub.subscribe(status=>{
           if (!allowed(p)) return close()
           const next=status?.llm?.day
-          if (!isDay(next) || status.configRevision<revision.current || p.day===next) return
+          if (!isDay(next) || status.configRevision<revision.current) return
+          // 若读回的日期仍领先，只为同一版本、同一日期的推送核对一次。
+          const frame=next+'@'+status.configRevision
+          if (p.frame===frame) return
+          p.frame=frame
+          if (p.day===next) return
           const previous=p.day
           p.day=next
           if (!previous) return
@@ -10803,7 +10810,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (p.clearing) {p.reload=true;return}
           p.controller?.abort()
           p.controller=null
-          read()
+          read(false,true)
         },dismiss)
         read()
         return ()=>{off();close()}

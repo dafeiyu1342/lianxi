@@ -68,7 +68,7 @@ import { createModel } from './model.js'
 import { DEFAULT_CHAT_ENDPOINT, mainUpgradeOrigin, permitsChatWithoutKey } from './chat.js'
 import { bindPendingSecret, boundSecret, boundState, ensureSecretOrigin, saveBoundSecret, secretOrigin } from './secret-origin.js'
 import { createInputReader } from './input-reader.js'
-import { createWatchdog } from './watchdog.js'
+import { createWatchdog, storageProblem } from './watchdog.js'
 import { createRetention } from './retention.js'
 import { migrate } from './version.js'
 import { dayKey, sameDay } from './day.js'
@@ -143,6 +143,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   if (!Number.isSafeInteger(lastBackupAt) || lastBackupAt>now()) lastBackupAt=now()
   if (savedAt===null && config.backupEnabled) setMeta(store,backupMark,lastBackupAt)
   let retryBackupAt = 0
+  let pendingBackupAt=null, backupProblem=null
 
   const bus = createBus()
   const experience = createExperience({ store, config })
@@ -201,8 +202,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const diagnostics=createDiagnostics({store,config,now})
   function ops() {
     auditHealth=inspectAudit()
-    const slots=rollingBackup.list().map(({slot,at,valid})=>({slot,at,valid}))
-    return {audit:{...auditHealth},backup:{enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots},diagnostics:diagnostics.read()}
+    const slots=rollingBackup.list().map(({slot,at,valid,ok})=>({slot,at,valid,present:ok}))
+    const backup={enabled:config.backupEnabled,rpoHours:config.backupIntervalHours,slots,
+      problem:backupProblem && {...backupProblem},retryAt:config.backupEnabled && backupProblem ? retryBackupAt : null}
+    return {audit:{...auditHealth},backup,snapshot:watchdog.health(),diagnostics:diagnostics.read()}
   }
   const regulation = () => ({ ...affectOf(emotion.snapshot()), stress: neurochem.effects().stress })
   const loop = createLoop({ now, timezone: () => config.timezone, regulation })
@@ -1503,7 +1506,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     const maintenanceDay = clock.hourOf()>=config.deepTidyHour ? dayKey(nowMs,config.timezone) : null
     const backupDue = config.backupEnabled && nowMs>=retryBackupAt &&
-      nowMs-lastBackupAt>=config.backupIntervalHours*3600e3
+      (pendingBackupAt!==null || nowMs-lastBackupAt>=config.backupIntervalHours*3600e3)
     if (backupDue || (maintenanceDay && !sameDay(maintenanceDay,auditDay))) {
       auditHealth=inspectAudit()
       if (maintenanceDay) auditDay=maintenanceDay
@@ -1511,13 +1514,22 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 不用有审计异常的数据轮换健康快照。失败时也不在下一秒反复复制整库。
     if (backupDue) {
       retryBackupAt=nowMs+5*60000
-      if (auditHealth.ok) {
+      if (!auditHealth.ok) {
+        backupProblem={at:nowMs,reason:'audit'}
+      } else {
         try {
-          rollingBackup.backup()
-          lastBackupAt=nowMs
-          setMeta(store,backupMark,lastBackupAt)
+          // 槽位已发布后若回执写入失败，重试只补记这一份，不重复轮换。
+          if (pendingBackupAt===null) pendingBackupAt=rollingBackup.backup().at
+          setMeta(store,backupMark,pendingBackupAt)
+          if (getMeta(store,backupMark)!==String(pendingBackupAt)) throw Error('备份时间未保存')
+          lastBackupAt=pendingBackupAt
+          pendingBackupAt=null
+          backupProblem=null
           retryBackupAt=0
-        } catch { console.error('[backup] 全量备份失败，五分钟后再试') }
+        } catch (error) {
+          backupProblem={at:nowMs,reason:pendingBackupAt===null ? storageProblem(error) : 'marker'}
+          console.error('[backup] 全量备份或回执未确认，五分钟后再试')
+        }
       }
     }
     return null     // 心跳不需要状态快照（面板自己按变化取 view()）

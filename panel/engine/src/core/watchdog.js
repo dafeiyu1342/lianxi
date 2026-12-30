@@ -76,6 +76,13 @@ export function joinParts(name, parts) {
 /** 块名里的子系统名（`tunnel#nodes#3` → `tunnel`）。 */
 const systemOf = (partName) => partName.split('#')[0]
 
+// 运行检查只给可操作的分类，不带文件名、目录或底层异常。
+export function storageProblem(error) {
+  if (error?.code==='ENOSPC' || error?.code==='EDQUOT') return 'space'
+  if (['EACCES','EPERM','EROFS'].includes(error?.code)) return 'access'
+  return 'write'
+}
+
 export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery = 20, maxDeltaRatio = 0.5, keep = 10 } = {}) {
   let lastBeat = Date.now()
   let snapshotTimer = null
@@ -86,6 +93,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   let base = null           // { file, hashes: Map, stat }
   let sinceFull = 0
   let lastStats = null
+  let lastSavedAt=null, problem=null, failures=0
 
   /** 此刻各子系统的状态（和旧版快照里的字段一一对应）。 */
   function collect(write = false) {
@@ -107,6 +115,19 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   }
 
   function snapshot() {
+    const previous=lastStats
+    try {
+      const file=writeSnapshot()
+      problem=null
+      return file
+    } catch (error) {
+      failures++
+      problem={at:Date.now(),reason:previous===lastStats ? storageProblem(error) : 'cleanup'}
+      throw error
+    }
+  }
+
+  function writeSnapshot() {
     const dir = join(dataRoot, 'snapshots')
     mkdirSync(dir, { recursive: true })
     // 时间戳要是整数：它决定文件名、文件名的字典序决定「哪份最新」。带小数的（注入的时钟、测试里）补零补不齐，会把最新一份排到最前面
@@ -182,6 +203,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
       sinceFull++
     }
     lastStats = { kind, bytes: Buffer.byteLength(payload), fullBytes, parts: texts.size, changed, file: name }
+    lastSavedAt=at
     prune(dir, [...files, name], keep, dependencies)
     // 独占写者成功发布后，才可收回上次被强制中止留下的旧临时文件。
     for (const entry of entries) {
@@ -295,6 +317,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
 
   return {
     snapshot, beat, isAlive, start, stop, restore,
+    health:()=>({lastSavedAt,problem:problem && {...problem},failures}),
     /** 读出一份快照文件还原后的完整状态（测试 / 排查用）；读不出来返回 null。 */
     read: (file, dataRoot2 = dataRoot) => materialize(join(dataRoot2, 'snapshots'), file),
     /** 最近一次写快照的概况：整份还是增量、多大、整份要多大、块数、变了几块。 */

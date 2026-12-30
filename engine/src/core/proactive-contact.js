@@ -136,7 +136,7 @@ export function createProactiveContact({
           return
         }
         const text = typeof r.text === 'string' ? r.text.trim() : ''
-        if (!r.ok || r.truncated || !text || text.length > 400 || (reason==='promised' && claimsCompletion(text))) {
+        if (!r.ok || r.truncated || !text || text.length > 400 || claimsCompletion(text)) {
           outreach.delivery.move(id, targetWindow, 'failed')
           finish(r.truncated ? 'truncated' : !r.ok ? diagnosticFailure(r.errorCode) : text.length>400 ? 'tooLong' : 'invalid')
           return

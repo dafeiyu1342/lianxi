@@ -13,7 +13,7 @@ export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture,
   const windowId = 'onebot-private-123-fixture', chatId = 'private:123'
   const log = () => {}
   const connection = new OneBotConnection({ callTimeoutMs: 50, log })
-  const config = { botQQ:'888', mediaDir:dataRoot, interimMessages:true, deferredTimeoutMs:500,
+  const config = { botQQ:'888', lianxiContactUser:'123', mediaDir:dataRoot, interimMessages:true, deferredTimeoutMs:500,
     sensitivePatterns:[], textImageThreshold:1, maxImageBytes:1024, chatTailsEnabled:false, sendErrorNotice:true }
   const bridge = new ChatBridge({ ctx, connection, config, dshHome:dataRoot, log, agents:ctx.agents,
     media:{async cleanupExpired(){}}, sessions:{flush:async()=>{}}, policy:{adminUsers:['123'],dmPolicy:'allowlist',allowFrom:['123']} })
@@ -62,6 +62,34 @@ export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture,
       return brain.enqueueSpeak('合成草稿',{ kind:'spontaneous', reason:'promised',
         windowId, requestId:request.memoryId, revision:request.revision })
     }
+    // 原桥允许的管理员也须单独授权。等待中的稿件不能换发给另一人。
+    const held = await requestDraft('without-permission')
+    for (const target of [undefined, '', '456', '0123', '123,456', 123]) {
+      config.lianxiContactUser = target
+      await nerve.drainSpeak()
+      await idle()
+      assert.equal(brain.speakStatus(held.id,windowId).state, 'generated')
+    }
+    config.lianxiContactUser = '123'
+    bridge.deps.policy.adminUsers = []
+    await nerve.drainSpeak()
+    assert.equal(brain.speakStatus(held.id,windowId).state, 'generated')
+    bridge.deps.policy.adminUsers = ['123']
+    fixture.beforeReply = () => { config.lianxiContactUser = '456' }
+    await nerve.drainSpeak()
+    await idle()
+    assert.equal(brain.speakStatus(held.id,windowId).state, 'failed')
+    assert.equal(frames.length, 0)
+    config.lianxiContactUser = '123'
+    // 草稿通过后宿主仍可能改写。提交给网关前再核对清理过的最终文本。
+    const rewritten = await requestDraft('rewritten')
+    fixture.output = '读书会那边我**订好座位**了，你记得到时候来啊。'
+    await nerve.drainSpeak()
+    await idle()
+    delete fixture.output
+    assert.equal(brain.speakStatus(rewritten.id,windowId).state, 'failed')
+    assert.equal(bridge.outbound.pendingSends.size, 0)
+    assert.equal(frames.length, 0)
     const expected = { ok:'sent', negative:'sent', tooLarge:'unknown', rejected:'failed', timeout:'unknown', disconnect:'unknown',
       conflict:'unknown', noId:'unknown', intercepted:'unknown', wrongEcho:'unknown', sameTool:'sent', otherTool:'sent' }
     for (const [name, state] of Object.entries(expected)) {

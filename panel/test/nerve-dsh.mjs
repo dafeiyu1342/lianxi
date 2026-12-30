@@ -43,7 +43,7 @@ class FixedReply extends llm.LlmAdapter {
       fixture.beforeReply = null
       await run()
     }
-    const text = 'synthetic-output'
+    const text = fixture.output === undefined ? 'synthetic-output' : fixture.output
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }

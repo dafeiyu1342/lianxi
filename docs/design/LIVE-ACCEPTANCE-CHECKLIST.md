@@ -9,13 +9,21 @@
 - **QQ**使用实际 AgentLoop、OneBot 0.12.1 独立副本和内存 WebSocket。匹配原请求且收到成功响应与有效编号才记为 `sent`。明确拒绝记为 `failed`。断线、超时、响应冲突、编号无效或无法关联均为 `unknown`。已验证新来信先行、旧件重放、拒绝、工具不能额外发信以及断线后不再补发。没有连接真实 QQ。
 - **仍须真人核验**的项目留在下表。网页可见、模型回复、网关受理和手机已收到必须分开记录。当前 QQ 副本不能产生手机端 `delivered` 证明。
 
+## 传送记录与等待回应
+
+1. 正在提交、排队或处理的消息，连续 30 分钟无进展后由心跳记为 `unknown`。同刻新收件、状态查询和心跳按同一截止时间判断。不自动重投，已成文的 `output` 另列。
+2. 传输适配器的迟到回执仍可确认原消息的发送或送达，每个阶段只记一次。如果已经收到新消息、原件被撤销或原授权已关闭，不会把后续闲聊算作对这次旧提醒的回应。旧版缺少归因证据时只记传送事实。
+3. 停用主动联系、停用引擎或进入工作模式时，撤销待发草稿和未确认联系的归因资格与配置一同提交。此前已确认发送的等待按原规则处理。宿主已接手的请求仍有可能送达。
+
+Node 22 与 24 的隔离实例按真实时钟等待 30 分钟，前述三种状态均转入未确认，已成文和已发送对照保持原状态。两版 DSH 的 AgentLoop 和模拟 OneBot 各跑 9 种场景，未增加消息或额外请求。若另开了 OneBot 临时消息撤回，平台拒绝撤回时仍可能同时显示临时消息和小结。
+
 ## 先做离线预检
 
 在项目根目录运行以下命令，记录版本、退出码和通过数。
 
 ```bash
 node --test panel/test/nerve.mjs panel/test/onebot.mjs engine/src/core/outreach.test.js tests/onebot-contact.test.mjs
-node --test engine/test/affairs.test.js engine/src/core/outreach.test.js
+node --test engine/test/affairs.test.js engine/test/contact-attribution.test.js panel/test/config-save.mjs
 ```
 
 完整的[宿主与 QQ 联测命令](../../integrations/onebot/README.md)还会核对入站队列是否清空、模拟网关实际写入的帧数以及拒绝后重连结果。

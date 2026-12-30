@@ -45,7 +45,7 @@ npm test
 trial_dir=$(mktemp -d)
 LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 ```
-- 启动后一直运行，主循环每秒一次；`Ctrl-C`（SIGINT）或 SIGTERM 会存最后一份快照再退出。
+- 主循环每秒运行一次。独立进程收到 `Ctrl-C`（SIGINT）或 SIGTERM 时会尝试保存最后一份快照。若保存失败，保留上一次成功的快照并以非零状态退出。
 - 默认数据目录是 `~/.lianxi-engine`，可通过 `LIANXI_DATA_ROOT` 指定。里面有数据库 `state.db`、配置 `config.json`、快照 `snapshots/` 和独占写锁 `.writer.sqlite`。首次打开旧库会自动执行版本迁移，参见第 6 节。
 - 面板会自行启动引擎。如果要在同一目录改用面板，先停止独立进程。遇到“无法独占鲢汐数据目录”先找出持有锁的进程，不要删除锁文件。
 - 第一次运行会写出默认的 `config.json`；之后只做字段合并，不整段覆盖。配置项见 [`engine/docs/settings.md`](../engine/docs/settings.md)。
@@ -240,7 +240,9 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 引擎启动、每日维护及自动备份前检查审计记录。所有者在「此刻」看到异常时，应先暂停写入、保全当前目录并核对最近的正常备份。自动备份遇到异常不会轮换掉旧槽。默认目标间隔为 12 小时，保留 3 份。关机、停用、空间不足或校验失败都可能让实际间隔更长。
 
-所有者从同源 `GET /api/lianxi/ops` 可重新检查审计，查看异常编号和备份列表。顶层 `ok` 表示请求成功，审计结论看 `audit.ok`。槽位的 `valid` 仅表示文件头和元数据通过初检。完整恢复演练使用下述命令。
+打开「设置 → 记忆与维护 → 自动备份」，点「检查备份与快照」。[检查结果](design/PREVIEW-1.5.0-7.md#备份与快照)只在点击时读取。面板不会创建备份，也不会替换当前数据。
+
+所有者从同源 `GET /api/lianxi/ops` 可重新检查审计，查看异常编号和备份列表。顶层 `ok` 表示请求成功，审计结论看 `audit.ok`。槽位的 `valid` 仅表示元数据和数据库文件头等通过初检。`unreadable` 表示暂时无法判定。此时先检查磁盘与读取权限，保留该份备份。完整恢复演练使用下述命令。
 
 1. **停止宿主和自动重启。** 保留完整数据目录和同级 `<dataRoot>.backup` 的独立副本。使用原运行账号和原凭据环境。确保同一文件系统有足够空间。命令在源码根目录运行，`LIANXI_DATA_ROOT` 必须是要检查的绝对路径。数据目录和备份根目录应归当前运行账号所有，组和其他用户不可写。确认目录没有符号链接、硬链接或跨文件系统条目。
 2. 先列出并预演。槽号从 0 开始，**0 未必最新**。按 `at` 选择已知正常的一份，核对 `ageHours`、`overdue`、`schema` 和 `audit`。预演也检查已保存的凭据是否可读，成功时不会单列凭据字段，读取失败会返回 `credential-unavailable`。以下以槽 0 为例。
@@ -249,6 +251,8 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
    node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --list
    node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --slot 0 --dry-run
    ```
+
+   预演在隔离副本上试启动，再试保存停机快照。若提示 `incompatible-engine`，请核对版本、磁盘空间和写入权限。读库或停机保存失败时，即使指定 `--confirm` 也不会替换当前目录。
 
 3. 仅当确认可以回退到所选时刻后，才运行 `node scripts/restore-backup.mjs --data-root "$LIANXI_DATA_ROOT" --slot 0 --confirm`。恢复前检查写锁和绘图锁，在同盘副本验证 SQLite 完整性、审计来源与链条、凭据可读性，在另一隔离副本试启动并取得明确回执，切换后再次校验。旧目录保留为 `<dataRoot>.broken.<时间戳>`。恢复旧格式后，使用对应版本的程序，或先在独立副本演练升级。
 4. 退出码 2 表示锁冲突，1 表示参数或校验失败。旧库若仅使用环境审计密钥且没有共同的可核对记录，工具会拒绝自动恢复。遇到非空 WAL、未完成配置事务或无法辨认的原库时，不要删除日志或清空原库来强行恢复。两次目录改名之间若断电且原路径不存在，保持停机，先核对并接回保留的原目录，不要用空目录启动。

@@ -252,7 +252,7 @@ function checkStartup(copy, temp) {
       try {
         app.brain.view({countsOnly:true})
         if (!app.brain.audit.verify().ok || (!app.restored.ok && app.restored.reason !== 'no_snapshots')) process.exitCode=1
-      } finally { app.stop() }
+      } finally { if (app.stop()!==true) process.exitCode=1 }
       if (!process.exitCode) writeFileSync(process.argv[2],'lianxi-startup-ok',{flag:'wx',mode:0o600})
     `
   const probe = spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',runTrial,entry,receipt], {
@@ -277,6 +277,7 @@ function staged(root, slot, identity, confirm) {
     checkTree(copy,identity.dev)
     checkJournals(slot.dir)
     const meta = inspectBackupSlot(copy,join(root+'.backup','slot-'+slot.slot+'.meta.json'),slot.slot)
+    requireSafe(!meta.unreadable, 'unreadable')
     requireSafe(meta.valid && meta.at === slot.at, 'slot-changed')
     unlinkSync(join(copy,'.backup-meta.json'))
     settings(copy)
@@ -309,6 +310,7 @@ function run() {
   const rows = backup.list()
   const report = {ok:true, mode, enabled, rpoHours}
   const details = row => {
+    requireSafe(!row?.unreadable, 'unreadable')
     requireSafe(row?.ok, 'invalid-slot')
     checkJournals(row.dir)
     requireSafe(row.valid, 'invalid-slot')
@@ -319,7 +321,7 @@ function run() {
   }
   if (mode === 'list') {
     return {...report,slots:rows.map(row => {
-      if (!row.ok) return {slot:row.slot,valid:false,reason:'missing'}
+      if (!row.ok && !row.unreadable) return {slot:row.slot,valid:false,reason:'missing'}
       try { return {...details(row),valid:true} }
       catch (error) { return {slot:row.slot,valid:false,reason:reason(error)} }
     })}

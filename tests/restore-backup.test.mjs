@@ -199,6 +199,60 @@ test('元数据、配置、凭据、SQLite 或审计损坏即拒绝，校验不�
   assert.equal(call('--list').slots[0].valid,false)
 })
 
+test('读取槽位被拒绝时报告不可读，不误报缺失或在预演和确认时替换目录',async t=>{
+  const {home,root,engine}=await fixture(t)
+  engine.stop()
+  const before=digest(root), backup=digest(root+'.backup')
+  const denied=[
+    "import fs from 'node:fs'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "const stat=fs.lstatSync",
+    "fs.lstatSync=(file,...args)=>{",
+    "  if(String(file).endsWith('.backup/slot-0'))throw Object.assign(Error('private '+file),{code:'EACCES'})",
+    "  return stat(file,...args)",
+    "}",
+    "syncBuiltinESMExports()",
+  ].join('\n')
+  const list=run(home,['--data-root',root,'--list'],denied)
+  assert.equal(list.status,0)
+  assert.deepEqual(list.slots.map(s=>s.reason),['unreadable','missing','missing'])
+  for(const flag of ['--dry-run','--confirm']){
+    const r=run(home,['--data-root',root,'--slot','0',flag],denied)
+    assert.deepEqual(r,{status:1,ok:false,reason:'unreadable'})
+    assert.equal(digest(root),before)
+    assert.equal(digest(root+'.backup'),backup)
+  }
+})
+
+test('隔离试启动能读库但不能保存停机快照时，预演和确认均失败',async t=>{
+  const {home,root,engine}=await fixture(t)
+  engine.stop()
+  const before=digest(root), backup=digest(root+'.backup')
+  const block=[
+    "import fs from 'node:fs'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "const write=fs.writeFileSync",
+    "fs.writeFileSync=(file,...args)=>{",
+    "  if(String(file).endsWith('.json.tmp'))throw Object.assign(Error('synthetic'),{code:'ENOSPC'})",
+    "  return write(file,...args)",
+    "}",
+    "syncBuiltinESMExports()",
+  ].join('\n')
+  const inject=[
+    "import child from 'node:child_process'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "const start=child.spawnSync",
+    "child.spawnSync=(cmd,args,options)=>start(cmd,['--import',"+JSON.stringify('data:text/javascript,'+encodeURIComponent(block))+",...args],options)",
+    "syncBuiltinESMExports()",
+  ].join('\n')
+  for (const flag of ['--dry-run','--confirm']) {
+    const r=run(home,['--data-root',root,'--slot','0',flag],inject)
+    assert.deepEqual(r,{status:1,ok:false,reason:'incompatible-engine'})
+    assert.equal(digest(root),before)
+    assert.equal(digest(root+'.backup'),backup)
+  }
+})
+
 test('试启动子进程静默退出 0 但没有成功回执时，绝不替换原目录',async t=>{
   const {home,root,engine}=await fixture(t)
   engine.stop()

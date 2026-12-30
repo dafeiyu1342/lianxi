@@ -3,6 +3,7 @@ import test from 'node:test'
 import {join} from 'node:path'
 import {mkdtempSync,rmSync,writeFileSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
+import {DatabaseSync} from 'node:sqlite'
 import {createBrain} from '../src/core/brain.js'
 
 const minute=60_000
@@ -81,6 +82,19 @@ test('写盘空间不足和无权限分开报告，连续刷新不提前重试�
   assert.equal(after.problem,null)
   assert.equal(after.retryAt,null)
   assert.deepEqual(after.slots.filter(x=>x.present),[{slot:0,at:now(),valid:true,present:true}])
+})
+
+test('SQLite 达页数上限或只读时也能给出区分明确的备份失败原因',async t=>{
+  const {brain:b,advance}=fixture(t)
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec('PRAGMA max_page_count=3; CREATE TABLE sample(bytes BLOB)')
+  b.rollingBackup.backup=()=>db.exec('INSERT INTO sample VALUES(zeroblob(20480))')
+  await advance(60*minute)
+  assert.equal(b.ops().backup.problem.reason,'space')
+  db.exec('PRAGMA query_only=ON')
+  await advance(5*minute)
+  assert.equal(b.ops().backup.problem.reason,'access')
 })
 
 test('审计不通过时显示跳过原因，原备份仍在，读检查报告不会触发备份',async t=>{

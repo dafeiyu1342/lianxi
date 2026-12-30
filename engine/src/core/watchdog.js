@@ -78,6 +78,12 @@ const systemOf = (partName) => partName.split('#')[0]
 
 // 运行检查只给可操作的分类，不带文件名、目录或底层异常。
 export function storageProblem(error) {
+  // node:sqlite 用扩展结果码，低八位是主码。整库备份的 VACUUM INTO 也可能先报空间或权限问题。
+  if (error?.code==='ERR_SQLITE_ERROR' && Number.isInteger(error.errcode)) {
+    const primary=error.errcode & 255
+    if (primary===13) return 'space' // SQLITE_FULL
+    if (primary===8 || primary===3) return 'access' // SQLITE_READONLY、SQLITE_PERM
+  }
   if (error?.code==='ENOSPC' || error?.code==='EDQUOT') return 'space'
   if (['EACCES','EPERM','EROFS'].includes(error?.code)) return 'access'
   return 'write'

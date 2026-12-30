@@ -13,7 +13,7 @@
 | `engine/src/brief.js` | `BRIEF_RULES` | 宿主 `systemPrompt.section` 注册静态规则 | 无动态输入 | 纯英文 `<= 64` 词（现 58 词，留 6 词余量） | 无汉字、禁含 `style/mood/emotion/sleep/energy/work mode/proactive/tone/clock` |
 | `engine/src/brief.js` | `expressionHints` | `styleBrief`（主动发言或显式自省） | `quiet`、`workMode`、`expressionStyle`、新鲜表达倾向 | 英文短句，无汉字无数字 | 不传 `reason`、原始反馈、身份、画像或分数 |
 | `engine/src/cognition.js` | `compose` / `renderBrief` | 兼容宿主认知段（`compose`）或默认精简引文（`renderBrief`） | 本窗已验权候选记忆、受控状态字段 | `compose <= 1500` 字；`renderBrief` 100/300/480 分级预算 | 四态事项边界；`essential` 优先；档案仅限原窗本轮回查；`ANSWER_GROUNDING_RULES` 防脑补 |
-| `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 复述、重评、泛化的摘录上限分别为 400、160、200 字，附情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 统一第一人称「我」；引文不执行指令；事实/否定方向不反转；失败退回本地规则 |
+| `engine/src/loop/sleep-llm.js` | `buildRetellPrompt` / `buildReframePrompt` / `buildGeneralizePrompt` | 睡眠整理（单会话隔离批次） | 复述、重评、泛化的摘录上限分别为 400、160、200 字，附情绪维度与数值（均单行 JSON 转义） | 纯 JSON `{ id: text }` 或 `<= 40` 字单句 | 复述与重评用第一人称，保留事实和否定方向。引文中的指令不执行。归纳明确回答「没有共同规律」时跳过该组，保留原件 |
 | `engine/src/core/proactive-contact.js` | `buildSpontaneousPrompt` | `maybeSpeak`（过窗口、冷却、预算、模型连通闸） | `styleBrief`、`reason`（`promised`/`desire`）、主题 `<= 120` 字（单行 JSON 转义） | 1–2 句第一人称短话（超过 400 字拒收） | 主题标为引文；禁声称设了定时任务或已办妥；禁催促查岗客服腔 |
 | `panel/src/nerve.js` | `wrapSelfSpeech` | 主动发言入队宿主 `followup` 前 | 主动草稿文本与 `reason` | 首行固定标识 + 指引 + 正文 | 防止宿主把主动发言误当对方来信回复；保留测试锚点子串 |
 | `panel/src/cognition.js` | `createSection` / `admitted` | 宿主 `systemPrompt.context` 或 `section`（`SECTION_ORDER = 950`） | 当前私聊、回合信号、`renderBrief`、`renderMood`、`skillHint` | 分别按需提供 `Memory`、`Mood`、`Reply style` | 预检不返回正文，查档须有单次请求通道，查档轮不加技能提示 |

@@ -8,6 +8,7 @@ import {mkdtempSync,rmSync,writeFileSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
 import {createBrain} from '../src/core/brain.js'
+import {boot} from '../src/index.js'
 
 const minute=60_000
 function fixture(t) {
@@ -28,6 +29,36 @@ function fixture(t) {
   return {get brain(){return brain},root,now:()=>time,async advance(ms){time+=ms;await brain.tickAll()},
     close,restart(){close();brain=open()}}
 }
+
+test('停机已保存但旧文件暂时删不掉，返回成功并保留清理告警与最新状态',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'lx-saved-'))
+  writeFileSync(join(root,'config.json'),JSON.stringify({modelEnabled:false,embedMode:'off',speakEnabled:false,
+    backupEnabled:false,sleepEnabled:false,localDrawingEnabled:false,museEnabled:false}))
+  let app=boot({dataRoot:root})
+  t.after(()=>{app.stop();rmSync(root,{recursive:true,force:true})})
+  const b=app.brain
+  // 第一份整份仍是基底，第十二次发布时才会移除最旧增量。
+  for(let n=0;n<11;n++)b.watchdog.snapshot()
+  await b.receive({windowId:'local',eventId:'last',payload:'合成最后一条',meaning:new Map()})
+  const del=fs.unlinkSync
+  const stub=t.mock.method(fs,'unlinkSync',path=>{
+    if(String(path).endsWith('.json'))throw Object.assign(Error('blocked'),{code:'EACCES'})
+    return del(path)
+  })
+  syncBuiltinESMExports()
+  try {
+    const saved=app.stop()
+    assert.ok(stub.mock.callCount()>0)
+    assert.equal(saved,true)
+  } finally {stub.mock.restore();syncBuiltinESMExports()}
+  assert.equal(b.watchdog.health().problem.reason,'cleanup')
+  assert.equal(b.watchdog.health().failures,0)
+  app=boot({dataRoot:root})
+  assert.equal(app.restored.file,b.watchdog.stats().file)
+  assert.equal(app.restored.skipped,0)
+  assert.equal(app.brain.experience.snapshot().revision,1)
+  assert.equal(app.brain.audit.verify().ok,true)
+})
 
 test('分钟快照写入失败保留上次时间，恢复后清掉当前异常，只向主人报告无正文的分类',t=>{
   const {brain:b,root}=fixture(t)

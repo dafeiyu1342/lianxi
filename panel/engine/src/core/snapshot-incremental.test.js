@@ -316,9 +316,13 @@ test('非标准字段顺序的旧增量仍保留原基底，退出保留范围�
   const file=w.snapshot()
   const {base:source,...old}=JSON.parse(readFileSync(file,'utf8'))
   assert.equal(source,base)
-  writeFileSync(file,JSON.stringify({...old,base:source},null,2))
+  writeFileSync(file,JSON.stringify({label:'旧文件'.repeat(50),...old,base:source},null,2))
   const next=createWatchdog({dataRoot:dir,brain,keep:2})
-  next.snapshot()
+  // 同时覆盖读取文件头后文件位置已前进、UTF-8 字符被文件头边界截断的情况。
+  const read=fs.readSync
+  const sequential=t.mock.method(fs,'readSync',(fd,buffer,offset,length)=>read(fd,buffer,offset,length,null))
+  syncBuiltinESMExports()
+  try {next.snapshot()} finally {sequential.mock.restore();syncBuiltinESMExports()}
   assert.equal(next.read(basename(file)).emotion.mood,.5)
   assert.ok(names(dir).includes(base))
   next.snapshot()
@@ -338,9 +342,12 @@ test('无法核对旧增量依赖时保留文件并报告清理失败，下一�
   const block=t.mock.method(fs,'readSync',fail)
   const blockFull=t.mock.method(fs,'readFileSync',fail)
   syncBuiltinESMExports()
-  try {assert.throws(()=>next.snapshot(),{code:'EIO'})}
+  let latest
+  try {latest=next.snapshot()}
   finally {block.mock.restore();blockFull.mock.restore();syncBuiltinESMExports()}
   assert.equal(next.health().problem.reason,'cleanup')
+  assert.equal(next.health().failures,0)
+  assert.equal(next.health().lastSavedAt,next.read(basename(latest)).at)
   assert.ok(next.read(next.stats().file))
   assert.ok(names(dir).includes(base))
   next.snapshot()

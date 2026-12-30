@@ -15,7 +15,7 @@
 //   - 旧版本写的整份快照（没有 kind 字段，直接是各子系统状态）照样能读
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, unlinkSync, renameSync, lstatSync,
-  openSync, readSync, closeSync, constants } from 'node:fs'
+  openSync, readSync, closeSync, fstatSync, constants } from 'node:fs'
 import { join } from 'node:path'
 
 /** 数组超过这么长就切块；块越小增量越省，但文件里的块越多。 */
@@ -122,14 +122,11 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   }
 
   function snapshot() {
-    const previous=lastStats
     try {
-      const file=writeSnapshot()
-      problem=null
-      return file
+      return writeSnapshot()
     } catch (error) {
       failures++
-      problem={at:Date.now(),reason:previous===lastStats ? storageProblem(error) : 'cleanup'}
+      problem={at:Date.now(),reason:storageProblem(error)}
       throw error
     }
   }
@@ -225,13 +222,19 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     }
     lastStats = { kind, bytes, fullBytes, parts: texts.size, changed:body.length, file: name }
     lastSavedAt=at
-    prune(dir, [...files, name], keep, dependencies)
-    // 独占写者成功发布后，才可收回上次被强制中止留下的旧临时文件。
-    for (const entry of entries) {
-      if (entry < name && entry.endsWith('.tmp') && SNAPSHOT.test(entry.slice(0, -4))) {
-        const leftover = join(dir, entry)
-        if (lstatSync(leftover, { throwIfNoEntry: false })?.isFile()) unlinkSync(leftover)
+    problem=null
+    // 仅清理旧文件失败时仍返回刚发布的路径，避免停机误报本次保存失败。
+    try {
+      prune(dir, [...files, name], keep, dependencies)
+      for (const entry of entries) {
+        if (entry < name && entry.endsWith('.tmp') && SNAPSHOT.test(entry.slice(0, -4))) {
+          const leftover = join(dir, entry)
+          if (lstatSync(leftover, { throwIfNoEntry: false })?.isFile()) unlinkSync(leftover)
+        }
       }
+    } catch {
+      problem={at:Date.now(),reason:'cleanup'}
+      console.error('[watchdog] 快照已保存，旧文件清理未完成')
     }
     return file
   }
@@ -352,15 +355,16 @@ function baseOf(file) {
   const fd=openSync(file,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const prefix=Buffer.alloc(128)
-    const size=readSync(fd,prefix,0,prefix.length,0)
+    const size=readSync(fd,prefix,0,prefix.length,null)
     const header=prefix.toString('latin1',0,size)
     if (/^\{"v":2,"kind":"full","at":\d+,"parts":\{/.test(header)) return null
     const match=/^\{"v":2,"kind":"delta","base":"([^"]+)","at":\d+,"parts":\{/.exec(header)
     if (match && SNAPSHOT.test(match[1])) return match[1]
-    // 旧版、不同字段顺序和短读均从头解析。读盘失败则停止本次修剪，不能猜测基底可删。
-    const text=readFileSync(fd,'utf8')
+    // 旧文件沿用同一描述符顺序读取，拼回字节后再解码，避免截断多字节字符。
+    const data=Buffer.concat([prefix.subarray(0,size),readFileSync(fd)])
+    if (data.length!==fstatSync(fd).size) throw Error('快照依赖读取不完整')
     let raw
-    try { raw=JSON.parse(text) }
+    try { raw=JSON.parse(data.toString('utf8')) }
     catch (error) {
       if (error instanceof SyntaxError) return null
       throw error

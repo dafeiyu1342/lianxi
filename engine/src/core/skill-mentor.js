@@ -68,7 +68,7 @@ const hasBadCtrl = (s) => BAD_CTRL.test(
 )
 const safeHint = s => typeof s==='string' && s.length<=512 && s.isWellFormed() && !attack.test(s) && !hasBadCtrl(s)
 
-function parse(text) {
+export function parseSkillAnswer(text) {
   if (!short(text,8192)) return null
   const value=text.trim()
   const fence=/^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n\x60{3}$/iu.exec(value)
@@ -248,7 +248,7 @@ export async function reviewSkill(args) {
       const code=response?.errorCode
       return hold(code==='budget' || code==='timeout' ? code : code==='aborted' ? 'cancelled' : code==='bad_response' ? 'bad-response' : 'unavailable')
     }
-    return {value:parse(response.text)}
+    return {value:parseSkillAnswer(response.text)}
   }
   const veto=blocked()
   if (veto) return hold(veto)

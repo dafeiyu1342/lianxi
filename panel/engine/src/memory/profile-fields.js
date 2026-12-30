@@ -14,7 +14,12 @@ export function safePrivateText(compact) {
 }
 
 export function safeProfileText(text) {
-  if (typeof text!=='string' || text.length>480 || !text.trim() || [...text].length>240 ||
+  return safeLocalText(text,240)
+}
+
+// 逐字段检查档案和主人编写的技能，调用方负责长度和是否允许分行。
+export function safeLocalText(text,limit) {
+  if (typeof text!=='string' || text.length>2*limit || !text.trim() || [...text].length>limit ||
       !text.isWellFormed() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return false
   // 只在检查时收拢空白和全角字符，显示内容保留原字形。
   const compact=text.normalize('NFKC').replace(/\s/gu,'')

@@ -727,6 +727,70 @@ globalThis.fetch = online
   globalThis.fetch=online
 }
 
+// 手写和鲢汐起草共用组件。这里独立验证表单、请求和二次确认，成绩只从服务端取得。
+{
+  const id='local-draft',scope='a'.repeat(64)
+  const props={t,active:true,standalone:true,pending:false,toggle:()=>{},apply:()=>{},
+    config:{selfEvolutionEnabled:true,reviewEnabled:true,auditEnabled:true,skillModelReviewEnabled:true,
+      skillAutoAdoptEnabled:false,skillDailyLimit:30}}
+  const render=()=>MiniReact.renderToTree(SkillPanel,props)
+  const html=()=>MiniReact.renderToMarkup(SkillPanel,props)
+  const pick=(name,value)=>findNode(render(),n=>n.props?.['data-lianxi-'+name]===value)
+  const button=k=>pick('write',k)
+  const change=(k,value)=>pick('write-field',k).props.onChange({target:{value}})
+  const press=async n=>{if(!n || n.props.disabled)throw Error('草稿按钮不可用');n.props.onClick();await flush();render()}
+  const calls=[]
+  const state={enabled:true,quota:{used:0,limit:30,remaining:30},progress:[],items:[],
+    authored:{items:[],modelReady:true,scopes:[{id:scope,label:'A1',lastAt:1700000000000,channel:'QQ'}]}}
+  const checks=[{input:'收工啦',apply:true,current:false,draft:true},{input:'只谈行程',apply:false,current:true,draft:true}]
+  globalThis.fetch=async(url,init)=>{
+    if(init.mode!=='same-origin'||init.redirect!=='error'||init.cache!=='no-store')throw Error('跨域')
+    if(init.method!=='POST')return Response.json({ok:true,state})
+    if(url!=='/api/lianxi/skill-evolution?author=1')throw Error('作者操作必须使用独立入口')
+    const body=JSON.parse(init.body)
+    calls.push(body)
+    const doc=state.authored.items[0]
+    if(body.action==='save'){
+      state.authored.items=[{id,scope,revision:1,validScope:true,version:0,draft:{value:body.value,by:'owner'},active:null,result:null}]
+    }else if(body.action==='test'||body.action==='compare'){
+      doc.revision++
+      doc.canAdopt=body.action==='compare'
+      doc.result={mode:doc.canAdopt?'model':'local',checks,currentScore:1,draftScore:2,passed:true}
+    }else if(body.action==='adopt'){
+      doc.active={...doc.draft,version:1,adoptedBy:'owner'}
+      Object.assign(doc,{enabled:true,version:1,draft:null,result:null,offers:0,revision:4})
+    }
+    return Response.json({ok:true,state,focus:id})
+  }
+  render();await flush()
+  check('新建和模型起草在空列表均可用',!!button('new')&&!!button('ai'))
+  await press(button('new'))
+  change('scope',scope);change('title','收工小憩');change('triggers','下班了、收工啦')
+  change('method','留出休息空间。');change('exceptions','只谈行程')
+  await press(button('save'))
+  check('保存只提交做法和所选私聊，不提交权限或分数',calls[0].value.triggers.join()==='下班了,收工啦'&&
+    calls[0].scope===scope&&!('canAdopt'in calls[0])&&!('score'in calls[0]))
+  // 服务端例题和模型授权足够时可以回测。
+  state.authored.items[0].draft.value.cases=checks.map(c=>({input:c.input,apply:c.apply,check:'核对场景'}))
+  await press(button('test'))
+  check('本地通过只显示预检，不能采纳',!button('adopt')&&html().includes('预检通过'))
+  await press(button('compare'))
+  check('同题回测确认前没有发送请求',calls.length===2 && html().includes('可能收费'))
+  await press(pick('confirm','accept'))
+  check('通过盲评后出现采纳按钮',calls[2].confirmed===true && calls[2].revision===2 && !!button('adopt'))
+  await press(button('adopt'))
+  await press(pick('confirm','accept'))
+  check('手写稿显式采纳并提供后续修改、导出和撤回',calls[3].revision===3&&calls[3].confirmed===true&&
+    !!button('revision')&&!!button('download')&&!!button('withdraw'))
+  await press(button('redraft'))
+  change('instruction','问候短一点')
+  await press(button('generate'))
+  await press(pick('confirm','cancel'))
+  check('取消改写不会提交模型请求，保留输入',calls.length===4 && pick('write-field','instruction').props.value==='问候短一点')
+  MiniReact.unmountAll()
+  globalThis.fetch=online
+}
+
 // ---------- 收尾 ----------
 console.log(`\n结果：${passed} 通过，${failed} 失败\n`)
 process.exit(failed === 0 ? 0 : 1)

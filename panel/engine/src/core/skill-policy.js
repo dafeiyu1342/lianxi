@@ -274,6 +274,13 @@ function context(text) {
   return {modes,seek}
 }
 
+// 手写方法和对话学到的方法共用本轮让路条件。
+export function skillRequest(message) {
+  const text=methodRequest(message)
+  if (!text || preserve.test(text) || urgent.test(text) || /(?:不必|不用|不要|无需|别)(?:再|你)?(?:回复|回我|作答|回答)/u.test(text)) return ''
+  return text
+}
+
 export function decidePolicy(plans,message) {
   const active=new Map(), learned=new Set()
   for(const plan of plans) {
@@ -283,8 +290,8 @@ export function decidePolicy(plans,message) {
     if (plan.recurring===true) learned.add(category)
   }
   const applied=[],skipped=[],advice=[]
-  const text=methodRequest(message)
-  const protect=!text || preserve.test(text) || urgent.test(text) || /(?:不必|不用|不要|无需|别)(?:再|你)?(?:回复|回我|作答|回答)/u.test(text)
+  const text=skillRequest(message)
+  const protect=!text
   const {modes,seek}=context(text)
   for(const category of priority) {
     if (!active.has(category)) continue

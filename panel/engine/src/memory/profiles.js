@@ -82,12 +82,14 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
     }
   }
 
-  function scopes(peer) {
+  function scopes(peer,{methodsOnly=false}={}) {
     if (!owner(peer)) return fail('forbidden')
     const aliases=slotKey({field:'称呼',project:null})
     const choices=Array.from(sources.scopes(),([id,{session,lastAt}])=>{
       if (id==='local') return {id,label:'local',lastAt}
       const out={id,label:id.slice(0,6).toUpperCase(),lastAt}
+      // 选技能归属时只列渠道和私聊代号，不读取称呼、档案字段或原文。
+      if (methodsOnly) return {...out,channel:session?.startsWith('onebot-private-')?'QQ':'DSH'}
       const row=book.current(id,'user',aliases)
       if (row && !row.notice) {
         const ref=row.proof

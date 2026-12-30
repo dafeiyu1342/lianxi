@@ -111,6 +111,20 @@ function contactTime(text) {
 
 export function isContactRequest(text) { return !!contactTime(text) }
 
+// 提醒草稿没有设置闹钟或代办的执行回执。只拦明确的完成宣称，不推断引用、询问或否认。
+export function claimsCompletion(text) {
+  const own=text.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"/gu,' ')
+  return own.split(/[,。!;\n]|(?<=\?)/u).some(part=>{
+    const line=part.trim().replace(/^(?:但是?|不过|可是)/u,'')
+    if (INDIRECT.test(line) || /没有|还没|并没|尚未|不会|并未|不能|没法|无法|不是|还要|打算|记得|别忘|等到|了没|^(?:请|等|你|他|她)/u.test(line)) return false
+    if (!/已|刚|了/u.test(line)) return false
+    const action=line.replace(/^(?:我|刚刚?|这边|已经?|帮你|替你|为你|给你|都|把){1,6}/u,'')
+    return /^(?:设(?:置)?好|设置|定好|订好|安排好|加上)了?(?:.{1,12}的)?(?:定时任务|定时提醒|提醒|闹钟|日程|票)了?[啦哦啊~.]*$/u.test(action) ||
+      /^(?:定时任务|定时提醒|提醒|闹钟|日程|票)(?:我|已经?|都|帮你|替你|给你){0,4}(?:定好|订好|设(?:置)?好|设置|安排好|加上)了?[啦哦啊~.]*$/u.test(action) ||
+      /^(?:我)?(?:已经?|帮你|替你|为你)(?:帮你|替你)?(?:办妥|完成)了[啦哦啊~.]*$/u.test(line)
+  })
+}
+
 // 只处理独立的撤回指令。未给主题时撤回本窗同类请求，提醒和通知互不代替。
 export function reminderWithdrawal(text) {
   if (typeof text !== 'string' || text.length > 240) return null

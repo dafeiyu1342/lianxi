@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
-import { contactDue, isContactRequest, inSpeakWindow } from './outreach.js'
+import { claimsCompletion, contactDue, isContactRequest, inSpeakWindow } from './outreach.js'
 
 const MINUTE = 60e3
 const KEY = 'sk-outreach-fixture-abcdefghij'
@@ -878,6 +878,51 @@ test('账本只保留固定数量的脱敏记录，过期回执不再生效', t 
   assert.equal(brain.store.prepare('SELECT count(*) AS n FROM contact_delivery').get().n, 256)
   assert.equal(brain.speakStatus(first.id, windowId), null)
   assert.equal(brain.reportSpeak(first.id, windowId, 'sent'), false)
+})
+
+test('完成宣称按分句核对，省略主语仍须有明确的完成信号',()=>{
+  for (const text of ['闹钟已设好。','提醒已设置。','已为你设置了明早七点的闹钟。','票已订好。','设好闹钟了，放心。',
+    '我已经帮你订好了明天的票。','你订了票吗？我已经替你设好闹钟了。','我已帮你办妥了。']) {
+    assert.equal(claimsCompletion(text),true,text)
+  }
+  for (const text of ['把闹钟设好。','设好闹钟了吗？','闹钟定好了没','票订好了再通知我。','记得订好明天的票。',
+    '我按约定来提醒你。','我定好了这会儿提醒你取书。','把提醒设置好就可以了。']) {
+    assert.equal(claimsCompletion(text),false,text)
+  }
+})
+
+test('明确约定只提醒，草稿虚报设置闹钟或办妥事项不能移交，原约定仍在',async t=>{
+  for(const text of ['我已经设好定时提醒了。','闹钟定好了。','我已经帮你把票订好了。','提醒加上了。',
+    '票还没买，但闹钟已经设好了。','我已经帮你设好闹钟了，放心吧？','我已经设置定时提醒了。']){
+    const {brain,requestCount}=fixture(t,{connected:true,fetchFn:async()=>response(text)})
+    const windowId='web:outreach'
+    await receive(brain,windowId,'请提醒我取书。')
+    await connect(brain)
+    brain.loop.setPromised(true)
+    await brain.tickAll({at:BASE_TIME+MINUTE})
+    await waitFor(()=>['generated','failed'].includes(brain.speakStatus(null,windowId)?.state),'应结算本次拟稿')
+    assert.equal(brain.pendingSpeak(),0,text)
+    assert.equal(brain.speakStatus(null,windowId).state,'failed')
+    assert.equal(brain.store.prepare('SELECT count(*) AS n FROM contact_requests').get().n,1)
+    assert.equal(requestCount(),1)
+    assert.equal(brain.llm.usage().used,1)
+    assert.equal(brain.readDiagnostics().days[0].speak.invalid,1)
+    assert.deepEqual(brain.readDiagnostics().days[0].delivery,{})
+  }
+})
+
+test('正常提醒、核对和否认不被当成已执行任务的承诺',async t=>{
+  for(const text of ['今天别忘了取书。','自己设好闹钟了吗？','我没有替你设置定时任务。','闹钟定好了没？','你说“提醒加上了”。',
+    '我定好这会儿提醒你取书。','我已经完成了今天的画稿，别忘了去取书。','我已经安排好自己的时间啦。']){
+    const {brain,requestCount}=fixture(t,{connected:true,fetchFn:async()=>response(text)})
+    await receive(brain,'web:outreach','请提醒我取书。')
+    await connect(brain)
+    brain.loop.setPromised(true)
+    await brain.tickAll({at:BASE_TIME+MINUTE})
+    await waitFor(()=>brain.pendingSpeak()===1,text)
+    assert.equal(brain.speakIntent().intent.text,text)
+    assert.equal(requestCount(),1)
+  }
 })
 
 test('主动发言提示词对含换行与伪造指令的 topic 做单行清洗与 JSON 转义', async (t) => {

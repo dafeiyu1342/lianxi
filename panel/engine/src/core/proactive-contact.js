@@ -1,7 +1,7 @@
 // 从拟稿到宿主实发的每个阶段都复核原私聊和当时的许可。
 // 队列与交接状态仅在本次进程内有效，投递账本由 outreach 维护。
 import { visibleSessions, sessionKey, eventKey } from './experience.js'
-import { contactWindow, inSpeakWindow } from './outreach.js'
+import { claimsCompletion, contactWindow, inSpeakWindow } from './outreach.js'
 import { SPEAK_TTL } from './contact-delivery.js'
 import { diagnosticFailure } from './diagnostics.js'
 import { memoryMetadata } from '../memory/memory.js'
@@ -136,7 +136,7 @@ export function createProactiveContact({
           return
         }
         const text = typeof r.text === 'string' ? r.text.trim() : ''
-        if (!r.ok || r.truncated || !text || text.length > 400) {
+        if (!r.ok || r.truncated || !text || text.length > 400 || (reason==='promised' && claimsCompletion(text))) {
           outreach.delivery.move(id, targetWindow, 'failed')
           finish(r.truncated ? 'truncated' : !r.ok ? diagnosticFailure(r.errorCode) : text.length>400 ? 'tooLong' : 'invalid')
           return

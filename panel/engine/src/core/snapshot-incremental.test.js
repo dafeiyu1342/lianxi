@@ -6,12 +6,15 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
 import { createWatchdog, splitParts, joinParts, CHUNK } from './watchdog.js'
 import { createBrain } from './brain.js'
 import { createTunnel } from '../memory/tunnel.js'
+import { createRecall } from '../memory/recall.js'
 
 const root = () => mkdtempSync(join(tmpdir(), 'lianxi-incr-'))
 
@@ -239,6 +242,112 @@ test('重启后第一份一定是整份（内存里没有基底）；基底文�
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('按块编码的整份、空增量与含删除项的增量保持 v2 字节格式',t=>{
+  const dir=root(),brain=fakeBrain(),at=1710000000000
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  t.mock.method(Date,'now',()=>at)
+  const field='潮汐"\\𠮷'
+  brain.tun.nodes=items(CHUNK*3)
+  brain.tun[field]=items(CHUNK+1)
+  const w=createWatchdog({dataRoot:dir,brain,keep:3,maxDeltaRatio:1})
+  const save=()=>{
+    const file=w.snapshot()
+    const data=readFileSync(file)
+    const raw=JSON.parse(data)
+    assert.deepEqual(data,Buffer.from(JSON.stringify(raw)))
+    assert.equal(w.stats().bytes,data.length)
+    assert.deepEqual(w.read(basename(file)).tunnel,brain.tun)
+    return raw
+  }
+  const full=save(),base=w.stats().file
+  assert.equal(full.kind,'full')
+  assert.deepEqual(save(),{v:2,kind:'delta',base,at,parts:{},removed:[]})
+  delete brain.tun[field]
+  brain.tun.nodes[0].text='弦月\n𠮷\u0000\ud800'
+  const delta=save()
+  assert.equal(delta.kind,'delta')
+  assert.deepEqual(delta.removed,[field+'#0',field+'#1'].map(name=>'tunnel#'+name))
+  const parts={...full.parts,...delta.parts}
+  for(const key of delta.removed) delete parts[key]
+  assert.equal(w.stats().fullBytes,Buffer.byteLength(JSON.stringify({v:2,kind:'full',at,parts})))
+})
+
+test('重启后修剪只读标准文件头，保留窗口外的基底与窗口内所有增量',t=>{
+  const dir=root(),brain=fakeBrain()
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  brain.tun.nodes=items(3*CHUNK)
+  const w=createWatchdog({dataRoot:dir,brain,keep:3})
+  const base=basename(w.snapshot())
+  for (let i=0;i<3;i++) {
+    brain.mood.mood=i/10
+    w.snapshot()
+    assert.equal(w.stats().kind,'delta')
+  }
+  const pending=names(dir).slice(-2)
+  const reads=[],read=fs.readSync
+  const stub=t.mock.method(fs,'readSync',(...args)=>{
+    const size=read(...args)
+    reads.push(size)
+    return size
+  })
+  const whole=t.mock.method(fs,'readFileSync')
+  syncBuiltinESMExports()
+  const retry=createWatchdog({dataRoot:dir,brain,keep:3})
+  try {
+    retry.snapshot()
+    assert.equal(whole.mock.callCount(),0)
+    assert.equal(reads.length,pending.length)
+    assert.ok(reads.every(n=>n>0 && n<=256))
+  } finally {stub.mock.restore();whole.mock.restore();syncBuiltinESMExports()}
+  assert.deepEqual(names(dir),[base,...pending,retry.stats().file])
+  for (const [i,name] of pending.entries()) {
+    assert.equal(retry.read(name).emotion.mood,(i+1)/10)
+    assert.deepEqual(retry.read(name).tunnel,brain.tun)
+  }
+})
+
+test('非标准字段顺序的旧增量仍保留原基底，退出保留范围后再清理',t=>{
+  const dir=root(),brain=fakeBrain()
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  brain.tun.nodes=items(300)
+  const w=createWatchdog({dataRoot:dir,brain,keep:2})
+  const base=basename(w.snapshot())
+  brain.mood.mood=.5
+  const file=w.snapshot()
+  const {base:source,...old}=JSON.parse(readFileSync(file,'utf8'))
+  assert.equal(source,base)
+  writeFileSync(file,JSON.stringify({...old,base:source},null,2))
+  const next=createWatchdog({dataRoot:dir,brain,keep:2})
+  next.snapshot()
+  assert.equal(next.read(basename(file)).emotion.mood,.5)
+  assert.ok(names(dir).includes(base))
+  next.snapshot()
+  assert.ok(!names(dir).includes(base))
+})
+
+test('无法核对旧增量依赖时保留文件并报告清理失败，下一次继续检查',t=>{
+  const dir=root(),brain=fakeBrain()
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  brain.tun.nodes=items(400)
+  const w=createWatchdog({dataRoot:dir,brain,keep:3})
+  const base=basename(w.snapshot())
+  w.snapshot()
+  const file=w.snapshot()
+  const next=createWatchdog({dataRoot:dir,brain,keep:3})
+  const fail=()=>{throw Object.assign(Error('injected'),{code:'EIO'})}
+  const block=t.mock.method(fs,'readSync',fail)
+  const blockFull=t.mock.method(fs,'readFileSync',fail)
+  syncBuiltinESMExports()
+  try {assert.throws(()=>next.snapshot(),{code:'EIO'})}
+  finally {block.mock.restore();blockFull.mock.restore();syncBuiltinESMExports()}
+  assert.equal(next.health().problem.reason,'cleanup')
+  assert.ok(next.read(next.stats().file))
+  assert.ok(names(dir).includes(base))
+  next.snapshot()
+  assert.deepEqual(next.read(basename(file)).tunnel,brain.tun)
+  assert.equal(next.health().problem,null)
+})
+
 test('长时间：50 份快照、每份只动一点点 → 总写盘量远小于 50 份整份', () => {
   const dir = root()
   try {
@@ -383,6 +492,33 @@ test('中断的临时文件撞上重启后的同一毫秒，跳号发布后再�
   assert.ok(saved > old)
   assert.ok(!readdirSync(join(dir, 'snapshots')).includes(basename(old)))
   assert.equal(next.restore().file, basename(saved))
+})
+
+test('浮现状态直接分块落盘和旧深拷贝逐字节一致，写盘不再生成额外的全量对象',t=>{
+  const fast=root(),slow=root()
+  t.after(()=>{for(const p of [fast,slow])rmSync(p,{recursive:true,force:true})})
+  t.mock.method(Date,'now',()=>1710000000000)
+  const tunnel=createTunnel()
+  tunnel.loadState({nodes:items(CHUNK*3),tunnels:[]})
+  const recaller=createRecall({tunnel})
+  const initial={ctx:[['x2',1000]],primed:[['x42',.3]],tips:[{id:'x3',cue:'潮声'}],
+    inhibitions:items(CHUNK*3-1).map(({id},i)=>({kind:'compete',from:id,to:'x'+(i+1),strength:.3,ctx:['x2']}))}
+  recaller.loadState(initial)
+  const legacy=createWatchdog({dataRoot:slow,brain:{...fakeBrain(),recaller:{state:recaller.state}}})
+  const direct=createWatchdog({dataRoot:fast,brain:{...fakeBrain(),recaller}})
+  const read=t.mock.method(recaller,'state')
+  const copy=read()
+  copy.inhibitions[0].ctx.length=0
+  assert.deepEqual(read(),initial)
+  for(const expected of ['full','delta']){
+    if(expected==='delta')recaller.forget('x'+(CHUNK*3-1))
+    const before=read.mock.callCount()
+    const file=direct.snapshot()
+    assert.equal(read.mock.callCount(),before)
+    assert.equal(direct.stats().kind,expected)
+    assert.deepEqual(readFileSync(file),readFileSync(legacy.snapshot()))
+    assert.deepEqual(direct.read(basename(file)).recaller,read())
+  }
 })
 
 test('直接序列化精神网与旧 state 接口的整份和增量逐字节一致，签出对象不与原件共享', (t) => {

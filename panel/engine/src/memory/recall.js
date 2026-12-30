@@ -24,6 +24,7 @@ import { tokenize, similarity, fragmentTokens } from './tokens.js'
 import { memoryMetadata } from './memory.js'
 import { toneMatch } from './tone.js'
 import { specificity, literalEvidence } from './evidence.js'
+import { partTexts } from '../core/watchdog.js'
 
 // 对齐 neuro.js
 export const CONTEXT = { halfLifeMinutes: 30, keep: 6, boost: 0.6, renewal: 0.6, literal: 0.5, semantic: 1 }
@@ -456,8 +457,12 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     return { items, edges, tip, fired, vivid }
   }
 
+  const snapshotFields = () => ({ ctx:[...ctx],inhibitions,tips,primed:[...primed] })
   function state() {
-    return JSON.parse(JSON.stringify({ ctx: [...ctx], inhibitions, tips, primed: [...primed] }))
+    return JSON.parse(JSON.stringify(snapshotFields()))
+  }
+  function snapshotTexts() {
+    return partTexts('recaller',snapshotFields())
   }
   function loadState(s) {
     if (!s) return
@@ -483,6 +488,6 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
     seedFromText, surface, resolve, touch, neGain, inhibit, extinguish, addTip, ripeTip, resolveTip, forget,
     contextNow, noteExcited, ctxIds, contextMatch, stampContext, clarity, renewal, rivals,
     inhibitions: () => inhibitions.map((x) => ({ ...x })), tips: () => tips.map((t) => ({ ...t })),
-    state, loadState, snapshot,
+    state, snapshotTexts, loadState, snapshot,
   }
 }

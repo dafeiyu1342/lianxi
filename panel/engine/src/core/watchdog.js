@@ -14,7 +14,8 @@
 //   - 恢复遇到增量：基底整份缺了/坏了就当这一份坏的，退到上一份（和原来「坏快照退上一份」同一条路）
 //   - 旧版本写的整份快照（没有 kind 字段，直接是各子系统状态）照样能读
 
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, unlinkSync, renameSync, lstatSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, unlinkSync, renameSync, lstatSync,
+  openSync, readSync, closeSync, constants } from 'node:fs'
 import { join } from 'node:path'
 
 /** 数组超过这么长就切块；块越小增量越省，但文件里的块越多。 */
@@ -113,7 +114,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
       psyche: brain.psyche && brain.psyche.state ? brain.psyche.state() : null,
       self: brain.self && brain.self.state ? brain.self.state() : null,
       tunnel: write && brain.tunnel?.snapshotTexts ? brain.tunnel.snapshotTexts() : brain.tunnel?.state?.(),
-      recaller: brain.recaller && brain.recaller.state ? brain.recaller.state() : null,
+      recaller: write && brain.recaller?.snapshotTexts ? brain.recaller.snapshotTexts() : brain.recaller?.state?.(),
       consequence: brain.consequence && brain.consequence.state ? brain.consequence.state() : null,
       notebook: brain.notebook && brain.notebook.state ? brain.notebook.state() : null,
       voice: brain.voice && brain.voice.state ? brain.voice.state() : null,
@@ -141,41 +142,55 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     const at = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0
     const texts = new Map()
     for (const [name, state] of Object.entries(collect(true))) {
-      const entries = name === 'tunnel' && brain.tunnel?.snapshotTexts ? state : partTexts(name, state)
+      const entries = (name==='tunnel' || name==='recaller') && brain[name]?.snapshotTexts ? state : partTexts(name,state)
       for (const [key, text] of entries) texts.set(key, text)
     }
     const current = base && lstatSync(join(dir, base.file), { throwIfNoEntry: false, bigint: true })
     const baseUsable = current && current.ino === base.stat.ino && current.size === base.stat.size &&
       current.ctimeNs === base.stat.ctimeNs
 
-    // 各块的 JSON 文本已经有了：拼文件内容时直接用它们，不再把整份重新序列化一遍
-    // （原来为了比较大小，不管最后写整份还是增量都先整份序列化一次：多一次大分配，进程内存还会因碎片涨到高水位）
-    const join_ = (keys) => keys.map((k) => `${JSON.stringify(k)}:${texts.get(k)}`).join(',')
-    const head = (kind_, extra = '') => `{"v":2,"kind":"${kind_}"${extra},"at":${at},"parts":{`
-    // 整份的大小不用真拼出来：各块文本长度 + 固定开销，足够比较
-    let fullSize = head('full').length + 2
-    let fullBytes = head('full').length + 1
+    // 保留原有的字符数比较规则。写入时按实际 UTF-8 字节数一次分配，避免拼接并转码整张网。
+    const fullHead = `{"v":2,"kind":"full","at":${at},"parts":{`
+    const parts = [], updates = []
+    const compare = baseUsable && sinceFull < fullEvery
+    let fullSize = fullHead.length + 2, deltaSize = 0
+    let fullBytes = fullHead.length + (texts.size ? 1 : 2), deltaBytes = 0
     for (const [k, text] of texts) {
       const key = JSON.stringify(k)
-      fullSize += key.length + 2 + text.length
-      fullBytes += Buffer.byteLength(key) + 2 + Buffer.byteLength(text)
+      const size = key.length + 2 + text.length
+      const bytes = Buffer.byteLength(key) + 2 + Buffer.byteLength(text)
+      const pair = [key,text]
+      parts.push(pair)
+      fullSize += size
+      fullBytes += bytes
+      if (compare && base.hashes.get(k)!==text) {
+        updates.push(pair)
+        deltaSize += size
+        deltaBytes += bytes
+      }
     }
 
     let kind = 'full'
-    let changed = texts.size
-    let payload = null
-    if (baseUsable && sinceFull < fullEvery) {
-      const changedKeys = []
-      for (const [k, text] of texts) if (base.hashes.get(k) !== text) changedKeys.push(k)
-      const removed = [...base.hashes.keys()].filter((k) => !texts.has(k))
-      const deltaSize = head('delta', `,"base":${JSON.stringify(base.file)}`).length + changedKeys.reduce((n, k) => n + JSON.stringify(k).length + 2 + texts.get(k).length, 0) + JSON.stringify(removed).length + 14
-      if (deltaSize <= fullSize * maxDeltaRatio) {
-        payload = `${head('delta', `,"base":${JSON.stringify(base.file)}`)}${join_(changedKeys)}},"removed":${JSON.stringify(removed)}}`
+    let head=fullHead, body=parts, tail='}}', bytes=fullBytes
+    if (compare) {
+      const prefix=`{"v":2,"kind":"delta","base":${JSON.stringify(base.file)},"at":${at},"parts":{`
+      const removed=JSON.stringify([...base.hashes.keys()].filter(k=>!texts.has(k)))
+      if (prefix.length + deltaSize + removed.length + 14 <= fullSize * maxDeltaRatio) {
         kind = 'delta'
-        changed = changedKeys.length
+        head=prefix
+        body=updates
+        tail=`},"removed":${removed}}`
+        bytes=head.length + deltaBytes + Buffer.byteLength(tail) - (body.length ? 1 : 0)
       }
     }
-    if (payload === null) payload = `${head('full')}${join_([...texts.keys()])}}}`
+    const payload=Buffer.alloc(bytes)
+    let offset=payload.write(head)
+    for (const [key,text] of body) {
+      offset+=payload.write((offset===head.length ? '' : ',')+key+':',offset)
+      offset+=payload.write(text,offset)
+    }
+    offset+=payload.write(tail,offset)
+    if (offset!==bytes) throw Error('快照长度不符')
 
     // 原子写：先写临时文件再改名。进程死在写到一半，留下的是 .tmp（恢复时不认），不是一份坏的快照
     const entries = readdirSync(dir)
@@ -208,7 +223,7 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
     } else {
       sinceFull++
     }
-    lastStats = { kind, bytes: Buffer.byteLength(payload), fullBytes, parts: texts.size, changed, file: name }
+    lastStats = { kind, bytes, fullBytes, parts: texts.size, changed:body.length, file: name }
     lastSavedAt=at
     prune(dir, [...files, name], keep, dependencies)
     // 独占写者成功发布后，才可收回上次被强制中止留下的旧临时文件。
@@ -332,6 +347,28 @@ export function createWatchdog({ dataRoot, brain, intervalMs = 60e3, fullEvery =
   }
 }
 
+// 只在重启后首次修剪时需要。写入器在 parts 前写完所有依赖信息；恢复仍完整读取并验证。
+function baseOf(file) {
+  const fd=openSync(file,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const prefix=Buffer.alloc(128)
+    const size=readSync(fd,prefix,0,prefix.length,0)
+    const header=prefix.toString('latin1',0,size)
+    if (/^\{"v":2,"kind":"full","at":\d+,"parts":\{/.test(header)) return null
+    const match=/^\{"v":2,"kind":"delta","base":"([^"]+)","at":\d+,"parts":\{/.exec(header)
+    if (match && SNAPSHOT.test(match[1])) return match[1]
+    // 旧版、不同字段顺序和短读均从头解析。读盘失败则停止本次修剪，不能猜测基底可删。
+    const text=readFileSync(fd,'utf8')
+    let raw
+    try { raw=JSON.parse(text) }
+    catch (error) {
+      if (error instanceof SyntaxError) return null
+      throw error
+    }
+    return raw?.kind==='delta' && typeof raw.base==='string' && SNAPSHOT.test(raw.base) ? raw.base : null
+  } finally { closeSync(fd) }
+}
+
 /**
  * 只留最近 keep 份，外加这些快照还要用的基底整份（不然增量就成了没头的）。
  * 所以目录里最多 keep + 若干整份；整份只有每 fullEvery 份才会有一份，不会越攒越多。
@@ -341,11 +378,7 @@ function prune(dir, files, keep, dependencies) {
   const kept = new Set(files.slice(-keep))
   for (const name of dependencies.keys()) if (!kept.has(name)) dependencies.delete(name)
   for (const f of [...kept]) {
-    if (!dependencies.has(f)) {
-      let raw
-      try { raw = JSON.parse(readFileSync(join(dir, f), 'utf8')) } catch { continue }
-      dependencies.set(f, raw?.kind === 'delta' ? raw.base : null)
-    }
+    if (!dependencies.has(f)) dependencies.set(f,baseOf(join(dir,f)))
     const base = dependencies.get(f)
     if (typeof base === 'string') kept.add(base)
   }

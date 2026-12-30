@@ -8478,7 +8478,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const issued = directory.current
       const retired = () => isHostMode && issued !== directory.current
       const keyConfigured = sameTarget && secret?.configured === true
-      const isOnline = !unavailable && sameTarget && modelStatus?.connected === true && modelDraft.trim() === config.chatModel
+      const sameModel = sameTarget && modelDraft.trim() === config.chatModel &&
+        (!modelStatus?.model || modelStatus.model === config.chatModel) &&
+        (isHostMode || channelSelect === (config.chatChannel && config.chatChannel !== 'custom' ? 'saved:' + config.chatChannel : 'custom'))
+      const isOnline = !unavailable && sameModel && modelStatus?.connected === true
       const requestChannel = isHostMode
         ? { channel:'host', hostProvider, apiKey:'', headers:{} }
         : { channel:'custom', endpoint:endpointDraft.trim(), apiKey:apiKeyDraft.trim(), headers:rowsToHeaders(headerRows) }
@@ -8734,7 +8737,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
 
       const totalModelOptions = normalizedDiscovered.length + hostFlat.length
-      const currentModel = sameTarget ? modelStatus?.model || config.chatModel : modelDraft.trim()
+      const currentModel = sameModel ? config.chatModel : modelDraft.trim()
       const headerCount = new Set(Object.keys(rowsToHeaders(headerRows)).map(key => key.toLowerCase())).size
 
       const directoryHint = directoryError ? 'directoryError' : absent ? 'directoryRemoved'
@@ -8764,10 +8767,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ),
           currentModel && h('bdi', { className: 'lx-model-name' }, currentModel),
         ),
-        sameTarget && !isOnline && (modelStatus?.autoPaused === true || modelStatus?.lastError) && h('p', {
+        sameModel && config.modelEnabled && !isOnline && !connectingCall &&
+        (modelStatus?.autoPaused === true || modelStatus?.lastErrorCode || modelStatus?.lastError) && h('p', {
           className: 'lx-notice lx-model-error', role: 'alert', 'data-lianxi-notice': 'error',
         }, modelStatus.autoPaused === true ? t('settings.model.autoPaused')
-          : t('settings.model.lastError', { reason: failureHint({ reason: modelStatus.lastError }) })),
+          : t('settings.model.lastError', { reason: failureHint({ errorCode: modelStatus.lastErrorCode, reason: modelStatus.lastError }) })),
 
         // 在选择模型或发起请求前先核对渠道与目标地址。
         h('div', { className: 'lx-channel-bar', 'data-lianxi-channel-bar': true },

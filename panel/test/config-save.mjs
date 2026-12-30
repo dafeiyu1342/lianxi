@@ -502,6 +502,42 @@ test('面板原子保存 dailyLimit、bucketShares 与 timezone 后无需重启�
   assert.equal(brain.clock.hourOf(), 11)
 })
 
+test('宿主就绪前不抢跑探针，就绪时仍须核对模型、预算、授权和卸载状态', async t => {
+  for (const action of ['ready','stop','switch','disable','work','exhaust']) {
+    const dir = root(t)
+    writeFileSync(join(dir,'config.json'), JSON.stringify({
+      ...initial,modelEnabled:true,chatAutoConnect:true,chatChannel:'host',chatHostProvider:'fixture',
+      chatModel:'first',dailyLimit:1,workModeEnabled:false,
+    }))
+    let listener, cancelled=false, calls=0
+    const ready={onReady(fn){ listener=fn;return ()=>{cancelled=true} }}
+    const host=new EngineHost({engineRoot:engine,dataRoot:dir,hostLlm:{
+      async *stream() {
+        calls++
+        yield {type:'text-delta',text:'好'}
+        yield {type:'finish',reason:{kind:'stop'}}
+      },
+    }})
+    t.after(()=>host.stop())
+    await host.start(ready)
+    if (host.error) throw host.error
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls,0,action)
+    assert.equal(typeof listener,'function')
+    if (action==='stop') {host.stop();assert.equal(cancelled,true)}
+    if (action==='switch') host.saveConfig({chatModel:'other'},{actor:'owner'})
+    if (action==='disable') host.saveConfig({modelEnabled:false},{actor:'owner'})
+    if (action==='work') host.saveConfig({workModeEnabled:true},{actor:'owner'})
+    if (action==='exhaust') host.brain.llm.checkBudget=()=>false
+    listener()
+    listener()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls,action==='ready'?1:0,action)
+    if(action==='ready') assert.equal(host.status().model.connected,true)
+    host.stop()
+  }
+})
+
 test('后台自动探针按数据根退避，重启后心跳可恢复，暂停和额度耗尽时不请求', async t => {
   await import('../engine/src/core/providers.js')
   let at = Date.parse('2026-12-02T10:00:00Z'), calls = 0

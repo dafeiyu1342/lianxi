@@ -169,6 +169,53 @@ test('密钥与连接写入核对配置版本和当前目的地址，旧标签�
   assert.equal(f.calls.length,0)
 })
 
+test('接通失败后仅同源所有者可读短码，状态与推送不发请求，重连成功清空',async t=>{
+  const f=await fixture(t)
+  const connect=()=>f.call('model-connect',{patch:{chatChannel:'custom',modelEnabled:true,
+    chatApiEndpoint:custom.endpoint,chatModel:custom.model},apiKey:custom.apiKey})
+  const waiting=f.entered()
+  const pending=connect()
+  const start=await Promise.race([waiting,pending])
+  start.release(Response.json({error:'PRIVATE_FAILURE_BODY'},{status:429}))
+  assert.equal((await pending).body.errorCode,'rate_limit')
+  const member={principal:{kind:'member'}}
+  const status=async (peer,headers={})=>{
+    const path='/api/lianxi/status'
+    const r=await invokeJson(f.routes.get(path),new Request('http://127.0.0.1'+path,{headers}),peer)
+    assert.doesNotMatch(JSON.stringify(r.body),/PRIVATE_FAILURE_BODY|mock-key-do-not-return|37777/)
+    return r.body.status.model
+  }
+  const firstFrame=(peer,headers={})=>{
+    const frames=[]
+    const req=Object.assign(new EventEmitter(),{method:'GET',headers})
+    const res=Object.assign(new EventEmitter(),{writeHead(){},end(){},write(chunk){
+      if (chunk.startsWith('data: ')) frames.push(JSON.parse(chunk.slice(6)).status.model)
+    }})
+    f.events(req,res,peer)
+    req.emit('close')
+    assert.equal(frames.length,1)
+    return frames[0]
+  }
+  for (const [peer,headers,code] of [
+    [TEST_OWNER,{},'rate_limit'],[member,{},undefined],[TEST_OWNER,{'sec-fetch-site':'cross-site'},undefined],
+    [TEST_OWNER,{origin:'https://other.invalid'},undefined],[{...TEST_OWNER,principal:null},{},undefined],
+  ]) {
+    for (const m of [await status(peer,headers),firstFrame(peer,headers)]) {
+      assert.equal(m.lastErrorCode,code)
+      assert.ok(!m.lastError && !m.endpoint)
+    }
+  }
+  assert.equal(f.calls.length,1)
+  const next=f.entered()
+  const retry=connect()
+  const attempt=await Promise.race([next,retry])
+  assert.equal((await status(TEST_OWNER)).lastErrorCode,undefined)
+  attempt.release(Response.json({choices:[{message:{content:'正常'}}]}))
+  assert.equal((await retry).body.connected,true)
+  assert.equal(firstFrame(TEST_OWNER).lastErrorCode,undefined)
+  assert.equal(f.calls.length,2)
+})
+
 test('新连接替换未结束的旧连接，旧回执仍明确说明本次没有接通',async t=>{
   const f=await fixture(t)
   const connect=model=>f.call('model-connect',{patch:{modelEnabled:true,chatChannel:'host',chatHostProvider:'fixture',chatModel:model}})

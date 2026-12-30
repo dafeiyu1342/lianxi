@@ -26,7 +26,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { EngineHost } from './engine.js'
+import { EngineHost, modelFailureCode } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { groupSessionFallback } from './onebot.js'
@@ -408,6 +408,12 @@ function owner(peer) {
   return peer?.principal?.kind === 'owner' && !peer.signal?.aborted
 }
 function sameOrigin(req) {
+  if (req?.headers instanceof Headers) {
+    const site = req.headers.get('sec-fetch-site')
+    const origin = req.headers.get('origin')
+    return (site === null || site === 'same-origin' || site === 'none') &&
+      (origin === null || origin === new URL(req.url).origin)
+  }
   const site = req.headers?.['sec-fetch-site']
   if (site !== undefined && site !== 'same-origin' && site !== 'none') return false
   const origin = req.headers?.origin
@@ -427,8 +433,8 @@ function jsonAction(req) {
   return typeof type === 'string' && /^application\/json(?:\s*;[^,\r\n]*)?$/i.test(type.trim())
 }
 // status.config 已由宿主过滤。模型和画图状态中还可能包含渠道细节，按收件人投影，不能改动共用快照。
-function statusForPeer(status, peer) {
-  if (!status || owner(peer)) return status
+function statusForPeer(status, peer, req) {
+  if (!status || (owner(peer) && sameOrigin(req))) return status
   const out = { ...status }
   delete out.memoryTiers
   delete out.affairs
@@ -451,14 +457,6 @@ function statusForPeer(status, peer) {
     }
   }
   return out
-}
-
-// 供应商错误可能带上游响应、账户或请求内容。只允许有限的分类交给同源所有者。
-const MODEL_FAILURES = new Set(['auth','rate_limit','budget','timeout','aborted','network','bad_response',
-  'missing_model','missing_credential','unavailable','invalid_request','empty_response','truncated'])
-function modelFailureCode(result) {
-  if (result.truncated === true) return 'truncated'
-  if (MODEL_FAILURES.has(result.errorCode)) return result.errorCode
 }
 
 // 使用凭据或可能产生上游调用的路由必须先鉴别身份、来源和格式，读完请求体再核对一次身份。
@@ -496,7 +494,7 @@ export async function apply(ctx, config) {
   })
 
   // 引擎加载失败不是致命错误：面板照常打开，只是每块都显示「引擎未加载」。
-  await engine.start()
+  await engine.start(ctx.get?.('appReady'))
   if (engine.error !== null) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
@@ -716,8 +714,8 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/status`,
     auth: 'required',
-    resource: async (_request, peer) => {
-      const status = statusForPeer(readStatus(), peer)
+    resource: async (request, peer) => {
+      const status = statusForPeer(readStatus(), peer, request)
       if (status === null) {
         return json({ ok:false, reason:'engine-unavailable' }, 503)
       }
@@ -788,10 +786,10 @@ export async function apply(ctx, config) {
       // 首帧和后续帧都按接收者权限投影，采样器只比较未投影的状态。
       try {
         const current = readStatus()
-        if (current !== null && !send(sseFrame({ type:'status', status:jsonSafe(statusForPeer(current,peer)) }))) return
+        if (current !== null && !send(sseFrame({ type:'status', status:jsonSafe(statusForPeer(current,peer,req)) }))) return
         unsubscribe = watcher.subscribe((status, reason) => {
           if ((reason==='profiles' || reason==='models') && !owner(peer)) return
-          try { send(sseFrame({type:'status',reason,status:jsonSafe(statusForPeer(status,peer))})) }
+          try { send(sseFrame({type:'status',reason,status:jsonSafe(statusForPeer(status,peer,req))})) }
           catch { finish() }
         }, current)
       } catch {

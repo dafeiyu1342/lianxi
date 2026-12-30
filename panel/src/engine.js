@@ -246,6 +246,14 @@ const SAFE_EXPERIENCE_EXPRESSIONS = new Set([
 const SAFE_NUANCES = new Set(['jealous', 'possessive', 'excited', 'pity', 'furious', 'sulking', 'flustered'])
 const SAFE_LINGERING_KINDS = new Set(['angry', 'hurt', 'jealous', 'sulking', 'excited'])
 
+// 错误原文可能包含上游请求或账户信息，只有已知分类可以出现在所有者的界面上。
+const MODEL_FAILURES = new Set(['auth','rate_limit','budget','timeout','aborted','network','bad_response',
+  'missing_model','missing_credential','unavailable','invalid_request','empty_response','truncated'])
+export function modelFailureCode(result) {
+  if (result.truncated === true) return 'truncated'
+  if (MODEL_FAILURES.has(result.errorCode)) return result.errorCode
+}
+
 function publicStatus(status) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return status
   // 新增的内部字段不自动进入 /status 和 SSE。面板没有可用于绑定联系人的会话身份。
@@ -404,7 +412,11 @@ function publicStatus(status) {
       } : {}),
     }
   }
-  if (status.model && typeof status.model === 'object') out.model = { ...status.model, lastError: null, lastErrorCode: undefined, endpoint: undefined }
+  if (status.model && typeof status.model === 'object') {
+    const lastErrorCode = status.model.connected === false
+      ? modelFailureCode({errorCode:status.model.lastErrorCode}) : undefined
+    out.model = { ...status.model, lastError: null, lastErrorCode, endpoint: undefined }
+  }
   return out
 }
 
@@ -505,7 +517,7 @@ export class EngineHost {
    * 加载引擎并启动主循环。重复调用是安全的：已经加载就直接返回。
    * @returns {Promise<void>}
    */
-  async start() {
+  async start(appReady) {
     if (this.brain !== null) return
     if (!this.enginePresent) {
       this.error = new Error(`引擎目录里没有 ${ENGINE_ENTRY}：${this.engineRoot}`)
@@ -552,11 +564,22 @@ export class EngineHost {
         this.nerveRoute = null
       }
 
-      // 若此前已在面板「保存并连接」过模型（chatAutoConnect=true）且配置齐备，启动后后台自动重连一次。
+      // 宿主渠道等 DSH 完成启动再探测一次。卸载或换渠道后不补发旧探针。
       if (this.brain?.config?.chatAutoConnect === true && this.brain?.model?.configured?.()) {
-        const model = this.brain.model
-        if (model.ensureConnected) void model.ensureConnected({ startup:true }).catch(() => {})
-        else if (this.brain.config.engineEnabled !== false) void model.connect().catch(() => {})
+        const { model, config } = this.brain
+        const { chatChannel, chatHostProvider, chatModel } = config
+        let requested = false
+        const connect = () => {
+          if (requested || !this.stopEngine || !config.chatAutoConnect || config.chatChannel !== chatChannel ||
+              config.chatHostProvider !== chatHostProvider || config.chatModel !== chatModel) return
+          requested = true
+          if (model.ensureConnected) void model.ensureConnected({ startup:true }).catch(() => {})
+          else if (config.engineEnabled !== false && !config.workModeEnabled && model.configured()) void model.connect().catch(() => {})
+        }
+        if (chatChannel === 'host' && typeof appReady?.onReady === 'function') {
+          const cancel = appReady.onReady(connect)
+          this.stopEngine = () => { cancel(); return instance.stop() }
+        } else connect()
       }
     } catch (cause) {
       this.stop() // boot 后若加载配置模块失败，仍需释放心跳与写锁。

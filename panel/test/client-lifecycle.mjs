@@ -153,6 +153,29 @@ test('卸载时只取消读取，不取消或重新投递已提交的设置写�
   assert.equal(f.timers.size,0)
 })
 
+test('设置页只展示当前模型的受控失败分类，修改草稿或恢复连接会撤掉旧提示',async t=>{
+  const f=fixture(t)
+  const config={engineEnabled:true,modelEnabled:true,chatChannel:'custom',chatModel:'fixture',chatApiEndpoint:'https://sample.invalid/v1'}
+  f.settings()
+  f.calls[0].answer({ok:true,config,configRevision:1,secret:{configured:true}})
+  await flush()
+  const push=model=>f.push({config,studio:true,configRevision:1,model:{model:'fixture',connected:false,...model}})
+  push({lastErrorCode:'timeout'})
+  assert.match(f.settings(),/settings.model.lastError:settings.model.error.timeout/)
+  push({lastErrorCode:'PRIVATE_UPSTREAM'})
+  assert.doesNotMatch(f.settings(),/PRIVATE_UPSTREAM/)
+  push({lastErrorCode:'rate_limit'})
+  const elements=n=>n&&typeof n==='object'?[n,...n.children.flatMap(elements)]:[]
+  const field=()=>elements(f.tree()).find(n=>n.props?.['aria-label']==='settings.model.name')
+  field().props.onChange({target:{value:'other'}})
+  assert.doesNotMatch(f.settings(),/settings.model.lastError/)
+  field().props.onChange({target:{value:'fixture'}})
+  assert.match(f.settings(),/settings.model.error.rate_limit/)
+  push({connected:true})
+  assert.doesNotMatch(f.settings(),/settings.model.lastError/)
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,0)
+})
+
 test('自主鉴权失败与探针取消显示受控提示，恢复连接后移除暂停提示',async t=>{
   const f=fixture(t)
   const config={engineEnabled:true,modelEnabled:true,chatChannel:'host',chatHostProvider:'demo',chatModel:'fixture'}

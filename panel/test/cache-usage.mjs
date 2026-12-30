@@ -217,15 +217,19 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
 })
 
 async function calendarFixture() {
-  let today='2026-12-31',revision=1,fault
+  let today='2026-12-31',revision=1,fault,checking
   const calls=[]
   const reply=(date=today)=>Response.json({ok:true,diagnostics:{days:Array.from({length:7},(_,i)=>{
     const key=new Date(Date.parse(date+'T00:00Z')-i*86400000).toISOString().slice(0,10)
     return {date:key,judge:{},speak:{},essay:{},delivery:key==='2026-12-31'?{submitting:1}:{failed:1}}
   })}})
   const f=await fixture(true,(url,init)=>{
-    if(url.endsWith('/config'))return Response.json({ok:true,configRevision:revision,
-      config:{engineEnabled:true},secret:{configured:false}})
+    if(url.endsWith('/config')) {
+      const gate=checking
+      checking=null
+      const reply=Response.json({ok:true,configRevision:revision,config:{engineEnabled:true,dailyLimit:40},secret:{configured:false}})
+      return gate ? gate.promise.then(()=>reply) : reply
+    }
     if(!url.endsWith('/ops/diagnostics'))return
     calls.push(init)
     const result=fault?.promise
@@ -250,6 +254,12 @@ async function calendarFixture() {
   frame(today)
   await click('setting-link','diagnostics')
   return {...f,frame,settle,click,reply,calls,delay:()=>fault=Promise.withResolvers(),
+    check:()=>checking=Promise.withResolvers(),
+    lower:(day,restarted)=>{
+      const next=revision-1
+      if(restarted){revision=next;today=day}
+      f.frame(undefined,true,0,{configRevision:next,llm:{day,used:2}})
+    },
     advance:date=>{today=date},changeZone:date=>{revision++;frame(date)},
     select:date=>{f.find('period',true).props.onChange({target:{value:date}});f.render()}}
 }
@@ -365,6 +375,68 @@ test('清空进行中换日等待写入完成后重读一次，不重发写入�
   await f.settle()
   assert.deepEqual(f.calls.map(c=>c.method),['GET','POST','GET'])
   assert.equal(f.find('period',true).children[1].props.value,'2027-01-02')
+})
+
+test('较低版本的换日帧先核实，只有重启后的单帧更新用量、重读诊断并使旧确认失效',async()=>{
+  for(const restarted of [true,false]) {
+    const f=await calendarFixture()
+    f.select('2026-12-31')
+    await f.click('ops','clear')
+    const old=f.find('confirm','accept').props.onClick
+    const checking=f.check()
+    f.lower('2027-01-01',restarted)
+    old()
+    await f.settle()
+    assert.equal(f.find('confirm','accept'),undefined)
+    assert.ok(f.find('ops','clear').props.disabled)
+    assert.equal(f.find('period',true).props.value,'2026-12-31')
+    assert.deepEqual(f.calls.map(c=>c.method),['GET'])
+    checking.resolve()
+    await f.settle()
+    assert.equal(f.find('period',true).props.value,restarted?'2027-01-01':'2026-12-31')
+    assert.equal(!!f.find('confirm','accept'),!restarted)
+    assert.match(text(f.find('setting-link','budget')),restarted?/已用 2/:/已用 0/)
+    old();old();await f.settle()
+    assert.deepEqual(f.calls.map(c=>c.method),['GET',restarted?'GET':'POST'])
+    assert.equal(f.requests.filter(([url])=>url.endsWith('/config')).length,2)
+  }
+})
+
+test('跨日清空失败仍提示结果未确认，自动重读不抹去失败，不再写第二次',async()=>{
+  const f=await calendarFixture()
+  const gate=f.delay()
+  await f.click('ops','clear')
+  await f.click('confirm','accept')
+  f.changeZone('2027-01-01')
+  gate.resolve(Response.json({ok:false,reason:'diagnostics-unavailable'},{status:500}))
+  await f.settle()
+  assert.match(text(f.find('group','diagnostics')),/无法确认清理结果/)
+  assert.ok(f.find('metric','delivery.failed'))
+  assert.equal(f.find('period',true).children[1].props.value,'2027-01-01')
+  assert.deepEqual(f.calls.map(c=>c.method),['GET','POST','GET'])
+  await f.click('ops','refresh')
+  assert.doesNotMatch(text(f.find('group','diagnostics')),/无法确认清理结果/)
+})
+
+test('版本核实期间离开、撤权或收到更新帧，旧版本回包不得改日账或恢复清空许可',async()=>{
+  for(const mode of ['back','member','newer']){
+    const f=await calendarFixture()
+    await f.click('ops','clear')
+    const old=f.find('confirm','accept').props.onClick
+    const checking=f.check()
+    f.lower('2027-01-01',true)
+    if(mode==='back')await f.click('settings-back',true)
+    if(mode==='member')f.frame('2027-01-01',false)
+    if(mode==='newer')f.changeZone('2027-01-02')
+    checking.resolve()
+    await f.settle()
+    old()
+    await f.settle()
+    assert.equal(f.find('confirm','accept'),undefined)
+    assert.deepEqual(f.calls.map(c=>c.method),mode==='newer'?['GET','GET']:['GET'])
+    if(mode==='newer')assert.equal(f.find('period',true).children[1].props.value,'2027-01-02')
+    else assert.equal(f.find('group','diagnostics'),undefined)
+  }
 })
 
 test('预算从真实日账显示使用量与上限，主动零份额不冒充不限，缺失或撤权不残留',async()=>{

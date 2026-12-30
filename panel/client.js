@@ -10739,11 +10739,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           line('scope')))
     }
 
-    function Diagnostics({t,active,lastOwner,revision}) {
+    function Diagnostics({t,active,lastOwner,revision,checkingReset}) {
       const [report,setReport]=useState(null)
       const [day,setDay]=useState('week')
       const [state,setState]=useState('loading')
       const [confirm,setConfirm]=useState(null)
+      const [verifying,setVerifying]=useState(false)
       const permission=useRef(null)
       const page=useRef(null)
       const tr=(key,args)=>t('ops.'+key,args)
@@ -10752,7 +10753,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const dismiss=()=>{permission.current=null;setConfirm(null)}
       async function read(clear=false,automatic=false) {
         const p=page.current
-        if (!allowed(p) || p.controller) return
+        if (!allowed(p) || p.controller || (clear && p.review)) return
         const controller=p.controller=new AbortController()
         const current=()=>allowed(p) && p.controller===controller
         const started=p.day
@@ -10764,23 +10765,26 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (!current()) return
         p.controller=null
         p.clearing=false
-        const data=result.diagnostics
-        if (p.reload || (!started && p.day && data?.days?.[0]?.date!==p.day && result.ok)) {
+        const data=result?.diagnostics
+        const valid=result?.ok===true && Array.isArray(data?.days) && data.days.length===7 &&
+          data.days.every(row=>isDay(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
+            Object.values(row[k]).every(n=>Number.isSafeInteger(n) && n>=0)))
+        // 自动重读只能更新所见计数，不能证明上一次清空成功。
+        if (clear || !automatic) p.clearFailed=clear && !valid
+        if (p.reload || (!started && p.day && valid && data.days[0].date!==p.day)) {
           p.reload=false
           return read(false,true)
         }
-        if (!result.ok || !Array.isArray(data?.days) || data.days.length!==7 ||
-            !data.days.every(row=>isDay(row?.date) && Object.keys(opsKeys).every(k=>row[k] &&
-              Object.values(row[k]).every(n=>Number.isSafeInteger(n) && n>=0)))) {
+        if (!valid) {
           setReport(null)
-          setState(clear?'clearError':'error')
+          setState(p.clearFailed?'clearError':'error')
           return
         }
         // 主动刷新可能比跨日推送更早。下一帧必须和实际展示的首日比较。
         p.day=data.days[0].date
         if (!automatic) p.frame=null
         setReport(data)
-        setState(clear?'cleared':'ready')
+        setState(p.clearFailed?'clearError':clear?'cleared':'ready')
       }
       useEffect(()=>{
         if (!active) {
@@ -10791,6 +10795,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const p={epoch:statusHub.accessEpoch()}
         page.current=p
         setDay('week')
+        setVerifying(false)
         setReport(null)
         const close=()=>{
           page.current=null
@@ -10798,15 +10803,36 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           p.controller?.abort()
         }
         // 以引擎日账为准，切换时区也可能退到前一天。只在日期变化时重读。
-        const off=statusHub.subscribe(status=>{
+        const off=statusHub.subscribe(async status=>{
           if (!allowed(p)) return close()
-          const next=status?.llm?.day
-          if (!isDay(next) || status.configRevision<revision.current) return
+          let next=status?.llm?.day
+          const reset=status?.configRevision<revision.current
+          if (reset) {
+            // 等设置页原有的配置核对。若只是旧帧，恢复原确认；重启则作废并重读。
+            const trial=checkingReset.current, previous=revision.current
+            if (!trial?.done || trial.version!==status.configRevision || p.review===trial) return
+            p.review=trial
+            setVerifying(true)
+            const confirmed=await trial.done
+            if (!allowed(p) || p.review!==trial) return
+            p.review=null
+            setVerifying(false)
+            if (confirmed!==trial.version || revision.current!==confirmed) {
+              if (confirmed!==previous) dismiss()
+              return
+            }
+            dismiss()
+            next=trial.llm?.day
+          } else if (p.review) {
+            p.review=null
+            setVerifying(false)
+          }
+          if (!isDay(next)) return
           // 若读回的日期仍领先，只为同一版本、同一日期的推送核对一次。
           const frame=next+'@'+status.configRevision
-          if (p.frame===frame) return
+          if (!reset && p.frame===frame) return
           p.frame=frame
-          if (p.day===next) return
+          if (!reset && p.day===next) return
           const previous=p.day
           p.day=next
           if (!previous) return
@@ -10854,8 +10880,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         report && !outside && h('div',{className:'lx-ops-results',key:selected},Object.keys(opsKeys).map(block)),
         report && !outside && h('div',{className:'lx-time-actions'},
           h('button',{type:'button',className:'lx-light-act','data-lianxi-ops':'clear',
-            disabled:state==='loading',onClick:()=>{permission.current={};setConfirm(permission.current)}},tr('clear'))),
-        confirm && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
+            disabled:state==='loading' || verifying,onClick:()=>{permission.current={};setConfirm(permission.current)}},tr('clear'))),
+        confirm && !verifying && h(ConfirmDialog,{title:tr('confirm'),body:tr('impact'),confirmLabel:tr('clear'),
           cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>{
             if (confirm!==permission.current) return
             read(true)
@@ -10902,7 +10928,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const load = useCallback(async (resetFrame = null) => {
         const revision = ++configLoad.current
         const previous = configRevisionRef.current
-        checkingReset.current = resetFrame
+        const trial=checkingReset.current=resetFrame===null ? null : {version:resetFrame}
         configRequest.current?.abort()
         configRequest.current = new AbortController()
         const result = await getJson('/config', configRequest.current)
@@ -10925,6 +10951,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (!result.secret) {
             setSelection(id => ['features','emotion','windows'].includes(id) ? id : null)
             setConfirming(null)
+          } else {
+            if (trial?.llm && trial.version===result.configRevision) setDayUsage(trial.llm)
+            return result.configRevision
           }
         } else {
           setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
@@ -10976,7 +11005,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setPortrait(previous => portraitMood(status, previous))
           // 同一版本也可能撤权。先收回权限，再区分迟到的旧帧和宿主重启后重置的版本号。
           if (versioned && status.configRevision < configRevisionRef.current) {
-            if (roleChanged || checkingReset.current !== status.configRevision) load(status.configRevision)
+            if (roleChanged || checkingReset.current?.version!==status.configRevision || !checkingReset.current.done) {
+              const done=load(status.configRevision)
+              checkingReset.current.done=done
+            }
+            if (ownerFrame) checkingReset.current.llm=status.llm
             return
           }
           const changed = versioned && configRevisionRef.current !== null &&
@@ -11645,7 +11678,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
         // ─── 设置子屏 03：治理·清理（治理 + 日志清理） ───
         owner && h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'gov', hidden: subTab !== 'gov' },
-          h(Diagnostics,{t,active:current.id==='diagnostics',lastOwner,revision:configRevisionRef}),
+          h(Diagnostics,{t,active:current.id==='diagnostics',lastOwner,revision:configRevisionRef,checkingReset}),
           // 治理
           h('section', { className: 'lx-section', 'data-lianxi-group': 'governance', hidden: current.id !== 'governance' },
             h('h3', { className: 'lx-section-title' }, t('settings.governance.title')),

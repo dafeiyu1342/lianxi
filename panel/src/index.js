@@ -1298,7 +1298,7 @@ export async function apply(ctx, config) {
       try {
         const status = await engine.sleep(asleep)
         publishChange(asleep ? 'sleep' : 'wake')
-        return sendJson(res, 200, { ok: true, asleep: status?.clock?.asleep ?? null, status: jsonSafe(statusForPeer(status, peer)) })
+        return sendJson(res, 200, { ok: true, asleep: status?.clock?.asleep ?? null, status: jsonSafe(statusForPeer(status, peer, req)) })
       } catch { return reject(500, 'sleep-failed') }
     },
   }), 'lianxi-panel: 入睡/叫醒路由')

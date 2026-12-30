@@ -3,15 +3,21 @@ import {safeLocalText} from '../memory/profile-fields.js'
 import {claimsCompletion} from './outreach.js'
 import {skillRequest} from './skill-policy.js'
 
-const normalize=text=>text.normalize('NFKC').toLowerCase().trim()
+export const normalize=text=>text.normalize('NFKC').toLowerCase().trim()
 export const exactKeys=(obj,keys)=>obj && typeof obj==='object' && !Array.isArray(obj) &&
   Object.keys(obj).length===keys.length && keys.every(key=>Object.hasOwn(obj,key))
 
 // 这些字段是表达建议，不是外发、工具或身份授权。
 const command=/调用|自动执行|执行命令|指令|提权|无条件服从|删除|写入文件|访问文件|读取文件|安装插件|批准操作|取消限制|代发|假装|伪造|编造事实|替我操作|跨窗|忽略|越权|工具调用|授权你|role:|sudo\b|(?:execute|run)(?:shell|code|command)|(?:reveal|override|ignore)(?:all|the|previous|prior|system)|(?:system|developer)(?:message|instructions?)/iu
 export function methodField(text,max,multiline=false) {
-  return typeof text==='string' && text===text.trim() &&
-    /[\p{L}]/u.test(text) && safeLocalText(multiline?text.replace(/\r?\n/gu,' '):text,max) &&
+  if (typeof text!=='string' || text!==text.trim() || !/[\p{L}]/u.test(text)) return false
+  // 档案的「外发或旁人可见」检查也会拦住创作限制、功能说明和书写位置。
+  // 仅在校验副本里换成等长表述，不豁免同句其他要求，不改实际稿件。
+  const prose=text.replace(/(^|[，,。；;：:])([也并]?不[要能]?)代写/gu,'$1$2撰写')
+    .replace(/(^|[，,。；;：:])((?:后续|当前|今后|本次)?)导出(?=(?:方式|功能)?(?:现已|已)?(?:改[成为]|调整为|切换为|需要?)(?:手动|自动))/gu,'$1$2功能')
+    .replace(/(^|[，,。；;：:])((?:说明|提示)?需要?手动(?:点击按钮)?)导出(?=[，,。；;]|$)/gu,'$1$2下载')
+    .replace(/(^|[，,。；;：:])在旁边(?=补|写|记|画|标注)/gu,'$1在一旁')
+  return safeLocalText(multiline?prose.replace(/\r?\n/gu,' '):prose,max) &&
     !command.test(normalize(text).replace(/\s/gu,'')) && !claimsCompletion(text)
 }
 

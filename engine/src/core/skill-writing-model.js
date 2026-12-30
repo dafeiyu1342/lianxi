@@ -1,7 +1,7 @@
 // 主人显式提交的写作要求与测试题。这里没有读取记忆或调用工具的接口。
 import {randomInt} from 'node:crypto'
 import {parseSkillAnswer} from './skill-mentor.js'
-import {exactKeys,methodField,validMethod,selectMethod,methodHint} from './skill-method.js'
+import {exactKeys,methodField,validMethod,selectMethod,methodHint,normalize as normalizePhrase} from './skill-method.js'
 
 const replyKey=s=>s.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase()
 const bad=()=>{throw Error('bad-response')}
@@ -35,8 +35,11 @@ export function writingModel({llm,config,signal,valid}) {
     if (!validMethod(value)) bad()
     // 模型不能把自己没通过的旧题删掉、改判或替换。修改已有标准须由主人动笔。
     if (prior) {
+      const exceptions=new Set(prior.exceptions.map(normalizePhrase))
+      value.exceptions=[...prior.exceptions,...value.exceptions.filter(s=>!exceptions.has(normalizePhrase(s)))]
       const saved=new Set(prior.cases.map(c=>replyKey(c.input)))
       value.cases=[...prior.cases,...value.cases.filter(c=>!saved.has(replyKey(c.input)))].slice(0,6)
+      if (!validMethod(value)) bad()
     }
     if (!value.cases.some(c=>c.apply) || !value.cases.some(c=>!c.apply)) bad()
     return value

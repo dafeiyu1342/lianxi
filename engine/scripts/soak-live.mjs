@@ -159,9 +159,15 @@ async function pollInbox() {
   try {
     for (const f of readdirSync(INBOX).filter((x) => x.endsWith('.txt')).sort()) {
       const p = join(INBOX, f)
-      let text = ''
-      try { text = readFileSync(p, 'utf8') } catch { continue }
-      try { unlinkSync(p) } catch { /* 别的进程删了 */ }
+      let text
+      // 取走文件才处理，避免删除失败后每次轮询都重复计入同一批输入。
+      try {
+        text = readFileSync(p, 'utf8')
+        unlinkSync(p)
+      } catch (e) {
+        if (e.code!=='ENOENT') { feedErrors++; noteErr('inbox',e) }
+        continue
+      }
       for (const line of text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
         try {
           await receiveSample('soak-inbox',line,()=>'嗯嗯，我在听。')

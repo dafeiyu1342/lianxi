@@ -10,7 +10,7 @@ import {boot} from '../engine/src/index.js'
 const config={modelEnabled:false,chatAutoConnect:false,embedMode:'off',speakEnabled:false,
   localDrawingEnabled:false,museEnabled:false,sleepEnabled:false,backupEnabled:false}
 
-test('长测同窗连续来信各有独立收件回执，延迟回复只能归到仍有效的最后一轮',t=>{
+for(const fault of ['none','read','delete','removed']) test('长测只接收成功取走的样本，延迟回复仅归到最后一轮 '+fault,t=>{
   const root=mkdtempSync(join(tmpdir(),'lx-feed-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const dataRoot=join(root,'data'),inbox=join(root,'inbox')
@@ -20,6 +20,20 @@ test('长测同窗连续来信各有独立收件回执，延迟回复只能归�
   writeFileSync(join(inbox,'sample.txt'),'第一条合成消息\n第二条合成消息')
   const hook=join(root,'timers.mjs')
   writeFileSync(hook,[
+    "import fs from 'node:fs'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "let pending=process.env.FAULT",
+    "const method=pending==='read'?'readFileSync':'unlinkSync', original=fs[method]",
+    "fs[method]=(path,...args)=>{",
+    "  if(pending!=='none' && path===process.env.SOAK_ROOT+'/inbox/sample.txt'){",
+    "    const removed=pending==='removed'",
+    "    pending='none'",
+    "    if(removed)original(path,...args)",
+    "    throw Object.assign(Error('synthetic'),{code:removed?'ENOENT':'EACCES'})",
+    "  }",
+    "  return original(path,...args)",
+    "}",
+    "syncBuiltinESMExports()",
     "const interval=setInterval,timeout=setTimeout,replies=[]",
     "globalThis.setTimeout=(fn,ms,...args)=>{",
     "  if(ms===3000){ replies.push(fn);return {unref(){}} }",
@@ -27,7 +41,7 @@ test('长测同窗连续来信各有独立收件回执，延迟回复只能归�
     "}",
     "globalThis.setInterval=(fn,ms,...args)=>{",
     "  if(fn.name==='pollInbox'){",
-    "    setImmediate(async()=>{await fn();for(const reply of replies)await reply();process.kill(process.pid,'SIGTERM')})",
+    "    setImmediate(async()=>{await fn();await fn();for(const reply of replies)await reply();process.kill(process.pid,'SIGTERM')})",
     "    return {unref(){}}",
     "  }",
     "  return interval(fn,ms,...args)",
@@ -35,19 +49,23 @@ test('长测同窗连续来信各有独立收件回执，延迟回复只能归�
   ].join('\n'))
   const run=spawnSync(process.execPath,['--import',hook,resolve(import.meta.dirname,'../engine/scripts/soak-live.mjs')],{
     cwd:root,timeout:15000,encoding:'utf8',env:{HOME:root,LIANXI_DATA_ROOT:dataRoot,SOAK_ROOT:root,
-      SOAK_NO_FEED:'1',SOAK_AUTO_SEC:'0',LANG:'C.UTF-8',NODE_NO_WARNINGS:'1'},
+      SOAK_NO_FEED:'1',SOAK_AUTO_SEC:'0',FAULT:fault,LANG:'C.UTF-8',NODE_NO_WARNINGS:'1'},
   })
   assert.ifError(run.error)
-  assert.equal(run.status,0,run.stderr)
+  const failures=fault==='read'||fault==='delete'?1:0
+  const messages=fault==='removed'?0:2
+  assert.equal(run.status,failures,run.stderr)
   const db=new DatabaseSync(join(dataRoot,'state.db'),{readOnly:true})
   try {
-    assert.equal(db.prepare('SELECT count(DISTINCT event_key) AS n FROM experiences').get().n,2)
-    assert.equal(db.prepare('SELECT count(*) AS n FROM observed_replies').get().n,1)
+    assert.equal(db.prepare('SELECT count(DISTINCT event_key) AS n FROM experiences').get().n,messages)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM observed_replies').get().n,messages?1:0)
   } finally {db.close()}
   const metrics=readFileSync(join(dataRoot,'soak-metrics.jsonl'),'utf8')
   assert.doesNotMatch(metrics,/合成消息|soak-inbox/)
   const last=JSON.parse(metrics.trim().split('\n').at(-1))
-  assert.equal(last.received,2)
+  assert.equal(last.received,messages)
+  assert.equal(last.feedErrors,failures)
+  assert.equal(last.errors,failures)
   assert.equal(last.stopSaved,true)
 })
 

@@ -9,7 +9,8 @@
 // 这是「记忆整理交给谁」的答案：交给「晚上那个我」——内循环的睡眠阶段。
 // 走预算闸限流，受写闸 + 审计约束（整理产物是写入，不是绕过治理）。
 
-import { declinedGeneralization, isTransientFailure } from './sleep-llm.js'
+import { createHash } from 'node:crypto'
+import { addsTimedAction, declinedGeneralization, isTransientFailure } from './sleep-llm.js'
 import { effectiveWriteGate, gateWrite } from '../governance/write-gate.js'
 import { tokenize, similarity } from '../memory/tokens.js'
 import { localWork, memoryMetadata } from '../memory/memory.js'
@@ -281,6 +282,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
 
   // generalize：同类经历总结成一条常识（对齐虚穹枢 generalizeMemories）
   // 规则版：没有 LLM 时，只留下「这类事经历过好几次」的印象（不编原因、不加细节）
+  const declinedGroups = new Set()
   async function generalize({ llm = null, pending, pause, plant } = {}) {
     // 一条发言就算有多份摘记，也不能凭同一份证据推断“发生过好几次”。
     const seen = new Set()
@@ -306,6 +308,10 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       if (pause && scanned > 0 && scanned % 8 === 0 && !await pause()) return { interrupted:true }
       scanned++
       if (group.length < 2 || !unchanged(group)) continue
+      // 无原件链接的旧摘记在沉淀后仍可能被选中。只在进程内保留有限组指纹，不改原件。
+      const fingerprint = group.some(m => m.tags.some(tag => tag.startsWith('source-id:'))) ? null
+        : createHash('sha256').update(JSON.stringify([group[0].session,group.map(m => [m.id,m.content]).sort()])).digest('hex')
+      if (fingerprint && declinedGroups.has(fingerprint)) continue
       const key = textOf(group[0]).slice(0, 8)
       let text = `和「${key}」有关的这类事，经历过好几次`
       let skip = stopped
@@ -318,7 +324,13 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             const answer = typeof result === 'string' ? result : result?.text
             const trimmed = typeof answer === 'string' ? answer.trim() : ''
             if (trimmed.length > 240) skip = true
-            else if (declinedGeneralization(trimmed)) continue
+            else if (declinedGeneralization(trimmed)) {
+              if (fingerprint && unchanged(group)) {
+                declinedGroups.add(fingerprint)
+                if (declinedGroups.size > 256) declinedGroups.delete(declinedGroups.values().next().value)
+              }
+              continue
+            }
             else if (trimmed) text = trimmed
           }
         } catch (err) {
@@ -841,7 +853,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             if (Object.hasOwn(r, node.id) && typeof r[node.id] === 'string') {
               const view = r[node.id].trim()
               if (view.length > 200) retry = true
-              else if (view) views.set(node.id, view)
+              else if (view && !addsTimedAction(textOf(node.source),view)) views.set(node.id, view)
             }
           }
         }

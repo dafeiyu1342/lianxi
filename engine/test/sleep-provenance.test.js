@@ -200,6 +200,62 @@ test('明确没有共同规律时不发布拒答、不消费证据，也不把�
   assert.equal(result.generalized,1)
 })
 
+test('没有原件链接的旧摘记拒答后不重复花额度，内容、同组证据或原窗变化独立判断', async t => {
+  const { memory, sleep, pending } = fixture(t)
+  const add=(content,session='garden')=>memory.add({layer:'contextual',session,content,tags:['jot','origin:user']})
+  const a=add('后院的桃花开了')
+  add('后院的椅子修好了')
+  let calls=0
+  const run=()=>sleep.generalize({pending,llm:async()=>{calls++;return {text:'无法提炼共同常识，故省略。'}}})
+  assert.equal((await run()).generalized,0)
+  assert.equal((await run()).generalized,0)
+  assert.equal(calls,1)
+  assert.equal((await sleep.generalize()).generalized,0)
+  memory.update(a.id,{content:'后院的梨花开了'})
+  await run()
+  assert.equal(calls,2)
+  add('后院的桃树还很小')
+  await run()
+  assert.equal(calls,3)
+  add('后院的梨花开了','second')
+  add('后院的椅子修好了','second')
+  await run()
+  await run()
+  assert.equal(calls,4)
+  assert.equal(pending.size,0)
+  assert.equal(memory.list({layer:'knowledge'}).length,0)
+  assert.equal(memory.get(a.id).silenced,false)
+})
+
+test('重评不能替原件决定明早的行动，同批有依据的看法仍可缓和情绪', async t => {
+  const { memory, audit, original } = fixture(t)
+  const tunnel=createTunnel({now:()=>1000})
+  const sleep=createSleep({memory,audit,tunnel,now:()=>1000})
+  const add=(id,text)=>{
+    original(id,text)
+    const node=tunnel.plant(text,{id,origin:'user',emotion:{name:'忧',value:.8}})
+    node.calmer=true
+    return node
+  }
+  const first=add('a','我答应陪朋友去看画展，但还没有买票。')
+  const second=add('b','我明早打算去买票，担心来不及。')
+  const third=add('c','我今天很累，有点着急。')
+  let calls=0,skills=0
+  const pending=new Set()
+  const result=await sleep.reappraiseNodes({nature:{忧:{v:-1}},pending,onSkill(){skills++},reframe:async()=>{
+    calls++
+    return {a:'我确实还没买票，今晚躺着着急也办不成，明早醒来先去买。',b:'我明早去买票，现在不必着急。',c:'我今晚可以慢慢平静下来。'}
+  }})
+  assert.equal(first.reframe,undefined)
+  assert.equal(first.emotion.value,.8)
+  assert.equal(first.calmer,true)
+  assert.ok(second.reframe && third.reframe)
+  assert.equal(result.reframed,2)
+  assert.equal(skills,2)
+  assert.equal(calls,1)
+  assert.equal(pending.size,0)
+})
+
 test('正常沉淀后原件仍可核对，主动撤回连同摘记、复述、归纳和摘要一起失效', async t => {
   const { memory, sleep, jot } = fixture(t)
   jot('peach', '后院桃花比去年晚开了两周')

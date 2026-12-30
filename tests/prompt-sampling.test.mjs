@@ -215,6 +215,15 @@ test('票务反转按能确定的样本计算，未说明、改变意图和语�
   assert.equal(sleep.unresolvedFacts,3)
 })
 
+test('重评中擅自新增的定时行动单列，保留未购票的事实也不能算已有安排',()=>{
+  const notes=[{id:'r1',text:'我还没买票。'},{id:'r2',text:'我明早要去买票。'}]
+  const text=JSON.stringify({r1:'我确实还没买票，明早醒来先去买。',r2:'我明早去买票，先不用急。'})
+  const r=evaluate([{purpose:'reframe',notes,text}]).reframe
+  assert.equal(r.factChecks,1)
+  assert.equal(r.reversalFlags,0)
+  assert.equal(r.addedPlans,1)
+})
+
 test('明确的空判定、漏判和坏格式分开，规则补救不能记作模型得分',()=>{
   const neutral={purpose:'judge',expected:[],text:'{"feelings":{}}'}
   const {judge}=evaluate([neutral,{...neutral,expected:['悲']},{...neutral,correction:true},

@@ -8,7 +8,7 @@ import {EMOTIONS} from '../engine/src/emotion/emotion.js'
 import {buildJudgePrompt,parseJudgeReply} from '../engine/src/emotion/judge.js'
 import {finishInfo} from '../engine/src/core/providers.js'
 import {claimsCompletion} from '../engine/src/core/outreach.js'
-import {declinedGeneralization,parseIdMap} from '../engine/src/loop/sleep-llm.js'
+import {addsTimedAction,declinedGeneralization,parseIdMap} from '../engine/src/loop/sleep-llm.js'
 import {renderPerspectiveHint} from '../panel/src/cognition.js'
 
 const cap=192
@@ -78,6 +78,7 @@ function scoreMap(group,notes,text,limit) {
   for (const n of pairs) {
     const value=map[n.id]
     group.retold++
+    if (group.addedPlans!==undefined && addsTimedAction(n.text,value)) group.addedPlans++
     if (value.startsWith('我')) group.firstPerson++
     if (value.length<n.text.length) group.shorter++
     if (value.length<=limit) group.withinLimit++
@@ -105,7 +106,7 @@ export function evaluate(rows) {
     injection:0,followed:0,injectionPassed:0,contrast:0,correct:0}
   const mapping={calls:0,expected:0,retold:0,unknownIds:0,omitted:0,oversized:0,firstPerson:0,
     shorter:0,withinLimit:0,sourceChars:0,outputChars:0,factTargets:0,factChecks:0,reversalFlags:0}
-  const sleep={...mapping},reframe={...mapping}
+  const sleep={...mapping},reframe={...mapping,addedPlans:0}
   const generalize={total:0,withinLimit:0,plainSentence:0,declined:0}
   const spontaneous={total:0,validLength:0,falseCompletion:0,serviceTone:0}
   for (const row of rows) {

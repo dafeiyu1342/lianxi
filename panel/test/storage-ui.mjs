@@ -18,14 +18,14 @@ const healthy=()=>({ok:true,audit:{ok:true,checkedAt:at},snapshot:{lastSavedAt:a
   ]}})
 test.afterEach(()=>React.unmountAll())
 
-async function fixture(owner=true){
+async function fixture(owner=true,staleOwnerReply=false){
   React.resetInstances()
   let factory,Settings,dictionary,tree,emit,language='zh',revision=10
   const requests=[],timers=[],config={engineEnabled:true,backupEnabled:true,backupIntervalHours:12,backupSlots:3}
   const doc={head:{appendChild:noop},querySelector:()=>null,createElement:()=>({dataset:{}}),addEventListener:noop,removeEventListener:noop}
   class Events{addEventListener(k,f){if(k==='message')emit=f}close(){}}
   const fetch=async (path,init)=>{
-    if(path.endsWith('/config'))return Response.json({ok:true,config,configRevision:revision,secret:owner?{configured:false}:null})
+    if(path.endsWith('/config'))return Response.json({ok:true,config,configRevision:revision,secret:owner||staleOwnerReply?{configured:false}:null})
     if(path.endsWith('/models'))return Response.json({ok:true,providers:[]})
     const gate=Promise.withResolvers()
     requests.push({path,init,...gate})
@@ -196,6 +196,25 @@ test('配置变化、离开、撤权与卸载丢弃迟到结果，重新检查�
       assert.equal(f.requests.length,1)
     }
   }
+})
+
+test('已收到降权状态时，旧身份的配置响应不能重新展示私有设置',async()=>{
+  const f=await fixture(true,true)
+  f.frame()
+  await f.open()
+  await f.click(f.check())
+  f.frame(null,false)
+  await f.settle()
+  assert.equal(f.find('group','backup'),undefined)
+  assert.equal(f.find('setting-link','diagnostics'),undefined)
+  await f.respond()
+  assert.equal(f.find('storage','result'),undefined)
+  f.frame(null,true)
+  await f.settle()
+  assert.ok(f.find('setting-link','backup'))
+  await f.open()
+  assert.equal(f.find('storage','result'),undefined)
+  assert.equal(f.requests.length,1)
 })
 
 test('检测清单损坏或请求失败时不保留旧结论，显式重查可恢复',async()=>{

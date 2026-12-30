@@ -10952,6 +10952,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         configRequest.current = null
         checkingReset.current = null
         if (result.ok === true) {
+          // 已收到带版本的非主人状态时，配置响应不能单独恢复主人权限。
+          if (lastOwner.current===false && configRevisionRef.current!==null && result.secret) return
           if (Number.isSafeInteger(result.configRevision) && result.configRevision < configRevisionRef.current) {
             // 首帧可能在初次 GET 途中到达，此时还没有其他读取接替它。
             if (previous !== configRevisionRef.current) return load()
@@ -11002,6 +11004,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (roleChanged && !ownerFrame) {
             setNotice(null)
             setDayUsage(null)
+            setCheckedRevision(null)
             boundKeys.current = {}
             setEditingTargets({})
             setModelStatus(null)

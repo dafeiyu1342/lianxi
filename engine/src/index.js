@@ -100,7 +100,7 @@ export function boot(options = {}) {
 export { createBrain }
 
 // 直接运行（`node src/index.js` / `npm start`）时独立启动；被别处 import（面板、测试）时不会自动启动。
-// 收到 SIGINT / SIGTERM：停主循环、存最后一份快照、正常退出（退出码 0）。
+// 收到 SIGINT / SIGTERM 时先释放写锁。末次快照未确认时返回非零退出码。
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const running = boot()
   let stopping = false
@@ -108,8 +108,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (stopping) return
     stopping = true
     const saved = running.stop()
-    console.log('[lianxi] 收到 ' + signal + (saved ? '：已存快照并停止' : '：已停止，未写入新快照'))
-    process.exit(0)
+    console.log('[lianxi] 收到 ' + signal + (saved ? '：已存快照并停止' : '：已停止，未能确认停机快照'))
+    process.exit(saved ? 0 : 1)
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))

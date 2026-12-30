@@ -1,0 +1,60 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,mkdirSync,writeFileSync,readdirSync,readFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join,resolve} from 'node:path'
+import {spawnSync} from 'node:child_process'
+import {boot} from '../engine/src/index.js'
+
+const config={modelEnabled:false,chatAutoConnect:false,embedMode:'off',speakEnabled:false,
+  localDrawingEnabled:false,museEnabled:false,sleepEnabled:false,backupEnabled:false}
+
+for(const entry of ['engine/src/index.js','engine/scripts/soak-live.mjs']) {
+  test(entry+' 停机快照失败要让调用者知道，保留上一份并释放写锁',t=>{
+    const root=mkdtempSync(join(tmpdir(),'lx-storage-'))
+    t.after(()=>rmSync(root,{recursive:true,force:true}))
+    const dataRoot=join(root,'data')
+    mkdirSync(dataRoot)
+    writeFileSync(join(dataRoot,'config.json'),JSON.stringify(config))
+    const first=boot({dataRoot})
+    assert.equal(first.stop(),true)
+    const snapshots=join(dataRoot,'snapshots')
+    const [saved]=readdirSync(snapshots)
+    const original=readFileSync(join(snapshots,saved))
+    const hook=join(root,'stop-hook.mjs')
+    writeFileSync(hook,[
+      "import fs from 'node:fs'",
+      "import {syncBuiltinESMExports} from 'node:module'",
+      "const write=fs.writeFileSync",
+      "fs.writeFileSync=function(file,...args){",
+      "  if(process.env.BLOCK_WRITE==='yes' && String(file).endsWith('.json.tmp'))",
+      "    throw Object.assign(new Error('synthetic storage failure'),{code:'ENOSPC'})",
+      "  return write.call(this,file,...args)",
+      "}",
+      "syncBuiltinESMExports()",
+      "process.on('newListener',event=>{",
+      "  if(event==='SIGTERM') setImmediate(()=>process.kill(process.pid,'SIGTERM'))",
+      "})",
+    ].join('\n'))
+    const run=block=>spawnSync(process.execPath,['--import',hook,resolve(import.meta.dirname,'..',entry)],{
+      cwd:root,timeout:15000,encoding:'utf8',env:{HOME:root,LIANXI_DATA_ROOT:dataRoot,SOAK_ROOT:root,
+        SOAK_NO_FEED:'1',SOAK_AUTO_SEC:'0',BLOCK_WRITE:block,LANG:'C.UTF-8',NODE_NO_WARNINGS:'1'},
+    })
+    const failed=run('yes')
+    assert.ifError(failed.error)
+    assert.equal(failed.status,1,failed.stderr)
+    assert.match(failed.stderr,/停机快照/)
+    assert.deepEqual(readdirSync(snapshots),[saved])
+    assert.deepEqual(readFileSync(join(snapshots,saved)),original)
+    const good=run('no')
+    assert.ifError(good.error)
+    assert.equal(good.status,0,good.stderr)
+    assert.equal(readdirSync(snapshots).length,2)
+    if(entry.endsWith('soak-live.mjs')) {
+      const rows=readFileSync(join(dataRoot,'soak-metrics.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
+      assert.deepEqual(rows.filter(row=>Object.hasOwn(row,'stopSaved')).map(row=>row.stopSaved),[false,true])
+    }
+    const reopened=boot({dataRoot})
+    try {assert.equal(reopened.restored.ok,true)} finally {assert.equal(reopened.stop(),true)}
+  })
+}

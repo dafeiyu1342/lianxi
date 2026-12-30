@@ -212,8 +212,8 @@ function metric() {
   loopDelay.reset()
   return row
 }
-function writeMetric() {
-  try { appendFileSync(METRICS, JSON.stringify(metric()) + '\n') } catch (e) { noteErr('metric', e) }
+function writeMetric(row) {
+  try { appendFileSync(METRICS, JSON.stringify(row === undefined ? metric() : row) + '\n') } catch (e) { noteErr('metric', e) }
 }
 writeMetric()
 const metricTimer = setInterval(writeMetric, METRIC_EVERY_MS)
@@ -225,9 +225,12 @@ function shutdown(signal) {
   log(`收到 ${signal}：停主循环、存最后一份快照`)
   clearInterval(metricTimer)
   if (feedTimer) clearTimeout(feedTimer)
-  writeMetric()
-  try { running.stop() } catch (e) { noteErr('stop', e) }
-  process.exit(errors || running.heartbeatErrors() ? 1 : 0)
+  // 关库前采集最后一帧，待实际停机结果返回后再写，采集失败也必须关库。
+  let final, saved = false
+  try { final=metric() } catch (e) { noteErr('metric', e) }
+  try { saved=running.stop() } catch (e) { noteErr('stop', e) }
+  if (final) writeMetric({...final,errors,stopSaved:saved})
+  process.exit(!saved || errors || running.heartbeatErrors() ? 1 : 0)
 }
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))

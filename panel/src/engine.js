@@ -649,6 +649,7 @@ export class EngineHost {
           resetContinuity=['engineEnabled','stateInjectEnabled','feelEnabled','liveMoodEnabled','workModeEnabled',
             'auditEnabled','quietStart','quietEnd','timezone'].some(k=>original[k]!==next[k])
           if (resetContinuity) this.brain.clearContinuityEvidence?.()
+          if (!next.engineEnabled || !next.speakEnabled || next.workModeEnabled) this.brain.revokeSpeak?.()
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
@@ -698,7 +699,9 @@ export class EngineHost {
       }
       if (!live.engineEnabled) this.brain.interruptSleep?.()
       else if (original.sleepEnabled && !live.sleepEnabled) this.brain.interruptSleep?.({alarmOnly:true})
-      if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) this.brain.interruptSpeak?.()
+      if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) {
+        this.brain.interruptSpeak?.({revoked:typeof this.brain.revokeSpeak==='function'})
+      }
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
       else if ((original.autoEssayEnabled && !live.autoEssayEnabled) || (original.museEnabled && !live.museEnabled)) {

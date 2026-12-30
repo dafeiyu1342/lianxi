@@ -1958,7 +1958,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     withdrawMedia, hasMediaRecall,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
-    beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
+    revokeSpeak:speech.revokeSpeak,beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     continuityHint,revokeContinuity:continuity.revoke,clearContinuityEvidence:continuity.clearEvidence,
     creationQuery,creationHint,revokeCreationReferences,

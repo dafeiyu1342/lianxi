@@ -17,14 +17,19 @@ export function createProactiveContact({
 
   let generating = null
   let handed = null
-  function interruptSpeak() {
+  // 先与面板配置一同提交，再中止内存中的任务。回滚不得提前丢弃原队列或交接权。
+  function revokeSpeak() {
+    outreach.clearAttribution()
+    outreach.delivery.cancelDrafts()
+  }
+  function interruptSpeak({revoked=false}={}) {
     generating?.abort()
     if (lifetime.signal.aborted || !config.engineEnabled || !config.speakEnabled || config.workModeEnabled) {
       handed = null
       speakQueue.length=0
-      if (store.isOpen!==false) {
-        if (!lifetime.signal.aborted) outreach.clearAttribution()
-        outreach.delivery.cancelDrafts()
+      if (!revoked && store.isOpen!==false) {
+        if (lifetime.signal.aborted) outreach.delivery.cancelDrafts()
+        else revokeSpeak()
       }
     }
   }
@@ -358,7 +363,7 @@ export function createProactiveContact({
   return {
     get generating() { return generating!==null },
     handedRequest:windowId=>handed?.windowId===windowId ? handed.requestId : null,
-    onContact, maybeSpeak, interruptSpeak, watchSpeakTargets, canSpeak, enqueueSpeak, speakIntent,
+    onContact, maybeSpeak, interruptSpeak, revokeSpeak, watchSpeakTargets, canSpeak, enqueueSpeak, speakIntent,
     beginSpeak, admitSpeak, canTransmitSpeak, acceptSpeak, reportSpeak, pendingSpeak, putDownSpeak,
   }
 }

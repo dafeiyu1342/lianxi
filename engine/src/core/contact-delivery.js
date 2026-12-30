@@ -107,6 +107,9 @@ export function createDelivery({ store, now, diagnostics }) {
   // 草稿可能正在适配器手中等待离线窗口，按未移交阶段撤销，不消费原始约定。
   function cancelDrafts() {
     store.prepare("UPDATE contact_delivery SET phase='cancelled', updated=? WHERE phase IN ('generating','generated')").run(now())
+    if (store.prepare("SELECT 1 FROM contact_delivery WHERE phase IN ('generating','generated') LIMIT 1").get()) {
+      throw Error('待发草稿未全部撤销')
+    }
   }
   function markUnknown(at) {
     const {changes}=expire.run(at,at-SPEAK_TTL)

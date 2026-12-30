@@ -46,8 +46,65 @@ function fixture(t,settings={}) {
       Object.assign(host,{brain:b,configModule})
       return host.saveConfig(patch,{actor:'owner'})
     },
-    restart(){assert.ok(service.stop());service=open();b=service.brain;assert.ok(service.restored.ok)}}
+    restart(patch){
+      assert.ok(service.stop())
+      if(patch)configModule.saveConfig(patch,root)
+      service=open()
+      b=service.brain
+      assert.ok(service.restored.ok)
+    }}
 }
+
+for(const key of ['speakEnabled','engineEnabled','workModeEnabled']){
+  test('停机改为禁止主动联系，重启再授权仍不恢复旧回应资格 '+key,async t=>{
+    const f=fixture(t)
+    const {id}=await f.handed()
+    const value=f.b.config[key]
+    assert.ok(f.proof())
+    f.restart({[key]:!value})
+    assert.equal(f.b.config[key],!value)
+    assert.equal(f.proof(),undefined)
+    f.save({[key]:value})
+    assert.equal(f.b.reportSpeak(id,A,'sent'),true)
+    assert.equal(f.b.self.snapshot().pending,0)
+    await f.send('unrelated','接下来聊点别的')
+    assert.equal(f.b.self.snapshot().agency.some(row=>row.name==='reach'),false)
+    assert.equal(f.b.readDiagnostics().days[0].delivery.sent,1)
+  })
+}
+
+for (const failure of ["ABORT,'synthetic'","IGNORE"]) {
+  test('面板停用时旧回应资格清除失败，配置和许可同时回滚 '+failure,async t=>{
+    const f=fixture(t)
+    const row=await f.handed()
+    const prior=f.proof()
+    f.b.store.exec("CREATE TEMP TRIGGER blocked BEFORE DELETE ON meta WHEN OLD.key='outreach:attribution' BEGIN SELECT RAISE("+failure+"); END")
+    assert.throws(()=>f.save({speakEnabled:false}),/config-save-failed/)
+    assert.equal(f.b.config.speakEnabled,true)
+    assert.equal(f.proof(),prior)
+    assert.equal(f.b.canTransmitSpeak(row.id,A,row.revision),true)
+    f.restart()
+    assert.equal(f.b.config.speakEnabled,true)
+    assert.equal(f.proof(),prior)
+    f.save({speakEnabled:false})
+    f.save({speakEnabled:true})
+    assert.equal(f.b.reportSpeak(row.id,A,'delivered'),true)
+    assert.equal(f.b.self.snapshot().pending,0)
+  })
+}
+
+for (const failure of ["ABORT,'synthetic'","IGNORE"]) test('撤销草稿失败时保留原配置和移交权 '+failure,async t=>{
+  const f=fixture(t)
+  const row=await f.draft()
+  f.b.store.exec("CREATE TEMP TRIGGER blocked BEFORE UPDATE ON contact_delivery WHEN NEW.phase='cancelled' BEGIN SELECT RAISE("+failure+"); END")
+  assert.throws(()=>f.save({speakEnabled:false}),/config-save-failed/)
+  assert.equal(f.b.config.speakEnabled,true)
+  assert.equal(f.b.speakStatus(row.id,A).state,'generated')
+  f.b.store.exec('DROP TRIGGER blocked')
+  f.save({speakEnabled:false})
+  assert.equal(f.b.speakStatus(row.id,A).state,'cancelled')
+  assert.equal(f.b.beginSpeak(row),false)
+})
 
 for(const phase of ['new','withdraw','closed','changed','cancel','forbid','off','work','legacy','invalid']){
   test('迟到回执如实入账，但旧联系不能重新等待回应 '+phase,async t=>{

@@ -300,6 +300,12 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     AND phase IN ('submitting','queued','processing','output','unknown')`)
   const savedProofs = store.prepare('SELECT value FROM meta WHERE key=? AND json_valid(value)')
   const clearProofs = store.prepare('DELETE FROM meta WHERE key=?')
+  function clearAttribution() {
+    clearProofs.run(ATTRIBUTION)
+    if (getMeta(store,ATTRIBUTION)!==null) throw Error('无法清除联系归因')
+  }
+  // 也覆盖停机期间修改配置、以及旧版本在配置提交后异常退出的情况。
+  if (config.engineEnabled===false || config.speakEnabled===false || config.workModeEnabled) clearAttribution()
   function attribution(id, proof, revoked) {
     const row = savedProofs.get(ATTRIBUTION)
     if (!proof && !row) return null
@@ -316,7 +322,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       const value = JSON.stringify(keep)
       setMeta(store,ATTRIBUTION,value)
       if (getMeta(store,ATTRIBUTION)!==value) throw Error('无法登记联系归因')
-    } else clearProofs.run(ATTRIBUTION)
+    } else clearAttribution()
     return before?.[key]
   }
 
@@ -378,7 +384,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   }
 
   return { observe, next, reconcile, refreshSchedule:schedule, retireClosed, delivery, begin, cooling, report,
-    clearAttribution:()=>clearProofs.run(ATTRIBUTION),
+    clearAttribution,
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

@@ -50,6 +50,18 @@
 
 ## 同版修订验证
 
+### 快照、技能与陪伴
+
+以 `3f0fb99` 为同版对照。快照仍同步写入临时文件后原子改名。浮现状态直接分块，整份和增量按 UTF-8 字节数分配缓冲区。重启后首次清理只用标准 v2 文件头判断保留的增量依赖哪份整份，旧版或不同字段顺序会顺序读完。读取依赖失败时暂停本次清理，保留新快照并显示清理告警。真正恢复时仍读取并核对完整内容。
+
+Node 22.13、24.24 各比较 240 份新旧快照，覆盖中文、跨块变更、空增量、移除数组和时钟回拨。各组文件字节、保留清单和恢复结果一致。针对性测试还模拟了旧格式顺序读取、清理被拒绝和停机写盘失败。大快照仍可能短时阻塞，面板状态请求的排队时间不能用于估算外部模型回复速度。
+
+技能与心境同时进入回答时，按当轮要求区分先听后答、先给结论、只说一步和完整列出。已解除的难过不重复套用旧安慰，表达仍有顾虑时可继续倾听。明确不追问与仍需帮助可以并存。告别只约束当轮语气，不擅自认定摩擦已经解决。
+
+用真实引擎、合成纠正及本地服务桩检查主动采纳、复盘、撤回、重启和关联变化。27 条输入分别放入原私聊、已绑定的另一私聊、未绑定私聊和群聊。两版 Node 各 108 次检查，其余三个窗口均未收到原窗技能。自然语言用例核对的是当轮给模型的参考与限制，最终措辞仍需真实对话验证。
+
+### 前一批同版修订
+
 以较早的 `6ae7a04` 为参照，Node 22.13 和 24.24 的本地模型桩各跑 25 种场景。交替前调、回拨时钟时，同一渠道的自动探测从 5 次降为 1 次。推理数量与上报总量矛盾时，截断结果不再额外重试。正常截断仍最多重试一次。跨午夜重试按实际发出日期各扣一次。以上只能说明本机请求次数与额度，未读取服务商账单。
 
 两版 Node 的隔离 Chrome 共验证 50 个中英文场景。62 次手动检查对应 62 次备份读取，打开设置和状态推送没有额外触发读取。分别模拟一份备份短时不可读和元数据损坏，检查后目录没有发生轮换。另用三槽、强制中断、只读和写入空间不足等合成用例核对恢复路径。收到权限降级的状态后，仅有旧配置回包不会恢复主人入口。
@@ -90,6 +102,8 @@
 ```sh
 npm run check
 node scripts/check-engine.mjs
+node --test engine/src/core/snapshot-incremental.test.js engine/src/core/skill-*.test.js \
+  engine/test/companion-boundaries.test.js tests/skill-cycle.test.mjs tests/companion-calibration.test.mjs
 node --test engine/test/background-cost.test.js engine/test/contact-attribution.test.js \
   engine/test/storage-health.test.js engine/src/core/rolling-backup.test.js \
   tests/runtime-storage.test.mjs tests/restore-backup.test.mjs panel/test/storage-ui.mjs

@@ -198,6 +198,8 @@ test('接通失败后仅同源所有者可读短码，状态与推送不发请�
   }
   for (const [peer,headers,code] of [
     [TEST_OWNER,{},'rate_limit'],[member,{},undefined],[TEST_OWNER,{'sec-fetch-site':'cross-site'},undefined],
+    [TEST_OWNER,{host:'panel.test',origin:'http://panel.test','sec-fetch-site':'same-origin'},'rate_limit'],
+    [TEST_OWNER,{host:'panel.test',origin:'http://127.0.0.1'},undefined],
     [TEST_OWNER,{origin:'https://other.invalid'},undefined],[{...TEST_OWNER,principal:null},{},undefined],
   ]) {
     for (const m of [await status(peer,headers),firstFrame(peer,headers)]) {

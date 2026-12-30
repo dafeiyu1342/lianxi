@@ -408,17 +408,13 @@ function owner(peer) {
   return peer?.principal?.kind === 'owner' && !peer.signal?.aborted
 }
 function sameOrigin(req) {
-  if (req?.headers instanceof Headers) {
-    const site = req.headers.get('sec-fetch-site')
-    const origin = req.headers.get('origin')
-    return (site === null || site === 'same-origin' || site === 'none') &&
-      (origin === null || origin === new URL(req.url).origin)
-  }
-  const site = req.headers?.['sec-fetch-site']
+  // 宿主把资源请求的 URL 解析到占位域名，实际主机只保留在 Host 头中。
+  const headers = req.headers instanceof Headers ? Object.fromEntries(req.headers) : req.headers
+  const site = headers?.['sec-fetch-site']
   if (site !== undefined && site !== 'same-origin' && site !== 'none') return false
-  const origin = req.headers?.origin
+  const origin = headers?.origin
   if (origin === undefined) return true // 命令行客户端及部分同源 GET 不发送 Origin。
-  const host = req.headers?.host
+  const host = headers?.host
   if (typeof origin !== 'string' || typeof host !== 'string' || !host) return false
   try {
     const url = new URL(origin)

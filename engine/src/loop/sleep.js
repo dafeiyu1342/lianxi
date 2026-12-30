@@ -853,7 +853,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
             if (Object.hasOwn(r, node.id) && typeof r[node.id] === 'string') {
               const view = r[node.id].trim()
               if (view.length > 200) retry = true
-              else if (view && !addsTimedAction(textOf(node.source),view)) views.set(node.id, view)
+              else if (view && !addsTimedAction(node.node.raw || node.text,view)) views.set(node.id, view)
             }
           }
         }

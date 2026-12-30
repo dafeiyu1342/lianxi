@@ -18,6 +18,7 @@
 
 import { mkdirSync, writeFileSync, readdirSync, statSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { dateIn } from '../src/core/tz.js'
 import { join } from 'node:path'
@@ -198,6 +199,8 @@ for (let d = 0; d < DAYS; d++) {
       const t = hr()
       await brain.tickAll({ at: V })
       tickMs.push(hr() - t)
+      // 分段整理在事件循环的下一轮继续。只等待微任务会把第一次闹钟挂到整场模拟结束。
+      await yieldTurn()
     } catch (err) { noteError('tick', err) }
 
     // 采样（每 10 虚拟分钟）

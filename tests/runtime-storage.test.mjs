@@ -97,6 +97,8 @@ for(const blocked of [false,true]) test('虚拟长测核对收件和回复编号
   const {summary}=JSON.parse(readFileSync(join(root,'soak-report.json'),'utf8'))
   assert.equal(summary.restore.ok,!blocked)
   assert.equal(summary.received,42)
+  assert.ok(summary.sleeps.total>0,'分段整理必须有机会在虚拟时钟下执行')
+  assert.equal(summary.sleeps.daysWithNone,0)
   const db=new DatabaseSync(join(dataRoot,'state.db'),{readOnly:true})
   try {
     assert.equal(db.prepare('SELECT count(DISTINCT event_key) n FROM experiences').get().n,summary.received)

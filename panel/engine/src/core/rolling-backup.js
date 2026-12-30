@@ -195,17 +195,30 @@ export function createRollingBackup({ dataRoot, slots = 3, store = null, checkpo
   /** ok 表示存在槽位目录，valid 表示元数据与数据库文件初检通过。 */
   function list({strict=false}={}) {
     const slotCount = resolveSlots()
-    const root = lstatSync(backupRoot, { throwIfNoEntry: false })
+    let root
+    try { root=lstatSync(backupRoot,{throwIfNoEntry:false}) }
+    catch (error) {
+      if (strict) throw error
+      return Array.from({length:slotCount},(_,slot)=>({slot,at:null,ok:false,valid:false,dir:slotDir(slot),unreadable:true}))
+    }
     const out = []
     let pending
     for (let i = 0; i < slotCount; i++) {
       let entry=root?.isDirectory() ? inspectBackupSlot(slotDir(i),metaFile(i),i,{strict})
         : {slot:i, at:null, ok:false, valid:false, dir:slotDir(i)}
       // 轮换中断时仅承认与正式外部回执匹配的上一份，从不采用未提交的 next。
-      if (!entry.valid && !entry.unreadable && root?.isDirectory() && lstatSync(metaFile(i),{throwIfNoEntry:false})?.isFile()) {
-        pending ??= readdirSync(backupRoot,{withFileTypes:true}).filter(e=>
-          e.isDirectory() && /^\.writing-[a-zA-Z0-9]{6}$/.test(e.name))
-        for (const e of pending) {
+      if (!entry.valid && !entry.unreadable && root?.isDirectory()) {
+        if (pending===undefined) {
+          try {
+            pending=readdirSync(backupRoot,{withFileTypes:true}).filter(e=>
+              e.isDirectory() && /^\.writing-[a-zA-Z0-9]{6}$/.test(e.name))
+          } catch (error) {
+            if (strict) throw error
+            pending=null
+          }
+        }
+        if (pending===null) entry.unreadable=true
+        else for (const e of pending) {
           const old=inspectBackupSlot(join(backupRoot,e.name,'previous'),metaFile(i),i,{strict})
           if (old.valid || old.unreadable) {entry=old;break}
         }

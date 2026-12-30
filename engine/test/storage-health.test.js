@@ -196,6 +196,33 @@ for (const recovering of [false,true]) test('临时读不到健康槽时不得�
   assert.equal(b.store.prepare("SELECT value FROM meta WHERE key='rolling_backup_prepared'").get(),undefined)
 })
 
+for (const fault of ['root','listing','receipt']) test('轮换中断后巡检不可读的旧槽仍可查看快照和其他检查 '+fault,async t=>{
+  const f=fixture(t)
+  for (let i=0;i<3;i++) await f.advance(60*minute)
+  const dir=f.root+'.backup',prior=f.brain.ops().backup.slots
+  const previous=join(mkdtempSync(join(dir,'.writing-')),'previous')
+  renameSync(join(dir,'slot-2'),previous)
+  assert.deepEqual(f.brain.ops().backup.slots,prior)
+  const method=fault==='listing'?'readdirSync':'lstatSync', original=fs[method]
+  const target=fault==='receipt'?join(dir,'slot-2.meta.json'):dir
+  const stub=t.mock.method(fs,method,(path,...args)=>{
+    if(path===target)throw Object.assign(Error('private '+path),{code:'EIO'})
+    return original(path,...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    await f.advance(60*minute)
+    const r=f.brain.ops()
+    assert.equal(r.backup.problem.reason,'write')
+    assert.equal(r.backup.slots.filter(s=>s.unreadable).length,fault==='root'?3:1)
+    if(fault!=='root')assert.deepEqual(r.backup.slots.slice(0,2),prior.slice(0,2))
+    assert.equal(r.audit.ok,true)
+    assert.equal(r.snapshot.failures,0)
+    assert.ok(!JSON.stringify(r).includes(target))
+  } finally {stub.mock.restore();syncBuiltinESMExports()}
+  assert.deepEqual(f.brain.ops().backup.slots,prior)
+})
+
 test('数据库头短读时暂缓轮换，元数据确实损坏时可重新使用坏槽',async t=>{
   const f=fixture(t)
   for (let i=0;i<3;i++) await f.advance(60*minute)

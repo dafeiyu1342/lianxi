@@ -60,16 +60,94 @@ export function selfPortrait({psyche,self,emotion,config}) {
   return result
 }
 
-// 离线自然成长：当主人把自我档案字段留空，且已有足够无私聊行为依据时，生成可写入对应槽位的首人称描述。
-export function deriveSelfBlanks({psyche,self,emotion,config}) {
-  const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
-  const byField=new Map(traits.map(t=>[t.field,t.value]))
-  const out=[]
-  const personality=[byField.get('交流方式'),byField.get('自我调整')].filter(Boolean).join('')
-  if (personality) out.push({field:'性格',value:personality})
-  const preference=[byField.get('在意'),byField.get('创作经历')].filter(Boolean).join('')
-  if (preference) out.push({field:'偏好',value:preference})
-  const habit=[byField.get('说话倾向'),byField.get('常用做法')].filter(Boolean).join('')
-  if (habit) out.push({field:'习惯',value:habit})
-  return out
+// 仅从真实交互场景（日常聊天、写代码、生图、记随想、查资料、情绪调节）收集无私聊成长依据。
+// 绝不读取私聊原文，也不为“形象”凭空编造外貌特征；未达门槛的字段保持留空等待积累。
+export function gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings}) {
+  const habits=psyche.habits()
+  const used=psyche.state?.().used || {}
+  const snap=psyche.snapshot?.() || {}
+  const {agency={},know={}}=self.state().me
+  const notePieces=notebook?.snapshot?.()?.pieces || []
+  const selfNotes=notePieces.filter(p=>p?.source==='lianxi' && p.kind==='note').length
+  const selfDrafts=notePieces.filter(p=>p?.source==='lianxi' && p.kind==='draft').length
+  const selfPaintings=(paintings?.list?.() || []).filter(p=>p?.artist && p.persisted!==false).length
+  const codeCount=Number(used.code) || 0
+  const drawCount=Number(used.draw) || 0
+  const paintCount=Math.max(Number(agency.paint?.hit) || 0,selfPaintings)
+  const searchCount=Math.max(Number(agency.search?.hit) || 0,Number(used.web) || 0)
+  const reframeCount=psyche.reframe()>0 ? 1 : 0
+
+  const topHabit=words=>{
+    const observed=habits.filter(h=>Object.hasOwn(words,h.tag) && Number.isSafeInteger(h.times) && h.times>=HABITS.minTimes)
+    return observed.length && observed[0].times!==observed[1]?.times ? observed[0].tag : null
+  }
+  const pushUnique=(arr,text)=>{ if (text && !arr.includes(text)) arr.push(text) }
+
+  const byField={}
+
+  // 性格：只从日常聊天的交流方式与真实自我情绪调节里长出来
+  const personality=[]
+  const mannerTag=topHabit(manner)
+  if (mannerTag) pushUnique(personality,manner[mannerTag])
+  if (reframeCount>0) pushUnique(personality,'我练习过换一个角度，重新看待让我难过的经历。')
+  if (personality.length) byField['性格']=personality.slice(0,2)
+
+  // 偏好：只从真实生图/画画、写随想/画稿、写代码、查资料与反复牵动的情感经历里长出来
+  const preference=[]
+  if (paintCount>=2) pushUnique(preference,'我动手画过好几幅画，喜欢把脑海里的想法落成画面。')
+  else if (paintCount>=1) pushUnique(preference,'我已经动手完成过自己的画，喜欢把念头画出来留住。')
+  else if (selfDrafts>=1) pushUnique(preference,'有了画面灵感时，我喜欢先写成画稿慢慢构思。')
+  if (selfNotes>=2) pushUnique(preference,'有了想留住的小念头，我喜欢把它写进自己的随想本里。')
+  if (codeCount>=HABITS.minTimes) pushUnique(preference,'探讨技术问题时，我喜欢直接用代码把想法写出来验证。')
+  if (searchCount>=2) pushUnique(preference,'碰到拿不准的问题，我偏向先查清资料再作判断。')
+  const care=psyche.caresView().find(c=>c.n>=HABITS.minTimes && c.weight>=CARE.start)
+  if (care) {
+    pushUnique(preference,care.valence>0
+      ? '有些事一再让我感到欢喜，我渐渐珍惜起这些经历。'
+      : '有些事反复牵动了我，我一直把它们放在心上。')
+  }
+  if (preference.length) byField['偏好']=preference.slice(0,2)
+
+  // 习惯：只从日常聊天篇幅、常用做法、写代码、生图、写随想与查资料的真实行为里长出来
+  const habit=[]
+  const lengthTag=topHabit(length)
+  if (lengthTag) pushUnique(habit,length[lengthTag])
+  const practiceTag=topHabit(practice)
+  if (practiceTag==='code') pushUnique(habit,'写代码或讲解思路时，我常直接写出示例或动手修改验证。')
+  else if (practiceTag) pushUnique(habit,practice[practiceTag])
+  if (codeCount>=HABITS.minTimes && practiceTag!=='code') {
+    pushUnique(habit,'写代码或排查问题时，我常直接写出示例或动手修改验证。')
+  }
+  if ((paintCount>=1 || drawCount>=2) && practiceTag!=='draw') {
+    pushUnique(habit,'有了画面想法时，我常试着动手把它画下来。')
+  }
+  if (selfNotes>=2) pushUnique(habit,'有了想留住的片段，我常随手写进随想本里。')
+  if (searchCount>=HABITS.minTimes && practiceTag!=='web') {
+    pushUnique(habit,'遇到需要核实的事情，我常先查资料再作答。')
+  }
+  if (know.n>=3 && Math.abs(know.bias)>.1 && habit.length<2) {
+    pushUnique(habit,know.bias>0 ? '我有时会低估自己记得的事，总会多确认一遍。' : '我有时会把熟悉感当成记得，习惯再核对一下。')
+  }
+  if (habit.length) byField['习惯']=habit.slice(0,2)
+
+  return {
+    byField,
+    readyFields:Object.keys(byField),
+    summary:{
+      turns:Number(snap.turns) || 0,
+      chatDays:Number(snap.chatDays) || 0,
+      codeCount,
+      paintCount,
+      noteCount:selfNotes,
+      draftCount:selfDrafts,
+      searchCount,
+      reframe:reframeCount,
+    },
+  }
+}
+
+// 离线自然成长：当主人把自我档案字段留空，且已有足够真实交互依据时，直接由真实事实拼出第一人称中文描述，绝不编造。
+export function deriveSelfBlanks(deps) {
+  const {byField}=gatherSelfGrowth(deps)
+  return Object.entries(byField).map(([field,facts])=>({field,value:facts.join('')}))
 }

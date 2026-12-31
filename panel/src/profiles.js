@@ -1,6 +1,6 @@
 // 只向同源所有者提供。正文不放进 URL、通用状态或通知。
 const statuses = new Map([
-  ['stale',409],['conflict',409],['unchanged',409],['audit',409],['limit',409],['busy',409],['disabled',409],
+  ['stale',409],['conflict',409],['unchanged',409],['audit',409],['limit',409],['busy',409],['disabled',409],['insufficient-evidence',409],
   ['invalid-input',400],['unsafe',400],['not-found',404],['forbidden',403],
   ['budget',429],['bad-response',502],['not-connected',503],['unavailable',503],['timeout',504],['cancelled',499],
 ])

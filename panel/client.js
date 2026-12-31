@@ -1198,18 +1198,26 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.title': '档案册',
       'selfSetup.title': '认识 {name}',
       'selfSetup.edit': '编辑自我档案与名称',
-      'selfSetup.hint': '这里只作告知，不用强制填写。可以自定义名称，也可以全部或部分留空，让 {name} 自己在之后的相处与成长里慢慢写，随时能在档案册调整。',
+      'selfSetup.hint': '这里只作告知，不用强制填写。可自定义名称，也可单独或全部留空——性格、偏好、习惯会从日常聊天、写代码、生图等真实互动中自己慢慢长出来，绝不凭空编造。',
       'selfSetup.fixed': '当前身份',
       'selfSetup.name': '自定义名称',
       'selfSetup.nameHint': '留空默认使用「鲢汐」（1–24 字）',
       'selfSetup.nameInvalid': '名称须为 1–24 字单行文本，不能含特殊符号或系统指令字样。',
-      'selfSetup.blankHint': '可留空，留空后由 {name} 自己慢慢写',
+      'selfSetup.blankHint': '可留空；会在日常相处与真实互动中慢慢长出来',
+      'selfSetup.blankHint.形象': '可留空；不会凭空编造外貌，可随时手填或搭配自定义形象',
+      'selfSetup.blankHint.性格': '可留空；会在日常聊天与相处回应中自己慢慢长出来',
+      'selfSetup.blankHint.偏好': '可留空；会在生图、写随想、写代码和日常相处中慢慢长出来',
+      'selfSetup.blankHint.习惯': '可留空；会在日常聊天、写代码、生图和查资料的真实互动中长出来',
+      'selfSetup.leaveField': '留空自长',
+      'selfSetup.restoreField': '恢复原内容',
+      'selfSetup.blankTag': '已留空 · 相处中自长',
+      'selfSetup.blankAppearanceTag': '已留空 · 不编造外貌',
       'selfSetup.形象': '形象',
       'selfSetup.性格': '性格',
       'selfSetup.偏好': '偏好',
       'selfSetup.习惯': '习惯',
       'selfSetup.skip': '知道了',
-      'selfSetup.leaveBlank': '留空让 TA 自己写',
+      'selfSetup.leaveBlank': '全部留空自长',
       'selfSetup.clearAll': '全部留空',
       'selfSetup.default': '使用默认档案',
       'selfSetup.save': '保存设置',
@@ -1233,11 +1241,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.earlier': '早期整理',
       'profiles.earlierHelp': '旧记录按原样保留，仅供查阅。',
       'profiles.portrait': '{name} 的自我描述',
-      'profiles.selfBlankNote': '以下项目当前留空，等待 {name} 自己慢慢写：{fields}',
-      'profiles.selfWrite': '让 {name} 自己写',
-      'profiles.selfWriteTitle': '让 {name} 自己填写留空的自我档案？',
-      'profiles.selfWriteHelp': '只使用当前名称、已有自我设定和无私聊行为特点补全留空字段，不发送聊天原文或用户资料。接通对话模型时计 1 次日常与走神额度，可能收费；离线时若有足够成长依据则本地补全。',
-      'profiles.selfWriteConfirm': '开始写作',
+      'profiles.selfBlankNote': '以下留空项目将从日常聊天、写代码、生图等真实互动中慢慢长出：{fields}',
+      'profiles.selfBlankReady': '已从真实互动中积累足够依据，可写入档案：{fields}',
+      'profiles.selfBlankWaiting': '正在真实互动中积累，暂不编造：{fields}',
+      'profiles.selfBlankAppearance': '「形象」不会凭空编造外貌，可随时手填或在形象相册导入自定义形象。',
+      'profiles.selfWrite': '按相处记录写入',
+      'profiles.selfWriteWaiting': '等待更多互动积累',
+      'profiles.selfWriteTitle': '按真实相处记录整理 {name} 的自我档案？',
+      'profiles.selfWriteHelp': '只根据日常聊天、写代码、生图、写随想等真实互动依据整理已达标的留空项，绝不凭空编造，也不发送私聊原文或用户资料。接通对话模型时计 1 次日常与走神额度，可能收费；离线时直接由真实记录生成。',
+      'profiles.selfWriteConfirm': '按真实记录写入',
       'profiles.selfNotes': '个人设定与备注',
       'profiles.editSelf': '编辑自我档案',
       'profiles.kinds': '档案类型',
@@ -1327,6 +1339,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.limit': '已达档案数量上限。',
       'profiles.err.storage-error': '未能确认结果，请刷新核对。',
       'profiles.err.not-connected': '当前未接通对话模型，且尚无足够的离线成长记录，可先继续相处或接通模型后再试。',
+      'profiles.err.insufficient-evidence': '真实互动积累还不够（多聊聊天、一起写代码或生图后再来整理，绝不凭空编造）。',
       'profiles.err.unavailable': '模型服务暂时不可用，请稍后再试。',
       'profiles.err.disabled': '引擎或写作功能未开启，暂时无法自主写作。',
       'profiles.err.busy': '正在写作中，请稍候。',
@@ -2762,18 +2775,26 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.title': 'Profiles',
       'selfSetup.title': 'Meet {name}',
       'selfSetup.edit': 'Edit self profile & name',
-      'selfSetup.hint': 'Just a quick heads-up—nothing here is required. You can rename {name} or leave any fields blank so {name} fills them in over time, and adjust anytime in Profiles.',
+      'selfSetup.hint': 'Just a quick heads-up—nothing here is required. Rename {name} or leave any fields blank: personality, preferences and habits grow naturally from real chats, coding and drawing rather than being made up.',
       'selfSetup.fixed': 'Current identity',
       'selfSetup.name': 'Custom name',
       'selfSetup.nameHint': 'Leave empty for default “Lianxi” (1–24 chars)',
       'selfSetup.nameInvalid': 'Use 1–24 single-line characters without special symbols or system prompt words.',
-      'selfSetup.blankHint': 'Optional—leave blank to let {name} write this later',
+      'selfSetup.blankHint': 'Optional—grows naturally from real interactions over time',
+      'selfSetup.blankHint.形象': 'Optional—appearance is never invented; fill in anytime or use a custom portrait',
+      'selfSetup.blankHint.性格': 'Optional—grows naturally from everyday chats and responses',
+      'selfSetup.blankHint.偏好': 'Optional—grows naturally from drawing, notes, coding and daily chats',
+      'selfSetup.blankHint.习惯': 'Optional—grows naturally from real chat, coding, drawing and research habits',
+      'selfSetup.leaveField': 'Leave blank',
+      'selfSetup.restoreField': 'Restore',
+      'selfSetup.blankTag': 'Blank · grows naturally',
+      'selfSetup.blankAppearanceTag': 'Blank · never invented',
       'selfSetup.形象': 'Appearance',
       'selfSetup.性格': 'Personality',
       'selfSetup.偏好': 'Preferences',
       'selfSetup.习惯': 'Habits',
       'selfSetup.skip': 'Got it',
-      'selfSetup.leaveBlank': 'Leave blank for self-write',
+      'selfSetup.leaveBlank': 'Leave all blank',
       'selfSetup.clearAll': 'Clear all',
       'selfSetup.default': 'Use default profile',
       'selfSetup.save': 'Save settings',
@@ -2797,11 +2818,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.earlier': 'Earlier summaries',
       'profiles.earlierHelp': 'These records are preserved for reference only.',
       'profiles.portrait': 'How {name} sees herself',
-      'profiles.selfBlankNote': 'Left blank for {name} to write over time: {fields}',
-      'profiles.selfWrite': 'Let {name} write now',
-      'profiles.selfWriteTitle': 'Let {name} fill in the blank self-profile fields?',
-      'profiles.selfWriteHelp': 'Uses only the current name, existing self-profile entries and chat-free behavior traits—never chat text or user records. Uses 1 daily & reflection call when a chat model is connected (may incur charges), or local traits offline.',
-      'profiles.selfWriteConfirm': 'Write now',
+      'profiles.selfBlankNote': 'Left blank to grow naturally from real chats, coding and drawing: {fields}',
+      'profiles.selfBlankReady': 'Ready to write from real interactions: {fields}',
+      'profiles.selfBlankWaiting': 'Still gathering real interactions (never made up): {fields}',
+      'profiles.selfBlankAppearance': 'Appearance is never invented—fill it in manually or import a custom portrait anytime.',
+      'profiles.selfWrite': 'Write from interactions',
+      'profiles.selfWriteWaiting': 'Waiting for interactions',
+      'profiles.selfWriteTitle': 'Write {name}’s blank self-profile fields from real interactions?',
+      'profiles.selfWriteHelp': 'Organizes only blank fields backed by real chat, coding, drawing or note interactions—never invents details and never sends chat text or user records. Uses 1 daily & reflection call when a chat model is connected (may incur charges), or writes locally offline.',
+      'profiles.selfWriteConfirm': 'Write from interactions',
       'profiles.selfNotes': 'Personal settings and notes',
       'profiles.editSelf': 'Edit self profile',
       'profiles.kinds': 'Profile type',
@@ -2891,6 +2916,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.limit': 'The profile limit has been reached.',
       'profiles.err.storage-error': 'Could not confirm the result. Refresh to check.',
       'profiles.err.not-connected': 'No chat model is connected and there are not enough offline growth traits yet.',
+      'profiles.err.insufficient-evidence': 'Not enough real interaction yet—chat, code or draw together first rather than making details up.',
       'profiles.err.unavailable': 'Model service is temporarily unavailable. Try again later.',
       'profiles.err.disabled': 'Engine or writing is disabled right now.',
       'profiles.err.busy': 'Self-writing is already in progress.',
@@ -3995,6 +4021,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-shell .lx-self-setup header button{display:grid;place-items:center;background:transparent;color:var(--lx-ink);margin-inline-start:auto;min-width:44px;padding:0}
 .lx-self-fields{display:grid;gap:14px;padding:16px 20px;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:15px}
 .lx-self-fields span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600}
+.lx-self-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600}
+.lx-self-field-tools{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.lx-self-field-tag{padding:2px 8px;border-radius:999px;font-size:11px;font-weight:500;background:var(--lx-accent-soft);color:var(--lx-accent)}
+.lx-shell .lx-self-setup .lx-self-field-btn{min-height:28px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:500;background:var(--lx-soft);color:var(--lx-accent)}
 .lx-self-fields small{color:var(--lx-muted);font-size:12px;font-weight:400}
 .lx-self-fields textarea{display:block;width:100%;margin-top:5px;field-sizing:content;resize:vertical;min-height:66px;max-height:12rem;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
 .lx-self-fields input[type=text]{display:block;width:100%;margin-top:5px;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
@@ -4872,7 +4902,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
 .lx-gallery .lx-gallery-picture .lx-icon-button{position:absolute;left:9px;background:var(--lx-glass);border:0;color:var(--lx-ink)}
 .lx-gallery .lx-gallery-picture .lx-icon-button:last-child{left:auto;right:9px}
-.lx-thumbs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,1fr);gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
+.lx-thumbs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,60px);gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
 .lx-thumbs button{padding:0;border:0;overflow:hidden;display:block;aspect-ratio:4/5;border-radius:9px;background:var(--lx-soft);scroll-snap-align:center}
 .lx-gallery-choices button{min-height:44px}
 .lx-thumbs img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 15%}
@@ -4890,10 +4920,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-custom-slots{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .lx-custom-slots button{min-height:32px;padding:3px 9px;border-radius:9px;border:1px solid var(--lx-line);background:var(--lx-card);color:var(--lx-ink);font-size:12px}
 .lx-custom-slots button[aria-pressed=true]{background:var(--lx-accent);color:var(--lx-card);border-color:var(--lx-accent)}
+.lx-gallery-sheet:has(.lx-custom-bar){--lx-film-height:min(36dvh,max(120px,94dvh - 460px))}
+@media(max-width:520px){
+  .lx-gallery-sheet:has(.lx-custom-bar){--lx-film-height:min(30dvh,228px);gap:9px;padding:12px 14px 14px}
+  .lx-custom-bar{gap:7px;padding:9px 10px}
+  .lx-custom-bar .lx-custom-row:first-child{flex-direction:column;align-items:stretch;gap:6px}
+  .lx-custom-slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:6px}
+  .lx-custom-slots button{min-height:36px;padding:4px 6px;text-align:center}
+}
 .lx-thumb-badge{position:absolute;right:3px;bottom:3px;padding:1px 4px;border-radius:5px;background:var(--lx-scrim);color:var(--lx-card);font-size:10px;line-height:1.2}
 .lx-thumbs button{position:relative}
 .lx-thumb-video-ph{display:grid;place-items:center;width:100%;height:100%;background:linear-gradient(135deg,var(--lx-accent-soft),var(--lx-sky));color:var(--lx-accent);font-size:11px;font-weight:600}
-.lx-self-blank-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;background:var(--lx-soft);border:1px dashed var(--lx-line);margin-top:8px}
+.lx-self-blank-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:var(--lx-soft);border:1px dashed var(--lx-line);margin-top:8px}
+.lx-self-blank-meta{display:grid;gap:4px;flex:1;min-width:220px}
 .lx-shell .lx-danger-act{color:var(--lx-danger)}
 .lx-experience-summary{padding:var(--lx-padding);background:linear-gradient(120deg,var(--lx-surface) 20%,var(--lx-sheen));isolation:isolate;overflow:hidden}
 .lx-experience-summary p{margin:0;overflow-wrap:anywhere}
@@ -7081,7 +7120,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const PROFILE_KINDS = ['user','project','self','event']
-    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled'])
+    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled','insufficient-evidence'])
     const profileTab = state => state === 'ignored' || state === 'archived' ? 'history' : state
     const profileText = value => typeof value === 'string' && !!value.trim()
     const profileOrigins = ['user','reflection','owner','edited']
@@ -7271,14 +7310,35 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 onChange:e=>{
                   if (active()) show(entry,{...view,nameValue:e.target.value,error:stale?error:null})
                 }})),
-            h('div',null,h('span',null,tr('fixed')),h('p',null,values['身份'])),
-            editable.map(field=>h('label',{key:field},
-              h('span',null,tr(field),h('small',null,count(field)+' / 240')),
-              h('textarea',{rows:field==='形象'?3:2,maxLength:480,value:values[field],disabled:!!busy,'aria-invalid':invalid(field),
-                placeholder:tr('blankHint',{name:displayName}),
-                autoComplete:'off','data-lianxi-self-field':field,'aria-label':tr(field),onChange:e=>{
-                  if (active()) show(entry,{...view,values:{...values,[field]:e.target.value},error:stale?error:null})
-                }}))))
+            h('div',null,h('span',null,tr('fixed')),h('p',null,
+              values['身份'].startsWith('我是'+initialName) ? ('我是'+displayName+values['身份'].slice(('我是'+initialName).length)) : values['身份'])),
+            editable.map(field=>{
+              const blankNow=!values[field].trim()
+              const hasInitial=!!(initial?.[field] && initial[field].trim())
+              const fieldId='lx-self-field-'+field
+              return h('div',{key:field,className:'lx-self-field-item'},
+                h('div',{className:'lx-self-field-head'},
+                  h('label',{htmlFor:fieldId},tr(field)),
+                  h('div',{className:'lx-self-field-tools'},
+                    blankNow
+                      ? h('span',{className:'lx-self-field-tag'},tr(field==='形象'?'blankAppearanceTag':'blankTag'))
+                      : h('button',{type:'button',className:'lx-self-field-btn',disabled:!!busy,
+                          'data-lianxi-self-clear':field,
+                          onClick:()=>{
+                            if (active()) show(entry,{...view,values:{...values,[field]:''},error:stale?error:null})
+                          }},tr('leaveField')),
+                    blankNow && hasInitial && h('button',{type:'button',className:'lx-self-field-btn',disabled:!!busy,
+                      'data-lianxi-self-restore':field,
+                      onClick:()=>{
+                        if (active()) show(entry,{...view,values:{...values,[field]:initial[field]},error:stale?error:null})
+                      }},tr('restoreField')),
+                    h('small',null,count(field)+' / 240'))),
+                h('textarea',{id:fieldId,rows:field==='形象'?3:2,maxLength:480,value:values[field],disabled:!!busy,'aria-invalid':invalid(field),
+                  placeholder:tr('blankHint.'+field,{name:displayName}),
+                  autoComplete:'off','data-lianxi-self-field':field,'aria-label':tr(field),onChange:e=>{
+                    if (active()) show(entry,{...view,values:{...values,[field]:e.target.value},error:stale?error:null})
+                  }}))
+            }))
             : busy && h('p',{className:'lx-self-fields',role:'status'},t('profiles.loading')),
           h('footer',null,
             error ? h('p',{role:'alert'},stale?tr('stale'):t('profiles.err.'+error))
@@ -7663,6 +7723,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         selected && self && (()=>{
           const who=whoLabel
           const blankList=Array.isArray(data?.setup?.blankFields) ? data.setup.blankFields : []
+          const readyList=Array.isArray(data?.setup?.readyFields)
+            ? data.setup.readyFields.filter(f=>blankList.includes(f))
+            : (data?.setup?.canSelfWrite ? blankList.filter(f=>f!=='形象') : [])
+          const waitingList=Array.isArray(data?.setup?.waitingFields)
+            ? data.setup.waitingFields.filter(f=>blankList.includes(f))
+            : blankList.filter(f=>!readyList.includes(f))
+          const waitingGrowable=waitingList.filter(f=>f!=='形象')
+          const appearanceBlank=blankList.includes('形象')
           return h('div',{className:'lx-profile-about'},
             h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38,src:customAvatarFrom(statusHub.latest?.())}),
               h('strong',null,who),h('span',{className:'lx-sub'},tr('system'))),
@@ -7673,11 +7741,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   {icon:'feather',disabled:!!busy || !!draft || !!confirm})),
               pairs(data.portrait),
               blankList.length>0 && h('div',{className:'lx-self-blank-box','data-lianxi-self-blanks':blankList.join(',')},
-                h('span',{className:'lx-sub'},tr('selfBlankNote',{name:who,fields:blankList.join('、')})),
-                h('button',{type:'button',className:'lx-primary',disabled:!!busy || !!draft || !!confirm,
+                h('div',{className:'lx-self-blank-meta'},
+                  readyList.length>0 && h('span',{className:'lx-sub','data-lianxi-self-ready':readyList.join(',')},
+                    tr('selfBlankReady',{name:who,fields:readyList.join('、')})),
+                  waitingGrowable.length>0 && h('span',{className:'lx-sub','data-lianxi-self-waiting':waitingGrowable.join(',')},
+                    tr('selfBlankWaiting',{name:who,fields:waitingGrowable.join('、')})),
+                  !readyList.length && !waitingGrowable.length && !appearanceBlank &&
+                    h('span',{className:'lx-sub'},tr('selfBlankNote',{name:who,fields:blankList.join('、')})),
+                  appearanceBlank && h('span',{className:'lx-sub'},tr('selfBlankAppearance',{name:who}))),
+                h('button',{type:'button',className:'lx-primary',
+                  disabled:!!busy || !!draft || !!confirm || readyList.length===0,
                   'data-lianxi-profile-action':'self-write',
                   onClick:()=>select({confirm:{action:'self-write',body:{action:'self-write',scope:'local',kind:'self',version:data.version,confirmed:true}}})},
-                  h(Glyph,{name:'spark',size:15}),' ',tr('selfWrite',{name:who})))),
+                  h(Glyph,{name:'spark',size:15}),' ',tr(readyList.length>0?'selfWrite':'selfWriteWaiting',{name:who})))),
             !local && data && h('strong',null,tr('methods')),
             !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
             !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},

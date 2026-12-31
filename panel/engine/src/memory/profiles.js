@@ -3,7 +3,7 @@ import { contactWindow } from '../core/outreach.js'
 import { createProfileStore } from './profile-store.js'
 import { createProfileSources } from './profile-sources.js'
 import { safeProfileText, profileQuery, suggestProfile } from './profile-fields.js'
-import { DEFAULT_SELF, SELF_EDITABLE_FIELDS, defaultSelfFor, deriveSelfBlanks, selfPortrait } from '../self/portrait.js'
+import { DEFAULT_SELF, SELF_EDITABLE_FIELDS, defaultSelfFor, deriveSelfBlanks, gatherSelfGrowth, selfPortrait } from '../self/portrait.js'
 import { companionNameOf } from '../core/companion-name.js'
 import { dayKey } from '../core/day.js'
 import { getMeta, setMeta } from '../core/store.js'
@@ -84,7 +84,7 @@ function inputError(body) {
   return Object.keys(body).length===keys.length && keys.every(k=>Object.hasOwn(body,k)) ? null : 'invalid-input'
 }
 
-export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion,selfWriter}) {
+export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion,notebook,paintings,selfWriter}) {
   const book=createProfileStore(store,audit)
   const sources=createProfileSources({store,memory,config,book})
   const events=createEventProfiles({store,book,config,sources,self,feedbackHistory})
@@ -109,6 +109,10 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     else store.prepare('DELETE FROM meta WHERE key=?').run(blankKey)
   }
 
+  function growthOf() {
+    return gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings})
+  }
+
   function identity(active) {
     const who=companionNameOf(config)
     const defaults=defaultSelfFor(who)
@@ -121,10 +125,13 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
       return {field,value}
     })
     const blankFields=fields.filter(f=>editable.has(f.field) && !f.value).map(f=>f.field)
+    const growth=growthOf()
+    const readyFields=blankFields.filter(f=>growth.readyFields.includes(f))
+    const waitingFields=blankFields.filter(f=>!growth.readyFields.includes(f))
     const visibleFields=fields.filter(f=>f.value)
     return {
       companionName:who,
-      setup:{pending:setupPending(),fields,blankFields,canSelfWrite:blankFields.length>0},
+      setup:{pending:setupPending(),fields,blankFields,readyFields,waitingFields,canSelfWrite:readyFields.length>0,growth:growth.summary},
       portrait:[...visibleFields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)],
     }
   }
@@ -362,7 +369,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
 
   function fillOfflineBlanks() {
     if (!readBlanks().length) return 0
-    return commitSelfWritten(deriveSelfBlanks({psyche,self,emotion,config}))
+    return commitSelfWritten(deriveSelfBlanks({psyche,self,emotion,config,notebook,paintings}))
   }
 
   async function selfWrite(body,peer) {
@@ -375,11 +382,15 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     const info=identity(current.active)
     const blankFields=info.setup.blankFields
     if (!blankFields.length) return fail('unchanged')
-    const existing=info.setup.fields.filter(f=>editable.has(f.field) && !f.blank && f.value)
-    const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
-    let result=selfWriter ? await selfWriter.compose({blankFields,existing,traits,signal:peer.signal,auto:false}) : fail('not-connected')
+    const growth=growthOf()
+    const readyFields=blankFields.filter(f=>growth.readyFields.includes(f))
+    if (!readyFields.length) return fail('insufficient-evidence')
+    const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
+    let result=selfWriter
+      ? await selfWriter.compose({blankFields:readyFields,existing,evidenceByField:growth.byField,signal:peer.signal,auto:false})
+      : fail('not-connected')
     if (!result.ok && ['not-connected','unavailable','disabled'].includes(result.reason)) {
-      const offline=deriveSelfBlanks({psyche,self,emotion,config}).filter(e=>blankFields.includes(e.field))
+      const offline=deriveSelfBlanks({psyche,self,emotion,config,notebook,paintings}).filter(e=>readyFields.includes(e.field))
       if (offline.length) result={ok:true,entries:offline}
     }
     if (!result.ok) return fail(result.reason)
@@ -391,8 +402,9 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     return snapshot('local','self',null)
   }
 
+  let autoWriting=false
   async function autoSelfWrite(signal) {
-    if (!selfWriter || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
+    if (autoWriting || !selfWriter || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
         config.workModeEnabled===true || config.auditEnabled!==true) return {ok:false,reason:'disabled'}
     const blanks=readBlanks()
     if (!blanks.length) return {ok:false,reason:'unchanged'}
@@ -401,13 +413,26 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     const current=collect('local','self',null)
     const info=identity(current.active)
     if (!info.setup.blankFields.length) return {ok:false,reason:'unchanged'}
-    setMeta(store,autoWriteDayKey,today)
-    const existing=info.setup.fields.filter(f=>editable.has(f.field) && !f.blank && f.value)
-    const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
-    const result=await selfWriter.compose({blankFields:info.setup.blankFields,existing,traits,signal,auto:true})
-    if (!result.ok) return result
-    const written=commitSelfWritten(result.entries)
-    return written ? {ok:true,written} : {ok:false,reason:'unchanged'}
+    const growth=growthOf()
+    const readyFields=info.setup.blankFields.filter(f=>growth.readyFields.includes(f))
+    // 没有真实交互依据时绝不调用模型，也不浪费当天的自动成长机会。
+    if (!readyFields.length) return {ok:false,reason:'insufficient-evidence'}
+    const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
+    autoWriting=true
+    try {
+      const result=await selfWriter.compose({blankFields:readyFields,existing,evidenceByField:growth.byField,signal,auto:true})
+      if (!result.ok) {
+        if (!['not-connected','disabled','busy','insufficient-evidence','cancelled'].includes(result.reason)) {
+          setMeta(store,autoWriteDayKey,today)
+        }
+        return result
+      }
+      setMeta(store,autoWriteDayKey,today)
+      const written=commitSelfWritten(result.entries)
+      return written ? {ok:true,written} : {ok:false,reason:'unchanged'}
+    } finally {
+      autoWriting=false
+    }
   }
 
   const versionOf=(windowId,kind)=>book.version(target(sources.scopeOf(windowId),kind),kind)

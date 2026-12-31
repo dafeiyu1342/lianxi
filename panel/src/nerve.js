@@ -600,6 +600,34 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           if (!turn.framed && !intermediate) finishInput(windowId)
         }
       } else if (turn.received && !turn.mediaOnly && (type === 'tool/call' || type === 'tool/result')) {
+        // 日常一起写代码/改文件/执行命令也会真实累计编码行为，绝不读取或保存命令与文件参数。
+        if (type === 'tool/call') {
+          const toolName = event.data?.name
+          const callId = event.data?.callId
+          if (typeof callId === 'string' && callId.trim()) {
+            turn.codingCalls?.delete(callId)
+            if (['write', 'edit', 'bash', 'apply_edits', 'run_command'].includes(toolName)) {
+              turn.codingCalls ??= new Map()
+              turn.codingCalls.set(callId, toolName)
+              if (turn.codingCalls.size > 64) turn.codingCalls.delete(turn.codingCalls.keys().next().value)
+            }
+          }
+        } else if (type === 'tool/result') {
+          const msg = event.data?.message
+          const callId = msg?.toolCallId
+          const src = msg?.source
+          if (typeof callId === 'string' && turn.codingCalls?.has(callId) &&
+              src?.kind === 'tool' && src.callId === callId) {
+            const toolName = turn.codingCalls.get(callId)
+            turn.codingCalls.delete(callId)
+            const failed = msg.isError === true || (event.data.error !== undefined && event.data.error !== null)
+            turn.notedTools ??= new Set()
+            if (!failed && !turn.notedTools.has(callId)) {
+              turn.notedTools.add(callId)
+              try { brain.noteTool?.(toolName) } catch {}
+            }
+          }
+        }
         workNote?.onEvent(event, windowId)
       }
     } catch { log?.warn?.('[nerve] 会话事件处理失败') }

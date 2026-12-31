@@ -328,7 +328,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
 
   const selfWriter=createSelfWriter({config,model,llm,now})
-  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods,feedbackHistory:skills.feedbackHistory,psyche,self,emotion,selfWriter})
+  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods,feedbackHistory:skills.feedbackHistory,psyche,self,emotion,notebook,paintings,selfWriter})
   const creationQuery=text=>rawCreationQuery(text,companionNameOf(config))
   const detectBedtime=text=>rawDetectBedtime(text,companionNameOf(config))
 

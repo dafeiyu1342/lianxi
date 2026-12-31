@@ -39,6 +39,7 @@ import { registerProfiles } from './profiles.js'
 import { registerSkillEvolution } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
+import { registerPaint } from './paint.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
@@ -179,6 +180,7 @@ const OWNER_RULES = {
   selfSenseEnabled: booleanError,
   creativeNotesEnabled: booleanError,
   autoEssayEnabled: booleanError,
+  autoEssayDailyLimit: integerRange(0, 999),
   localDrawingEnabled: booleanError,
   archiveAfterDays: integerRange(1, 3650),
   archiveRecallEnabled: booleanError,
@@ -435,6 +437,7 @@ function statusForPeer(status, peer, req) {
   delete out.memoryTiers
   delete out.affairs
   delete out.studio
+  delete out.selfProfileSetup
   delete out.skillRevision
   delete out.modelCatalogRevision
   delete out.opsHealth
@@ -502,7 +505,8 @@ export async function apply(ctx, config) {
     let dispose = null
     const refresh = () => {
       try {
-        if (engine.brain?.config?.engineEnabled && engine.brain.config[setting]) {
+        if (engine.brain?.config?.engineEnabled && engine.brain.config[setting] &&
+            (setting!=='imageEnabled' || engine.brain.imageReady?.()===true)) {
           dispose ??= register(scope,engine.brain)
         } else {
           dispose?.()
@@ -521,6 +525,7 @@ export async function apply(ctx, config) {
     attachTool(scope,'engineEnabled',registerWebSearch)
     attachTool(scope,'creativeNotesEnabled',registerJot)
     attachTool(scope,'localDrawingEnabled',registerDraw)
+    attachTool(scope,'imageEnabled',registerPaint)
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
@@ -538,7 +543,7 @@ export async function apply(ctx, config) {
         const id = sessionIdOf(agent)
         if (!id || !isGroup(id) || typeof agent?.ctx?.tools?.restrict !== 'function') return
         try {
-          const release = agent.ctx.tools.restrict({ deny: ['lianxi_state', 'lianxi_jot', 'lianxi_draw'] })
+          const release = agent.ctx.tools.restrict({ deny: ['lianxi_state', 'lianxi_jot', 'lianxi_draw', 'lianxi_paint'] })
           restrictions.set(agent, release)
         } catch {
           ctx.logger?.warn?.('[lianxi-panel] 群聊工具过滤失败，由引擎层继续拦截')
@@ -615,8 +620,10 @@ export async function apply(ctx, config) {
     coalesce: true,
   })
   watcher.start(engine.brain?.bus)
+  let imageCatalog
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
   function publishChange(reason) {
+    if (reason === 'config') imageCatalog?.abort()
     if (reason === 'config') for (const refresh of stateTools) refresh()
     try { watcher.sampleNow(reason) }
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
@@ -1052,6 +1059,24 @@ export async function apply(ctx, config) {
     }
   }
 
+  ctx.effect(() => ctx.webServer.register({
+    kind:'exact', path:API_BASE+'/image-models', auth:'required',
+    handler:singleRequest(async (req,res,peer,body,configRevision)=>{
+      if (!Number.isSafeInteger(body.configRevision) || Object.keys(body).length!==1) {
+        return sendJson(res,400,{ok:false,reason:'invalid-request'})
+      }
+      const catalog=imageCatalog=new AbortController()
+      try {
+        return await probe(res,peer,'fetch-models-failed',signal=>
+          engine.fetchImageModels({signal:AbortSignal.any([signal,catalog.signal])}),result=>{
+          if (engine.configRevision!==configRevision) return sendJson(res,409,{ok:false,reason:'stale'})
+          if (!result.ok) return sendJson(res,200,{ok:false,configRevision,reason:'fetch-models-failed',errorCode:modelFailureCode(result)})
+          return sendJson(res,200,{ok:true,configRevision,models:result.models,count:result.models.length})
+        })
+      } finally { if (imageCatalog===catalog) imageCatalog=null }
+    }),
+  }), 'lianxi-panel: 绘图模型目录')
+
   // 实时从指定渠道/端点获取模型列表（支持自定义渠道、自定义请求头、未保存的草稿密钥或已保存密钥）。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -1405,7 +1430,8 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   const auxiliary = keys.some(key=>Object.hasOwn(AUX_RULES,key))
   if (auxiliary && (!keys.every(key=>Object.hasOwn(AUX_RULES,key)) || modelOnly)) return fail(400,'bad-patch')
   if ((auxiliary || Object.hasOwn(body,'configRevision')) && !modelOnly) {
-    if (!auxiliary && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
+    const imageModel=keys.length===1 && keys[0]==='imageModel'
+    if (!auxiliary && !imageModel && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
     if (body.configRevision!==engine.configRevision) return fail(409,'stale',{configRevision:engine.configRevision})
   }
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES

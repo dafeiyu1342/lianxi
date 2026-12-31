@@ -52,7 +52,7 @@ await apply({
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }, { engineRoot: ENGINE_ROOT, dataRoot })
 check('所有管理路由都明确要求 owner 鉴权', [
-  'status', 'events', 'config', 'models', 'model-models', 'model-test', 'embed-test', 'model-connect', 'secret', 'sleep',
+  'status', 'events', 'config', 'models', 'model-models', 'image-models', 'model-test', 'embed-test', 'model-connect', 'secret', 'sleep',
 ].every((name) => routes.get(`/api/lianxi/${name}`)?.auth === 'required'))
 
 async function call(path, init) {

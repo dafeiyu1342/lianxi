@@ -21,12 +21,14 @@ export function createArtLedger(db,notebook,paintings) {
       WHERE a.note_id=d.note_id AND (a.receipt IS NOT NULL OR r.state='succeeded')) ORDER BY d.rowid DESC`)
   const detach=db.prepare('DELETE FROM art_drafts WHERE note_id=?')
   const issued=db.prepare(`SELECT max(created) AS at FROM art_intents WHERE medium='local' AND receipt IS NOT NULL`)
+  const last=db.prepare("SELECT max(created) AS at FROM art_intents WHERE (medium='local' AND receipt IS NOT NULL) OR (medium='service' AND note_id IS NULL)")
   function pageSeal(row,id,size) {
     return sign(['draft',id,size,row.id,row.source,row.kind,row.book,row.title,row.text,row.at])
   }
-  function mark(row,id,size) {
+  function mark(row,id,size,localOnly=false) {
+    const seal=pageSeal(row,id,size)
     if (row.source!=='lianxi' || row.kind!=='draft' ||
-        insert.run(row.id,id,size,pageSeal(row,id,size)).changes!==1) throw new Error('无法核对画稿')
+        insert.run(row.id,id,size,localOnly ? sign(['local-only',seal]) : seal).changes!==1) throw new Error('无法核对画稿')
   }
   // 旧版允许手改署名稿。仅当已有的原始工具提交摘要可逐字核对时才承接，
   // 其余记录仍留在本子，不以来源字段单独授权。升级检查只运行一次。
@@ -52,9 +54,13 @@ export function createArtLedger(db,notebook,paintings) {
     const p=proof.get(id)
     if (!p) return null
     const row=notebook.read(id)
-    if (!row || row.kind!=='draft' || row.source!=='lianxi' || pageSeal(row,p.source_request,p.size)!==p.seal) return null
+    if (!row || row.kind!=='draft' || row.source!=='lianxi') return null
+    // 只把不可外发的判定绑定到原稿，无须另存私聊原文。旧稿继续逐字核对原签名。
+    const seal=pageSeal(row,p.source_request,p.size)
+    const localOnly=seal!==p.seal
+    if (localOnly && sign(['local-only',seal])!==p.seal) return null
     const last=history.get(id)
-    return {...row,size:p.size,state:last?.state||'pending',lastRequest:last?.request_id,
+    return {...row,size:p.size,localOnly,state:last?.state||'pending',lastRequest:last?.request_id,
       completed:!!last && !!ticket.get(last.request_id)?.receipt}
   }
   const drafts=()=>waiting.all().map(({note_id})=>draft(note_id)).filter(Boolean)
@@ -87,6 +93,16 @@ export function createArtLedger(db,notebook,paintings) {
     }
     return ids
   }
+  // 本地补画有自己的作者签名。由上游请求号派生唯一编号，避免把其他画作误认为这次补画。
+  const fallbackKey=id=>sign(['fallback',id])
+  function fallback(id) {
+    const requestId=fallbackKey(id)
+    const intent=ticket.get(requestId)
+    if (intent?.medium!=='local' || !intent.receipt) return null
+    const image=paintings.albumEntries().find(p=>p.requestId===requestId && p.id===intent.painting_id)
+    const signed=match(image)
+    return signed && signed.mac===intent.receipt ? image : null
+  }
   const changes=db.prepare('SELECT total_changes() AS n')
   const revision=db.prepare('PRAGMA data_version')
   let draftCount, lastChange, lastRevision
@@ -100,8 +116,9 @@ export function createArtLedger(db,notebook,paintings) {
     }
     return {count,legacy:paintings.count()-count,drafts:draftCount}
   }
-  return {mark,draft,drafts,plan,attest,originals,counts,
-    forget:id=>detach.run(id),lastLocal:()=>issued.get().at,
+  return {mark,draft,drafts,plan,attest,originals,counts,fallbackKey,fallback,
+    sceneKey:(windowId,prompt)=>sign(['scene',windowId,prompt.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'')]),
+    forget:id=>detach.run(id),lastLocal:()=>issued.get().at,lastDrawing:()=>last.get().at,
     draftId:id=>ticket.get(id)?.note_id,
     hasTicket:id=>!!ticket.get(id)}
 }

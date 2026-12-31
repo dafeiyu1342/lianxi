@@ -20,7 +20,7 @@ const noop = () => {}
 const flatten = el => !el || typeof el !== 'object' ? [] : [el, ...el.children.flatMap(flatten)]
 const text = el => !el || typeof el !== 'object' ? String(el ?? '') : el.children.map(text).join(' ')
 
-function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview = false, main = false, configReply } = {}) {
+function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview = false, main = false, configReply, fallback = false } = {}) {
   React.resetInstances()
   const store = new DatabaseSync(':memory:')
   const artistKey = Symbol('fixture')
@@ -28,6 +28,8 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
   const target = { enabled:true, protocol:'openai', model:'fixture-v1', endpoint:'https://art.invalid/secret-path', secret:'dummy' }
   const paints = [], requests = [], errors = [], polls = new Set()
   const studio = createStudio({store,notebook,paintings,artistKey, setup:() => target,
+    fallback:fallback ? page=>async({requestId,windowId})=>studio.saveLocal({medium:'local',title:page.title,
+      description:page.text},Buffer.from(samplePng,'base64'),artistKey,windowId,requestId) : undefined,
     paint:(prompt,options) => new Promise(resolve => {
       paints.push({prompt,options,resolve})
       options.paintOpts.signal.addEventListener('abort',() => resolve(null))
@@ -150,6 +152,8 @@ function fixture(test, { locale = 'zh', prefix = '/ui/', allowed = true, preview
     jot,finish,notebook,paintings,paints,target,requests,polls,dict,config,field,find,action,click,change,flush,tick,settings,status,navigated,
     requestsFor:action => requests.filter(r=>r.body.action===action),
     submit:body => studio.run(body),
+    paintDirect:()=>studio.paintOwn({requestId:'direct-fixture-001',title:'雨后的海',prompt:'远处的蓝色海面',
+      permit:studio.paintPermit(),windowId:'web:studio-owner',valid:()=>true},artistKey),
     local:(title,description)=>studio.saveLocal({medium:'local',title,description},Buffer.from(samplePng,'base64'),artistKey),
     read:() => text(tree), nodes:() => flatten(tree),
     tab:name => click(find('studio-tab',name)), select:id => click(find('studio-id',id)),
@@ -289,7 +293,7 @@ test('画室只列鲢汐确认来源的画稿。本子的画稿可置顶、标�
   assert.equal(f.requestsFor('paint.start').length,0)
 })
 
-test('核对域名、模型、画幅和画稿原文。只批准一个版本，旧回调及双击都不重发',async t=>{
+test('画稿详情直接显示域名、模型、画幅和费用，一键绘制只发一次，旧回调不能重发',async t=>{
   const f=fixture(t)
   const draft=f.jot('夜里船窗映出一只萤火虫。','1024x1536')
   await f.page('vault');await f.tab('draw');await f.select(draft.id)
@@ -297,17 +301,18 @@ test('核对域名、模型、画幅和画稿原文。只批准一个版本，�
   assert.ok(f.find('studio-draft',draft.id))
   for (const key of ['prompt','size','file']) assert.equal(f.field(key),undefined)
   for (const key of ['saveDraft','chooseNote','copy','import','edit','reuse']) assert.equal(f.action(key),undefined)
-  await f.use('review')
-  const dialog=text(f.find('dialog','confirm'))
-  for(const term of ['art.invalid','fixture-v1','1024 × 1536',draft.text,'可能产生费用']) assert.ok(dialog.includes(term),term)
-  assert.doesNotMatch(dialog,/secret-path/)
-  const stale=f.find('confirm','accept').props.onClick
-  await f.confirm(false)
+  for(const term of ['art.invalid','fixture-v1','1024 × 1536',draft.text,'可能收费','立即绘制']) assert.ok(f.read().includes(term),term)
+  assert.doesNotMatch(f.read(),/secret-path/)
+  const stale=f.action('review').props.onClick
+  await f.use('back')
+  stale();await f.flush()
+  await f.select(draft.id)
   stale();await f.flush()
   assert.equal(f.requestsFor('paint.start').length,0)
-  await f.use('review')
-  const submit=f.find('confirm','accept').props.onClick
+  const submit=f.action('review').props.onClick
   submit();submit();await f.flush()
+  assert.equal(f.find('confirm','accept'),undefined)
+  submit();await f.flush()
   const calls=f.requestsFor('paint.start')
   assert.equal(calls.length,1)
   const {requestId,configToken,...payload}=calls[0].body
@@ -490,33 +495,30 @@ for(const version of [5,0]) test('撤权立即生效，迟到的所有者配置�
   assert.equal(await imageToggle(f),undefined)
 })
 
-test('绘图服务关闭即撤销确认。恢复后只接受重新核对过的画稿',async t=>{
+test('绘图服务关闭即撤销提交资格。恢复后只接受重新核对过的画稿',async t=>{
   const f=fixture(t), draft=f.jot()
   await f.page('vault');await f.tab('draw');await f.select(draft.id)
   const review=f.action('review').props.onClick
-  await f.use('review')
-  const approve=f.find('confirm','accept').props.onClick
   f.target.enabled=false
   f.status({configRevision:2,config:{imageEnabled:false}})
   assert.equal(f.action('review').props.disabled,true)
   assert.equal(f.find('confirm','accept'),undefined)
-  review();approve();await f.flush()
+  review();await f.flush()
   assert.equal(f.action('review').props.disabled,true)
   f.target.enabled=true
   f.status({configRevision:3,config:{imageEnabled:true}})
   await f.flush()
-  review();approve();await f.flush()
+  review();await f.flush()
   assert.equal(f.find('confirm','accept'),undefined)
   assert.equal(f.requestsFor('paint.start').length,0)
   assert.equal(f.paints.length,0)
   assert.equal(f.action('review').props.disabled,false)
 })
 
-test('模型变化后立即重读，改回原值也不接受旧回调。重复状态帧不打断新确认',async t=>{
+test('模型变化后立即重读，改回原值也不接受旧回调。重复状态帧不影响最新按钮',async t=>{
   const f=fixture(t),draft=f.jot()
   await f.page('vault');await f.tab('draw');await f.select(draft.id)
-  await f.use('review')
-  const approve=f.find('confirm','accept').props.onClick
+  const approve=f.action('review').props.onClick
   for(const [i,model] of ['fixture-v2','fixture-v1'].entries()){
     f.target.model=model
     f.status({configRevision:i+2,config:{imageEnabled:true}})
@@ -526,10 +528,10 @@ test('模型变化后立即重读，改回原值也不接受旧回调。重复�
     assert.equal(f.requestsFor('paint.start').length,0)
     assert.ok(f.read().includes(model))
   }
-  await f.use('review')
+  const draw=f.action('review').props.onClick
   f.status({configRevision:3,config:{imageEnabled:true}})
   assert.equal(f.requestsFor('drafts.get').length,3)
-  await f.confirm(true)
+  draw();await f.flush()
   assert.equal(f.requestsFor('paint.start').length,1)
   assert.equal(f.paints.length,1)
 })
@@ -568,7 +570,7 @@ test('等待已提交的绘制回执时切换配置，不撤销请求也不再�
       return gate.promise.then(()=>receipt)
     }
   })
-  await f.use('review');await f.confirm(true)
+  await f.use('review')
   f.target.enabled=false
   f.status({configRevision:2,config:{imageEnabled:false}})
   await f.flush()
@@ -584,16 +586,14 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   const f = fixture(t)
   const draft=f.jot('水彩雪景')
   await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
-  await f.use('review')
   Object.assign(f.target,{protocol:'dashscope',model:'fixture-v2'})
-  await f.confirm(true)
+  await f.use('review')
   assert.equal(f.paints.length,0)
   assert.match(f.read(),/设置已变化/)
   assert.ok(f.read().includes(draft.text))
   assert.equal(f.field('prompt'),undefined)
-  await f.use('review')
   assert.match(f.read(),/fixture-v2/)
-  await f.confirm(true)
+  await f.use('review')
   const [first,second] = f.requestsFor('paint.start')
   assert.notEqual(first.body.configToken,second.body.configToken)
   assert.notEqual(first.body.requestId,second.body.requestId)
@@ -609,7 +609,10 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   assert.equal(f.polls.size,0)
   assert.deepEqual(f.requests.at(-1).body,{action:'drafts.get',id:draft.id})
   assert.equal(f.paints.length,1)
-  await f.use('review'); await f.confirm(true)
+  await f.use('review')
+  assert.match(text(f.find('dialog','confirm')),/重复计费/)
+  assert.equal(f.paints.length,1)
+  await f.confirm(true)
   assert.equal(f.paints.length,2)
   f.paints[1].options.onError('', 'timeout')
   f.paints[1].resolve(null)
@@ -622,7 +625,6 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   assert.equal(f.paints.length,2)
   await f.use('review')
   assert.match(text(f.find('dialog','confirm')),/重复计费/)
-  await f.confirm(true)
   assert.equal(f.paints.length,2)
   assert.ok(text(f.find('dialog','confirm')).includes(draft.text))
   await f.confirm(true)
@@ -631,7 +633,7 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   await settle();await f.tick()
   assert.ok(f.find('studio-job','failed'))
   assert.deepEqual(f.requests.at(-1).body,{action:'drafts.get',id:draft.id})
-  await f.use('review');await f.confirm(true)
+  await f.use('review')
   const approvals=f.requestsFor('paint.start').map(r=>r.body)
   assert.equal(approvals.length,5)
   assert.equal(new Set(approvals.map(r=>r.configToken)).size,5)
@@ -648,7 +650,7 @@ test('提交后失去响应只查进度，收起时停轮询，完成后不能�
   const f = fixture(t)
   const draft=f.jot('云朵')
   await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
-  await f.use('review'); await f.confirm(true)
+  await f.use('review')
   f.intercept(req => { if (req.body.action === 'paint.status') throw Error('offline') })
   await f.tick()
   assert.ok(f.find('studio-job','unknown'))
@@ -679,7 +681,7 @@ for (const prefix of ['/','/ui/']) test('署名作品与旧资料各走自己的
   const prior=f.paintings.add({prompt:'此前图片',url:'https://outside.invalid/a-secret-token'})
   const draft=f.jot('午后青石巷')
   await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
-  await f.use('review'); await f.confirm(true)
+  await f.use('review')
   const local=f.finish()
   await settle()
   f.status({paintings:{count:1,drafts:0,legacy:2,recent:[]}})
@@ -746,8 +748,8 @@ test('切页、权限失效及关闭后丢弃滞后数据，不在后台恢复�
   await f.flush()
   assert.ok(f.find('studio-id',draft.id))
   assert.doesNotMatch(f.read(),/秘密正文/)
-  await f.select(draft.id); await f.use('review')
-  const accept = f.find('confirm','accept').props.onClick
+  await f.select(draft.id)
+  const accept = f.action('review').props.onClick
   f.status({studio:false})
   accept()
   await f.flush()
@@ -780,7 +782,7 @@ test('英文界面与画图协议、私聊记事开关可用，禁止访问时�
   }
   const draft=f.jot()
   await f.page('vault'); await f.tab('draw');await f.select(draft.id)
-  assert.match(f.read(),/Review this drawing/)
+  assert.match(f.read(),/Draw now/)
   f.intercept(() => ({ok:false,reason:'forbidden'}))
   await f.tab('notes')
   assert.equal(f.find('studio-tab','notes'),undefined)
@@ -857,7 +859,7 @@ test('提交绘制后即使应答丢失，也不会重投或发送新的请求�
       throw Error('lost reply')
     }
   })
-  await f.use('review'); await f.confirm(true)
+  await f.use('review')
   assert.equal(f.paints.length,1)
   assert.ok(f.find('studio-job','unknown'))
   assert.equal(f.polls.size,0)
@@ -885,7 +887,7 @@ test('绘图 HTTP 失败后收起。重开时目录失联或只给别的任务�
     }
     if (req.body.action==='drafts.list') throw Error('offline')
   })
-  await f.use('review'); await f.confirm(true)
+  await f.use('review')
   assert.ok(f.find('studio-job','unknown'))
   await f.use('close'); await f.tab('draw')
   assert.equal(f.action('review'),undefined)
@@ -950,7 +952,21 @@ test('403 not-artist 只拒绝该稿件，403 forbidden 收回全部私有内容
   assert.doesNotMatch(f.read(),/潮汐手记/)
 })
 
-test('拒绝跨作者详情，拟批准的版本变化需要重读和重新确认',async t=>{
+test('画稿含隐私时提示未发送，保留工作室访问且不重复调用',async t=>{
+  const f=fixture(t)
+  const draft=f.jot('河谷的风')
+  await f.page('vault');await f.tab('draw')
+  await f.select(draft.id)
+  f.intercept(req=>req.body.action==='paint.start'&&{ok:false,reason:'privacy'})
+  await f.use('review')
+  assert.match(f.read(),/私密信息，未发送/)
+  assert.equal(f.requestsFor('paint.start').length,1)
+  assert.equal(f.paints.length,0)
+  await f.tab('notes')
+  assert.ok(f.find('studio-tab','gallery'))
+})
+
+test('拒绝跨作者详情，拟绘制的版本变化需要重读和重新确认',async t=>{
   const f=fixture(t)
   const draft=f.jot('沿岸的星光')
   await f.page('vault');await f.tab('draw')
@@ -960,16 +976,14 @@ test('拒绝跨作者详情，拟批准的版本变化需要重读和重新确�
   assert.equal(f.action('review'),undefined)
   f.intercept(null)
   await f.select(draft.id)
-  await f.use('review')
   f.intercept(req=>req.body.action==='paint.start'&&{ok:false,reason:'draft-changed'})
-  await f.confirm(true)
+  await f.use('review')
   assert.equal(f.requestsFor('drafts.get').length,3)
   assert.equal(f.paints.length,0)
   assert.match(f.read(),/画稿已更新/)
   f.intercept(null)
-  await f.use('review')
   assert.equal(f.paints.length,0)
-  await f.confirm(true)
+  await f.use('review')
   assert.equal(f.paints.length,1)
 })
 
@@ -978,7 +992,7 @@ test('一份待画稿运行时，另一份画稿不能取消它、接管成品�
   const a=f.jot('只属于甲画稿的晚霞')
   const b=f.jot('只属于乙画稿的落雪')
   await f.page('vault');await f.tab('draw')
-  await f.select(a.id);await f.use('review');await f.confirm(true)
+  await f.select(a.id);await f.use('review')
   await f.use('back');await f.select(b.id)
   assert.ok(f.action('review').props.disabled)
   assert.equal(f.action('cancelJob'),undefined)
@@ -987,29 +1001,103 @@ test('一份待画稿运行时，另一份画稿不能取消它、接管成品�
   f.finish();await settle();await f.tick()
   assert.equal(f.action('inspect'),undefined)
   assert.equal(f.paints.length,1)
-  await f.use('review')
-  const details=text(f.find('dialog','confirm'))
-  assert.match(details,/乙画稿/)
-  assert.doesNotMatch(details,/甲画稿/)
-  await f.confirm(false)
+  assert.match(f.read(),/乙画稿/)
+  assert.doesNotMatch(f.read(),/甲画稿/)
   assert.equal(f.requestsFor('paint.start').length,1)
+  await f.use('review')
+  assert.equal(f.find('confirm','accept'),undefined)
+  assert.equal(f.paints[1].prompt,b.text)
+  assert.equal(f.requestsFor('paint.start').length,2)
 })
 
-test('未确认服务商回执时先提示核对风险，再逐张确认，取消不会追加请求',async t=>{
+test('结果未知的重试核对一次风险，取消不发；旧确认不能越权重发',async t=>{
   const f=fixture(t)
   const draft=f.jot()
   await f.page('vault');await f.tab('draw');await f.select(draft.id)
-  await f.use('review');await f.confirm(true)
+  await f.use('review')
   f.intercept(req=>req.body.action==='paint.status' && Response.json({ok:false},{status:502}))
   await f.tick()
   assert.ok(f.find('studio-job','unknown'))
   await f.use('review')
   assert.match(text(f.find('dialog','confirm')),/再次绘制可能重复计费/)
-  await f.confirm(true)
-  assert.equal(f.requestsFor('paint.start').length,1)
   assert.ok(text(f.find('dialog','confirm')).includes(draft.text))
+  const old=f.find('confirm','accept').props.onClick
   await f.confirm(false)
+  old();await f.flush()
+  assert.equal(f.requestsFor('paint.start').length,1)
+  await f.use('review')
+  const stale=f.find('confirm','accept').props.onClick
+  f.status({studio:false})
+  stale();await f.flush()
+  assert.equal(f.requestsFor('paint.start').length,1)
   assert.equal(f.paints.length,1)
+})
+
+test('私聊直接出图无需先有画稿，画室可跟进并查看作品，刷新不重发',async t=>{
+  const f=fixture(t)
+  const done=f.paintDirect()
+  await f.page('vault');await f.tab('draw')
+  assert.ok(f.find('studio-job','running'))
+  assert.match(f.read(),/直接绘制/)
+  assert.equal(f.action('review'),undefined)
+  assert.equal(f.polls.size,1)
+  await f.tick()
+  const art=f.finish()
+  await done;await f.tick()
+  assert.equal(f.polls.size,0)
+  assert.ok(f.find('studio-job','succeeded'))
+  await f.use('inspect')
+  assert.ok(f.find('studio-art',art.id))
+  assert.ok(f.read().includes('雨后的海'))
+  await f.tab('draw')
+  assert.ok(f.action('inspect'))
+  assert.equal(f.requestsFor('paint.start').length,0)
+  assert.equal(f.paints.length,1)
+})
+
+for (const state of ['unknown','failed']) test('外部服务 '+state+' 时保留真实回执，本地补画可查看、删除',async t=>{
+  const f=fixture(t,{fallback:true})
+  const done=f.paintDirect()
+  await f.page('vault');await f.tab('draw')
+  if (state==='unknown') f.paints[0].options.onError('','timeout')
+  f.paints[0].resolve(null)
+  const result=await done
+  assert.equal(result.fallback,state)
+  await f.tick()
+  assert.ok(f.find('studio-job',state))
+  assert.match(f.read(),/本地画笔补画/)
+  assert.equal(!!f.action('check'),state==='unknown')
+  await f.use('inspect')
+  assert.ok(f.find('studio-art',result.id))
+  await f.use('remove');await f.confirm(true)
+  await f.tab('draw')
+  assert.equal(f.action('inspect'),undefined)
+  assert.doesNotMatch(f.read(),/本地画笔补画/)
+  assert.equal(f.paints.length,1)
+})
+
+test('画室停留在目录时只随直画任务的开始和结束刷新，打开的画稿不被抢走',async t=>{
+  const f=fixture(t)
+  const draft=f.jot('另一页的水墨')
+  const status=drawing=>f.status({paintings:{drafts:1,count:0,drawing}})
+  status(false)
+  await f.page('vault');await f.tab('draw')
+  const done=f.paintDirect()
+  status(true);await f.flush()
+  assert.ok(f.find('studio-job','running'))
+  status(true);await f.flush()
+  assert.equal(f.requestsFor('drafts.list').length,2)
+  await f.select(draft.id)
+  assert.ok(f.action('review').props.disabled)
+  assert.equal(f.action('cancelJob'),undefined)
+  f.finish();await done
+  status(false);await f.flush();await f.tick()
+  assert.equal(f.requestsFor('drafts.list').length,2)
+  assert.ok(f.find('studio-draft',draft.id))
+  assert.equal(f.action('inspect'),undefined)
+  await f.use('back')
+  assert.ok(f.find('studio-job','succeeded'))
+  assert.equal(f.requestsFor('paint.start').length,0)
 })
 
 test('服务当前不支持完整画稿时禁止截字后发图，原稿仍可读',async t=>{
@@ -1073,7 +1161,7 @@ test('同编号但指向另一份画稿的回执不能接管本次批准或显�
   f.intercept(({body})=>body.action==='paint.start'&&{ok:true,job:{
     requestId:body.requestId,draftId:b.id,state:'succeeded',paintingId:'p99',
   }})
-  await f.use('review');await f.confirm(true)
+  await f.use('review')
   assert.ok(f.find('studio-job','unknown'))
   assert.equal(f.action('inspect'),undefined)
   assert.equal(f.requestsFor('paint.start').length,1)

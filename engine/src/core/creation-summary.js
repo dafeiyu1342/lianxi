@@ -40,7 +40,7 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
 
   function mark(windowId,requestId,p) {
     if (!contactWindow(windowId)) return
-    const key=prefix(windowId)+(p.artist?'local':p.kind)+':'+p.id
+    const key=prefix(windowId)+(p.artist?p.artist.medium:p.kind)+':'+p.id
     if (write.run(key,requestId+':'+seal(key,requestId,p)).changes!==1) throw Error('作品来源未保存')
   }
 
@@ -61,10 +61,11 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
       if (kind==='note' && query.type==='painting') continue
       if (kind!=='note' && query.type==='note') continue
       let image
-      if (kind==='local') {
-        if (config.localDrawingEnabled!==true) continue
+      if (kind==='local' || kind==='service') {
+        if (kind==='local' ? config.localDrawingEnabled!==true : config.imageEnabled!==true ||
+            success.get(requestId,'paint')?.result_id!==id) continue
         image=paintings.get(id)
-        if (image?.artist?.medium!=='local' || image.requestId!==requestId || seal(key,requestId,image)!==signature) continue
+        if (image?.artist?.medium!==kind || image.artist.draftId || image.requestId!==requestId || seal(key,requestId,image)!==signature) continue
       } else {
         if (config.creativeNotesEnabled!==true || !['note','draft'].includes(kind) ||
             success.get(requestId,'note')?.result_id!==id) continue
@@ -77,11 +78,18 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
         // 服务作品还须有同一原稿、已完成的审批请求和实际在册的签名图。
         if (config.imageEnabled!==true) continue
         const draft=ledger.draft(id)
-        if (!draft?.completed || draft.state!=='succeeded') continue
-        const result=success.get(draft.lastRequest,'paint')
-        if (!result?.result_id) continue
-        image=paintings.get(result.result_id)
-        if (image?.artist?.medium!=='service' || image.artist.draftId!==id || image.requestId!==draft.lastRequest) continue
+        if (!draft) continue
+        if (draft.completed && draft.state==='succeeded') {
+          const result=success.get(draft.lastRequest,'paint')
+          if (!result?.result_id) continue
+          image=paintings.get(result.result_id)
+          if (image?.artist?.medium!=='service' || image.artist.draftId!==id || image.requestId!==draft.lastRequest) continue
+        } else {
+          if (config.localDrawingEnabled!==true || !['failed','unknown'].includes(draft.state)) continue
+          const local=ledger.fallback(draft.lastRequest)
+          if (!local) continue
+          image=paintings.get(local.id)
+        }
       }
       if (image.persisted!==true || !visible(image.at)) continue
       originals ??= ledger.originals()
@@ -93,5 +101,29 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
     if (images.length) parts.push(images.length+'幅画')
     return {version:sign(['answer',scope,query,today,notes,images]),text:query.period+'在本私聊完成了'+parts.join('、')+'。'}
   }
-  return {mark,summary,forget:id=>remove.run('creation:1:*:'+id)}
+  // 网页只在这次已完成的原窗答复下展示作品。索引中不存窗口、原文、服务链接或图片字节。
+  function replyPrefix({session,turnId,turn,seq}) {
+    if (!contactWindow(session) || session.length>256 || typeof turnId!=='string' || !turnId.trim() ||
+        turnId.length>256 || !Number.isSafeInteger(turn) || turn<0 || !Number.isSafeInteger(seq) || seq<0) return null
+    return 'creation:1:reply:'+sign(['reply',session,turnId,turn,seq])+':'
+  }
+  function bindTurn(scope,id) {
+    const key=replyPrefix(scope)
+    if (!key || !/^p[1-9]\d{0,15}$/u.test(id)) return
+    const image=paintings.get(id)
+    if (!image?.persisted || !ledger.originals().has(id)) return
+    write.run(key+id,seal(key,image.requestId,image))
+  }
+  function turnPainting(scope) {
+    const key=replyPrefix(scope)
+    if (!key) return null
+    const rows=select.all(key+'*')
+    if (rows.length!==1) return null
+    const id=rows[0].key.slice(key.length)
+    const image=paintings.get(id)
+    if (!image?.persisted || !image.artist || rows[0].value!==seal(key,image.requestId,image) ||
+        !ledger.originals().has(id)) return null
+    return {turnId:scope.turnId,id,local:true,source:'lianxi',title:image.artist.title,medium:image.artist.medium}
+  }
+  return {mark,summary,bindTurn,turnPainting,forget:id=>remove.run('creation:1:*:'+id)}
 }

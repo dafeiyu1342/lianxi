@@ -1,7 +1,7 @@
 // 目录、详情和图片只在所有者主动访问时读取，不并入状态帧。
 const statuses = new Map([
   ['not-connected',409],['budget',429],['bad_response',502],['failed',502],['cancelled',409],['duplicate',409],
-  ['invalid',400],['not-found',404],['conflict',409],['capacity',409],['busy',409],
+  ['invalid',400],['privacy',400],['not-found',404],['conflict',409],['capacity',409],['busy',409],
   ['disabled',409],['config-changed',409],['not-configured',409],['storage',503],
   ['already-drawn',409],['draft-changed',409],['not-artist',403],['read-only',409],
 ])

@@ -1,10 +1,12 @@
 # 安装说明
 
-版本 <!--v-->1.5.0-preview.8<!--/v-->
+版本 <!--v-->1.5.0-preview.9<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版插件为 `local-lianxi-panel-1.5.0-preview.8.tgz`，上一版源码为 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-8.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版插件为 `local-lianxi-panel-1.5.0-preview.9.tgz`，旧版可取 [1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip) 或 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。[仓库索引](../index.json)中可选固定提交的 1.5.0-preview.9、1.3.0 和 1.2.0。受测 DSH 默认选择正式版 1.3.0，请在安装前明确选择 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/3f655c0c078c8c3a25ee7843999f2c7befb19d02/panel)。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-9.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+
+> **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
 **换机只带部分内容**时，先在旧设备的「设置 → 记忆与维护 → 留念与迁移」选择条目，下载迁移 JSON。新设备先核对清单，再离线恢复到尚未创建的新目录，最后由主人决定是否切换。完整指令、隐私范围和回退步骤见[换机说明](../panel/docs/TRANSFER.md)。需要原样恢复全部经历时仍用停机备份。
 
@@ -30,7 +32,7 @@
 可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone lianxi-1.5.0-preview.8.bundle lianxi
+git clone lianxi-1.5.0-preview.9.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -101,8 +103,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.8.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.8.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.9.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.9.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -133,7 +135,17 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 用反向代理挂在子目录时，保留 DSH 页面的同源 `<base href="./">`，让代理向宿主转发请求时剥去该前缀。例如浏览器访问 `/ui/api/lianxi/events`，宿主收到 `/api/lianxi/events`。保留浏览器可见的 Host，转发 WebSocket 升级请求，确保 Cookie 路径匹配页面，允许 SSE 持续推送且不缓存推送流。独立 Web 实例已验证根路径和 `/ui/` 两种入口。
 
+### 通过仓库市场索引安装
+
+在 DSH 设置的插件市场中添加 [鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后查找 `@local/lianxi-panel`。展开版本列表并明确选择 `1.5.0-preview.9`。请自动化安装工具指定完整版本或固定提交，不要让它直接接受默认正式版。
+
+DSH 实际解析出的安装目标固定为 `3f655c0c078c8c3a25ee7843999f2c7befb19d02` 的 `panel/` 目录。索引中此版标注的最低 DSH 为 `0.3.0-rc.4`，建议使用受测的 `0.4.0-rc.2`。无法访问 GitHub 时，可以用离线插件包。安装前仍需停机并备份。
+
 ### 装完后怎么确认
+
+首次安装后，宿主所有者第一次打开网页面板时会看到「认识鲢汐」。可以保留默认档案，或调整形象、性格、偏好和习惯。以后在「此刻 → 档案册 → 自我档案」中编辑。已有个人设定会保留。
+
+通过 AI、命令行或无界面环境安装时，内置档案立即可用。安装程序不需要替所有者填表、提交或打开浏览器。等所有者首次打开支持面板的 DSH 网页，再进行同样的引导。
 
 - 状态页显示“引擎未加载”时，先查看错误详情。若提示缺少 `src/index.js`，检查报错目录，修正或取消 `LIANXI_ENGINE_ROOT` 后重启 DSH。
 - 此刻页出现形象与当前状态，情绪、困意和时钟随变化更新 → 引擎在跑。
@@ -186,7 +198,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 ### 档案册
 
-在「此刻 → 记忆 → 档案册」切换用户、项目和自我。打开档案、核对原件和编辑都无需配置模型。需要在原私聊明确查问时使用的字段，须在[支持单次参考的宿主](../integrations/dsh/README.md)中逐条授权。新环境默认仅本机，详见[档案册](design/PROFILES.md)。
+在「此刻 → 记忆 → 档案册」切换用户、项目、自我和事件。也可从「此刻 → 档案册」直达。打开档案、核对原件和编辑都无需配置模型。需要在原私聊明确查问时使用的字段，须在[支持单次参考的宿主](../integrations/dsh/README.md)中逐条授权。新环境默认仅本机，详见[档案册](design/PROFILES.md)。
 
 ### 换位提示与技能进化
 
@@ -206,13 +218,13 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 ## 4. 配画图 / 搜索（可选）
 
-在「设置 → 工具与服务 → 本子与画图」允许鲢汐记事。保存并连接对话模型后，从「此刻 → 记忆 → 本子」请她写一篇。主人不提供正文，署名随笔可读、置顶、标星、导出和删除。没有模型时不会生成替代文本。
+在「设置 → 工具与服务 → 本子与画图」允许鲢汐记事。保存并连接对话模型后，从「此刻 → 本子与画册 → 本子」请她写一篇。主人不提供正文，署名随笔可读、置顶、标星、导出和删除。没有模型时不会生成替代文本。
 
-「空闲时自己写随笔」默认关闭。开启后还需要内循环运行，启动满 20 分钟且空闲至少 18 分钟，才可能在走神时调用模型。每 24 小时最多发起一次自动写作任务。手动和自动写作遇到明确截断时，若剩余预算和时间允许，最多再试一次。每次请求均计入日常与走神额度。关闭自动写作或走神只打断自动随笔。聊天进入判读、休息或撤销整个创作权限时丢弃未完成的稿件，已发出的请求仍可能产生费用。技能次数与模型费用分开计算。
+「空闲时自己写随笔」默认关闭。开启后还需要内循环运行，启动满 20 分钟且空闲至少 18 分钟，才可能在走神时调用模型。按配置时区的自然日计次，默认每天 1 次，可设 1–999 次，0 取消每天自动次数上限。失败、中断计次。手动请她写不占自动次数。容量保持 200 篇、2 万字符单元。手动和自动写作遇到明确截断时，若剩余预算和时间允许，最多再试一次。每次请求均计入日常与走神额度。关闭自动写作或走神只打断自动随笔。聊天进入判读、休息或撤销整个创作权限时丢弃未完成的稿件，已发出的请求仍可能产生费用。技能次数与模型费用分开计算。
 
 - **创作权限**　支持原生工具的宿主可在当前私聊启用 `lianxi_jot`。每轮最多新增一条想法和一份画稿。关闭「允许鲢汐写本子和画稿」会撤掉工具。模型不能从此工具浏览、改写、删除，也无法提交绘制。
-- **画图**　选择协议。OpenAI 兼容服务会使用 `/images/generations`，通义万相使用异步提交与轮询。模型和画图密钥需单独填写，通义端点可留空。服务标签 `imageProvider` 不改变协议。服务支持的尺寸、模型和计费方式由服务商决定。
-- **确认**　打开「此刻 → 记忆 → 画室」。每次核对提示、模型、大小和发送目标后才可提交一张。关闭绘制不影响写画稿。取消等待不能保证上游停止处理或退款。如果连接中断，先查询原任务再决定是否重新提交。
+- **画图**　选择 OpenAI 兼容或通义万相协议。填写服务地址和画图密钥，通义默认端点可留空。保存后点「获取列表」或手填模型名。兼容服务可能同时列出非绘图模型，按服务商支持的型号和尺寸填写。
+- **出图**　服务就绪后，`lianxi_paint` 可在私聊中直接作画。空闲创作也会优先用服务。手动点画室的绘制按钮就提交。额度不足或服务失败时，若本地画笔可用，会另画一幅。结果未知或已取消时先查上游记录，重新提交可能另行计费。网页作品在原回复下显示，插件不自动转发到 QQ。
 - **本地画笔**　`localDrawingEnabled` 与外部画图开关独立。画册只接收有创作回执的作品。升级前的图片保留在「旧资料」，不能导入新图片冒充鲢汐作品。
 - **搜索**：服务（`tavily` / `free`）、API 地址（留空用默认）、**搜索密钥**。Tavily 无密钥、无结果或请求失败时可回退到公网搜索。敏感查询不要交给外部搜索服务。
 - API 地址必须是 `http(s)://` 开头、不含空白的地址；其他值会被拒绝。

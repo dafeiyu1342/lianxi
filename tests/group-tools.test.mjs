@@ -39,7 +39,7 @@ test('群聊 agent/created 调用 tools.restrict 过滤非群聊工具，私聊�
     await fn({ agent: { id: 'onebot-group-123456', ctx: { tools: { restrict: ({ deny }) => grpDenied.push(...deny) } } } })
     await fn({ agent: { id: 'onebot-private-654321', ctx: { tools: { restrict: ({ deny }) => privDenied.push(...deny) } } } })
   }
-  assert.deepEqual(grpDenied.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_state'])
+  assert.deepEqual(grpDenied.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_paint', 'lianxi_state'])
   assert.deepEqual(privDenied, [])
 })
 
@@ -69,7 +69,7 @@ test('群聊工具过滤优先读 agent.session.id、支持多段前缀、覆盖
     for (const d of disposers.reverse()) await d()
     rmSync(dataRoot, { recursive: true, force: true })
   })
-  assert.deepEqual(preExistingDenied.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_state'], '热重载前已存活群聊须补封')
+  assert.deepEqual(preExistingDenied.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_paint', 'lianxi_state'], '热重载前已存活群聊须补封')
 
   const uuidGrp = [], grpNamedPriv = [], hyphenGrp = []
   for (const fn of emitter.listeners('agent/created')) {
@@ -80,9 +80,9 @@ test('群聊工具过滤优先读 agent.session.id、支持多段前缀、覆盖
       await fn({ agent: { id: 'a3', session: { id: 'onebot-group-err' }, ctx: { tools: { restrict: () => { throw new Error('restrict-boom') } } } } })
     })
   }
-  assert.deepEqual(uuidGrp.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_state'])
+  assert.deepEqual(uuidGrp.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_paint', 'lianxi_state'])
   assert.deepEqual(grpNamedPriv, [], '私聊 session 不得因 agent.id 含 group- 而误封')
-  assert.deepEqual(hyphenGrp.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_state'])
+  assert.deepEqual(hyphenGrp.sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_paint', 'lianxi_state'])
   assert.ok(warnings.some((w) => w.includes('群聊工具过滤失败')))
 })
 
@@ -96,7 +96,7 @@ test('按 agent 实例限制工具，重复通知、销毁、重建和卸载各�
   function group(label, id = 'dsh-onebot-group-same') {
     return { id: 'group-same', session: { id }, ctx: { tools: {
       restrict({ deny }) {
-        assert.deepEqual([...deny].sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_state'])
+        assert.deepEqual([...deny].sort(), ['lianxi_draw', 'lianxi_jot', 'lianxi_paint', 'lianxi_state'])
         events.push('bind ' + label)
         return () => { events.push('drop ' + label) }
       },

@@ -13,7 +13,8 @@ function validId(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 120
 }
 
-function readTurn(params, receipts, fail, send) {
+function readTurn(params, brain, fail, send) {
+  const receipts=brain.turnMemory
   const detail = params.get('view') === 'item'
   const scoped = !detail || params.size > 2
   const names = ['view', ...(detail ? ['id'] : []), ...(scoped ? ['session','turnId','turn','seq'] : [])]
@@ -29,7 +30,10 @@ function readTurn(params, receipts, fail, send) {
     }
     scope = {session,turnId,turn:+params.get('turn'),seq:+params.get('seq')}
   }
-  if (!detail) return send({ok:true,view:'turn',receipt:receipts?.lookup(scope) ?? null})
+  if (!detail) {
+    const artwork=brain.config?.engineEnabled===true && brain.studio?.turnPainting?.(scope)
+    return send({ok:true,view:'turn',receipt:receipts?.lookup(scope) ?? null,...(artwork?{artwork}:{})})
+  }
   const item = receipts?.item(id,scope)
   return item ? send({ok:true,view:'item',item}) : fail(404,'withdrawn-or-unavailable')
 }
@@ -71,7 +75,7 @@ export function registerMemoryVault(ctx, { engine, apiBase, owner, sameOrigin, j
         const view = params.get('view') ?? 'tiers'
         if (view === 'turn' || view === 'item') {
           try {
-            return readTurn(params,engine.brain.turnMemory,fail,body => sendJson(res,200,body))
+            return readTurn(params,engine.brain,fail,body => sendJson(res,200,body))
           } catch { return fail(500,'storage-error') }
         }
         if (view === 'detail') {

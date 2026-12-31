@@ -1,10 +1,13 @@
 // Tool-only mode of verify-agent-loop.mjs. Real Cordis panel and DSH registries,
-// an in-memory engine double, no provider, database, web listener or user files.
+// a temporary brain and a fixed image response. No real provider, listener or user files.
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import { Readable } from 'node:stream'
 import { mock } from 'node:test'
 import * as panel from '../panel/src/index.js'
 import { EngineHost } from '../panel/src/engine.js'
+import { createBrain } from '../engine/src/core/brain.js'
+import * as nerveRoute from '../engine/src/core/nerve-route.js'
 
 export async function ptcPlugins(loadDsh, dataRoot) {
   const plugins = []
@@ -17,46 +20,55 @@ export async function ptcPlugins(loadDsh, dataRoot) {
   return [...plugins, [await loadDsh('@deepseek-ai/dsh-tool-registry-ptc')]]
 }
 
-const all = ['lianxi_draw','lianxi_jot','lianxi_search','lianxi_state']
+const all = ['lianxi_draw','lianxi_jot','lianxi_paint','lianxi_search','lianxi_state']
+const withoutPaint = all.filter(n=>n!=='lianxi_paint')
+const portrait = {title:'云深',prompt:'山间小舟，雨后暮色，淡墨水彩。',size:'1536x1024'}
 const search = ['lianxi_search']
 const plan = {title:'星渡',description:'月光照着小舟',palette:'indigo',paper:'landscape',
   layers:[{brush:'moon',x:70,y:24,size:12},{brush:'boat',x:38,y:72,size:18}]}
 
 export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPlans,textOf,mode}) {
   const ptc = mode === 'ptc'
-  const effects = [], searches = [], config = {
-    engineEnabled:true, selfSenseEnabled:true, creativeNotesEnabled:true, localDrawingEnabled:true,
-  }
-  const brain = {
-    config, view:()=>({config}),
+  const effects = [], searches = [], images = []
+  const png = readFileSync(new URL('../assets/icon-180.png',import.meta.url))
+  const brain = createBrain({dataRoot,paintFetch:async(url,init)=>{
+    images.push({url,body:JSON.parse(init.body)})
+    return Response.json({data:[{b64_json:png.toString('base64')}]})
+  }})
+  const {config,paintOwn}=brain
+  Object.assign(config,{imageEnabled:true,imageModel:'fixture-canvas',imageApiEndpoint:'https://art.example.com/v1'})
+  Object.assign(brain,{
     senseState(id) { effects.push(['lianxi_state',id]); return 'mood=calm' },
     jotIdea(id) { effects.push(['lianxi_jot',id]); return 'saved' },
     drawOwn(id) { effects.push(['lianxi_draw',id]); return 'drawn' },
+    paintOwn(id,...args) { effects.push(['lianxi_paint',id]); return paintOwn(id,...args) },
     claimSearch(id) { effects.push(['lianxi_search',id]); return {ok:true} },
     search(query,{limit}) { searches.push([query,limit]); return {reached:true,results:[]} },
-  }
-  let save, mounted, dispatches = 0
+  })
+  let save, secret, mounted, dispatches = 0
   await ctx.plugin(class extends cordis.Service {
     constructor(scope) { super(scope,'webServer') }
     register(route) {
       if (route.path === panel.API_BASE+'/config') save = route.handler
+      if (route.path === panel.API_BASE+'/secret') secret = route.handler
       return () => {}
     }
   })
   const start = mock.method(EngineHost.prototype,'start',async function () {
     this.brain = brain
-    this.nerveRoute = null
+    this.nerveRoute = nerveRoute
     this.saveConfig = patch => Object.assign(config,patch)
     this.stop = () => { this.brain = null }
   })
-  async function change(patch) {
-    const req = Readable.from([Buffer.from(JSON.stringify({patch}))])
+  async function post(handler,body) {
+    const req = Readable.from([Buffer.from(JSON.stringify(body))])
     req.headers = {'content-type':'application/json'}
     req.method = 'POST'
     let result
-    await save(req,{end:bytes=>{result=JSON.parse(bytes.toString())}},{principal:{kind:'owner'}})
+    await handler(req,{end:bytes=>{result=JSON.parse(bytes.toString())}},{principal:{kind:'owner'}})
     assert.equal(result.ok,true)
   }
+  const change=patch=>post(save,{patch})
 
   async function trial(handle,expected,name,args,answer,nativeCall = false) {
     const {agent} = handle, offset = calls.length, before = effects.length
@@ -65,7 +77,7 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
       const code = 'inspect(await tools.' + name + '(' + JSON.stringify(args) + '))'
       toolPlans.set(agent.id, [ptc && !nativeCall ? {name:'run_code',args:{code,description:'Verify synthetic panel tool call'}} : {name,args}])
     }
-    agent.followup({role:'user',source:{kind:'user'},content:[{type:'text',text:'Synthetic tool check'}]})
+    agent.followup({id:'case-'+offset,role:'user',source:{kind:'user'},content:[{type:'text',text:'Synthetic tool check'}]})
     await agent.whenIdle()
     toolPlans.delete(agent.id)
     assert.equal(calls.length-offset,name ? 2 : 1)
@@ -83,8 +95,14 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
         assert.match(sdk,/query: string/u)
         assert.match(sdk,/limit\?: 1 \| 2 \| 3 \| 4 \| 5/u)
       }
+      if (expected.includes('lianxi_paint')) assert.match(sdk,/prompt: string/u)
     } else {
       assert.deepEqual(names,expected)
+      if (expected.includes('lianxi_paint')) {
+        const paint = request.tools.find(t=>t.name==='lianxi_paint').parameters
+        assert.deepEqual(paint.required,['title','prompt'])
+        assert.deepEqual(Object.keys(paint.properties).sort(),['prompt','size','title'])
+      }
       const params = request.tools?.find(t=>t.name==='lianxi_search')?.parameters
       if (expected.includes('lianxi_search')) {
         assert.deepEqual(params.required,['query'])
@@ -113,6 +131,19 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
     await mounted
     const direct = await makeFixture('onebot-private-111-group-suffix')
     const group = await makeFixture('dsh-onebot-group-54321')
+    await trial(direct,withoutPaint,'lianxi_paint',portrait)
+    await post(secret,{name:'image',value:'synthetic-studio-credential'})
+    await trial(direct,all,'lianxi_paint',portrait,'Original artwork saved in the gallery.')
+    assert.deepEqual(images,[{url:'https://art.example.com/v1/images/generations',
+      body:{model:config.imageModel,prompt:portrait.prompt,n:1,size:portrait.size}}])
+    const [image]=brain.studio.run({action:'paintings.list'}).items
+    assert.equal(image.medium,'service')
+    assert.ok(brain.studio.image(image.id).bytes.equals(png))
+    await trial(existing,search,'lianxi_paint',portrait)
+    await trial(group,search,'lianxi_paint',portrait)
+    await change({imageApiEndpoint:'https://other.example.com/v1'})
+    await trial(direct,withoutPaint,'lianxi_paint',portrait)
+    await change({imageApiEndpoint:'https://art.example.com/v1'})
     await trial(direct,all,'lianxi_state',{},'mood=calm')
     if (ptc) await trial(direct,all,'lianxi_state',{},null,true)
     await trial(direct,all,'lianxi_jot',{kind:'note',text:'合成随笔'},'Local note saved.')
@@ -130,6 +161,7 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
       ['selfSenseEnabled','lianxi_state',{}],
       ['creativeNotesEnabled','lianxi_jot',{kind:'note',text:'合成随笔'}],
       ['localDrawingEnabled','lianxi_draw',plan],
+      ['imageEnabled','lianxi_paint',portrait],
     ]) {
       await change({[setting]:false})
       await trial(direct,all.filter(n=>n!==name),name,args)
@@ -155,9 +187,13 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
     await mounted
     await trial(existing,search)
     await trial(direct,all,'lianxi_state',{},'mood=calm')
-    return {privateTools:all,groupTools:search,ptcSubcalls:dispatches,effects:effects.length,searches:searches.length,reloaded:true}
+    assert.equal(images.length,1)
+    assert.doesNotMatch(JSON.stringify(calls),/synthetic-studio-credential|b64_json/)
+    return {privateTools:all,groupTools:search,ptcSubcalls:dispatches,effects:effects.length,searches:searches.length,syntheticImages:images.length,reloaded:true}
   } finally {
     await mounted?.dispose()
     start.mock.restore()
+    brain.studio.close()
+    brain.store.close()
   }
 }

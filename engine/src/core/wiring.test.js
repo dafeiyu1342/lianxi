@@ -144,7 +144,7 @@ test('接线：预料自己「做没做」按经历流核对，不再恒为 fals
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('接线：睡前真反思自己——有落空的证据时写进 self 层（过治理闸）', async () => {
+test('接线：不同的画画结果逐件进入事件档案，不写成身份事实', async () => {
   const { root, brain } = freshBrain()
   try {
     // 造一条能动感落空的证据（本以为做得到，结果没成）
@@ -152,8 +152,12 @@ test('接线：睡前真反思自己——有落空的证据时写进 self 层�
     brain.self.noteAgency('paint', 0, { label: '画画' })   // 这次没成 → 意外 → agencyLog
     const r = await brain.sleepCycle({ reason: 'manual' })
     assert.ok(r.selfReflected, '有证据应触发睡前自我反思')
-    const selfMem = brain.memory.list({ layer: 'self', limit: 10 })
-    assert.ok(selfMem.some((m) => /反思/.test(m.content)), 'self 层有反思产物')
+    const events=brain.profiles.view('local','event',{principal:{kind:'owner'}})
+    assert.equal(events.items.length,2)
+    assert.ok(events.items.every(row=>row.subject==='画画'))
+    assert.equal(new Set(events.items.map(row=>row.outcome)).size,2)
+    assert.deepEqual(brain.memory.list({layer:'self',limit:10}),[])
+    assert.ok(brain.audit.verify().ok)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

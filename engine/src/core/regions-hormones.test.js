@@ -161,18 +161,24 @@ test('纹状体：隔开练够天、想起够次的经历，睡觉时练熟并�
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('内侧前额叶：生产里没有能动感落空时，凭在乎的事也能在睡前认识自己（长出内侧前额叶，不重复写）', async () => {
+test('一次情绪不定义性格，稳定习惯能长出独立的自我认识且不重复写', async () => {
   const { root, brain } = freshBrain()
   try {
     await brain.receive({ windowId: 'A', payload: '我很难过，今天好累' })
     const r = await brain.sleepCycle({ reason: 'manual' })
-    assert.ok(r.selfReflected, '有在乎的事应触发睡前自我反思')
+    assert.equal(r.selfReflected,null)
+    assert.equal(brain.memory.list({layer:'self',limit:5}).length,0)
+    for(let i=0;i<3;i++) brain.psyche.noteReply('我在听。')
+    await brain.sleepCycle({reason:'manual'})
     const medial = brain.status().tunnel.regions.find((x) => x.key === 'medial')
     assert.equal(medial.developed, true, '内侧前额叶应长出来')
     assert.ok(medial.count >= 1)
-    assert.ok(brain.memory.list({ layer: 'self', limit: 5 }).some((m) => /反思/.test(m.content)), 'self 层有反思产物')
+    const own=brain.memory.list({layer:'self',limit:5})
+    assert.ok(own.some(m=>m.tags.includes('portrait:说话倾向')))
+    assert.doesNotMatch(JSON.stringify(own),/今天好累|我在乎|[0-9]+ 次/u)
     // 同样的材料再睡一觉不重复写
     const r2 = await brain.sleepCycle({ reason: 'manual' })
     assert.equal(r2.selfReflected, null, '没有新材料不重复反思')
+    assert.equal(brain.memory.list({layer:'self',limit:5}).length,own.length)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

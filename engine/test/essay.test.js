@@ -8,7 +8,6 @@ import { ensureStudioSchema } from '../src/core/studio-store.js'
 import { createEssayWriter } from '../src/loop/essay.js'
 
 const minute = 60_000
-const day = 1440 * minute
 const piece = suffix => JSON.stringify({ title:'窗边', text:'我想把夜色折成一只小船，安静地看它泊在水边。' + suffix })
 function fixture(t, options = {}) {
   let time = Date.UTC(2026,0,1,9)
@@ -66,8 +65,9 @@ test('主人只触发写作，模型只拿时段和粗粒度心境，正文和�
   assert.doesNotMatch(JSON.stringify(ledger),/窗边|夜色|PRIVATE_/)
 })
 
-test('自主写作遵守暖机、安静、开关与持久的 24 小时时限，手动独立',async t=>{
+test('自主写作遵守暖机、安静、开关和本地日界，手动独立',async t=>{
   const {writer,open,state,calls,config,advance}=fixture(t)
+  config.timezone='UTC'
   advance(20*minute-1)
   await writer.muse()
   advance(1)
@@ -81,7 +81,7 @@ test('自主写作遵守暖机、安静、开关与持久的 24 小时时限，�
   config.autoEssayEnabled=true
   assert.ok((await writer.muse()).ok)
   const reboot=open()
-  advance(day-1)
+  advance(14*60*minute+40*minute-1)
   await reboot.muse()
   assert.equal(calls.length,2)
   advance(1)
@@ -167,13 +167,97 @@ test('入册回执失败回滚整页，不泄漏异常，不与外部画稿和�
 })
 
 test('自动尝试即使失败也不得在同一日重新扣款',async t=>{
-  const {writer,advance,calls,open}=fixture(t,{answer:()=>''})
+  const {writer,advance,calls,open,config}=fixture(t,{answer:()=>''})
+  config.timezone='UTC'
   advance(20*minute)
   assert.equal((await writer.muse()).ok,false)
   const again=open()
-  advance(23*60*minute)
+  advance(14*60*minute)
   await again.muse()
   assert.equal(calls.length,1)
+})
+
+test('改小后按当天已发起次数判断，回拨不能重获次数，坏配置不能当作不限',async t=>{
+  const {writer,config,advance,calls}=fixture(t)
+  config.timezone='UTC'
+  advance(30*minute)
+  config.autoEssayDailyLimit=2
+  assert.equal((await writer.muse()).ok,true)
+  advance(30*minute)
+  assert.equal((await writer.muse()).ok,true)
+  advance(-minute)
+  config.autoEssayDailyLimit=0
+  assert.equal((await writer.muse()).ok,false)
+  advance(2*minute)
+  for (const limit of [1,2,-1,1.5,'0',null]) {
+    config.autoEssayDailyLimit=limit
+    assert.equal((await writer.muse()).ok,false)
+  }
+  assert.equal(calls.length,2)
+  config.autoEssayDailyLimit=3
+  assert.equal((await writer.muse()).ok,true)
+  assert.equal(calls.length,3)
+})
+
+test('自动随笔按配置时区换日。跨重启沿用旧账，缺项默认一次',async t=>{
+  const {writer,open,config,calls,advance}=fixture(t)
+  config.timezone='Asia/Tokyo'
+  assert.equal(config.autoEssayDailyLimit,undefined)
+  advance(20*minute)
+  assert.ok((await writer.muse()).ok)
+  writer.close()
+  const reboot=open()
+  advance(340*minute-1)
+  assert.equal((await reboot.muse()).ok,false)
+  advance(1)
+  assert.ok((await reboot.muse()).ok)
+  assert.equal((await reboot.muse()).ok,false)
+  assert.equal(calls.length,2)
+  reboot.close()
+})
+
+test('不限自动篇数时日常与走神额度仍限制模型开销',async t=>{
+  const f=fixture(t)
+  f.config.autoEssayDailyLimit=0
+  f.advance(20*minute)
+  const cap=f.llm.usage().buckets.muse.limit
+  assert.ok(cap>=2 && cap<f.llm.usage().gates.daily.limit)
+  for(let i=0;i<cap;i++) assert.ok((await f.writer.muse()).ok)
+  assert.equal(f.llm.checkBudget('daily'),true)
+  assert.deepEqual(await f.writer.muse(),{ok:false,reason:'budget'})
+  assert.equal(f.calls.length,cap)
+  const daily=fixture(t,{daily:2})
+  daily.config.autoEssayDailyLimit=0
+  daily.advance(20*minute)
+  for(let i=0;i<2;i++) assert.ok((await daily.llm.call('合成判读',{purpose:'judge'})).ok)
+  assert.deepEqual(await daily.writer.muse(),{ok:false,reason:'budget'})
+  assert.equal(daily.calls.length,2)
+})
+
+test('自定义两次，失败与中断各占一次，重启不重发，手动写作独立',async t=>{
+  const entered=Promise.withResolvers(),gate=Promise.withResolvers()
+  const f=fixture(t,{answer:async n=>{
+    if(n===1) return 'invalid'
+    if(n===2) {entered.resolve();await gate.promise}
+    return piece(String(n))
+  }})
+  f.config.timezone='UTC'
+  f.config.autoEssayDailyLimit=2
+  f.advance(20*minute)
+  assert.equal((await f.writer.muse()).reason,'bad_response')
+  const pending=f.writer.muse()
+  await entered.promise
+  f.writer.interrupt({autoOnly:true})
+  gate.resolve()
+  assert.equal((await pending).reason,'cancelled')
+  f.writer.close()
+  const reboot=f.open()
+  f.advance(20*minute)
+  assert.equal((await reboot.muse()).ok,false)
+  assert.equal(f.calls.length,2)
+  assert.ok((await reboot.write(randomUUID())).ok)
+  assert.equal(f.calls.length,3)
+  reboot.close()
 })
 
 test('写作用较短的用户超时，授权取消或输入不合法时不提交',async t=>{

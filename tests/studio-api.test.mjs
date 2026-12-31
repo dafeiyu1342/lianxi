@@ -376,8 +376,8 @@ test('聊天只追加自己的想法和画稿，重复调用不重复记，群�
     {kind:'note',text:'字'.repeat(2001)},{kind:'draft',text:'字'.repeat(4001)}]) {
     assert.equal(await exec(args),'Invalid entry')
   }
-  assert.match(await exec(draft),/Owner approval/)
-  assert.match(await exec(draft),/Owner approval/)
+  assert.match(await exec(draft),/No image request was sent/)
+  assert.match(await exec(draft),/No image request was sent/)
   assert.match(await exec({...draft,text:'同轮第二份'}),/Already/)
   assert.match(await exec({kind:'note',text:'一想到路灯就想起暖黄色的星光。'}),/note saved/)
   assert.equal(brain.notebook.count(),2)
@@ -387,7 +387,7 @@ test('聊天只追加自己的想法和画稿，重复调用不重复记，群�
   assert.equal(await exec(draft),'Unavailable')
   await say('晚霞刚散')
   assert.match(await exec({kind:'note',text:'字'.repeat(2000)}),/note saved/)
-  assert.match(await exec({kind:'draft',text:'字'.repeat(4000)}),/Owner approval/)
+  assert.match(await exec({kind:'draft',text:'字'.repeat(4000)}),/No image request was sent/)
   brain.endTurn('rain')
   await say('看看天空','onebot-group-test')
   assert.equal(await exec(draft,'onebot-group-test'),'Unavailable')

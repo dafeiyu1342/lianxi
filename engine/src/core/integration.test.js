@@ -578,6 +578,11 @@ test('集成：助手回复即时建语义索引，睡眠不把 self 碎片归�
   const result = await brain.sleepCycle()
   assert.equal(result.reflected.reflected, 0)
   assert.equal(result.generalized.generalized, 0)
-  assert.equal(brain.memory.count({ layer: 'self' }), 0)
+  // 三句短回复只能说明表达习惯，回复中提到的喜好和承诺没有用户来源。
+  const own = brain.memory.list({ layer: 'self' })
+  assert.equal(own.length, 1)
+  assert.equal(own[0].content, '# 自我认识\n我常用几句短话回应。')
+  assert.ok(own[0].tags.includes('origin:self') && own[0].tags.includes('portrait:说话倾向'))
+  assert.doesNotMatch(JSON.stringify(own), /看展|喜欢|鱼/u)
   assert.ok(brain.memory.list({ layer: 'knowledge' }).every((m) => m.tags.includes('origin:self')))
 })

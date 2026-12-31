@@ -155,6 +155,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       const issue=()=>({
         proof:fingerprint(msg,input),skill:key && input.text ? brain.skillInputPermit?.() : null,
         judge:input.text ? brain.judgeInputPermit?.(windowId) : null,
+        paint:input.text && !input.media ? brain.paintInputPermit?.(windowId) : null,
         embed:input.text ? brain.embedInputPermit?.() : null,
         reference:input.text ? brain.referencePermit?.(windowId,input.text) : null,
       })
@@ -348,6 +349,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
       skillAtEnqueue:ticket?.skill,
       ...(ticket!==undefined || inboxKnown(windowId,msg,session) ? {
         judgeAtEnqueue:ticket?.judge,embedAtEnqueue:ticket?.embed,referenceAtEnqueue:ticket?.reference,
+        paintAtEnqueue:ticket?.paint,
       } : {}),
       turnSignal:turn.lifetime.signal })
     let result

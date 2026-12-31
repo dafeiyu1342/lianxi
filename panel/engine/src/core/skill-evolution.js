@@ -167,6 +167,21 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   function evidence(scope,category,id) {
     return evidenceRows.all(scope,category,id).filter(r=>readable(scope,r))
   }
+  // 只在主人查看原窗事件时核对纠正。只返回类别和时间，不把原话或其他私聊的回执带进档案。
+  const recentFeedback=store.prepare(
+    'SELECT f.revision,f.category,b.at,a.memory_id AS previous,b.memory_id AS feedback,'+
+    'x.session AS session,y.content AS correction'+evidenceSource+
+    'AND f.owner_hash=? ORDER BY f.revision DESC LIMIT 64')
+  function feedbackHistory(session) {
+    if (!collect() || !contactWindow(session)) return []
+    const scope=sessionKey(session), prefix='['+session+'] '
+    return recentFeedback.all(scope).flatMap(r=>{
+      if (!POLICY_CATEGORIES.includes(r.category) || r.session!==session || !readable(scope,r) ||
+          !r.correction.startsWith(prefix) ||
+          policyCorrection(r.correction.slice(prefix.length),[r.category,'optional-example'])!==r.category) return []
+      return [{category:r.category,at:r.at,revision:r.revision}]
+    })
+  }
 
   const proof=refs=>sign(['skill-evidence',...refs.map(r=>[r.revision,r.at,r.previous,r.feedback,r.answer,r.question,r.correction])])
 
@@ -848,6 +863,6 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       for (const job of jobs.values()) if (job.scope===entry.scope) cancel(job)
     }
   }
-  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,sourcesChanged,get reviewing(){return jobs.size>0 || writing.busy},get epoch(){return epoch},
+  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,feedbackHistory,sourcesChanged,get reviewing(){return jobs.size>0 || writing.busy},get epoch(){return epoch},
     api:{overview,act,author,activeRules,get sequence(){return sequence}}}
 }

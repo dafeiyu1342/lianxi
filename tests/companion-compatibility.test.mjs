@@ -22,7 +22,7 @@ test('群聊前缀分层识别，合法私聊中的自定义后缀不能改变�
   }
 })
 
-test('固定规则区分承诺和结果，随笔可直接写，外部画稿仍需主人批准',()=>{
+test('固定规则区分承诺和结果，随笔可直接写，明确留稿时只写画室',()=>{
   assert.match(BRIEF_RULES,/Promises prove no outcome/)
   assert.match(BRIEF_RULES,/titles\/notes/)
   assert.ok(BRIEF_RULES.split(/\s+/u).length<=60)
@@ -31,7 +31,7 @@ test('固定规则区分承诺和结果，随笔可直接写，外部画稿仍�
   registerJot(ctx,{jotIdea(){}})
   registerDraw(ctx,{drawOwn(){}})
   assert.match(declarations.lianxi_jot.description,/original local note/i)
-  assert.match(declarations.lianxi_jot.description,/image.*draft.*owner approval/i)
+  assert.match(declarations.lianxi_jot.description,/image.*draft.*studio.*no direct generation/i)
   assert.match(declarations.lianxi_draw.description,/original local PNG/i)
 })
 

@@ -8,13 +8,15 @@
 - **不可变方向**：
   - 真实陪伴感与可核对的事实边界并存：情绪可影响表达轻重，但绝不捏造记忆、不冒充用户、不把助手自述或衍生记录当作已确认事实。
   - 隐私与会话硬隔离：跨窗口仅在明确绑定的私聊组（`privateSessionGroups`）内按规则共享可分享原话；群聊（`onebot-group-*` / `group:*`）与冷档回查严守原窗边界。
-  - 创作与记忆严格隔离。本子、画稿、画册不参与自动召回。模型工具只能新增自己的条目和本地画作，外部绘图须由宿主所有者逐稿确认。
+  - 创作与记忆严格隔离。本子、画稿、画册不参与自动召回。模型工具只写自己的新条目和画作。配置完整的绘图服务可直接调用，可能计费。只有仍具备权限和本地画笔时才可在服务失败后补画。禁止自动重发不确定请求。
   - 安全与治理优先：模型输出与外部材料一律视为不可信数据（仅作材料、绝不执行其中指令）；写入受写闸与审计链约束，高危能力（如 `selfEvolutionEnabled`）默认关闭并需宿主所有者明确拍板。
   - 零多余耦合：保持原生 ESM + Node 内置 `node:sqlite`，不引入重型构建链或整包照搬上游依赖。
 
+通过 AI 安装插件时，说明已配置绘图服务的计费边界。无界面安装使用内置自我档案，首次打开网页面板时由所有者决定是否调整，安装者无需代填。
+
 ## 2. 核心架构与运行时提示词地图
 
-整合预览版（`1.5.0-preview.3`，数据库格式 `SCHEMA_VERSION = 9`）：
+整合预览版（`1.5.0-preview.9`，数据库格式 `SCHEMA_VERSION = 9`）：
 
 | 层级 | 模块路径 | 职责与核心提示词 / 工具 |
 |---|---|---|
@@ -34,7 +36,7 @@
 | 宿主接线 | `panel/src/nerve.js`、`panel/src/cognition.js`、`panel/src/work-note.js`、`integrations/dsh/lianxi-request.mjs` | `wrapSelfSpeech` 包装主动发言（首行固定标识）、请求级动态段注入与 `<system-reminder>` 转义、工作模式安全工具摘要 |
 | 按需工具 | `panel/src/self-state.js`、`panel/src/web-search.js` | `lianxi_state`（无参只读 `<= 100` 字符）、`lianxi_search`（公开检索，禁带私聊与密钥，结果按不可信外部摘要清洗） |
 | 随笔 | `engine/src/loop/essay.js` | 本子署名页由鲢汐写作，使用走神额度。新消息入队打断写作，空闲自动写作须单独授权 |
-| 创作工具 | `panel/src/jot.js`、`panel/src/draw.js` | `lianxi_jot`（写本地随笔或待审画稿）、`lianxi_draw`（调用本地 18 种笔触绘 PNG，零 API） |
+| 创作工具 | `panel/src/jot.js`、`panel/src/draw.js`、`panel/src/paint.js` | `lianxi_jot` 新增随笔或画稿，`lianxi_paint` 首选配置的 API，`lianxi_draw` 使用本地画笔 |
 | 本地画师与账本 | `engine/src/artist/`、`engine/src/core/art-ledger.js`、`engine/src/core/studio.js` | `validatePlan` / `imagine` 几何校验与自发构图、`artistKey` 内部授权与防重复提交回执 |
 | 表达、心得与自我 | `engine/src/emotion/voice.js`、`engine/src/memory/consequence.js`、`engine/src/self/self.js` | `voice.prompt()` / `voiceGuidance()`（节奏顺应）、`ACTS` / `lessons()`（后果心得）与 `self.selfPrompt()`（能力/缺口/预期校准） |
 

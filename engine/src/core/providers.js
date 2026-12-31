@@ -94,17 +94,18 @@ function httpFailure(status) {
   return failed('network', status)
 }
 
-async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, signal, protect) {
+async function jsonRequest({ fetchFn = fetch, apiKey, headers }, url, body, signal, protect, query) {
   if (typeof url !== 'string' || !/^https?:\/\/[^\s]+$/i.test(url) || !URL.canParse(url)) return failed('bad_response')
   const target = new URL(url)
   if (!target.hostname || target.username || target.password || target.search || target.hash) return failed('bad_response')
+  if (query) url += '?' + new URLSearchParams(query)
   const res = await fetchFn(url, {
     method: body ? 'POST' : 'GET', signal, redirect: 'error',
     headers: { ...(body ? { 'content-type': 'application/json' } : { accept: 'application/json' }),
       ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}), ...headers },
     ...(body ? {body: JSON.stringify(body)} : {}),
   }, protect)
-  if (!res?.ok) {
+  if (!res?.ok || res.redirected || res.status >= 300) {
     void res?.body?.cancel?.().catch(() => {})
     return httpFailure(res?.status)
   }
@@ -341,10 +342,31 @@ function modelDirectory(list, endpoint, options) {
   return models.size ? { ok:true, models:[...models.values()], endpoint } : failed('bad_response')
 }
 
+// 百炼按能力筛图像生成模型。只向原地址翻页，响应里的地址与其他元数据不进入下一次请求。
+async function imageDirectory(options, signal) {
+  const rows = []
+  for (let page = 1; page <= 10; page++) {
+    signal.throwIfAborted()
+    const result = await jsonRequest(options, options.endpoint + '/api/v1/models', null, signal, undefined,
+      { capabilities:'IG', page_size:'100', page_no:String(page) })
+    if (!result.ok) return result
+    const output = result.data?.output
+    if (result.data?.code || !Array.isArray(output?.models) || !output.models.length ||
+        (output.page_no != null && output.page_no !== page)) return failed('bad_response')
+    for (const item of output.models) {
+      if (typeof item?.model !== 'string' || !item.model.trim()) return failed('bad_response')
+      rows.push({id:item.model, name:item.name})
+    }
+    if (!Number.isSafeInteger(output.total) || output.total <= rows.length) break
+  }
+  return modelDirectory(rows, options.endpoint, options)
+}
+
 // 仅幂等的模型目录查询在明确 404 时探测 /v1。共享同一次请求的截止时间。
 export function listModels(options) {
   return runProvider(options, async signal => {
     const { provider, hostLlm, hostProvider, endpoint } = options
+    if (provider === 'dashscope-image') return imageDirectory(options, signal)
     if (provider === 'host') {
       if (!hostProvider || !hostLlm?.listModels) return failed('network')
       const models = await hostLlm.listModels(hostProvider)

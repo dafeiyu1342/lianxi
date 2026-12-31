@@ -36,6 +36,21 @@ test('档案只给同源所有者，拒绝过期覆盖和附带参数，状态�
   const start=(await call({query})).body
   assert.equal(start.ok,true)
   assert.deepEqual(start.items,[])
+  const setupQuery='?scope=local&kind=self'
+  const initial=(await call({query:setupQuery})).body
+  assert.equal(initial.setup.pending,true)
+  const setup={scope:'local',kind:'self',action:'setup',fields:[],version:initial.version}
+  const currentStatus=async peer=>(await invokeJson(routes.get('/api/lianxi/status'),
+    new Request('https://panel.invalid/api/lianxi/status'),peer)).body
+  const initialStatus=await currentStatus(owner)
+  assert.equal(initialStatus.status.selfProfileSetup,true)
+  assert.equal((await currentStatus({principal:{kind:'member'}})).status.selfProfileSetup,undefined)
+  assert.ok(!JSON.stringify(initialStatus).includes(initial.setup.fields[1].value))
+  assert.equal((await call({query:'?scope=local&kind=event',peer:{principal:{kind:'member'}}})).status,403)
+  assert.equal((await call({body:setup,headers:{'sec-fetch-site':'cross-site'}})).status,403)
+  assert.equal((await call({body:setup})).body.setup.pending,false)
+  assert.equal((await currentStatus(owner)).status.selfProfileSetup,false)
+  assert.equal((await call({body:setup})).status,409)
   const body={action:'add',scope:'local',kind:'user',field:'称呼',value:'合成档案标记',project:null,version:start.version}
   for (const peer of [null,{},{principal:{kind:'member'}},{...owner,signal:AbortSignal.abort()}]) {
     assert.equal((await call({peer,query})).status,403)

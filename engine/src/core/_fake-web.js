@@ -10,11 +10,11 @@ export const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }
 
 export const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
-// 通过和面板相同的画稿、确认、任务接口测试，不能让引擎暴露直送提示词的入口。
+// 只测原稿与外部协议，关闭与这组测试无关的本地补画。双通道另测真实画笔。
 export function fakeStudio(dataRoot) {
   let service
   const brain=createBrain({dataRoot,paintLookup:publicLookup,paintFetch:(...args)=>service(...args)})
-  Object.assign(brain.config,{modelEnabled:false,embedMode:'off'})
+  Object.assign(brain.config,{modelEnabled:false,embedMode:'off',localDrawingEnabled:false})
   const run=(action,body)=>brain.studio.run({action,...body})
   async function approve(text,fetchFn) {
     const windowId='studio-fixture'

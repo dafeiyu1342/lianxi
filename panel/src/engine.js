@@ -32,7 +32,7 @@ const AUDIT_FIELDS = [
   ...AUX_KEYS,
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
   'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
-  'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
+  'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'autoEssayDailyLimit', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
   'dailyLimit', 'llmLimits', 'bucketShares', 'embedMode', 'embedFloor', 'embedLocalModel',
   'embedApiEndpoint', 'embedModel', 'embedDimensions', 'timezone', 'writeGate',
   'reviewEnabled', 'auditEnabled', 'encryptionEnabled', 'imageEnabled', 'imageProvider', 'imageProtocol',
@@ -73,6 +73,7 @@ function governanceValues(config, patch) {
   }
   if (Object.hasOwn(patch, 'dailyLimit') && budget(config.dailyLimit)) result.dailyLimit = config.dailyLimit
   if (Object.hasOwn(patch, 'skillDailyLimit') && budget(config.skillDailyLimit) && config.skillDailyLimit <= 300) result.skillDailyLimit = config.skillDailyLimit
+  if (Object.hasOwn(patch, 'autoEssayDailyLimit') && budget(config.autoEssayDailyLimit) && config.autoEssayDailyLimit <= 999) result.autoEssayDailyLimit = config.autoEssayDailyLimit
   if (Object.hasOwn(patch, 'willpowerLimit') && Number.isSafeInteger(config.willpowerLimit)
     && config.willpowerLimit >= 0 && config.willpowerLimit <= 100) result.willpowerLimit = config.willpowerLimit
   if (Object.hasOwn(patch, 'backupIntervalHours') && Number.isSafeInteger(config.backupIntervalHours)
@@ -169,7 +170,7 @@ function statusConfig(config) {
     'backupEnabled', 'imageEnabled', 'archiveEnabled', 'archiveRecallEnabled', 'selfSenseEnabled', 'creativeNotesEnabled','localDrawingEnabled',
   ]) if (typeof visible[key] === 'boolean') safe[key] = visible[key]
   for (const key of [
-    'deepTidyHour', 'dailyLimit', 'skillDailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
+    'deepTidyHour', 'dailyLimit', 'skillDailyLimit', 'autoEssayDailyLimit', 'modelTimeoutMs', 'modelMaxTokens', 'modelTemperature', 'willpowerLimit',
     'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
@@ -613,7 +614,10 @@ export class EngineHost {
     // 优先用引擎给面板准备的轻量版 view()：精神网只给摘要，不带全部节点文本，
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
     const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
-    return { ...publicStatus(status), configRevision:this.configRevision, studio:!!this.brain.studio,
+    const view=publicStatus(status)
+    if (view.paintings && typeof this.brain.studio?.drawing==='boolean') view.paintings.drawing=this.brain.studio.drawing
+    return { ...view, configRevision:this.configRevision, studio:!!this.brain.studio,
+      selfProfileSetup:this.brain.profiles?.setupPending?.(),
       auxUsage:this.brain.llm?.auxUsage?.(), skillRevision:this.brain.skillEvolution?.sequence }
   }
 
@@ -676,7 +680,7 @@ export class EngineHost {
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
-          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint']
+          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint','workModeEnabled']
             .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
           if (actor === 'owner') this.brain.bindPendingSecrets?.(next,patch)
           if (apiKey?.trim() && next.chatChannel !== 'host') {
@@ -801,6 +805,27 @@ export class EngineHost {
     }
     init.signal?.throwIfAborted()
     return doFetch(rawUrl, { ...init, redirect:'error', headers })
+  }
+
+  // 画图密钥只跟随已保存的绘图地址，不接受浏览器另传服务地址或凭据。
+  async fetchImageModels({ signal, timeoutMs = 15000 } = {}) {
+    const revision=this.configRevision
+    const [{listModels},{imageServiceBase}]=await Promise.all([protocols(),import('../engine/src/core/tools.js')])
+    if (signal?.aborted || revision!==this.configRevision) return {ok:false,errorCode:'aborted'}
+    const {imageProtocol,imageApiEndpoint}=this.brain.config
+    const endpoint=imageServiceBase(imageApiEndpoint,imageProtocol)
+    if (!endpoint) return {ok:false,errorCode:'invalid_request'}
+    const apiKey=this.readNamedSecret('image')
+    if (!apiKey) return {ok:false,errorCode:'missing_credential'}
+    const result=await listModels({
+      provider:imageProtocol==='dashscope'?'dashscope-image':'openai-compatible',
+      apiKey,endpoint,signal,timeoutMs,fetchFn:this.fetchFn || globalThis.fetch,
+    })
+    if (signal?.aborted || revision!==this.configRevision) return {ok:false,errorCode:'aborted'}
+    if (!result.ok) return result
+    const models=result.models.filter(({id})=>id.length<=100 && id.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(id))
+      .map(({id})=>({id}))
+    return models.length ? {ok:true,models} : {ok:false,errorCode:'bad_response'}
   }
 
   // 模型探测和真实调用使用相同协议。只有自定义渠道才需要读取自定义凭据。

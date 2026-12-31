@@ -344,6 +344,30 @@ const summary={ok:true,view:'turn',receipt:{turnId:scope.turnId,read:[{id:'prior
 const findButton=el=>!el?.children?null:el.type==='button'?el:el.children.map(findButton).find(Boolean)
 const asText=node=>typeof node==='string'?node:node?.children.map(asText).join(' ')
 
+test('网页只显示终答所属的同源图片，允许关闭记忆条且权限收回后不能保留预览',async t=>{
+  const ui=browser(t)
+  const artwork={turnId:scope.turnId,id:'p42',source:'lianxi',local:true,medium:'service',title:'月落'}
+  const state={studio:true,config:{engineEnabled:true,stateInjectEnabled:false},paintings:{count:1}}
+  ui.render()
+  ui.frame(state)
+  assert.equal(ui.calls.length,1)
+  ui.calls[0].send({ok:true,receipt:null,artwork})
+  await settle()
+  const row=ui.render()
+  assert.equal(row.props['data-lianxi-turn-art'],'p42')
+  assert.equal(row.children[0].props.href,'/ui/api/lianxi/painting?id=p42')
+  assert.equal(row.children[0].children[0].props.alt,'月落')
+  ui.frame({...state,paintings:{count:0}})
+  assert.equal(ui.render(),null)
+  for(const forged of [{id:'../image'},{turnId:'other'},{local:false},{source:'owner'},{imported:true}]) {
+    ui.frame({...state,studio:false})
+    ui.frame(state)
+    ui.calls.at(-1).send({ok:true,receipt:null,artwork:{...artwork,...forged}})
+    await settle()
+    assert.equal(ui.render(),null)
+  }
+})
+
 test('真实回合扩展点只接受可核对的私聊；普通成员、跨窗口和群聊不发起摘要读取',async t=>{
   const ui=browser(t)
   for(const bad of [{sessionId:'onebot-group-example'},{sessionId:'dsh-onebot-group-123'},{seq:13},{turn:{...ui.props.turn,status:'open'}},

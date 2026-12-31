@@ -3,12 +3,17 @@ import { contactWindow } from '../core/outreach.js'
 import { createProfileStore } from './profile-store.js'
 import { createProfileSources } from './profile-sources.js'
 import { safeProfileText, profileQuery, suggestProfile } from './profile-fields.js'
+import { DEFAULT_SELF, selfPortrait } from '../self/portrait.js'
+import { getMeta, setMeta } from '../core/store.js'
+import { createEventProfiles } from './event-profiles.js'
 
 const kinds=new Set(['user','project','self'])
 const owner=peer=>peer?.principal?.kind==='owner' && !peer.signal?.aborted
 const fail=reason=>({ok:false,reason})
 const target=(scope,kind)=>kind==='self'?'local':scope
 const token=value=>typeof value==='string' && /^[a-f0-9]{64}$/u.test(value)
+const setupKey='profiles:setup:self:v1'
+const editable=new Set(DEFAULT_SELF.slice(1).map(x=>x.field))
 const selection=(scope,kind)=>kinds.has(kind) && (scope==='local' || token(scope))
 const nameOf=text=>text.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
 // 同一对象的喜欢与不喜欢互斥。不同对象的喜好可以并存。
@@ -26,6 +31,19 @@ const phases={
 function inputError(body) {
   if (!body || typeof body!=='object' || Array.isArray(body)) return 'invalid-input'
   const {kind,scope,action,version,id}=body
+  if (action==='setup') {
+    const {fields}=body
+    if (kind!=='self' || scope!=='local' || !token(version) || Object.keys(body).length!==5 ||
+        !Array.isArray(fields) || ![0,editable.size].includes(fields.length)) return 'invalid-input'
+    const seen=new Set()
+    for (const entry of fields) {
+      if (!entry || !editable.has(entry.field) || seen.has(entry.field) || Object.keys(entry).length!==2 ||
+          !valid(entry.value,240)) return 'invalid-input'
+      if (!safeProfileText(entry.value)) return 'unsafe'
+      seen.add(entry.field)
+    }
+    return null
+  }
   if (typeof action!=='string' || !Object.hasOwn(phases,action) || !selection(scope,kind) || !token(version)) return 'invalid-input'
   const keys=['scope','kind','version','action']
   if (action!=='add') {
@@ -52,15 +70,29 @@ function inputError(body) {
   return Object.keys(body).length===keys.length && keys.every(k=>Object.hasOwn(body,k)) ? null : 'invalid-input'
 }
 
-export function createProfiles({store,config,memory,audit,now,methods}) {
+export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion}) {
   const book=createProfileStore(store,audit)
   const sources=createProfileSources({store,memory,config,book})
+  const events=createEventProfiles({store,book,config,sources,self,feedbackHistory})
   const slotKey=fields=>book.sign(['profile-slot',slot(fields)])
   const fingerprint=fields=>book.sign(['profile-value',fields.field,fields.value])
+  const hasSelf=store.prepare("SELECT 1 FROM profile_entries WHERE kind='self' AND scope='local' "+
+    "AND json_extract(payload,'$.state')='active' AND json_type(payload,'$.note')='object' LIMIT 1")
+  const setupPending=()=>getMeta(store,setupKey)===null && !hasSelf.get()
+
+  function identity(active) {
+    const fields=DEFAULT_SELF.map(({field,value})=>{
+      const card=active.get(slot({field,project:null}))
+      return {field,value:editable.has(field) && card?.row.note ? card.item.value : value}
+    })
+    return {setup:{pending:setupPending(),fields},
+      portrait:[...fields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)]}
+  }
 
   // 只碰已确认且相关的字段。纠正一旦出现便撤掉旧许可，不靠短期的可见列表记住这一决定。
   function observe(session,text,memoryId,revision,work,correction) {
     if (!contactWindow(session)) return
+    if (!work && !correction) events.observe(session,text,memoryId,revision)
     const next=suggestProfile(text,{work,correction})
     if (!next && (work || correction!=='name')) return
     const change=next || {kind:'user',field:'姓名',project:null}
@@ -124,6 +156,7 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
     for (const row of rows) {
       if (row.proof) handled.add(row.proof.hash)
       if (row.state==='removed') continue
+      if (kind==='self' && row.proof && !row.note) continue
       const evidence=row.proof && sources.sourceFor(row.proof.id,kind,session,row.proof.revision)
       if (row.proof && evidence?.proof.hash!==row.proof.hash) continue
       include(row,evidence)
@@ -142,20 +175,23 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
       if (previous) previous.item.needsReview=true
       include({id:proof.hash,state:'pending',proof,pinned:false,cite:false,updatedAt:source.at,revision:0},evidence)
     }
-    const version=book.sign(['profile-view',scope,kind,book.version(partition,kind),Array.from(cards.values(),c=>[c.row.id,c.row.revision,c.row.proof?.hash])])
+    const version=book.sign(['profile-view',scope,kind,book.version(partition,kind),Array.from(cards.values(),c=>[c.row.id,c.row.revision,c.row.proof?.hash]),
+      ...(kind==='self'?[getMeta(store,setupKey)]:[])])
     return {cards,active,version}
   }
 
   function snapshot(scope,kind,session,collection=collect(scope,kind,session)) {
     const items=Array.from(collection.cards.values(),c=>c.item)
       .sort((a,b)=>Number(b.pinned)-Number(a.pinned) || b.updatedAt-a.updatedAt || a.id.localeCompare(b.id))
-    return {ok:true,scope,kind,version:collection.version,items,methods:kind==='self' && session?methods(session):[]}
+    return {ok:true,scope,kind,version:collection.version,items,methods:kind==='self' && session?methods(session):[],
+      ...(kind==='self'?identity(collection.active):{})}
   }
 
   function view(scope,kind,peer) {
     if (!owner(peer)) return fail('forbidden')
-    if (!selection(scope,kind)) return fail('invalid-input')
+    if (!selection(scope,kind==='event'?'self':kind)) return fail('invalid-input')
     const choice=sources.scopes().get(scope)
+    if (kind==='event' && choice) return events.view(scope,choice.session)
     return choice ? snapshot(scope,kind,choice.session) : fail('not-found')
   }
 
@@ -164,7 +200,7 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
     const {cards,active,version}=collect(scope,kind,session)
     if (version!==body.version) return fail('stale')
     const card=cards.get(id)
-    if (action!=='add' && (!card || !phases[action].includes(card.item.state))) return fail('not-found')
+    if (action!=='add' && action!=='setup' && (!card || !phases[action].includes(card.item.state))) return fail('not-found')
     if (action==='source') return card.source ? {ok:true,source:card.source} : fail('not-found')
     if (!audit.verify().ok) return fail('audit')
     const at=now()
@@ -172,7 +208,24 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
       book.write(target(scope,kind),kind,op,{...row,updatedAt:at,revision:row.revision+1})
     }
     function shelve(row) {save('archive',{...row,state:'archived',pinned:false,cite:false})}
-    if (writes.has(action)) {
+    if (action==='setup') {
+      // 只写主人改过的字段，其他值沿用默认档案。旧版可在历史中查看。
+      const current=identity(active).setup.fields
+      for (const {field,value} of body.fields) {
+        const note={project:null,field,value:value.trim()}
+        if (current.find(x=>x.field===field).value===note.value) continue
+        const prior=active.get(slot(note))
+        if (prior) shelve(prior.row)
+        save('setup',{id:randomUUID(),revision:0,note,state:'active',confirmedAt:at,confirmedThrough:null,
+          slot:slotKey(note),fingerprint:fingerprint(note),pinned:false,cite:false})
+      }
+      if (getMeta(store,setupKey)===null) {
+        const receipt=audit.record('profile_setup_complete',{force:true,payload:{actor:'owner'}})
+        if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
+        setMeta(store,setupKey,receipt.recordHash)
+        if (getMeta(store,setupKey)!==receipt.recordHash) throw Error('profile-integrity')
+      }
+    } else if (writes.has(action)) {
       const manual=action==='add' || action==='edit'
       const next=manual?{project:kind==='project'?body.project.trim():null,field:body.field.trim(),value:body.value.trim()}:card.item
       const prior=active.get(slot(next))
@@ -246,5 +299,5 @@ export function createProfiles({store,config,memory,audit,now,methods}) {
     }
     return {ok:true,items}
   }
-  return {scopes,view,act,reference,versionOf,observe,revokeCorrected,localCards}
+  return {scopes,view,act,reference,versionOf,observe,revokeCorrected,localCards,setupPending,reflectEvents:events.reflect}
 }

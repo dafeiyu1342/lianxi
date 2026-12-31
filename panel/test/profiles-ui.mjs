@@ -13,15 +13,15 @@ const at=Date.UTC(2026,1,1)
 const row=(id,extra={})=>({id,field:'习惯',value:'散步',project:null,updatedAt:at,revision:1,
   state:'active',origin:'owner',pinned:false,canCite:true,cite:false,hasSource:false,...extra})
 const packet=(scope,kind,items,extra={})=>({ok:true,version:'v1',scope,kind,items,methods:[],...extra})
-const types=['user','project','self']
+const types=['user','project','self','event']
 const scopes=[{id:'one',label:'A12345',alias:'合成甲',lastAt:at},{id:'two',label:'B23456',lastAt:at},
   {id:'local',label:'local',lastAt:null}]
 
-function fixture(t,{owner=true,locale='zh',preview=false}={}) {
+function fixture(t,{owner=true,locale='zh',preview=false,dispatchEvent=noop}={}) {
   React.resetInstances()
   const calls=[],errors=[]
   let factory,Status,tree,dict,push,handler
-  const win={__ModuleLoader__:{load:bundle=>{factory=bundle.factory}},__LIANXI_PREVIEW__:preview,
+  const win={dispatchEvent,__ModuleLoader__:{load:bundle=>{factory=bundle.factory}},__LIANXI_PREVIEW__:preview,
     location:{origin:'https://panel.invalid'}}
   const doc={baseURI:'https://panel.invalid/ui/',head:{appendChild:noop},createElement:()=>({dataset:{}}),querySelector:()=>null,
     addEventListener:noop,removeEventListener:noop}
@@ -138,6 +138,143 @@ test('profiles: preview never fetches profiles',async t=>{
   await f.page('vault')
   assert.ok(!f.action('open'))
   assert.equal(f.calls.length,0)
+})
+
+test('此刻的档案册入口只在可用时显示，打开不加载创作，关闭后不残留私聊资料',async t=>{
+  const f=fixture(t,{owner:false})
+  assert.equal(f.find('profile-launch',true),undefined)
+  f.status(true,'tick',{studio:true})
+  assert.equal(f.calls.length,0)
+  assert.ok(f.find('creation-launch',true))
+  await f.press(f.find('profile-launch',true))
+  assert.deepEqual(f.calls.map(c=>c.params),[{}, {scope:'one',kind:'user'}])
+  assert.ok(f.pick('kind','event') && f.pick('kind','self'))
+  assert.match(f.html(),/one-user/)
+  await f.click('close')
+  assert.ok(f.find('profile-launch',true)&&f.find('creation-launch',true))
+  assert.doesNotMatch(f.html(),/one-user|A12345/)
+  await f.press(f.find('profile-launch',true))
+  f.status(false)
+  await f.flush()
+  assert.equal(f.find('profile-launch',true),undefined)
+  assert.doesNotMatch(f.html(),/one-user|A12345/)
+})
+
+test('事件档案每件事单独展示，旧整理按需展开，全程只读',async t=>{
+  const f=fixture(t)
+  const event={id:'e1',at,subject:'计划做书签',expectation:'以为要列全套步骤',
+    outcome:'这次只要第一步',next:'先确认希望的详细程度',origin:'lianxi'}
+  f.handler(req=>{
+    if (req.params.kind!=='event')return
+    if (req.params.scope==='local')return Response.json({ok:true,scope:'local',kind:'event',version:'r3',items:[event],
+      legacy:[{id:'old',at,text:'过往的综合整理'}]})
+    return Response.json({ok:true,scope:req.params.scope,kind:'event',version:'r2',items:[
+      event,{...event,id:'e2',subject:'一起看晚霞',origin:'user',next:'先听完再回应'}],
+      legacy:[]})
+  })
+  await f.page('vault');await f.click('open');await f.kind('event')
+  assert.deepEqual(f.calls.at(-1).params,{scope:'one',kind:'event'})
+  const first=text(f.pick('event','e1')),second=text(f.pick('event','e2'))
+  assert.match(first,/计划做书签.*原判断.*以为要列全套步骤.*实际结果.*这次只要第一步.*下次.*先确认希望的详细程度/)
+  assert.doesNotMatch(first,/一起看晚霞/)
+  assert.match(second,/一起看晚霞.*先听完再回应/)
+  assert.doesNotMatch(second,/计划做书签/)
+  for(const key of ['add','edit','cite','accept','archive','remove','manage','restore','pin'])assert.ok(!f.action(key),key)
+  assert.doesNotMatch(f.html(),/过往的综合整理|one-user/)
+  assert.match(f.html(),/早期整理保留在「仅本机」/)
+  assert.ok(!f.action('earlier'))
+  await f.change('scope','local')
+  assert.ok(f.pick('event','e1')&&!f.pick('event','e2'))
+  assert.equal(f.action('earlier').props['aria-expanded'],false)
+  const reads=f.calls.length
+  await f.click('earlier')
+  assert.match(f.html(),/早期整理.*仅供查阅.*过往的综合整理/s)
+  assert.equal(f.calls.length,reads)
+  await f.change('scope','two')
+  assert.deepEqual(f.calls.at(-1).params,{scope:'two',kind:'event'})
+  assert.doesNotMatch(f.html(),/过往的综合整理/)
+  await f.kind('user')
+  assert.match(f.html(),/two-user/)
+  assert.doesNotMatch(f.html(),/计划做书签|先听完再回应|过往的综合整理/)
+  assert.ok(f.calls.every(c=>c.method==='GET'))
+})
+
+test('只有本机时也能查看形象、习惯与成长，拒绝未绑定的用户事件',async t=>{
+  const events=[]
+  const f=fixture(t,{dispatchEvent:event=>events.push(event)})
+  let habit='在安静时写随笔'
+  f.handler(req=>{
+    if(!req.params.scope)return Response.json({ok:true,scopes:[scopes.at(-1)]})
+    if(req.params.kind==='self')return Response.json(packet('local','self',[],{
+      portrait:[{field:'形象',value:'紫色长发'},{field:'习惯',value:habit},{field:'成长',value:'学会了等待'}],
+    }))
+    if(req.params.kind==='event')return Response.json({ok:true,scope:'local',kind:'event',version:'r3',legacy:[],
+      items:[{id:'e1',at,origin:'user',subject:'WRONG_PRIVATE_CHAT',expectation:'原判断',outcome:'结果',next:'做法'}]})
+  })
+  await f.page('vault');await f.click('open');await f.kind('self')
+  assert.match(text(f.pick('portrait',true)),/紫色长发.*在安静时写随笔.*学会了等待/)
+  assert.doesNotMatch(f.html(),/这段私聊使用的技能/)
+  const reads=f.calls.length
+  await f.click('editSelf')
+  assert.equal(events.length,1)
+  assert.equal(events[0].type,'lianxi:edit-self-profile')
+  assert.equal(events[0].detail,null)
+  assert.equal(f.calls.length,reads)
+  habit='早晨看云'
+  f.status(true,'profiles');await f.flush()
+  assert.match(f.html(),/早晨看云/)
+  assert.doesNotMatch(f.html(),/在安静时写随笔/)
+  await f.kind('event')
+  assert.ok(!f.action('editSelf'))
+  assert.ok(f.pick('error','storage-error'))
+  assert.doesNotMatch(f.html(),/WRONG_PRIVATE_CHAT|紫色长发/)
+})
+
+test('自我档案中动态描述与当窗技能分开，早期宿主仍能打开',async t=>{
+  const f=fixture(t,{locale:'en'})
+  f.handler(req=>{
+    if(req.params.kind==='self')return Response.json(packet(req.params.scope,'self',[],{
+      portrait:[{field:'形象',value:'银紫色长发'},{field:'成长',value:'能慢慢听完'}],
+      methods:req.params.scope==='one'?[{category:'one-step',version:3,method:'METHOD_ONE'}]:[],
+    }))
+  })
+  await f.page('vault');await f.click('open');await f.kind('self')
+  assert.match(text(f.pick('portrait',true)),/形象.*银紫色长发.*成长.*能慢慢听完/)
+  assert.match(f.html(),/METHOD_ONE/)
+  await f.change('scope','two')
+  assert.match(f.html(),/银紫色长发/)
+  assert.doesNotMatch(f.html(),/METHOD_ONE/)
+  await f.kind('user')
+  assert.doesNotMatch(f.html(),/银紫色长发|能慢慢听完|METHOD_ONE/)
+  f.handler(req=>req.params.kind==='event'?Response.json({ok:false,reason:'invalid-input'},{status:400}):null)
+  await f.kind('event')
+  assert.match(f.html(),/upgrade/i)
+  assert.ok(!f.action('add'))
+  await f.kind('self')
+  assert.match(f.html(),/two-self/)
+})
+
+test('拒绝错窗和结构损坏的事件档案，迟到的旧回复不能覆盖新范围',async t=>{
+  const f=fixture(t)
+  const data={ok:true,scope:'one',kind:'event',version:'event',items:[
+    {id:'e',at,subject:'PRIVATE_EVENT',expectation:'推断',outcome:'结果',next:'做法',origin:'user'}],legacy:[]}
+  const delayed=Promise.withResolvers()
+  f.handler(req=>req.params.kind==='event'&&req.params.scope==='one'?delayed.promise:
+    req.params.kind==='event'?Response.json(data):null)
+  await f.page('vault');await f.click('open');await f.kind('event')
+  const signal=f.calls.at(-1).signal
+  await f.change('scope','two')
+  assert.ok(signal.aborted)
+  delayed.resolve(Response.json(data))
+  await f.flush()
+  assert.doesNotMatch(f.html(),/PRIVATE_EVENT|one-user/)
+  assert.ok(f.pick('error','storage-error'))
+  f.handler(req=>req.params.kind==='event'?Response.json({...data,scope:'two',legacy:[{id:'invalid',text:'PRIVATE_LEGACY'}]}):null)
+  await f.click('refresh')
+  assert.doesNotMatch(f.html(),/PRIVATE_EVENT|PRIVATE_LEGACY/)
+  assert.ok(f.pick('error','storage-error'))
+  f.status(false)
+  assert.equal(f.pick('kind','event'),undefined)
 })
 
 test('profiles: project filtering stays local, save targets the selected private scope, local and self cannot cite',async t=>{

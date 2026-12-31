@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { defaultDataRoot, loadConfig, loadConfigWithSource, recoverConfig } from './config.js'
 import { getMeta, iterateRows, openStore, setMeta } from './store.js'
-import { getOrCreateAuditSecret, syncSecretEncryption } from './credentials.js'
+import { getOrCreateAuditSecret, SECRET_NAMES, syncSecretEncryption } from './credentials.js'
 import { TAVILY_ENDPOINT, containsSearchCredential } from './web.js'
 import { paint as paintTool, search as searchTool, normalizeProtocol, DASHSCOPE_BASE } from './tools.js'
 import { createBus } from '../bus/bus.js'
@@ -33,7 +33,7 @@ import { createEssayWriter } from '../loop/essay.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
 import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
-import { archiveRequest } from '../memory/archive.js'
+import { archiveRequest, containsCredential } from '../memory/archive.js'
 import { createProfiles } from '../memory/profiles.js'
 import { profileQuery } from '../memory/profile-fields.js'
 import { validSource } from '../memory/reply.js'
@@ -248,8 +248,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // The self prompt has no caller session parameter; only unscoped, globally authored
     // self records are eligible here. Private reflections stay in their original scope.
     selves: () => memory.list({ layer: 'self', limit: 3, sessions: [null],
-      filter: (m) => memoryMetadata(m).recordType !== 'work' }).map((m) => ({
-      text: String(m.content || '').split('\n').map((l) => l.replace(/^[#·\s]+/, '').trim()).find(Boolean) || '',
+      filter: (m) => memoryMetadata(m).recordType !== 'work' && !m.content.startsWith('# 反思\n') }).map((m) => ({
+      text: String(m.content || '').replace(/^# 自我认识\n/u,'').split('\n').map((l) => l.replace(/^[#·\s]+/, '').trim()).find(Boolean) || '',
       confidence: Number(m.importance) || 0.5,
     })),
   })
@@ -324,7 +324,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
 
-  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods})
+  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods,feedbackHistory:skills.feedbackHistory,psyche,self,emotion})
 
   const queuedInputs = new Set()
   const activeTurns = new Map()
@@ -608,7 +608,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const privateFields=new RegExp('(?:我(?:的)?'+privateFieldNames+'|'+privateFieldNames+
     '(?=\\s*(?:是|为|叫|[:=]))|我叫做?|我家?住在?|居住在|住在|叫我|喊我|称呼我|my\\s*(?:address|name|phone|diagnosis|birthday)|i\\s*live\\s*at)'+
     '\\s*(?:是|为|叫做?|is\\b)?[\\s\\p{P}]*','giu')
-  function copiesPrivateText(windowId, turn, query) {
+  const paintFields=new RegExp(privateFields.source+'|'+
+    /(?:密码|口令|暗号|密钥|私钥|验证码|校验码|动态码|短信码|门禁码|助记词|令牌|\b(?:password|passcode|passwd|secret|token|pin|otp|api[ _-]?key)\b)\s*(?:是|为|is\b|[:=])[\s\p{P}]*/u.source,'giu')
+  function copiesPrivateText(windowId, turn, query, recent) {
     if (turn.blocked) return true
     const compact = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
     const q=compact(query)
@@ -619,8 +621,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     const sessions=visibleSessions(config,windowId)
     const cited=new Set([...turn.priorRead.map(row=>row.id),...cognition.citedIds(windowId)])
-    for (const id of new Set([...turn.wrote,...cited])) {
-      const row=memory.getForReply(id,sessions)
+    const sources=new Set([...turn.wrote,...cited])
+    if (recent) for (const id of recent.keys()) sources.add(id)
+    for (const id of sources) {
+      const row=recent?.get(id) || memory.getForReply(id,sessions)
       if (!row) {
         if (cited.has(id)) return true
         continue
@@ -634,7 +638,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const part of source.normalize('NFKC').split(/[，。！？；,\n!?;]/u)) {
         const body=compact(part)
         if (!body || (!cited.has(id) && fieldDefinition.test(body))) continue
-        const fields=[...part.matchAll(privateFields)]
+        // 模型可能只抄下口令的值。仅在本地检查画意，不将这些片段带入绘图或检索。
+        if (recent && (containsCredential(part) || containsSearchCredential(part)) && overlaps(body,4)) return true
+        const fields=[...part.matchAll(recent ? paintFields : privateFields)]
         const confidential=/保密|别说出去|不要公开|隐私/u.test(body)
         if (!fields.length && !cited.has(id) && !confidential && !/我家|家庭住址|手机号|身份证|病历|病史|病情|我被诊断|别告诉/u.test(body)) continue
         if (confidential && !fields.length) {
@@ -679,6 +685,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (turn?.mediaOnly) return
     if (completed && turn?.receipt) turnMemory.finish(windowId,completed,turn.receipt)
     const accepted=!!turn?.receipt && (completed ? completed.turnId===turn.receipt.id : !turn.turnSignal)
+    if (accepted && completed && turn.paintingId && !turn.blocked && turn.creationOrigin===creationEpoch) {
+      try { studio.bindTurn({session:windowId,turnId:completed.turnId,turn:completed.turn,seq:completed.seq},turn.paintingId,artistKey) }
+      catch { console.warn('[studio] 作品已保存，无法关联本轮答复') }
+    }
     if (accepted && turn.skillReply && turn.skillEpoch===skills.epoch) {
       const {eventId,text}=turn.skillReply
       skills.reply(windowId,turn.skillRevision,eventId,text,turn.skillQuestion,turn.offered,turn.modelConsent)
@@ -692,9 +702,66 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!config.engineEnabled || !config.localDrawingEnabled || signal?.aborted ||
         !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
     if (turn.drawn) return 'limit'
-    const result=await artist.paint(plan,valid,signal,()=>turn.creationOrigin===creationEpoch ? windowId : undefined)
+    const result=await artist.paint(plan,valid,signal,()=>turn.creationOrigin===creationEpoch ? windowId : undefined,
+      id=>{ turn.paintingId=id })
     if (result==='drawn' || result==='temporary') turn.drawn=true
     return result
+  }
+  function paintInputPermit(windowId) {
+    if (!contactWindow(windowId) || config.engineEnabled!==true || config.imageEnabled!==true ||
+        config.workModeEnabled || !config.imageModel || store.isOpen===false) return null
+    return studio.paintPermit()
+  }
+  // 模型只能新写画意，不能借用用户的聊天材料、画稿、网址、文件或密钥。
+  function safePaintText(text) {
+    if (typeof text!=='string') return false
+    const normalized=text.normalize('NFKC')
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>@\\]|(?:https?|ftp|file|data|blob):|www\.|\/\/|\.\.\/|~\/|[a-z]:\/|\/[^\s/]+\/|(?:[a-z0-9-]+\.)+[a-z]{2,}\b/iu.test(normalized) ||
+        /身份证|家庭住址|手机号|电话号码|隐私|聊天记录|私聊原文|住址|收件人|病历|患者|qq号/iu.test(normalized) ||
+        /\d{7}/u.test(normalized.replace(/[\s()-]/gu,'')) ||
+        containsCredential(normalized) || containsSearchCredential(normalized)) return false
+    return !SECRET_NAMES.some(name=>{
+      const secret=secretFor(name)
+      return secret?.length>=4 && normalized.includes(secret.normalize('NFKC'))
+    })
+  }
+  function safeDraft({title,text},windowId,turn) {
+    if (!safePaintText(title) || !safePaintText(text)) return false
+    if (!turn) return true
+    // 宿主仍可能看到上轮原话。只读原窗最近可用的语境，避免把冷档或其他窗口带入检查。
+    const recent=new Map()
+    for (const row of memory.listForReply({sessions:[windowId],layer:'contextual',limit:32})) {
+      if (row.tags.includes('origin:user')) recent.set(row.id,row)
+    }
+    return !copiesPrivateText(windowId,turn,title,recent) && !copiesPrivateText(windowId,turn,text,recent)
+  }
+  async function paintOwn(windowId,idea,signal) {
+    const turn=activeTurns.get(windowId)
+    const valid=()=>store.isOpen!==false && activeTurns.get(windowId)===turn && !turn.blocked &&
+      !turn.localReply && !turn.media && !turn.turnSignal?.aborted && !signal?.aborted &&
+      turn.creationOrigin===creationEpoch && !config.workModeEnabled
+    if (!turn?.id || !turn.paintKey || !turn.paintPermit || !valid() ||
+        turn.paintPermit!==paintInputPermit(windowId)) return 'unavailable'
+    if (turn.drawn) return 'limit'
+    if (artist.busy) return 'busy'
+    if (!idea || typeof idea!=='object' || ![Object.prototype,null].includes(Object.getPrototypeOf(idea)) ||
+        !Object.hasOwn(idea,'title') || !Object.hasOwn(idea,'prompt') ||
+        Object.keys(idea).some(k=>!['title','prompt','size'].includes(k))) return 'invalid'
+    const {title,prompt,size}=idea
+    if (typeof title!=='string' || typeof prompt!=='string' || title.length>80 || prompt.length>4000 ||
+        !safeDraft({title,text:prompt},windowId,turn)) return 'invalid'
+    // 私聊同一条真实来信的服务任务始终使用同一回执，断线或迟到的工具重放不重发。
+    turn.drawn=true
+    const result=await studio.paintOwn({requestId:turn.paintKey,title:title.trim(),prompt:prompt.trim(),size,
+      windowId,permit:turn.paintPermit,valid,signal:AbortSignal.any([signal,turn.turnSignal].filter(Boolean))},artistKey)
+    if (!result.ok) {
+      if (['invalid','busy','capacity','unavailable'].includes(result.reason)) turn.drawn=false
+      return result.reason
+    }
+    if (!valid()) return 'unavailable'
+    turn.paintingId=result.id
+    if (result.fallback) return result.persisted ? 'fallback-'+result.fallback : 'fallback-temporary'
+    return result.persisted ? 'drawn' : 'temporary'
   }
   // 本子工具只追加自己的想法或草稿，不能读改已有条目或发起外部绘图。
   function jotIdea(windowId,idea) {
@@ -709,8 +776,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     turn.jots ??= new Map()
     const {kind,title='',text}=idea
     const requestId=turn.jots.get(kind) || randomUUID()
+    const localOnly=kind==='draft' && !safeDraft({title,text},windowId,turn)
     const result=studio.jot({kind,title,text,book:kind==='draft'?'画稿':'随想'},requestId,artistKey,idea.size,
-      turn.creationOrigin===creationEpoch ? windowId : undefined)
+      turn.creationOrigin===creationEpoch ? windowId : undefined,localOnly)
     if (result.ok) turn.jots.set(kind,requestId)
     return result.ok ? 'saved' : result.reason==='conflict' ? 'limit' : result.reason
   }
@@ -722,7 +790,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   const rest = createRestCycle({
     store, config, now, lifetime, clock, experience, queuedInputs, sleep, auxiliary, model, llmCore:llm,
-    memory, learn, audit, willpower, tunnel, self, psyche, emotion, neurochem, cause, consequence,
+    memory, learn, audit, willpower, tunnel, profiles, self, psyche, emotion, neurochem, cause, consequence,
     modelUse, settleOldMemories, pauseCreation() { interruptSpeak(); writer.interrupt() },
   })
   const { interruptSleep, maybeSleep, maybeDeepTidy, sleepCycle, wakeUp, forceAsleep, goToSleep, reflectSelf } = rest
@@ -1000,6 +1068,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       receivedAt, work:opts.workAtEnqueue === true || config.workModeEnabled === true }
     if (reader.cancelled(input)) return Promise.resolve({ok:true,disabled:true})
     input.inputKey=eventKey(input.windowId,input.eventId)
+    input.paintPermit=input.inputKey && !input.work && !input.media
+      ? (Object.hasOwn(opts,'paintAtEnqueue') ? opts.paintAtEnqueue : paintInputPermit(input.windowId)) : null
     input.recallKey=mediaRecallKey(input.mediaReceipt)
     if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
     input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload,receivedAt)
@@ -1333,6 +1403,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       profileText:profile && key && !sameTurn && input.reference?.kind===profile.kind && (!work || profile.kind==='project') ? payload.trim() : null,
       profileSignal:profile ? input.signal : null,
       creationOrigin:key && memoryId && !sameFrame && !work && !workLocal && !input.media && contactWindow(windowId) ? creationEpoch : null,
+      paintPermit:input.paintPermit,paintKey:input.paintPermit ? eventKey(windowId,input.eventId,'paint') : null,
       creationText:creation ? payload.trim() : null,
       creationSignal:creation && key && !sameFrame && !work && !workLocal && !input.media ? input.signal : null,
       irony:result.judged.feedback==='irony',
@@ -1863,31 +1934,29 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       model:String(config.imageModel||'').trim(), secret:secretFor('image')}
   }
   function imageReady() {
-    const setup=imageSetup()
-    return !!(setup.enabled && setup.endpoint && setup.model && setup.secret)
+    return !!studio.paintPermit()
   }
 
   /**
    * 画一张图存进画册。没配好就默认不画（返回 null，不记成「没做成」——不是她试了没成，是压根没条件）。
    * 配好了画不出来，才记一次「没成」（能动感）。
    */
-  async function paint(prompt, {paintOpts,requestId,artist,onError}) {
+  async function paint(prompt, {paintOpts,requestId,artist,onError,valid}) {
     const {enabled,endpoint,model,secret,protocol}=imageSetup()
-    if (!enabled || !endpoint || !model || !secret || paintOpts.signal?.aborted) return null
+    if (!enabled || !endpoint || !model || !secret || paintOpts.signal?.aborted || (valid && !valid())) return null
     const r=await paintTool({baseUrl:endpoint,model,apiKey:secret,protocol,size:paintOpts.size},prompt,{
       ...(paintFetch?{fetchFn:paintFetch}:{}), ...(paintLookup?{lookup:paintLookup}:{}), ...paintOpts,
-      onError(message,code) {
+      onError(message,code,noFallback) {
         if (paintOpts.signal?.aborted || store.isOpen===false) return
         lastToolError.paint={at:now(),message:code==='image-unavailable'?'无法保存服务返回的原图，请先核对服务记录':message}
-        onError(message,code)
+        onError(message,code,noFallback)
       },
     })
-    if (paintOpts.signal?.aborted || store.isOpen===false) return null
-    psyche.noteTool('paint')
-    if (!r?.b64) { self.noteAgency('paint', 0, { label: '画画' }); return null }
+    if (paintOpts.signal?.aborted || store.isOpen===false || (valid && !valid())) return null
+    if (!r?.b64) return null
     lastToolError.paint = null
     const p = paintings.add({prompt,b64:r.b64,ext:r.ext,requestId,artist},artistKey)
-    self.noteAgency('paint', p ? 1 : 0, { label: '画画' })
+    if (!p) onError('原图没有存入画册','storage')
     return p
   }
 
@@ -1939,7 +2008,17 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           !queuedInputs.size && !activeTurns.size && !experience.snapshot().processing && !essayInbox?.()}
     },
   })
-  const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,
+  const studio=createStudio({store,notebook,paintings,now,setup:imageSetup,artistKey,paint,safeDraft,
+    onPaint(saved,fallback) {
+      psyche.noteTool('paint')
+      self.noteAgency('paint',saved?1:0,{label:'画画',fallback})
+    },
+    fallback({title,text:prompt,size},scene) {
+      if (!config.localDrawingEnabled || config.workModeEnabled) return null
+      const origin=creationEpoch
+      return opts=>artist.fallback({title,prompt,size},scene,{...opts,
+        valid:()=>origin===creationEpoch && !config.workModeEnabled && opts.valid()})
+    },
     onClose:()=>{ lifetime.abort(); interruptSpeak(); skills.reset(); writer.close(); artist.close() },
     notify:notifyStudio})
   const artist=createArtist({studio,artistKey,config,now,
@@ -1947,17 +2026,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const {hour,asleep,tired,gapHours}=clock.snapshot()
       const {mood,dims}=emotion.snapshot()
       return {hour,mood,dims,ready:store.isOpen!==false && !rest.busy && !asleep && !tired &&
-        !speech.generating && !activeTurns.size && gapHours>=.3}
-    },
-    onPaint() {
-      psyche.noteTool('paint')
-      self.noteAgency('paint',1,{label:'画画'})
+        !speech.generating && !activeTurns.size && !queuedInputs.size && !essayInbox?.() && gapHours>=.3}
     },
   })
   const brain = {
     auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
-    withdrawMedia, hasMediaRecall,
+    withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     revokeSpeak:speech.revokeSpeak,beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

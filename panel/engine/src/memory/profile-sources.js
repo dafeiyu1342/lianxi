@@ -5,6 +5,7 @@ import { sourcesOf } from './archive.js'
 import { correctionInfo } from './corrections.js'
 import { sourceText, validSource } from './reply.js'
 import { safeProfileText, suggestProfile } from './profile-fields.js'
+import { personalEvent } from './event-profiles.js'
 
 // 只有主人打开档案页才列窗口。编号沿用技能页的私聊代号，不把会话名或项目名送进状态流。
 export function createProfileSources({store,memory,config,book}) {
@@ -21,7 +22,8 @@ export function createProfileSources({store,memory,config,book}) {
     ORDER BY revision DESC LIMIT 128`)
   const proofOfSpeech=store.prepare(`SELECT source FROM experiences WHERE revision=? AND session_hash=? AND memory_id=?
     AND event_key IS NOT NULL AND source IN ('human','work') AND at=?`)
-  const insights=store.prepare("SELECT id FROM nodes WHERE layer='self' AND session IS NULL AND silenced=0 ORDER BY created_at DESC,rowid DESC LIMIT 24")
+  const insights=store.prepare("SELECT id FROM nodes WHERE layer='self' AND session IS NULL AND silenced=0 "+
+    "AND content LIKE '# 反思'||char(10)||'%' ORDER BY created_at DESC,rowid DESC LIMIT 24")
 
   function scopes() {
     const choices=new Map()
@@ -55,6 +57,12 @@ export function createProfileSources({store,memory,config,book}) {
       const proof=proofOfSpeech.get(revision,sessionKey(session),node.id,node.createdAt)
       if (!proof || !node.content.startsWith('['+session+'] ')) return null
       text=sourceText(node)
+      if (kind==='event') {
+        const fields=proof.source==='human' && !localWork(node) && personalEvent(text)
+        if (!fields) return null
+        return {fields,source:{at:node.createdAt},proof:{id,revision,
+          hash:book.sign(['event-source-v1',session,id,revision,node.createdAt,text])}}
+      }
       fields=suggestProfile(text,{work:proof.source==='work' || localWork(node),correction:correctionInfo(node)})
       if (fields?.kind!==kind) return null
     }
@@ -64,11 +72,18 @@ export function createProfileSources({store,memory,config,book}) {
   }
 
   function candidates(kind,session,notices) {
-    if (kind!=='self' && !contactWindow(session)) return []
-    const ids=kind==='self' ? insights.all() : recent.all(sessionKey(session))
+    if (kind==='self' || !contactWindow(session)) return []
+    const ids=recent.all(sessionKey(session))
     const seen=new Set(ids.map(i=>i.id))
     for (const notice of notices) if (!seen.has(notice.id)) ids.push(notice)
     return ids.map(({id,revision})=>sourceFor(id,kind,session,revision)).filter(Boolean)
   }
-  return {scopeOf,scopes,sourceFor,candidates,cursor}
+  function earlier() {
+    return insights.all().flatMap(({id})=>{
+      if (memory.get(id)?.tags.some(t=>t.startsWith('portrait:'))) return []
+      const entry=sourceFor(id,'self',null)
+      return entry ? [{id:entry.proof.hash,at:entry.source.at,text:entry.source.text}] : []
+    })
+  }
+  return {scopeOf,scopes,sourceFor,candidates,cursor,earlier}
 }

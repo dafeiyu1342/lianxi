@@ -170,7 +170,7 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   /** 做完了：按实际比对。ok 是成没成（0~1）。返回 { exp, ok, error }。 */
-  function noteAgency(name, ok, { label = null } = {}) {
+  function noteAgency(name, ok, { label = null, fallback=false } = {}) {
     const a = me.agency[name] || (me.agency[name] = { exp: 0.5, n: 0, hit: 0, label: label || name })
     const exp = a.exp
     const got = Math.max(0, Math.min(1, Number(ok) || 0))
@@ -181,8 +181,9 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     if (label) a.label = label
     onOutcome({ error, surprise: Math.abs(error) >= AGENCY.surpriseAt ? Math.abs(error) : 0 })
     if (Math.abs(error) >= AGENCY.surpriseAt) {
-      const text = got >= 0.5 ? `本以为「${a.label}」不太做得到，结果做到了` : `本以为「${a.label}」做得到，结果没成——这次不由你`
-      me.agencyLog = [...me.agencyLog, { text, at: now() }].slice(-AGENCY.keep)
+      const text = got >= 0.5 ? `本以为「${a.label}」不太做得到，结果做到了` : `本以为「${a.label}」做得到，结果没成`
+      me.agencyLog = [...me.agencyLog, {text,at:now(),action:name,ordinal:a.n,expected:exp,success:got>=0.5,
+        ...(fallback && name==='paint' && got>=0.5 ? {fallback:true} : {})}].slice(-AGENCY.keep)
       onSurprise(Math.abs(error) / 2)
       // 扣带回：做了却没成 / 和预想不一样
       conflict(`「${a.label}」和预想的不一样`, Math.abs(error))

@@ -1,8 +1,9 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { ensureStudioSchema } from '../core/studio-store.js'
+import { dayKey } from '../core/day.js'
+import { DEFAULT_CONFIG } from '../core/config.js'
 
 const minute = 60_000
-const day = 1440 * minute
 const maxWait = 30_000
 const minChars = 12
 const fail = reason => ({ ok:false, reason })
@@ -59,13 +60,38 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
   const expired=store.prepare("UPDATE studio_requests SET state='unknown',updated=? WHERE kind='note' AND state='running' AND request_id GLOB 'essay:*' AND updated<=?")
   // 独立进程间复用 studio_running 的唯一约束。失败和中断也保留尝试时间，禁止自动补扣。
   const reserve=store.prepare("INSERT INTO studio_requests(request_id,kind,fingerprint,state,created,updated) " +
-    "SELECT ?, 'note', ?, 'running', ?, ? WHERE ? OR NOT EXISTS(SELECT 1 FROM studio_requests " +
-    "WHERE kind='note' AND request_id GLOB 'essay:auto:*' AND created>?) ON CONFLICT DO NOTHING")
+    "VALUES(?, 'note', ?, 'running', ?, ?) ON CONFLICT DO NOTHING")
+  const recent=store.prepare("SELECT created FROM studio_requests WHERE kind='note' AND request_id GLOB 'essay:auto:*' ORDER BY created DESC LIMIT 1 OFFSET ?")
   const done=store.prepare("UPDATE studio_requests SET state=?,result_id=?,fingerprint=?,updated=? WHERE request_id=? AND kind='note' AND state='running'")
   const repeated=store.prepare("SELECT 1 FROM studio_requests WHERE kind='note' AND state='succeeded' AND request_id GLOB 'essay:*' AND fingerprint=? LIMIT 1")
 
   // 只接管已超过最长等待两倍的旧写作，别的进程可能仍在等待回复。
   expired.run(started,started-2*maxWait)
+
+  function canStart(at) {
+    const cap=Object.hasOwn(config,'autoEssayDailyLimit') ? config.autoEssayDailyLimit : DEFAULT_CONFIG.autoEssayDailyLimit
+    if (!Number.isSafeInteger(cap) || cap<0 || cap>999) return false
+    const last=recent.get(0)
+    if (!last) return true
+    if (last.created>at) return false
+    if (cap===0) return true
+    const nth=cap===1 ? last : recent.get(cap-1)
+    return !nth || dayKey(nth.created,config.timezone)!==dayKey(at,config.timezone)
+  }
+
+  // 先用清理过期任务的写语句取得写锁，检查次数和登记共用同一事务，等待模型时不持锁。
+  function claim(id,auto,at) {
+    store.exec('SAVEPOINT essay_claim')
+    try {
+      expired.run(at,at-2*maxWait)
+      const saved=(!auto || canStart(at)) && reserve.run(id,hash(id),at,at).changes===1
+      store.exec('RELEASE essay_claim')
+      return saved
+    } catch (error) {
+      store.exec('ROLLBACK TO essay_claim; RELEASE essay_claim')
+      throw error
+    }
+  }
 
   function enabled(auto) {
     return !closed && store.isOpen!==false && typeof artistKey==='symbol' && config.engineEnabled===true && config.creativeNotesEnabled===true &&
@@ -112,8 +138,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     if (!Number.isFinite(timeoutMs) || timeoutMs<=0) return fail('disabled')
     const at=now()
     try {
-      expired.run(at,at-2*maxWait)
-      if (reserve.run(id,hash(id),at,at,Number(!auto),at-day).changes!==1) return fail('busy')
+      if (!claim(id,auto,at)) return fail('busy')
     } catch { return fail('storage') }
 
     const current=new AbortController()

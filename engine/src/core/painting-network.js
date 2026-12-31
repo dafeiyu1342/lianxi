@@ -8,9 +8,10 @@ import { blockedAddress } from './ip-guard.js'
 import { IMAGE_BYTES, IMAGE_MIME, imageFormat } from './painting-image.js'
 
 export class PaintError extends Error {
-  constructor(message, code='failed') {
+  constructor(message, code='failed', noFallback=false) {
     super(message)
     this.code=code
+    this.noFallback=noFallback
   }
 }
 
@@ -79,6 +80,14 @@ async function limitedBytes(res, limit, signal) {
   }
 }
 
+// 只识别明确的内容、权限或参数拒绝。错误原文不进入回执，也不交给本地画笔。
+const refused=text=>typeof text==='string' &&
+  /contentpolicy|contentfilter|safety(?:violation|block)|moderation(?:block|reject)|datainspectionfailed|inappropriatecontent|permissiondenied|accessdenied|unauthorized|forbidden|invalid(?:parameter|argument|size|prompt|apikey)|内容(?:违规|审核未通过|不合规)|权限不足|无权访问|参数错误/iu
+    .test(text.slice(0,16384).replace(/[\s_-]/gu,''))
+export function paintRefused(data) {
+  return [data,data?.error].some(entry=>[entry,entry?.code,entry?.type,entry?.message,entry?.finish_reason].some(refused))
+}
+
 export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024) {
   signal.throwIfAborted()
   let res
@@ -91,9 +100,19 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
   }
   signal.throwIfAborted()
   if (!res?.ok || res.redirected || res.status>=300) {
-    cancel(res?.body)
     const status=Number.isInteger(res?.status) && res.status>=100 && res.status<=599 ? ' '+res.status : ''
-    throw new PaintError(label + status)
+    const blocked=res?.redirected || [401,451].includes(res?.status) || (res?.status>=300 && res.status<400)
+    let denied=blocked || res?.status===403
+    if (!blocked && res?.body?.getReader && res.status>=400) {
+      try {
+        const detail=new TextDecoder().decode(await limitedBytes(res,16384,signal))
+        // 有的网关把余额耗尽也映射到 403。仅在有明确额度标识且无权限或内容拒绝时放行本地补画。
+        const quota=/insufficient[_ -]?(?:quota|balance)|quota[_ -]?(?:exceeded|exhausted)|(?:余额|额度)(?:不足|已用完|已耗尽)/iu.test(detail)
+        denied=refused(detail) || (res.status===403 && !quota)
+      }
+      catch { signal.throwIfAborted() }
+    } else cancel(res?.body)
+    throw new PaintError(label + status,'failed',denied)
   }
   if (Number(header(res,'content-length'))>limit) {
     cancel(res.body)
@@ -116,11 +135,11 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
   }
   signal.throwIfAborted()
   if (!data || typeof data!=='object' || Array.isArray(data)) throw new PaintError('画图服务返回异常','unknown')
-  if (data.error) throw new PaintError('画图服务返回异常')
+  if (data.error) throw new PaintError('画图服务返回异常','failed',paintRefused(data))
   return data
 }
 
-const unsafe = () => new PaintError('不能访问本机、内网或不安全的图片地址','image-unavailable')
+const unsafe = () => new PaintError('不能访问本机、内网或不安全的图片地址','image-unavailable',true)
 const hostname = url => url.hostname.replace(/^\[|\]$/gu,'').replace(/\.$/u,'')
 export function resultUrl(value, secret, base) {
   if (typeof value!=='string' || !value || value.length>8192 || /[\s\\\p{Cc}]/u.test(value)

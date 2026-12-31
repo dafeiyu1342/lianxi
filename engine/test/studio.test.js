@@ -248,6 +248,7 @@ for (const [state,service] of [
   ['failed',()=>new Response('secret-in-url-and-response',{status:403})],
 ]) test('画图上游错误不回显凭据，查询和重放不再提交 '+state,async t=>{
   const {act,ticket,calls,wait,brain}=setup(t,service)
+  brain.config.localDrawingEnabled=false
   const task=await ticket()
   act('paint.start',task)
   const job=await wait(task.requestId)
@@ -370,6 +371,7 @@ test('本地画笔只在本轮私聊有效，支持取消、并发拒绝、重�
 test('内循环清醒空闲后才能自主作画，24 小时内不重复，不占用外部绘图',async t=>{
   let at=new Date(2026,9,18,12).getTime()
   const {brain,calls,act}=setup(t,image,()=>at)
+  brain.config.imageEnabled=false
   brain.loop.tick=()=>({reason:'urge',action:{type:'muse'}})
   const step=async minutes=>{at+=minutes*60000; await brain.tickAll()}
   await step(19)
@@ -394,6 +396,7 @@ for (const terminal of ['cancelled','failed']) {
   test('回执临时写失败后只补写本地 '+terminal+'，画稿查询、重放和删除保持一致',async t=>{
     const service=Promise.withResolvers()
     const {act,ticket,calls,brain,wait,restart}=setup(t,()=>service.promise)
+    brain.config.localDrawingEnabled=false
     const approval=await ticket()
     const {requestId,draftId:id}=approval
     assert.ok(act('paint.start',approval).ok)

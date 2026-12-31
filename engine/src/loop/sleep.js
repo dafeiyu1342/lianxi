@@ -268,14 +268,14 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
   }
 
   // reflect：反思成自我认知（写入 self 层，tier 3 需 reflect+verify+human）
-  function reflect(insight) {
+  function reflect(insight,trait) {
     const r = gateWrite(memory, audit, 'self',
-      `# 反思\n${insight}`,
+      `# ${trait ? "自我认识" : "反思"}\n${insight}`,
       { reviewers: ['reflect', 'verify'], mode: effectiveWriteGate(config), createdAt: now() }
     )
     if (r.id) {
       const node = memory.get(r.id)
-      memory.update(r.id, { tags: [...(node.tags || []), 'origin:self', 'record:reflection'] })
+      memory.update(r.id, { tags: [...(node.tags || []), 'origin:self', 'record:reflection', ...(trait?['portrait:'+trait]:[])] })
     }
     return r
   }

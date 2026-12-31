@@ -29,7 +29,8 @@ export const DEFAULT_CONFIG = {
   selfSenseEnabled: true,        // 模型可按需读取当前感受。独立于历史记忆参考。
   creativeNotesEnabled: true,    // 仅允许当前私聊新增本地想法或画稿，不授权读本子或请求画图。
   autoEssayEnabled: false,       // 允许她在空闲时用走神额度写一篇随笔。
-  localDrawingEnabled: true,     // 鲢汐的离线画笔，与外部绘图服务及其逐幅确认独立。
+  autoEssayDailyLimit: 1,        // 按配置时区计算自动写作次数。0 只取消篇数限制，模型预算仍然有效。
+  localDrawingEnabled: true,     // 鲢汐的离线画笔，与外部绘图服务独立。
   // 自动沉淀与按需翻档分别控制。旧数据不会仅因时间过去就成为已完成的事项。
   archiveEnabled: true,
   archiveAfterDays: 30,

@@ -4,7 +4,7 @@ export function registerDraw(ctx,brain) {
   const coord={type:'number'}
   return ctx.tools.register({
     name:'lianxi_draw', host:'independent',
-    description:'Paint an original local PNG as Lianxi (no external API or upload), 0-100 canvas, effort budget <= 100. Never include private chat text/names/secrets.',
+    description:'Paint an original local PNG as Lianxi (no external API or upload), 0-100 canvas, effort budget <= 100. Prefer lianxi_paint when available unless local drawing was requested. Never include private chat text/names/secrets.',
     parameters:{type:'object',additionalProperties:false,required:['title','description','palette','paper','layers'],properties:{
       title:{type:'string',description:'1-80 chars, 1 line'},
       description:{type:'string',description:'1-320 chars'},

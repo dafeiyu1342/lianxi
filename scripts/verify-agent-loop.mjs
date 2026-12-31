@@ -373,7 +373,7 @@ async function verifyJot({send, qq, archived, lookup}) {
   }
   const expected = {
     savedNotes:'Local note saved.',
-    savedDrafts:'Local draft saved. Owner approval needed to draw.',
+    savedDrafts:'Local draft saved in the studio. No image request was sent.',
     invalid:'Invalid entry', drawDenied:'Invalid entry', limitDenied:'Already saved this turn',
     groupDenied:'Unavailable', archiveDenied:'Unavailable', disabledDenied:'Unavailable',
   }

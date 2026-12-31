@@ -262,6 +262,77 @@ async function modelPanel(t,patch={}) {
   return {...f,config,secret,get,field,change}
 }
 
+test('绘图模型目录显式拉取，选择后只保存模型名，失败时仍能手填',async t=>{
+  const f=await modelPanel(t,{imageModel:'manual'})
+  f.get('setting-link','image').onClick()
+  f.tree()
+  assert.ok(!f.calls.some(c=>c.url.endsWith('/image-models')))
+  const fetchList=f.get('image-models').onClick
+  const first=fetchList()
+  fetchList()
+  assert.equal(f.calls.filter(c=>c.url.endsWith('/image-models')).length,1)
+  const call=f.calls.at(-1)
+  assert.equal(call.url,'/ui/api/lianxi/image-models')
+  assert.deepEqual(call.body,{configRevision:1})
+  assert.equal(f.get('image-models').disabled,true)
+  call.answer({ok:true,configRevision:1,models:[{id:'ink'},{id:'color'}]})
+  await first
+  assert.equal(f.field('image.model').value,'manual')
+  const pick=f.get('image-model-picker')
+  assert.equal(pick.disabled,false)
+  pick.onChange({target:{value:'ink'}})
+  const save=f.calls.at(-1)
+  assert.equal(save.url,'/ui/api/lianxi/config')
+  assert.deepEqual(save.body,{patch:{imageModel:'ink'},configRevision:1})
+  save.answer({ok:true,configRevision:2,config:{...f.config,imageModel:'ink'}})
+  await flush()
+  f.tree()
+  assert.equal(f.field('image.model').value,'ink')
+  const second=f.get('image-models').onClick()
+  f.calls.at(-1).answer({ok:false,configRevision:2,errorCode:'auth',message:'PRIVATE_REPLY'})
+  await second
+  assert.doesNotMatch(f.settings(),/PRIVATE_REPLY|value="color"/)
+  assert.equal(f.get('image-model-picker').disabled,true)
+  f.field('image.model').onChange({target:{value:' own-id '}})
+  f.field('image.model').onBlur()
+  const manual=f.calls.at(-1)
+  assert.deepEqual(manual.body,{patch:{imageModel:'own-id'},configRevision:2})
+  manual.answer({ok:true,configRevision:3,config:{...f.config,imageModel:'own-id'}})
+  await flush()
+})
+
+test('修改绘图地址或离开画图设置时取消目录，迟到选项无权写入',async t=>{
+  const f=await modelPanel(t,{imageModel:'manual'})
+  f.get('setting-link','image').onClick()
+  f.tree()
+  const first=f.get('image-models').onClick()
+  const reading=f.calls.at(-1)
+  f.field('image.endpoint').onChange({target:{value:'https://new.invalid'}})
+  f.tree()
+  await flush()
+  assert.equal(reading.signal.aborted,true)
+  reading.answer({ok:true,configRevision:1,models:[{id:'OLD_MODEL'}]})
+  await first
+  assert.doesNotMatch(f.settings(),/OLD_MODEL/)
+  assert.equal(f.get('image-models').disabled,true)
+  f.field('image.endpoint').onChange({target:{value:f.config.imageApiEndpoint}})
+  const next=f.get('image-models').onClick()
+  f.calls.at(-1).answer({ok:true,configRevision:1,models:[{id:'allowed'}]})
+  await next
+  const pick=f.get('image-model-picker')
+  await f.change({...f.config,imageApiEndpoint:'https://new.invalid'})
+  const count=f.calls.length
+  pick.onChange({target:{value:'allowed'}})
+  assert.equal(f.calls.length,count)
+  const last=f.get('image-models').onClick()
+  const final=f.calls.at(-1)
+  f.get('settings-back').onClick()
+  f.tree()
+  await flush()
+  assert.equal(final.signal.aborted,true)
+  await last
+})
+
 test('模型连接晚于新的预算，不能恢复旧设置和绿灯',async t=>{
   const f=await modelPanel(t)
   const result=f.get('model-connect').onClick()

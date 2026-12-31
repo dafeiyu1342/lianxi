@@ -3,7 +3,7 @@ export function registerJot(ctx,brain) {
   if (!ctx?.tools?.register || typeof brain?.jotIdea!=='function') return null
   return ctx.tools.register({
     name:'lianxi_jot', host:'independent',
-    description:'Save an original local note or propose an image draft for owner approval (no direct generation, read, edit, or delete). One per kind per turn. Never include private chat text/names/secrets.',
+    description:'Save an original local note or an image draft in the studio (no direct generation, read, edit, or delete). For a finished painting use a drawing tool instead. One per kind per turn. Never include private chat text/names/secrets.',
     parameters:{type:'object',additionalProperties:false,required:['kind','text'],properties:{
       kind:{type:'string',enum:['note','draft']},
       text:{type:'string',description:'note (1-2000 chars) or image prompt draft (1-4000 chars)'},
@@ -17,7 +17,7 @@ export function registerJot(ctx,brain) {
           !brain.config?.engineEnabled || !brain.config?.creativeNotesEnabled) return 'Unavailable'
       try {
         const result=brain.jotIdea(sid,args)
-        if (result==='saved') return args.kind==='draft' ? 'Local draft saved. Owner approval needed to draw.' : 'Local note saved.'
+        if (result==='saved') return args.kind==='draft' ? 'Local draft saved in the studio. No image request was sent.' : 'Local note saved.'
         if (result==='invalid') return 'Invalid entry'
         if (result==='capacity') return 'Notebook full'
         if (result==='limit') return 'Already saved this turn'

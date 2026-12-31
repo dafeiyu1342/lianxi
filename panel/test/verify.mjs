@@ -97,7 +97,7 @@ instance.stop()
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 const animationFiles = ['actor.js', 'rig.js', 'paint.js', 'scenery.js', 'raster.js', 'clips.js']
 const endpoints = ['status','events','portrait','interact','sleep','evolution','skill-evolution','profiles','memory-vault','config','model-connect',
-  'models','model-models','model-test','embed-test','secret','studio','painting','portable','ops','ops/diagnostics']
+  'models','model-models','image-models','model-test','embed-test','secret','studio','painting','portable','ops','ops/diagnostics']
 check('只注册固定操作路由、动画模块和已审核短片', routes.size === endpoints.length + animationFiles.length + Object.keys(CLIPS).length)
 check('不注册旧图片上传入口',!routes.has('/api/lianxi/painting-import'))
 check('注册了 /events', routes.has('/api/lianxi/events'))
@@ -515,7 +515,7 @@ try {
     await host.brain.receive({windowId:session.id,source:'human',eventId:plan.title,payload:'窗外的风很轻。'})
     const receipt = await exposed.get('lianxi_jot').execute(plan,{agent:{session},signal:new AbortController().signal})
     host.brain.endTurn(session.id)
-    check('原生手记工具仅将画稿加入待确认列表',receipt==='Local draft saved. Owner approval needed to draw.')
+    check('原生手记工具只留画稿不提交',receipt==='Local draft saved in the studio. No image request was sent.')
   }
   const queue = (await studio({action:'drafts.list'})).body
   check('两份画稿分别待确认，列表不含提交凭据',queue.total===2 && !('configToken' in queue) &&

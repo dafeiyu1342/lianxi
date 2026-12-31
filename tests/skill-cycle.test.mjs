@@ -50,6 +50,25 @@ function fixture(t,patch={}) {
       ...(['approve','activate','rollback','reject','retry'].includes(action)?{confirmed:true}:{})},owner)}
 }
 
+test('单次纠正先成为独立事件，原窗撤回即隐藏，不能跳过技能采纳',async t=>{
+  const f=fixture(t)
+  const correction=await f.cycle('listen')
+  const profiles=f.brain.profiles
+  const [first]=profiles.scopes(owner).scopes
+  const events=()=>profiles.view(first.id,'event',owner).items
+  assert.equal(events().length,1)
+  assert.match(events()[0].outcome,/先听完/)
+  assert.doesNotMatch(JSON.stringify(events()),/今天挺难受|你应该先去问问|只想让你/)
+  assert.equal(f.state().items.length,0)
+  assert.equal(f.state().quota.used,0)
+  assert.deepEqual(profiles.view('local','event',owner).items,[])
+  await f.send('另一扇窗',b)
+  const other=profiles.scopes(owner).scopes.find(x=>x.id!=='local' && x.id!==first.id)
+  assert.deepEqual(profiles.view(other.id,'event',owner).items,[])
+  f.brain.memory.silence(correction.memoryId)
+  assert.deepEqual(events(),[])
+})
+
 test('同轮心境与已学方法服从眼前要求，二选一仅在学习过的原窗生效',async t=>{
   const f=fixture(t,{feelEnabled:true,liveMoodEnabled:true})
   for(const key of ['listen','direct','next']) await f.train(key,6)

@@ -11,7 +11,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { searchWeb, TIMEOUT_MS as WEB_TIMEOUT } from './web.js'
 import { IMAGE_BYTES, IMAGE_MIME, decodeBase64, imageFormat } from './painting-image.js'
-import { PaintError, bounded, paintJson, resultUrl, downloadPainting } from './painting-network.js'
+import { PaintError, bounded, paintJson, paintRefused, resultUrl, downloadPainting } from './painting-network.js'
 
 const IMAGE_ENDPOINT_SUFFIX = '/images/generations'
 export const DASHSCOPE_BASE = 'https://dashscope.aliyuncs.com'
@@ -26,7 +26,7 @@ export function normalizeProtocol(p) {
 }
 
 const delay = (ms, max) => Number.isFinite(ms) && ms>0 ? Math.min(ms,max) : max
-const badImage = () => new PaintError('画图服务未返回有效图片','image-unavailable')
+const badImage = noFallback => new PaintError('画图服务未返回有效图片','image-unavailable',noFallback)
 const submitPath = '/api/v1/services/aigc/text2image/image-synthesis'
 
 function sizeOf(size, dash) {
@@ -37,14 +37,17 @@ function sizeOf(size, dash) {
   return match[1]+(dash?'*':'x')+match[2]
 }
 
-function endpoint(raw, suffix) {
-  const url=new URL(raw)
-  if (!['https:','http:'].includes(url.protocol) || url.username || url.password || url.hash) {
-    throw new PaintError('画图服务地址无效')
-  }
+// 目录与绘图共用同一服务根路径。百炼也接受带 /api/v1 的地址，避免重复拼接。
+export function imageServiceBase(raw,protocol) {
+  const dash=protocol==='dashscope'
+  const address=dash && raw==='' ? DASHSCOPE_BASE : raw
+  if (typeof address!=='string' || !/^https?:\/\/[^\s\\?#]+$/iu.test(address)) return null
+  const url=URL.parse(address)
+  if (!url || url.username || url.password) return null
   const root=url.pathname.replace(/\/+$/u,'')
-  url.pathname=root.endsWith(suffix) ? root : root+suffix
-  return url.href
+  const suffix=dash ? submitPath : IMAGE_ENDPOINT_SUFFIX
+  const base=root.endsWith(suffix) ? root.slice(0,-suffix.length) : dash ? root.replace(/\/api\/v1$/u,'') : root
+  return url.origin+base
 }
 
 async function resultImage(value, cfg, opts, signal) {
@@ -60,20 +63,24 @@ async function resultImage(value, cfg, opts, signal) {
 // 上游已受理。查询或取图中断不代表绘制失败，重提之前必须先核对计费记录。
 function uncertain(error) {
   if (error instanceof PaintError && error.code!=='failed') throw error
-  throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown')
+  throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown',error?.noFallback)
 }
 
 async function paintOpenAI(cfg,prompt,opts,signal) {
-  const data=await paintJson(opts.fetchFn || fetch,endpoint(cfg.baseUrl,IMAGE_ENDPOINT_SUFFIX),{
+  const data=await paintJson(opts.fetchFn || fetch,cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
     method:'POST',
     headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
     body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
   },signal,'画图 API 返回',Math.ceil(IMAGE_BYTES/3)*4+128*1024)
-  if (data.code!=null && ![0,200,'0','200','success','OK'].includes(data.code)) throw badImage()
+  if (data.code!=null && ![0,200,'0','200','success','OK'].includes(data.code)) {
+    throw badImage(paintRefused(data) || [401,403,'401','403'].includes(data.code))
+  }
   const items=data.data ?? data.images
   const item=Array.isArray(items) && items[0]
-  if (item?.error) throw new PaintError('画图服务返回异常')
-  if (!item || typeof item!=='object' || item.code) throw badImage()
+  if (item?.error) throw new PaintError('画图服务返回异常','failed',paintRefused(item))
+  if (!item || typeof item!=='object' || item.code || paintRefused(item)) {
+    throw badImage(paintRefused(data) || paintRefused(data.output) || paintRefused(item))
+  }
   const raw=item.b64_json ?? item.b64 ?? item.base64 ?? (typeof item.url==='string' && item.url.startsWith('data:') ? item.url : null)
   if (raw!=null) {
     if (typeof raw!=='string') throw badImage()
@@ -87,8 +94,9 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
   return resultImage(item.url,cfg,opts,signal).catch(uncertain)
 }
 
-function taskStatus(status) {
-  if (status==='FAILED') throw new PaintError('通义万相任务 FAILED')
+function taskStatus(output) {
+  const status=output.task_status
+  if (status==='FAILED') throw new PaintError('通义万相任务 FAILED','failed',paintRefused(output))
   if (status==='CANCELED' || status==='CANCELLED') throw new PaintError('通义万相任务 CANCELED','cancelled')
   if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN','unknown')
   return status
@@ -99,14 +107,14 @@ async function paintDashscope(cfg,prompt,opts,signal) {
   const step=(url,init,label)=>bounded(signal,delay(opts.stepTimeoutMs,TIMEOUT_MS.dashscopeStep),
     sub=>paintJson(fetchFn,url,init,sub,label))
   const auth={authorization:'Bearer '+cfg.apiKey}
-  const submit=endpoint(cfg.baseUrl,submitPath)
+  const submit=cfg.baseUrl+submitPath
   const data=await step(submit,{
     method:'POST',headers:{...auth,'content-type':'application/json','X-DashScope-Async':'enable'},
     body:JSON.stringify({model:cfg.model,input:{prompt},parameters:{size:cfg.size,n:1}}),
   },'通义万相提交失败')
   const id=data.output?.task_id
-  if (data.code || data.output?.error) throw new PaintError('通义万相提交失败')
-  if (data.output?.task_status!=null) taskStatus(data.output.task_status)
+  if (data.code || data.output?.error) throw new PaintError('通义万相提交失败','failed',paintRefused(data)||paintRefused(data.output))
+  if (data.output?.task_status!=null) taskStatus(data.output)
   if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id','unknown')
   const poll=new URL(submit)
   poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
@@ -115,12 +123,13 @@ async function paintDashscope(cfg,prompt,opts,signal) {
     signal.throwIfAborted()
     const body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败').catch(uncertain)
     const output=body.output
-    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效','unknown')
-    const status=taskStatus(output.task_status)
+    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效','unknown',paintRefused(body))
+    const status=taskStatus(output)
     if (status==='SUCCEEDED') {
       const first=Array.isArray(output.results) && output.results.find(item=>item && !item.code && !item.error &&
         typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
-      if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable')
+      if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable',
+        Array.isArray(output.results) && output.results.some(paintRefused))
       return resultImage(first.url,cfg,opts,signal).catch(uncertain)
     }
     if (opts.sleep) await opts.sleep(pause,signal)
@@ -132,14 +141,15 @@ async function paintDashscope(cfg,prompt,opts,signal) {
 /** 未配置时静默返回 null。真实请求限时、可取消，错误只交付本地固定文案和错误码。 */
 export async function paint(cfg,prompt,opts={}) {
   const dash=normalizeProtocol(cfg?.protocol)==='dashscope'
-  const baseUrl=cfg?.baseUrl || (dash ? DASHSCOPE_BASE : '')
-  if (![baseUrl,cfg?.model,cfg?.apiKey].every(v=>typeof v==='string' && v.trim())) return null
+  const baseUrl=imageServiceBase(cfg?.baseUrl ?? '',cfg?.protocol)
+  if (![cfg?.model,cfg?.apiKey].every(v=>typeof v==='string' && v.trim()) || (!baseUrl && !cfg.baseUrl)) return null
   function report(error) {
-    try { opts.onError?.(error.message,error.code) } catch { /* 诊断失败不能触发重投 */ }
+    try { opts.onError?.(error.message,error.code,error.noFallback) } catch { /* 诊断失败不能触发重投 */ }
   }
   try {
+    if (!baseUrl) throw new PaintError('画图服务地址无效','failed',true)
     if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') ||
-        !prompt.isWellFormed()) throw new PaintError('画图提示词无效')
+        !prompt.isWellFormed()) throw new PaintError('画图提示词无效','failed',true)
     const options={...cfg,baseUrl,dash,size:sizeOf(opts.size ?? cfg.size,dash)}
     const limit=dash ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.paint
     const text=prompt.slice(0,dash?800:4000).replace(/[\ud800-\udbff]$/u,'')

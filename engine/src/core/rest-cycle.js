@@ -5,10 +5,11 @@ import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sle
 import { getMeta, setMeta } from './store.js'
 import { superseded } from '../memory/corrections.js'
 import { dayKey, sameDay } from './day.js'
+import { selfPortrait } from '../self/portrait.js'
 
 export function createRestCycle({
   store, config, now, lifetime, clock, experience, queuedInputs, sleep, auxiliary, model, llmCore,
-  memory, learn, audit, willpower, tunnel, self, psyche, emotion, neurochem, cause, consequence,
+  memory, learn, audit, willpower, tunnel, profiles, self, psyche, emotion, neurochem, cause, consequence,
   modelUse, settleOldMemories, pauseCreation,
 }) {
   // 睡着的这一段（P2 浸泡测试里发现：原来 sleepCycle 入睡后立刻醒来，睡着的时间约等于 0，睡眠债永远还不掉——
@@ -34,8 +35,6 @@ export function createRestCycle({
   }
   lifetime.signal.addEventListener('abort', interruptSleep, { once:true })
   let lastSleepAt = null    // 上次睡醒的时间：刚醒不会立刻又睡（规格 v1.3 G2）
-  let lastSelfReflectAt = 0 // 上次睡前自我反思的时刻：只拿这之后的新证据，不重复反思同一批
-  let lastSelfMaterial = '' // 上次睡前反思用的自我材料：没有新变化时不重复写同一条
   let sleeping = null       // 正在整理的任务，避免心跳和手动请求重入
   let waitingBedtime = null // 旧任务释放后到晚安回调执行前，仍可被唤醒取消
 
@@ -305,17 +304,6 @@ export function createRestCycle({
       const offline = sleep.offline({ pending })                             // 回放 → 定型 → REM → 搬家（精神网整理）
       for (const m of offline.moved || []) emotion.retarget(m.from, m.to)   // 反刍的那件事搬了家：接着想新的那份
       neurochem.wake()                                            // 刚醒：多巴胺/乙酰胆碱回基线，去甲从低处慢慢回来
-      // 睡前认识自己（自我模型）：这一觉距上次反思之间，能动感比对落空的、预料自己猜错的，
-      // 以及自己在乎的事/常用做法/心里缺满（原版 cares/wants/habits 材料），有材料才反思，产物过治理闸（self 层）。
-      // 没有新材料不重复写同一条。
-      const direct = [...self.agencyEvidence(lastSelfReflectAt), ...self.foreseeEvidence(lastSelfReflectAt)]
-      const cares = psyche.caresView().filter((c) => c.weight >= 0.4).slice(0, 3).map((c) => `我在乎「${c.text}」`)
-      const needs = self.snapshot().needs.filter((n) => n.felt).slice(0, 3).map((n) => n.text)
-      const habits = psyche.habits().slice(0, 3).map((h) => `我常用「${h.name}」（${h.times} 次）`)
-      // 光有说话习惯（比如都答得短）不算「认识自己」的材料；得真在乎/真缺满/真落空过才带上习惯一起反思
-      const material = [...direct, ...cares, ...needs, ...(direct.length || cares.length || needs.length ? habits : [])]
-      const signature = material.join('\n')
-      const reflect = material.length && (direct.length || signature !== lastSelfMaterial)
       // 只有接手被打断闹钟的晚安继承原日。普通手动休息不预占当日定时任务。
       const tidyDay=alarm?.day ?? sleeping?.tidyDay
       // 因果证据、衰减和完成日期一起提交。整批失败不能提前报完成，重试也不能再衰减一次。
@@ -326,12 +314,19 @@ export function createRestCycle({
           setMeta(store, completedDay, tidyDay)
           if (getMeta(store, completedDay) !== tidyDay) throw new Error('整理日结回执未写入')
         }
-        return { causeReflect, causeFade, consequenceFade:consequence.fade(), selfReflected:reflect ? reflectSelf(signature) : null }
+        // 事件只归入独立档案。反复出现的表达习惯才有资格作为单独的自我认识通过原写闸。
+        const selfReflected=profiles.reflectEvents()
+        for (const trait of selfPortrait({psyche,self,emotion,config})) {
+          if (!['说话倾向','交流方式','常用做法','自我调整'].includes(trait.field)) continue
+          const key='portrait:last:'+trait.field
+          if (getMeta(store,key)===trait.value) continue
+          const learned=sleep.reflect(trait.value,trait.field)
+          if (!learned?.id) continue
+          setMeta(store,key,trait.value)
+          tunnel.plant(trait.value,{id:learned.id,origin:'self',kind:'self'})
+        }
+        return { causeReflect, causeFade, consequenceFade:consequence.fade(), selfReflected }
       })
-      if (reflect) {
-        lastSelfReflectAt = now()
-        lastSelfMaterial = signature
-      }
       if (tidyDay) sleep.completeTidy(tidyDay)
       finished = true
       return { generalized, reflected, retold, retoldNodes, reappraised, consolidated, offline, causeReflect, causeFade, consequenceFade, grown, indexed, selfReflected, automated }

@@ -29,7 +29,8 @@ export function createProfileStore(db,audit) {
   const secret=getOrCreateAuditSecret(db)
   const sign=parts=>digest(secret,parts)
   const selected=db.prepare('SELECT * FROM profile_entries WHERE scope=? AND kind=? ORDER BY id')
-  const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND json_extract(payload,'$.state')!='removed'")
+  const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND kind!='event' AND json_extract(payload,'$.state')!='removed'")
+  const recent=db.prepare("SELECT * FROM profile_entries WHERE scope=? AND kind='event' ORDER BY rowid DESC LIMIT 128")
   const watched=db.prepare(`SELECT * FROM profile_entries WHERE scope=? AND kind=?
     AND json_extract(payload,'$.state')='active' AND json_extract(payload,'$.slot')=?`)
   const versionKey=(scope,kind)=>'profiles:version:'+scope+':'+kind
@@ -55,12 +56,13 @@ export function createProfileStore(db,audit) {
     const seal=stamp(secret,id,scope,kind,payload)
     const result=remove ? erase.run(scope,kind,id) : put.run(id,scope,kind,payload,seal)
     if (result.changes!==1) throw Error('profile-integrity')
-    const actor=action==='pause'?'engine':'owner'
+    const actor=action==='pause' || action==='reflect'?'engine':'owner'
     const receipt=audit.record('profile_'+action,{force:true,payload:{actor,id,seal}})
     if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
     // 即使新增后又删空，旧页的提交许可也不能复用。
     setMeta(db,versionKey(scope,kind),receipt.recordHash)
   }
 
-  return {read,write,current,sign,version:(scope,kind)=>getMeta(db,versionKey(scope,kind)),scopes:()=>scopes.all('local').map(row=>row.scope)}
+  return {read,write,current,sign,events:scope=>recent.all(scope).map(verify),
+    version:(scope,kind)=>getMeta(db,versionKey(scope,kind)),scopes:()=>scopes.all('local').map(row=>row.scope)}
 }

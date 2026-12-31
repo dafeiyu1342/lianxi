@@ -315,6 +315,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     if (held) {
       row.policy.replaces=generation(held)
       held.policy.replacedBy=row.policy.version
+      if (held.policy.model.status==='pending') held.policy.model={status:'held',reason:'cancelled'}
       held.state='rejected'
       held.decided_at=charge.at
       held.decided_by='engine'
@@ -437,11 +438,13 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return samples.length===3 ? samples.map(x=>x.sample) : null
   }
   function canRelearn(row) {
-    const result=row.policy?.model
-    return row.state==='evaluated' && row.policy?.review==='waiting' && result?.status==='held' &&
-      (['unchanged','not-connected','budget','timeout','unavailable','bad-response','expired'].includes(result.reason) ||
-        (['unmet','regression'].includes(result.reason) && result.total===3)) &&
-      !jobs.has(row.id) && automatic() && config.skillModelReviewEnabled===true && granted(row,'auto')
+    if (row.state!=='evaluated' || row.policy?.review!=='waiting' || jobs.has(row.id) ||
+        !automatic() || config.skillModelReviewEnabled!==true || !granted(row,'auto')) return false
+    const result=row.policy.model
+    // 已中断的任务没有活跃队列项。只允许另起一稿，不续调原请求。人工接手会撤销原自动许可。
+    if (result?.status==='pending') return true
+    return result?.status==='held' && (['unchanged','not-connected','budget','timeout','unavailable','bad-response','expired'].includes(result.reason) ||
+      (['unmet','regression'].includes(result.reason) && result.total===3))
   }
   // 同窗同类只检查最新三份可核依据。按组内最大 revision 排序，同一组连续，原件只用于逐条验源。
   const learning=store.prepare(

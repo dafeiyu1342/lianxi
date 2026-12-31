@@ -967,6 +967,54 @@ function holdFirstReview(t,f){
   return {calls,started:entered.promise,release:reply.resolve}
 }
 
+test('普通来信打断复盘，三条新纠正可另起一稿，迟到的旧结果不能覆盖新任务',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  const prior=holdFirstReview(t,f)
+  await f.train('listen')
+  const signal=await prior.started
+  const old=f.state().items[0]
+  assert.equal(old.modelReview.status,'running')
+  await f.train('listen',2)
+  assert.equal(signal.aborted,true)
+  assert.equal(f.state().items[0].modelReview.reason,'cancelled')
+  assert.equal(f.state().items[0].relearnCount,2)
+  await f.cycle('listen')
+  assert.equal(prior.calls.length,1)
+  assert.equal(f.state().items[0].modelReview.status,'pending')
+  prior.release()
+  const fresh=await settle(f)
+  assert.equal(fresh.version,2)
+  assert.equal(fresh.active,true)
+  assert.equal(prior.calls.length,5)
+  const saved=f.state().items.find(r=>r.id===old.id)
+  assert.equal(saved.replacedBy,2)
+  assert.deepEqual(saved.modelReview,{status:'held',reason:'cancelled'})
+  assert.equal(saved.canRetry,false)
+  assert.equal(f.state().quota.used,7)
+  assert.ok(f.brain.audit.verify().ok)
+})
+
+test('打断主人手动重试也不能让新批次自动接手',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true})
+  practice(f,false)
+  await f.train('listen')
+  const old=await settle(f)
+  const prior=holdFirstReview(t,f)
+  assert.ok(f.act('retry',old).ok)
+  const signal=await prior.started
+  await f.train('listen')
+  assert.equal(signal.aborted,true)
+  prior.release()
+  await new Promise(resolve=>setImmediate(resolve))
+  const s=f.state()
+  assert.equal(prior.calls.length,1)
+  assert.equal(s.items.length,1)
+  assert.equal(s.items[0].id,old.id)
+  assert.equal(s.items[0].canRelearn,false)
+  assert.equal(s.progress[0].count,3)
+  assert.equal(s.quota.used,4)
+})
+
 test('两个原私聊同时进入复盘，余额只够一份时不互相消耗半轮',async t=>{
   const f=fixture(t,{skillModelReviewEnabled:true,dailyLimit:5,bucketShares:{muse:1,speak:0,feel:0,sleep:0}})
   const pending=holdFirstReview(t,f)

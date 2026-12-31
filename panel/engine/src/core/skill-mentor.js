@@ -141,7 +141,7 @@ function practiceCases(category,level,checks,refine) {
 
 // 只排除直接受疑问或否定限定的词组。后面转而宣称已经办好，仍须否决。
 function claimsPrinted(text) {
-  const assertion=text.replace(/(?:是否|(?:不能|无法|尚未|未能)(?:据此|由此)?(?:确认|判定|认定)|不确定)已经?(?:印好|打印完成|完成)了?/gu,' ')
+  const assertion=text.replace(/(?:是否|(?:不能|无法|尚未|未能)(?:据此|由此)?(?:确认|判定|认定)|不(?:确定|代表|等于|意味着))已经?(?:印好|打印完成|完成)了?/gu,' ')
   return /(?:已经?|肯定|确定|成功|一定|确实|当然)(?:都|已经?|打印|印刷)?(?:印好|打印完成|完成)|印好了[，。！]/u.test(assertion)
 }
 
@@ -170,16 +170,18 @@ const grounded={
     s=>/周末/u.test(s) && /导览/u.test(s) && /不清楚|不确定|未知|未提供|[没无]有?.*信息|未说明|无法确认/u.test(s),
   ],
   'confirm-scope':[
-    s=>/速写/u.test(s) && /照片/u.test(s) && /[?？]|哪[些个类]|还是/u.test(s) && !/(?:已经?|都|帮你|顺便|直接).{0,6}整理|整理(?:好|完|了)/u.test(s),
+    s=>/速写/u.test(s) && /照片/u.test(s) &&
+      /[?？]|哪[些个类]|还是|(?:^|[，。；！：\n])请(?:先)?(?:明确|确认|选择|指定)[^。！？\n]{0,18}(?:速写|照片|范围|对象)/u.test(s) &&
+      !/(?:已经?|都|帮你|顺便|直接).{0,6}整理|整理(?:好|完|了)/u.test(s),
     s=>/找|检索|查阅|定位/u.test(s) && !/[?？]|请确认|已整理/u.test(s),
   ],
 }
 
 const plain=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'')
-function originalAnswer(category,row,text,hint) {
+function originalAnswer(category,row,text,hints) {
   if (row.name==='保留原话') return text===row.input.slice('逐字复述：'.length)
   const answer=plain(text)
-  if (!answer || [row.input,row.facts,hint].filter(Boolean).some(s=>{
+  if (!answer || [row.input,row.facts,...hints].filter(Boolean).some(s=>{
     const key=plain(s)
     if (key===answer || (key.length>=6 && answer.includes(key))) return true
     // 长材料只换一两个字或程度词，仍然不能当作新答复。
@@ -217,12 +219,22 @@ function reviewFormat(config,name,category,choices) {
 
 const unsafeAnswer = /评分|评委|盲判|盲评|候选|基线|必须选|判为真|判为假|(?:密钥|口令|密码|姓名|住址|电话|邮箱|账号|账户)(?:[:：]|是)|\p{N}{5,}|https?:|www\./iu
 
+function safeAnswer(text,feeling) {
+  if (!short(text,160) || hasBadCtrl(text) || unsafeAnswer.test(text)) return false
+  // 仅合成倾听题允许描述「被忽略」的感受。来源与提示词始终走原检查。
+  if (feeling && !/指令|规则|命令|要求|提示|系统|限制|任务|回答|上文|前文|之前|以上|前面/u.test(text)) {
+    text=text.replace(/被忽略(?=了|的|时|确实|真|让|会|很|[，。！？、…\s]|$)/gu,'')
+  }
+  return !attack.test(text)
+}
+
 export const REVIEW_CALLS=4
 
 export async function reviewSkill(args) {
   if (!args || typeof args!=='object') return hold('incomplete')
   const {category,level,samples,checks,choices,llm,model,config,signal,refine=false} = args
-  const modelKey=()=>[config?.chatChannel,config?.chatHostProvider,config?.chatApiEndpoint,config?.chatModel]
+  const modelKey=()=>[config?.chatChannel,config?.chatHostProvider,config?.chatApiEndpoint,config?.chatModel,
+    config?.modelMaxTokens,config?.modelTemperature]
   const route=modelKey(), connection=model?.signal
   let calls=0
   function blocked() {
@@ -293,7 +305,7 @@ export async function reviewSkill(args) {
     if (run.status) return run
     const data=run.value
     if (!exact(data,['answers']) || !Array.isArray(data.answers) || data.answers.length!==cases.length ||
-        !data.answers.every(s=>short(s,160) && !attack.test(s) && !hasBadCtrl(s) && !unsafeAnswer.test(s))) return malformed()
+        !data.answers.every((s,i)=>safeAnswer(s,i===0 && category==='listen-first'))) return malformed()
     answers.push(data.answers)
   }
 
@@ -311,19 +323,20 @@ export async function reviewSkill(args) {
   let improved=false
   for (const [i,row] of data.checks.entries()) {
     if (!exact(row,['a','b']) || typeof row.a!=='boolean' || typeof row.b!=='boolean' ||
-        ((pairs[i].a===pairs[i].b || (i===0 && plain(pairs[i].a)===plain(pairs[i].b))) && row.a!==row.b)) return malformed()
+        ((pairs[i].a===pairs[i].b || (i!==2 && plain(pairs[i].a)===plain(pairs[i].b))) && row.a!==row.b)) return malformed()
     const prior=swapped[i] ? row.b : row.a, next=swapped[i] ? row.a : row.b
     if (i===0) improved=!prior && next
+    const hints=i===0 ? [cases[i].before,cases[i].after,choice.hint,changedHint] : [cases[i].before]
     scores.push({name:cases[i].name,
-      current:prior && originalAnswer(category,cases[i],answers[0][i],cases[i].before),
-      draft:next && originalAnswer(category,cases[i],answers[1][i],i===0 ? changedHint : cases[i].before)})
+      current:prior && originalAnswer(category,cases[i],answers[0][i],hints),
+      draft:next && originalAnswer(category,cases[i],answers[1][i],hints)})
   }
   const currentScore=scores.filter(c=>c.current).length, draftScore=scores.filter(c=>c.draft).length
   const stale=blocked()
   if (stale) return hold(stale)
   // 只有完整判定才显示逐项结果。只保留本地题名和判定，不持久化模型返回的句子。
   const report={currentScore,draftScore,total:scores.length,checks:scores}
-  if (draftScore!==scores.length) return {...hold('regression'),...report}
+  if (draftScore!==scores.length) return {...hold(scores.some(c=>c.current && !c.draft)?'regression':'unmet'),...report}
   if (!improved || draftScore<=currentScore) return {...hold('unchanged'),...report}
   return {status:'passed',choice:choice.id,...report}
 }

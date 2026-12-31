@@ -4,7 +4,7 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.7<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.8<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
@@ -21,6 +21,8 @@
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
 ## 这次更新了什么
+
+**一次没学好，还能再试吗？** 同时授权自主采纳和模型复盘后，符合条件的暂缓稿会显示「有效新纠正」。原私聊再积累 3 条有效依据，鲢汐可以另起一稿。新稿必须通过独立回测，旧稿与成绩可在「历史」中查看。[本版实测与限制](docs/design/PREVIEW-1.5.0-8.md)
 
 **学到的习惯会听从你当下的要求。** 平时习惯让鲢汐先听你说，这次明确要结论，她会优先回答。已经好转、还没缓过来和暂时不想被问，分别处理。规则只在学会它的原私聊生效。详见[使用与撤回](docs/design/SKILL-EVOLUTION.md)。
 
@@ -184,17 +186,17 @@
 
 主人可以在**设置 → 调用预算**查看输入缓存命中率。私聊步骤和后台模型调用分别计数。没有可靠计数时显示“未知”。查看[服务商实测和统计范围](docs/design/PROMPT-CACHE.md)。
 
-**原版 DSH 0.3.0-rc.4 和 0.4.0-rc.1** 已在隔离环境验证。受支持的请求与压缩入口会过滤能确认来源的旧快照片段，但不会删除历史记录、改写已有摘要或抹去模型曾经复述的内容。可选的[独立副本](integrations/dsh/README.md)另处理首步重放时的队尾问题。缓存命中率仍取决于服务商。
+**原版 DSH 0.3.0-rc.4、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1** 已在隔离环境验证。受支持的请求与压缩入口会过滤能确认来源的旧快照片段，但不会删除历史记录、改写已有摘要或抹去模型曾经复述的内容。可选的[独立副本](integrations/dsh/README.md)另处理首步重放时的队尾问题。缓存命中率仍取决于服务商。
 
 ## 开始使用
 
-使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
+使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 等上述版本 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 使用 `local-lianxi-panel-1.5.0-preview.7.tgz` 或解压本版源码包。需要回退时可选择 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 使用 `local-lianxi-panel-1.5.0-preview.8.tgz` 或解压本版源码包。需要回退时可选择 [1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
-> **从旧版升级前，请先停机并备份完整数据目录。** 本版继续使用数据库格式 9。由 `1.5.0-preview.6` 升级无需迁表，更早的数据库会逐级升级。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
+> **从旧版升级前，请先停机并备份完整数据目录。** 本版继续使用数据库格式 9。由 `1.5.0-preview.7` 或其他格式 9 的版本升级无需迁表。低于格式 9 的数据库会逐级升级。回退时要恢复配套的旧代码和升级前的数据。详见[升级与回滚](docs/INSTALL.md#6-升级备份回滚)。
 
 ## 她能记住什么
 
@@ -209,7 +211,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open the notebook, studio and gallery in the Memory tab. The optional `lianxi_jot` tool saves new ideas and art drafts locally. Only the owner can submit an image request after reviewing the prompt and service. The gallery holds Lianxi’s own work.
 
-Install the bundled `panel/` directory with DSH 0.4.0-rc.1 or 0.3.0-rc.4. These hosts require Node.js `^24.22.3 || >=26.13.1`. The standalone engine runs on Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 9. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the bundled `panel/` directory with DSH 0.4.0-rc.2. We also tested 0.4.1-alpha.1, 0.4.0-rc.1 and 0.3.0-rc.4. These hosts require Node.js `^24.22.3 || >=26.13.1`. The standalone engine runs on Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 9. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 
@@ -235,7 +237,7 @@ Install the bundled `panel/` directory with DSH 0.4.0-rc.1 or 0.3.0-rc.4. These 
 | 档案与授权 | 隔离 DSH、双窗口冲突、手机端管理、原私聊单次请求和撤权。模型请求仅用合成资料和本机模拟服务 |
 | 引擎单元 / 集成测试 | 仓库 CI 双跑，缺少可选 BGE 模型时会有条件跳过 |
 | 合成体验 | [7 组回放](docs/design/REFACTOR-REPLAY.md)、[6 组情绪轨迹](docs/design/EMOTION.md)、[6 组身体与关系回放](docs/design/REGULATION.md)、6 组回复上下文检查与 10 个连续事件均使用临时目录 |
-| DSH 请求顺序 | 0.3.0-rc.4 和 0.4.0-rc.1 的真实 AgentLoop 搭配进程内回声模型。100 轮对话与 20 次工具调用中每次最多一份动态参考，后续历史与摘要输入均为零份。 |
+| DSH 请求顺序 | 0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1 的真实 AgentLoop 搭配进程内回声模型。100 轮对话与 20 次工具调用中每次最多一份动态参考，后续历史与摘要输入均为零份。 |
 | 引擎端到端（`engine/e2e-verify.mjs`） | 已通过进程内回放 |
 | 1.5 模型连接 | preview.4 在隔离配置中检查服务切换、凭据配对、重复提交与取消。preview.2 曾用合成短句在一个实际渠道验证。 |
 | 1.5 设置页 | 隔离 DSH 在 390 像素宽的页面中，设置目录高 1172 像素，原版高 3093 像素。另用中英文合成配置验证窄屏返回、预算切换与渠道密钥隔离，未向服务商发出请求 |

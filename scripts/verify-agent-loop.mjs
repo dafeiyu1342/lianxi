@@ -680,7 +680,11 @@ async function verify() {
   const before = JSON.stringify(previous)
   await old()
   const section = createSection({ cognition: brain.cognition })
-  const unregisterSection = section.register(requestOnly ? ctx : {systemPrompt:ctx.systemPrompt})
+  const sectionHost = requestOnly ? ctx : {systemPrompt:ctx.systemPrompt}
+  const bindings = () => [Object.hasOwn(web.agent, 'buildRequest'), Object.hasOwn(qq.agent, 'buildRequest'),
+    Object.hasOwn(ctx.compaction, 'summarize')]
+  const originalBindings = bindings()
+  const unregisterSection = section.register(sectionHost)
   const sense = brain.senseState.bind(brain), readings = []
   brain.senseState = windowId => {
     const value = sense(windowId)
@@ -817,7 +821,7 @@ async function verify() {
   assert.ok(session.deriveMessages().some(m => m.source?.kind === 'compact-checkpoint'))
 
   // Retry once inside one step. The new snapshot must not replay the human input twice.
-  const finishHook = dshPackage.version === '0.4.0-rc.1'
+  const finishHook = dshPackage.version.startsWith('0.4.')
   const onError = ctx.on(finishHook ? 'agent/request-finish' : 'agent/request-error', (event, next) => {
     const failure = finishHook ? event.reason.failure : event.failure
     if (failure?.message !== 'synthetic retry') return next()
@@ -989,11 +993,19 @@ async function verify() {
   const oneBotReplay = await verifyOneBotReplay(section)
   const webReplay = await verifyWebReplay()
   assert.deepEqual(network, {chat:0, embeddings:0, paint:0, fetch:0})
+  if (requestOnly && !copy) assert.deepEqual(bindings(), [true,true,true])
   await unregisterDraw()
   await unregisterJot()
   await unregisterSearch()
   await unregisterState()
   await unregisterSection()
+  assert.deepEqual(bindings(), originalBindings, 'unload must restore both request and compaction methods')
+  const reload = section.register(sectionHost)
+  // Cordis activates the injected compaction service asynchronously.
+  await new Promise(resolve => setImmediate(resolve))
+  if (requestOnly && !copy) assert.deepEqual(bindings(), [true,true,true])
+  await reload()
+  assert.deepEqual(bindings(), originalBindings, 'reload must not leave stale instance methods')
   console.log(JSON.stringify({
     ok: true,
     dshVersion: dshPackage.version,

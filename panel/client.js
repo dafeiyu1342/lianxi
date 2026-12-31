@@ -1728,6 +1728,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.exported': '已导出',
       'settings.skills.autoPending': '可自主推进',
       'settings.skills.manualPending': '由你审核',
+      'settings.skills.relearn': '有效新纠正 {n} / 3。原私聊收齐后，鲢汐可另起一稿，重新回测合格才生效。',
+      'settings.skills.replacedBy': '已由第 {n} 版接替',
       'settings.skills.withdrawAuto': '停用这条规则。自主采纳没有安装或导出文件。',
       'settings.skills.confirmFile': '只在本机导出 SKILL.md，不安装或自动启用。',
       'settings.skills.rejectHint': '拒绝后，这批纠正不再用于采纳。',
@@ -1811,6 +1813,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.evidence': '纠正日期',
       'settings.skills.usageCount': '已提供提示 {applied} 次，随后同类纠正 {corrected} 次',
       'settings.skills.reason.unchanged': '新方法没有明确改善，保留原有做法。',
+      'settings.skills.noChoice': '这次没有选出新做法，未进入同题回测。',
+      'settings.skills.reason.unmet': '新稿还有题目未通过，已答对的题目没有退步。',
+      'settings.skills.lost': '原来答对的题目中，新稿有失分。',
       'settings.skills.blindTie': '综合得分提高了，但盲评没能确认重点问题改善，暂时保留原做法。',
       'settings.skills.recheck': '重新回测关联',
       'settings.skills.recheckTitle': '按最新关联规则再检查一次？',
@@ -1852,6 +1857,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.cancelled': '本次复盘已取消。',
       'settings.skills.reason.withdrawn': '纠正依据已撤回。',
       'settings.skills.reason.privacy': '脱敏检查未通过。',
+      'settings.skills.reason.expired': '上次的临时片段已失效，旧稿不会再提交给模型。',
       'settings.skills.reason.bad-response': '无法核对模型返回的结果。',
       'settings.skills.reason.regression': '没有通过全部检查或未见改善。',
       'settings.skills.reason.changed': '依据已更新，请重新核对。',
@@ -3189,6 +3195,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.exported': 'Exported',
       'settings.skills.autoPending': 'Eligible for automatic review',
       'settings.skills.manualPending': 'Manual review',
+      'settings.skills.relearn': 'New eligible corrections in this chat · {n} / 3. Lianxi can then draft again and must pass a fresh comparison.',
+      'settings.skills.replacedBy': 'Superseded by version {n}',
       'settings.skills.withdrawAuto': 'Disable this rule. Auto-adoption did not install or export a file.',
       'settings.skills.confirmFile': 'Export SKILL.md locally without installing or activating it.',
       'settings.skills.rejectHint': 'Rejecting excludes these corrections from adoption.',
@@ -3273,6 +3281,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.evidence': 'Correction dates',
       'settings.skills.usageCount': 'Hints provided {applied} · Follow-up corrections {corrected}',
       'settings.skills.reason.unchanged': 'No clear improvement. The previous method is unchanged.',
+      'settings.skills.noChoice': 'No new method was selected. The comparison did not run.',
+      'settings.skills.reason.unmet': 'The draft still missed some cases. It kept all previous passes.',
+      'settings.skills.lost': 'The draft missed a case the original passed.',
       'settings.skills.recheck': 'Recheck related skills',
       'settings.skills.recheckTitle': 'Compare with the latest related rules?',
       'settings.skills.recheckHint': 'Runs local cases again using one skill action and no model requests.',
@@ -3313,6 +3324,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.cancelled': 'Review cancelled.',
       'settings.skills.reason.withdrawn': 'Supporting corrections were withdrawn.',
       'settings.skills.reason.privacy': 'Privacy checks failed.',
+      'settings.skills.reason.expired': 'The previous excerpts expired. This draft will not be sent to the model again.',
       'settings.skills.reason.bad-response': 'Model result could not be verified.',
       'settings.skills.reason.regression': 'Checks failed or the draft showed no improvement.',
       'settings.skills.reason.changed': 'Evidence changed. Review again.',
@@ -9925,7 +9937,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             !result ? h('p',null,wt('needsTest')) :
             !result.passed ? h('p',null,wt('bad')) :
             result.mode==='local' ? h('p',null,wt('needsModel')) :
-            result.delegated && !result.improved && h('p',null,wt('noGain')),
+            (result.delegated || automatic) && result.improved===false && h('p',null,wt('noGain')),
           !paired && h('p',null,wt('needBoth')),
           !row.canAdopt && (!model || !ready) && h('p',null,wt(model?'notConnected':'needsPermission'))),
         archived && h('label',{className:'lx-method-field'},h('span',null,wt('selectVersion')),
@@ -9937,7 +9949,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           !archived && (reviewing || !draft) && edit('generate','redraft'),
           reviewing && (!result || row.needsRetest) && act('test',false),
           reviewing && canModel && act('compare',!row.canAdopt),
-          reviewing && canModel && automatic && act('delegate'),
+          reviewing && canModel && automatic && (result?.mode!=='model' || (result.improved && row.canAdopt)) && act('delegate'),
           reviewing && act('discard',false,false),
           reviewing && row.canAdopt && act('adopt',true),
           group==='active' && act('download',false,false),
@@ -9946,7 +9958,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     const SKILL_TYPES = ['concise-reply','answer-first','listen-first','one-step','verify-first','confirm-scope']
     const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','busy','incomplete','cancelled','withdrawn','privacy','bad-response',
-      'regression','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
+      'regression','unmet','expired','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
       'limit','inactive','model','stale','integrity','forbidden','unsupported'])
     const skillGroup = row => ['candidate','drafted','evaluated'].includes(row.state) ? 'pending'
       : row.state === 'approved' && row.active ? 'active' : 'history'
@@ -10180,15 +10192,24 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       function reviewStatus(status) {
         if (!status || !['pending','running','passed','held'].includes(status.status)) return null
         const scored=[status.currentScore,status.draftScore,status.total].every(Number.isFinite)
+        const complete=scored && Array.isArray(status.checks) && status.checks.length===status.total
+        let message=status.reason && reason(status.reason)
+        if (status.reason==='unchanged') {
+          if (!scored) message=tr('noChoice')
+          else if (status.draftScore>status.currentScore) message=tr('blindTie')
+        }
+        // 早期版本用同一个原因码表示所有未满分的情况。只按已有逐题成绩解释。
+        if (complete && status.reason==='regression' && status.draftScore<status.total) {
+          message=status.checks.some(c=>c.current && !c.draft)?tr('lost'):reason('unmet')
+        }
         return h('div',{className:'lx-skill-note','data-lianxi-skill-model':status.status},
           h('strong',null,tr('modelTitle')+' · '+tr('model.'+status.status)),
           scored && h('p',null,tr('model.scores',{a:status.currentScore,b:status.draftScore,total:status.total})),
-          scored && Array.isArray(status.checks) && status.checks.length===status.total &&
+          complete &&
             h('ul',{className:'lx-skill-checks'},status.checks.map((c,i)=>h('li',{key:i},
               h('div',{className:'lx-skill-head'},c.name,
                 h('span',null,tr(c.current?'pass':'miss')+' → '+tr(c.draft?'pass':'miss')))))),
-          status.reason && h('p',null,status.reason==='unchanged' && scored && status.draftScore>status.currentScore
-            ? tr('blindTie') : reason(status.reason)))
+          message && h('p',null,message))
       }
       function preview({id,markdown}) {
         // 只排版固定模板的二级标题。其余内容始终作为文本节点，不解析 HTML 或外部链接。
@@ -10232,7 +10253,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return h('li',{key:id,className:'lx-skill-item','data-lianxi-skill-state':state},
           topic(row),
           h('div',{className:'lx-skill-meta'},
-            h('b',null,tr(approved && exported && !row.active?'exported':state)),
+            h('b',null,Number.isSafeInteger(row.replacedBy)?tr('replacedBy',{n:row.replacedBy}):tr(approved && exported && !row.active?'exported':state)),
             Number.isSafeInteger(row.version) && h('span',null,tr('version',{n:row.version})),
             Number.isSafeInteger(row.level) && h('span',null,tr('level',{n:row.level})),
             row.latest===true && h('span',null,tr('latest')),
@@ -10240,7 +10261,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           approved && h('p',{className:'lx-sub','data-lianxi-adopted':byLianxi?'auto':'owner'},
             tr(byLianxi ? 'automatic' : exported ? 'manual' : 'activeByOwner'),
             typeof row.active==='boolean' && ' · '+tr(row.active?'applied':exported?'exportOnly':'dormant')),
-          skillGroup(row)==='pending' && h('p',{className:'lx-sub'},tr(row.autoEligible && automatic?'autoPending':'manualPending')),
+          skillGroup(row)==='pending' && h('p',{className:'lx-sub'},
+            row.canRelearn && automatic && model && Number.isInteger(row.relearnCount)
+              ? tr('relearn',{n:row.relearnCount}) : tr(row.autoEligible && automatic?'autoPending':'manualPending')),
           row.previousMethod && h('p',{className:'lx-skill-copy'},
             h('b',null,Number.isSafeInteger(row.previousVersion) ? tr('previous',{n:row.previousVersion}) : tr('beforeMethod')),row.previousMethod),
           row.method && h('p',{className:'lx-skill-copy'},h('b',null,tr('method')),row.method),

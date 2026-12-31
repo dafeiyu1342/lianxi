@@ -65,6 +65,8 @@
 
 ## 已完成里程碑
 
+- [x] **1.5.0-preview.8**　[暂缓技能接替、同题判分和新版 DSH 隔离验证](design/PREVIEW-1.5.0-8.md)。
+
 - [x] **1.5.0-preview.7**　[运行诊断、图片收件、辅助模型](design/PREVIEW-1.5.0-7.md)、[分段夜间整理](design/ALARM-SLICES.md)、[备份与快照检查](design/PREVIEW-1.5.0-7.md#备份与快照)及[主动联系回执核对](design/LIVE-ACCEPTANCE-CHECKLIST.md#传送记录与等待回应)。
 
 - [x] **1.5.0-preview.6**　[合批收件、判读调度、模型列表及面板状态响应](design/PREVIEW-1.5.0-6.md)。

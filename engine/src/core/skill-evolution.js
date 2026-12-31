@@ -187,10 +187,12 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
         store.prepare('INSERT OR IGNORE INTO skill_usage(proposal_id,reply_key,offered_at) VALUES(?,?,?)').run(id,replyKey,now())
       }
     }
+    // 只有同一原窗正常完成答复，才可将已暂缓的旧稿交给下一版接替。
+    if (permitted && automatic() && config.skillModelReviewEnabled && excerpts.size>=3) advance(windowId,true)
     if (!issues.length) return
     const sample=permitted && config.skillModelReviewEnabled===true && !containsCredential(question) &&
       !containsCredential(text) ? skillSource(question,text) : null
-    pending.set(windowId,{revision,replyKey,issues,at:now(),sample,epoch,auto:automatic()})
+    pending.set(windowId,{revision,replyKey,issues,at:now(),sample,epoch,auto:automatic(),connection:model?.signal})
     if (pending.size>100) pending.delete(pending.keys().next().value)
   }
 
@@ -202,26 +204,25 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const category=policyCorrection(text,prior.issues)
     if (!category) return
     // 额度用尽或技能数据不可核验都不能让正常的真人消息回滚。
-    let saved
+    let saved,sample
     store.exec('SAVEPOINT skill_collect')
     try {
       if (!limit()) throw Error('limit')
-      saved=feedback(windowId,prior,revision,at,category)
+      if (permitted && prior.sample && prior.epoch===epoch && config.skillModelReviewEnabled===true &&
+          prior.connection===model?.signal && !prior.connection?.aborted) sample=feedbackExcerpt(prior.sample,text)
+      saved=feedback(windowId,prior,revision,at,category,sample)
       store.exec('RELEASE skill_collect')
     } catch (error) {
       store.exec('ROLLBACK TO skill_collect; RELEASE skill_collect')
       return report(error)
     }
     sequence++
-    if (saved && permitted && prior.sample && prior.epoch===epoch && config.skillModelReviewEnabled===true) {
-      const sample=feedbackExcerpt(prior.sample,text)
-      if (sample) {
-        prune()
-        const pair=store.prepare('SELECT a.memory_id AS previous,b.memory_id AS feedback FROM experiences a,experiences b '+
-          'WHERE a.revision=? AND b.revision=?').get(prior.revision,revision)
-        if (pair) excerpts.set(revision,{sample,at,scope:sessionKey(windowId),...pair})
-        if (excerpts.size>96) excerpts.delete(excerpts.keys().next().value)
-      }
+    if (saved && sample) {
+      prune()
+      const pair=store.prepare('SELECT a.memory_id AS previous,b.memory_id AS feedback FROM experiences a,experiences b '+
+        'WHERE a.revision=? AND b.revision=?').get(prior.revision,revision)
+      if (pair) excerpts.set(revision,{sample,at,scope:sessionKey(windowId),connection:prior.connection,...pair})
+      if (excerpts.size>96) excerpts.delete(excerpts.keys().next().value)
     }
   }
 
@@ -233,7 +234,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
 
   // 同窗同类最多保留一个待审项和一批等候依据。授权绑定原件，不从当前开关倒推。
   const waitKey=(scope,category)=>'skill:waiting:'+scope+':'+category
-  const pendingRow=store.prepare("SELECT 1 FROM skill_proposals WHERE owner_hash=? AND category=? AND state IN ('candidate','drafted','evaluated')")
+  const pendingRow=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND category=? AND state IN ('candidate','drafted','evaluated')")
   const queued=store.prepare("SELECT key,value FROM meta WHERE key GLOB ? AND value NOT GLOB 'partial:*'")
   const stamp=(key,refs,kind)=>kind+':'+sign([key,kind,proof(refs)])
   function waiting(scope,category,saved) {
@@ -248,7 +249,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return {refs,auto:kind.startsWith('auto'),review:kind.endsWith('-review')}
   }
 
-  function feedback(windowId,prior,revision,at,category) {
+  function feedback(windowId,prior,revision,at,category,sample) {
     const scope=sessionKey(windowId)
     // 同一窗口的下一条输入才有资格纠正上一答复，即使中间消息由另一实例写入。
     if (store.prepare('SELECT 1 FROM experiences WHERE session_hash=? AND revision>? AND revision<? LIMIT 1')
@@ -257,13 +258,28 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     store.prepare('UPDATE skill_usage SET corrected=1 WHERE reply_key=? AND proposal_id IN '+
       '(SELECT id FROM skill_proposals WHERE owner_hash=? AND category=?)').run(prior.replyKey,scope,category)
     const key=waitKey(scope,category), saved=getMeta(store,key)
-    if (waiting(scope,category,saved)) return
-    const result=store.prepare('INSERT OR IGNORE INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
-      .run(revision,prior.revision,prior.replyKey,scope,category)
+    const batch=waiting(scope,category,saved)
+    let result
+    if (batch) {
+      // 只补充自主接替批次中已失效的临时索引。人工批次、有效片段和所有已成稿的依据均不变。
+      if (!batch.auto || !batch.review || !prior.auto || !sample || revision<=batch.refs[0].revision) return
+      const old=pendingRow.get(scope,category)
+      if (!old || !canRelearn(checked(old)) || !sourcesValid(old) || changed(old)) return
+      prune()
+      const stale=batch.refs.findLast(r=>!excerpts.has(r.revision))
+      if (!stale) return
+      result=store.prepare('UPDATE OR IGNORE skill_feedback SET revision=?,prior_revision=?,reply_key=? '+
+        'WHERE revision=? AND owner_hash=? AND category=? AND proposal_id IS NULL')
+        .run(revision,prior.revision,prior.replyKey,stale.revision,scope,category)
+    } else {
+      result=store.prepare('INSERT OR IGNORE INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
+        .run(revision,prior.revision,prior.replyKey,scope,category)
+    }
     if (!result.changes) return
     const refs=evidence(scope,category,null)
+    if (batch && (refs.length!==3 || refs[0].revision!==revision)) throw Error('integrity')
     if (refs[0]?.revision!==revision) return
-    const auto=prior.auto && automatic() && (refs.length===1 || saved===stamp(key,refs.slice(1),'partial'))
+    const auto=prior.auto && automatic() && (!!batch || refs.length===1 || saved===stamp(key,refs.slice(1),'partial'))
     if (refs.length<3) {
       // 只给整批均获授权的部分证据保留许可。容量之外只失去自动许可，人工证据仍在。
       if (auto) {
@@ -284,7 +300,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return true
   }
 
-  function propose(scope,category,refs,charge,auto,review=false) {
+  function propose(scope,category,refs,charge,auto,review=false,held=null) {
     const id=randomUUID()
     const row={id,slug:category+'-'+id,category,owner_hash:scope,state:'candidate',draft_markdown:'',
       evidence_count:refs.length,current_score:null,draft_score:null,redaction_ok:0,created_at:charge.at,
@@ -295,6 +311,16 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     row.policy={version:previous+1,level:prior?2:1,base:prior,parent:parent?.id ?? null,parentSeal:parent?.seal ?? null,
       trials:2,recurring:prior?.recurring===true || recurringNeed(category,refs),
       proof:proof(refs),review:(review || config.skillModelReviewEnabled===true)?'waiting':'local',choice:null}
+    // 在同一保存点释放待审位置。旧版保留原稿、回测和依据，不记作所有者拒绝。
+    if (held) {
+      row.policy.replaces=generation(held)
+      held.policy.replacedBy=row.policy.version
+      if (held.policy.model.status==='pending') held.policy.model={status:'held',reason:'cancelled'}
+      held.state='rejected'
+      held.decided_at=charge.at
+      held.decided_by='engine'
+      update(held,held.revision,'engine','supersede',null,null)
+    }
     if (row.policy.review==='local') row.policy.choice=localMethod(category,refs)
     row.seal=seal(row)
     const insert=store.prepare('INSERT INTO skill_proposals('+fields.join(',')+',seal) VALUES ('+fields.map(()=>'?').join(',')+',?)')
@@ -402,13 +428,23 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
 
   function prune() {
     const at=now()
-    for (const [key,entry] of excerpts) if (at<entry.at || at-entry.at>=lifetime) excerpts.delete(key)
+    for (const [key,entry] of excerpts) if (at<entry.at || at-entry.at>=lifetime ||
+      entry.connection!==model?.signal || entry.connection?.aborted) excerpts.delete(key)
     for (const [key,entry] of pending) if (at<entry.at || at-entry.at>=lifetime) pending.delete(key)
   }
   function samplesFor(row,refs) {
     prune()
     const samples=refs.map(r=>excerpts.get(r.revision)).filter(x=>x?.scope===row.owner_hash)
     return samples.length===3 ? samples.map(x=>x.sample) : null
+  }
+  function canRelearn(row) {
+    if (row.state!=='evaluated' || row.policy?.review!=='waiting' || jobs.has(row.id) ||
+        !automatic() || config.skillModelReviewEnabled!==true || !granted(row,'auto')) return false
+    const result=row.policy.model
+    // 已中断的任务没有活跃队列项。只允许另起一稿，不续调原请求。人工接手会撤销原自动许可。
+    if (result?.status==='pending') return true
+    return result?.status==='held' && (['unchanged','not-connected','budget','timeout','unavailable','bad-response','expired'].includes(result.reason) ||
+      (['unmet','regression'].includes(result.reason) && result.total===3))
   }
   // 同窗同类只检查最新三份可核依据。按组内最大 revision 排序，同一组连续，原件只用于逐条验源。
   const learning=store.prepare(
@@ -445,7 +481,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const row=checked(raw)
     const {id,slug,category,state,revision,evidence_count:evidenceCount,policy}=row
     const refs=refsOf(row), valid=sourcesValid(row,refs)
-    const latest=state!=='approved' || newest(row)
+    const latest=!policy?.replacedBy && (state!=='approved' || newest(row))
     const online=healthy && collect()
     const active=state==='approved' && latest && online && valid && authorized(row) && passed(row)
     let modelReview=policy?.model
@@ -457,7 +493,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
     const relatedChanged=online && (isPending(state) || (state==='approved' && !active)) &&
       (parentChanged(row) || (row.current_score!==null && changed(row)))
-    const blocker=!latest?'superseded':!valid?'withdrawn':!online?'paused':relatedChanged?'related-changed'
+    const blocker=policy?.replacedBy?null:!latest?'superseded':!valid?'withdrawn':!online?'paused':relatedChanged?'related-changed'
       : state==='evaluated' && modelReview && modelReview.status!=='passed'?'model'
       : state==='evaluated' && !passed(row)?'regression':state==='approved' && !active?'inactive':null
     const plan=planOf(row)
@@ -483,6 +519,19 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
           config.skillModelReviewEnabled && model?.connected() && samplesFor(row,refs))),
       evidence:refs.map(({at})=>({at})),usage:{...useStats.get(id)},links}
     if (modelReview) result.modelReview=modelReview
+    if (policy?.replacedBy) result.replacedBy=policy.replacedBy
+    if (modelReview?.status==='held') {
+      result.canRelearn=online && valid && !relatedChanged && canRelearn(row)
+      if (result.canRelearn) {
+        const key=waitKey(row.owner_hash,category), next=evidence(row.owner_hash,category,null)
+        if (next.length && getMeta(store,key)!==stamp(key,next,next.length===3?'auto-review':'partial')) {
+          result.canRelearn=false
+        } else {
+          prune()
+          result.relearnCount=next.filter(r=>excerpts.get(r.revision)?.scope===row.owner_hash).length
+        }
+      }
+    }
     if (row.redaction_ok) result.markdown=row.draft_markdown
     if (row.draft_score!==null) {
       const run=checkedRun(row)
@@ -572,8 +621,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     row.current_score=run.currentScore
     row.draft_score=run.draftScore
     if (row.policy?.review==='waiting') {
+      // 接替时已核对过三份有效片段。额度跨日续办时片段可能已失效，不能与从未通过脱敏混为一谈。
+      const missing=row.policy.replaces?'expired':'privacy'
       const blocked=!config.skillModelReviewEnabled?'cancelled':!run.passed && !refining(row,run)?'regression':
-        !samplesFor(row,refsOf(row))?'privacy':!model?.connected() || (auto && model.autoPaused)?'not-connected':null
+        !samplesFor(row,refsOf(row))?missing:!model?.connected() || (auto && model.autoPaused)?'not-connected':null
       row.policy.model=blocked?{status:'held',reason:blocked}:{status:'pending'}
     }
   }
@@ -737,7 +788,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
 
   // 只在原窗有新输入时推进。恢复受额度限制的候选不会重发模型任务。
-  function advance(windowId) {
+  function advance(windowId,renew=false) {
     let steps=0
     if (!collect() || !contactWindow(windowId)) return {ok:true,steps}
     try {
@@ -746,13 +797,23 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       const queue=queued.all(waitKey(scope,'*'))
       for (const category of POLICY_CATEGORIES) {
         const saved=queue.find(item=>item.key===waitKey(scope,category))
-        if (!saved || pendingRow.get(scope,category)) continue
+        if (!saved) continue
+        const held=pendingRow.get(scope,category)
+        if (!!held!==renew) continue
+        if (held && !canRelearn(checked(held))) continue
         const batch=waiting(scope,category,saved.value)
         if (!batch) continue
+        if (held) {
+          // 只看原窗新取得的一批授权，不重放旧模型任务，也不降级为本地采纳。
+          const refs=refsOf(held)
+          if (!batch.auto || !batch.review || !sourcesValid(held,refs) || changed(held) ||
+              batch.refs.at(-1).revision<=refs[0].revision || !samplesFor(held,batch.refs) ||
+              !model?.connected() || model.autoPaused || !llm.checkBudget('daily','muse',REVIEW_CALLS)) continue
+        }
         store.exec('SAVEPOINT skill_resume')
         try {
           if (!audit.verify().ok) throw Error('integrity')
-          propose(scope,category,batch.refs,ticket(),batch.auto,batch.review)
+          propose(scope,category,batch.refs,ticket(),batch.auto,batch.review,held)
           store.exec('RELEASE skill_resume')
           sequence++
           steps++
@@ -761,7 +822,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
           throw error
         }
       }
-      if (!automatic()) return {ok:true,steps}
+      if (!automatic() || (renew && !steps)) return {ok:true,steps}
       const pendingRows=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND state IN "+
         "('candidate','drafted','evaluated') ORDER BY rowid LIMIT ?").all(scope,POLICY_CATEGORIES.length)
       for (let row of pendingRows) {

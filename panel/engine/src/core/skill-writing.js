@@ -156,8 +156,8 @@ export function createSkillWriting({store,config,model,llm,audit,privateScopes,s
     const {action,scope}=body
     const initial=body.id?read(body):{id:randomUUID(),scope,revision:0,version:0,active:null,draft:null,result:null}
     const targets=()=>active(scope).filter(entry=>entry.id!==initial.id)
-    // 有合格盲评时仅重验原证据。若已失效，不得擅自再发三次模型请求。
-    const reuse=action==='delegate' && initial.result?.mode==='model' && initial.result.improved
+    // 已有盲评时，委托只按这份成绩决定。未改善或过期必须明确另行回测。
+    const reuse=action==='delegate' && initial.result?.mode==='model'
     const ensure=()=>{
       if (store.isOpen===false || peer.signal?.aborted) throw Error('cancelled')
       if (body.id) read(body)

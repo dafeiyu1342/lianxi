@@ -6,14 +6,20 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
 const sha = value => createHash('sha256').update(value).digest('hex')
+const rc04 = {
+  digest: 'cdaa75fcde86dc1e6b7380862b8d38257114bef24338096434b9c570e4058b6c',
+  compactionDigest: '00b58e6a36131e4fc07a00509cd5afd45406fde5aa4c10f6475cc4b3669ff747',
+}
 const versions = new Map([
   ['0.3.0-rc.4', {
     digest: '0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0',
     compactionDigest: 'c140eb3624e511c3bae341312a90047511db31628e18a1a33ec428e7fa881e7c',
   }],
-  ['0.4.0-rc.1', {
-    digest: 'cdaa75fcde86dc1e6b7380862b8d38257114bef24338096434b9c570e4058b6c',
-    compactionDigest: '00b58e6a36131e4fc07a00509cd5afd45406fde5aa4c10f6475cc4b3669ff747',
+  ['0.4.0-rc.1', rc04],
+  ['0.4.0-rc.2', rc04],
+  ['0.4.1-alpha.1', {
+    digest: '8fe136d930208a728fe9dbd31de6833d2f4363185e9dcc3e17b9ec2bea35853d',
+    compactionDigest: '76e2a59b017081e42011a4a874a7c51e8e36d479db529fda1869b4edd05b49ae',
   }],
 ])
 const helper = 'lianxi-request.mjs'
@@ -66,7 +72,7 @@ function patched(code) {
 
 // 自动、手动和失败重试都经这里取摘要输入。只改临时数组，不碰原事件或区间边界。
 function patchedCompaction(code, version) {
-  const shorten = version === '0.4.0-rc.1' ? 'shortened?.get(seq) ?? ' : ''
+  const shorten = version.startsWith('0.4.') ? 'shortened?.get(seq) ?? ' : ''
   const region = 'shadowedSeqs.map((seq) => ' + shorten + 'session.deriveEventMessage(session.eventAt(seq))).filter((message) => message !== null)'
   const anchor = 'const regionMessages = ' + region + ';'
   if (code.split(anchor).length !== 2) throw Error('CompactionBasic 锚点缺失或重复')

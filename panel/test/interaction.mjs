@@ -648,6 +648,36 @@ globalThis.fetch = online
   Object.assign(row,{modelReview:{status:'held',reason:'PRIVATE'},state:'evaluated',active:false,canRetry:true,blocker:'model'})
   tree();await flush()
   check('模型短码不直接输出，暂缓时不可导出',html().includes('结果需要核对') && !html().includes('PRIVATE') && action('approve').props.disabled)
+  props.config.skillAutoAdoptEnabled=true
+  row.canRelearn=true
+  row.relearnCount=2
+  row.modelReview={status:'held',reason:'unchanged'}
+  await refresh()
+  check('没有选出新做法时不虚构成绩，展示三条新纠正的条件',
+    html().includes('未进入同题回测') && html().includes('有效新纠正 2 / 3') && !html().includes('原答 0'))
+  row.modelReview={status:'held',reason:'expired'}
+  row.canRetry=false
+  await refresh()
+  check('跨日接替稿失效时不允许重发旧片段，仍说明新证据进度',
+    html().includes('临时片段已失效') && html().includes('有效新纠正 2 / 3') && !action('retry'))
+  row.canRetry=true
+  row.modelReview={status:'held',reason:'regression',currentScore:2,draftScore:2,total:3,
+    checks:['明确需要','本轮例外','保留原话'].map((name,i)=>({name,current:i!==1,draft:i!==1}))}
+  await refresh()
+  check('旧版持平未满分时按逐题结果解释',html().includes('没有退步') && !html().includes('新稿有失分'))
+  row.modelReview.checks[0].draft=false
+  row.modelReview.checks[1].draft=true
+  await refresh()
+  check('总分持平也显示原来答对的题失分',html().includes('新稿有失分') && !html().includes('没有退步'))
+  state.items.push({...row,id:'HELD',state:'rejected',replacedBy:3,canRelearn:false,canRetry:false,latest:false})
+  await refresh()
+  await press(pick('skill-view','history'))
+  check('历史稿明确接替版次并保留成绩，不标成人工拒绝',html().includes('已由第 3 版接替') &&
+    html().includes('原答 2') && !html().includes('已拒绝') && !action('retry'))
+  state.items.pop()
+  await press(pick('skill-view','pending'))
+  props.config.skillAutoAdoptEnabled=false
+  row.canRelearn=false
   row.modelReview={status:'held',reason:'unchanged',currentScore:1,draftScore:3,total:3}
   await refresh()
   check('本地指标提高但盲评未确认时解释暂缓，仍禁止采纳',
@@ -755,7 +785,9 @@ globalThis.fetch = online
     }else if(body.action==='test'||body.action==='compare'){
       doc.revision++
       doc.canAdopt=body.action==='compare'
-      doc.result={mode:doc.canAdopt?'model':'local',checks,currentScore:1,draftScore:2,passed:true}
+      doc.result=doc.canAdopt
+        ? {mode:'model',checks:checks.map(c=>({...c,current:true})),currentScore:2,draftScore:2,passed:true,improved:false}
+        : {mode:'local',checks,currentScore:1,draftScore:2,passed:true}
     }else if(body.action==='adopt'){
       doc.active={...doc.draft,version:1,adoptedBy:'owner'}
       Object.assign(doc,{enabled:true,version:1,draft:null,result:null,offers:0,revision:4})
@@ -774,10 +806,14 @@ globalThis.fetch = online
   state.authored.items[0].draft.value.cases=checks.map(c=>({input:c.input,apply:c.apply,check:'核对场景'}))
   await press(button('test'))
   check('本地通过只显示预检，不能采纳',!button('adopt')&&html().includes('预检通过'))
+  props.config.skillAutoAdoptEnabled=true
+  render();await flush()
+  check('尚未盲评，可明确选择委托',!!button('delegate'))
   await press(button('compare'))
   check('同题回测确认前没有发送请求',calls.length===2 && html().includes('可能收费'))
   await press(pick('confirm','accept'))
   check('通过盲评后出现采纳按钮',calls[2].confirmed===true && calls[2].revision===2 && !!button('adopt'))
+  check('持平时解释未自动采纳，只有明确回测才能重试',html().includes('没有明确改善') && !button('delegate') && !!button('compare'))
   await press(button('adopt'))
   await press(pick('confirm','accept'))
   check('手写稿显式采纳并提供后续修改、导出和撤回',calls[3].revision===3&&calls[3].confirmed===true&&

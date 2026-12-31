@@ -113,7 +113,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     return gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings})
   }
 
-  function identity(active) {
+  function identity(active,growth=null) {
     const who=companionNameOf(config)
     const defaults=defaultSelfFor(who)
     const blanks=new Set(readBlanks())
@@ -125,13 +125,14 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
       return {field,value}
     })
     const blankFields=fields.filter(f=>editable.has(f.field) && !f.value).map(f=>f.field)
-    const growth=growthOf()
-    const readyFields=blankFields.filter(f=>growth.readyFields.includes(f))
-    const waitingFields=blankFields.filter(f=>!growth.readyFields.includes(f))
+    // 没有留空项时不做任何成长依据的计算。
+    const ready=blankFields.length ? (growth ?? growthOf()) : null
+    const readyFields=ready ? blankFields.filter(f=>ready.readyFields.includes(f)) : []
+    const waitingFields=blankFields.filter(f=>!readyFields.includes(f))
     const visibleFields=fields.filter(f=>f.value)
     return {
       companionName:who,
-      setup:{pending:setupPending(),fields,blankFields,readyFields,waitingFields,canSelfWrite:readyFields.length>0,growth:growth.summary},
+      setup:{pending:setupPending(),fields,blankFields,readyFields,waitingFields,canSelfWrite:readyFields.length>0,...(ready?{growth:ready.summary}:{})},
       portrait:[...visibleFields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)],
     }
   }
@@ -379,17 +380,18 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     const current=collect('local','self',null)
     if (current.version!==body.version) return fail('stale')
     if (!audit.verify().ok) return fail('audit')
-    const info=identity(current.active)
+    const growth=growthOf()
+    const info=identity(current.active,growth)
     const blankFields=info.setup.blankFields
     if (!blankFields.length) return fail('unchanged')
-    const growth=growthOf()
-    const readyFields=blankFields.filter(f=>growth.readyFields.includes(f))
+    const readyFields=info.setup.readyFields
     if (!readyFields.length) return fail('insufficient-evidence')
     const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
     let result=selfWriter
       ? await selfWriter.compose({blankFields:readyFields,existing,evidenceByField:growth.byField,signal:peer.signal,auto:false})
       : fail('not-connected')
-    if (!result.ok && ['not-connected','unavailable','disabled'].includes(result.reason)) {
+    // 模型不可用、超时、额度不足或输出未通过依据核对时，退回由真实事实句直接拼成的离线文本（不再消耗模型，也不编造）。
+    if (!result.ok && ['not-connected','unavailable','disabled','timeout','budget','bad-response'].includes(result.reason)) {
       const offline=deriveSelfBlanks({psyche,self,emotion,config,notebook,paintings}).filter(e=>readyFields.includes(e.field))
       if (offline.length) result={ok:true,entries:offline}
     }
@@ -411,10 +413,10 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     const today=dayKey(now(),config.timezone)
     if (getMeta(store,autoWriteDayKey)===today) return {ok:false,reason:'limit'}
     const current=collect('local','self',null)
-    const info=identity(current.active)
-    if (!info.setup.blankFields.length) return {ok:false,reason:'unchanged'}
     const growth=growthOf()
-    const readyFields=info.setup.blankFields.filter(f=>growth.readyFields.includes(f))
+    const info=identity(current.active,growth)
+    if (!info.setup.blankFields.length) return {ok:false,reason:'unchanged'}
+    const readyFields=info.setup.readyFields
     // 没有真实交互依据时绝不调用模型，也不浪费当天的自动成长机会。
     if (!readyFields.length) return {ok:false,reason:'insufficient-evidence'}
     const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
@@ -428,6 +430,9 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
         return result
       }
       setMeta(store,autoWriteDayKey,today)
+      // 等待模型期间开关、权限或库可能已变，落库前重新核对。
+      if (signal?.aborted || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
+          config.workModeEnabled===true || config.auditEnabled!==true) return {ok:false,reason:'cancelled'}
       const written=commitSelfWritten(result.entries)
       return written ? {ok:true,written} : {ok:false,reason:'unchanged'}
     } finally {

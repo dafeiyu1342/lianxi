@@ -6,7 +6,25 @@ import { SELF_EDITABLE_FIELDS } from './portrait.js'
 
 const MAX_WAIT_MS = 30_000
 const MIN_CHARS = 6
+const GROUND_MIN = 0.5
+const MAX_GROUNDED_CHARS = 120
 const ALLOWED_SET = new Set(SELF_EDITABLE_FIELDS)
+
+// 二字组重合度：模型只能润色依据句，输出中不在依据里的词（颜色、食物、地点等）会拉低重合度而被拒收。
+const gramsOf = s => {
+  const chars = [...String(s).normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '')]
+  const out = new Set()
+  for (let i = 0; i < chars.length - 1; i++) out.add(chars[i] + chars[i + 1])
+  return out
+}
+export function grounded(text, sentences) {
+  const out = gramsOf(text)
+  if (!out.size || !Array.isArray(sentences)) return false
+  const source = gramsOf(sentences.join(''))
+  let hit = 0
+  for (const gram of out) if (source.has(gram)) hit++
+  return hit / out.size >= GROUND_MIN
+}
 const BAD_SELF_DRAFT = /[<>@`]|https?:|www\.|[\[\]{}]|[“”「」]|[你您妳]|我们|咱们|主人|用户|私信|对话|聊天|通话|消息|来信|发来|告诉我|提到过|答应过/iu
 
 function buildPrompt({ name, blankFields, existing, evidenceByField }) {
@@ -25,7 +43,7 @@ function buildPrompt({ name, blankFields, existing, evidenceByField }) {
   return lines.join('\n')
 }
 
-export function parseSelfDraft(raw, allowedFields) {
+export function parseSelfDraft(raw, allowedFields, evidenceByField = null) {
   if (typeof raw !== 'string' || raw.length > 4000) return null
   const trimmed = raw.trim()
   const fenced = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/iu.exec(trimmed)
@@ -47,10 +65,11 @@ export function parseSelfDraft(raw, allowedFields) {
     if (typeof value !== 'string') return null
     const text = value.trim()
     if (!text) continue
-    if ([...text].length < MIN_CHARS || [...text].length > 240) return null
-    if (!text.includes('我') || !safeProfileText(text)) return null
+    if ([...text].length < MIN_CHARS || [...text].length > (evidenceByField ? MAX_GROUNDED_CHARS : 240)) return null
+    if (!text.startsWith('我') || !safeProfileText(text)) return null
     const check = text.normalize('NFKC').replace(/\s+/gu, '')
     if (BAD_SELF_DRAFT.test(check)) return null
+    if (evidenceByField && !grounded(text, evidenceByField[field])) return null
     out.push({ field, value: text })
   }
   return out.length ? out : null
@@ -106,7 +125,7 @@ export function createSelfWriter({ config, model, llm, now = Date.now }) {
         return { ok: false, reason: 'unavailable' }
       }
       if (result.truncated === true) return { ok: false, reason: 'bad-response' }
-      const entries = parseSelfDraft(result.text, target)
+      const entries = parseSelfDraft(result.text, target, evidenceByField)
       if (!entries) return { ok: false, reason: 'bad-response' }
       return { ok: true, entries, at: now() }
     } catch {

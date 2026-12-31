@@ -77,6 +77,16 @@ function parseArgs(raw) {
   }
 }
 
+/**
+ * 只分类不记录：按工具名与参数判断是否是“真正改了东西”的写代码动作（只读命令、查看类工具不算）。
+ * 返回安全摘要或 null，调用方不得保存参数。
+ */
+export function describeTool(name, rawArgs) {
+  if (typeof name !== 'string' || !Object.hasOwn(TOOL_SUMMARIES, name)) return null
+  const summary = TOOL_SUMMARIES[name](parseArgs(rawArgs))
+  return typeof summary === 'string' && summary ? summary : null
+}
+
 function sessionKey(windowId) {
   if (typeof windowId === 'string' && windowId.trim()) return windowId.trim()
   if (windowId && typeof windowId.id === 'string' && windowId.id.trim()) return windowId.id.trim()

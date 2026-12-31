@@ -10,6 +10,10 @@ import { groupSessionFallback } from './onebot.js'
 import { humanInput, legacyMediaReceipt, recalledMedia } from './media.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff, hostContext } from './nerve-delivery.js'
+import { describeTool } from './work-note.js'
+
+// 只有这三类工具可能算“改了代码”，具体是否只读由 describeTool 判断。
+const CODING_TOOLS = new Set(['write', 'edit', 'bash'])
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
@@ -600,15 +604,15 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           if (!turn.framed && !intermediate) finishInput(windowId)
         }
       } else if (turn.received && !turn.mediaOnly && (type === 'tool/call' || type === 'tool/result')) {
-        // 日常一起写代码/改文件/执行命令也会真实累计编码行为，绝不读取或保存命令与文件参数。
+        // 一起写代码、改文件、执行写入类命令，只累计成功次数；只读命令不算，绝不保存命令与文件参数。
         if (type === 'tool/call') {
           const toolName = event.data?.name
           const callId = event.data?.callId
           if (typeof callId === 'string' && callId.trim()) {
             turn.codingCalls?.delete(callId)
-            if (['write', 'edit', 'bash', 'apply_edits', 'run_command'].includes(toolName)) {
+            if (CODING_TOOLS.has(toolName) && describeTool(toolName, event.data?.arguments)) {
               turn.codingCalls ??= new Map()
-              turn.codingCalls.set(callId, toolName)
+              turn.codingCalls.set(callId, true)
               if (turn.codingCalls.size > 64) turn.codingCalls.delete(turn.codingCalls.keys().next().value)
             }
           }
@@ -618,13 +622,13 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           const src = msg?.source
           if (typeof callId === 'string' && turn.codingCalls?.has(callId) &&
               src?.kind === 'tool' && src.callId === callId) {
-            const toolName = turn.codingCalls.get(callId)
             turn.codingCalls.delete(callId)
             const failed = msg.isError === true || (event.data.error !== undefined && event.data.error !== null)
             turn.notedTools ??= new Set()
-            if (!failed && !turn.notedTools.has(callId)) {
+            if (!failed && !turn.notedTools.has(callId) && !turn.lifetime.signal.aborted &&
+                brain.config?.engineEnabled !== false) {
               turn.notedTools.add(callId)
-              try { brain.noteTool?.(toolName) } catch {}
+              try { brain.noteTool?.('coding') } catch {}
             }
           }
         }

@@ -1863,7 +1863,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     } catch { /* 记忆失败不阻断原有回复处理 */ }
     return result
   }
-  function noteTool(name) { return psyche.noteTool(name) }
+  function noteTool(name) {
+    if (config.engineEnabled === false) return null
+    return psyche.noteTool(name)
+  }
   // 工具执行结果只消耗精力并形成工作感受，不能假装又见了对方一次。
   // 入口只收适配器生成的安全摘要，失败仅留结果，不将报错和命令参数写进记忆。
   function noteWork(summary, { windowId = null, eventId, ok = true } = {}) {

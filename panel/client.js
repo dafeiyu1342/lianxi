@@ -7182,6 +7182,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               const target={scope:'local',kind:'self'}
               const fresh=await profileCall(target,null,controller.signal)
               if (fresh?.ok && profileText(fresh.version)) {
+                // 名称已经保存：即使后续写入档案失败，重试也不再重发改名，并使用最新 version。
+                entry.screen={...entry.screen,version:fresh.version,initialName:nextName}
                 result=await profileCall(null,{...target,action:'setup',version:fresh.version,fields},controller.signal)
               } else {
                 result=fresh || {reason:'storage-error'}

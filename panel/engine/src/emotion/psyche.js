@@ -39,7 +39,7 @@ export const ACTS = [
   { tag: 'long', name: '长篇详细地回答', test: (t) => t.length > 400 },
   { tag: 'ask', name: '反问用户', test: (t) => /[？?]/.test(t.slice(-40)) },
   { tag: 'list', name: '分条列点', test: (t) => /^\s*(\d+[.、)]|[-•*])\s/m.test(t) },
-  { tag: 'code', name: '贴代码', test: (t) => t.includes('```'), tools: ['code', 'write', 'edit', 'bash', 'apply_edits', 'run_command'] },
+  { tag: 'code', name: '贴代码', test: (t) => t.includes('```') },
   { tag: 'sorry', name: '道歉', test: (t) => /抱歉|对不起|不好意思/.test(t) },
   { tag: 'joke', name: '开玩笑、语气轻松', test: (t) => /哈哈|嘿嘿|嘻嘻|😄|😂/.test(t) },
   { tag: 'empathy', name: '先共情安慰', test: (t) => /抱抱|摸摸|辛苦了|别难过|理解你|换我也|确实委屈|太不容易|心疼/.test(t) },
@@ -50,6 +50,8 @@ export const ACTS = [
   { tag: 'recall', name: '先去翻记忆', tools: ['recall', 'read_source'] },
   { tag: 'web', name: '上网查', tools: ['web_search', 'deep_search', 'read_page', 'image_search', 'view_image', 'search'] },
   { tag: 'draw', name: '画画', tools: ['draw', 'paint'] },
+  // 真实执行成功的改文件/跑命令（只计次，不含参数），与「回复里贴代码」分开计数，避免一次操作重复计。
+  { tag: 'coding', name: '动手改代码', tools: ['coding'] },
   { tag: 'silent', name: '已读不回', tools: ['no_reply'] },
 ]
 

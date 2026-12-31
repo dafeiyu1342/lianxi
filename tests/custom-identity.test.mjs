@@ -106,8 +106,14 @@ test('自我档案留空绝不凭空编造：须从日常聊天、写代码、�
   assert.equal(parseSelfDraft('{"性格":"我喜欢听你讲故事。"}', ['性格']), null)
   assert.equal(parseSelfDraft('{"形象":"我有黑色长发和蓝眼睛。","性格":"我常先听完对方感受。"}', ['性格']), null)
   assert.equal(parseSelfDraft('{"性格":"我第一句","性格":"我第二句"}', ['性格']), null)
-  const validDraft = parseSelfDraft('```json\n{"性格":"我说话温和，常先回应对方的感受。","习惯":"写代码和排查问题时我常直接写出示例验证。"}\n```', ['性格', '习惯'])
+  const validDraft = parseSelfDraft('```json\n{"性格":"我说话温和，常先回应对方的感受。","习惯":"我写代码和排查问题时常直接写出示例验证。"}\n```', ['性格', '习惯'])
   assert.equal(validDraft?.length, 2)
+  // 不以第一人称“我”开头的草稿一律拒收（不能因为句中带“我”就放过）
+  assert.equal(parseSelfDraft('{"习惯":"写代码排查问题时我常先写出小示例验证。"}', ['习惯']), null)
+  // 给出依据时，输出必须贴着依据句：编造的颜色/食物/场景一律拒收，忠实润色放行
+  const evidence = { 偏好: ['我已经动手完成过自己的画。'] }
+  assert.equal(parseSelfDraft('{"偏好":"我偏爱傍晚吹过窗台的微风和红色的咖啡。"}', ['偏好'], evidence), null)
+  assert.equal(parseSelfDraft('{"偏好":"我已经动手完成过一幅自己的画。"}', ['偏好'], evidence)?.length, 1)
 
   // 主人稍后手填“形象”，并只留空“性格、偏好、习惯”
   const keepAppearance = brain.profiles.act({
@@ -116,13 +122,33 @@ test('自我档案留空绝不凭空编造：须从日常聊天、写代码、�
   }, ownerPeer)
   assert.deepEqual(keepAppearance.setup.blankFields, ['性格', '偏好', '习惯'])
 
-  // 真实交互积累：日常聊天（共情 + 短句）+ 写代码工具（write/edit/bash）+ 生图/画画
+  // 真实交互积累：日常聊天（共情 + 短句）+ 成功的改文件/跑命令 + 生图/画画
   for (let i = 0; i < 4; i++) brain.psyche.noteReply('辛苦了，抱抱，先歇一会儿。')
-  assert.equal(brain.psyche.noteTool('write'), 'code')
-  assert.equal(brain.psyche.noteTool('edit'), 'code')
-  assert.equal(brain.psyche.noteTool('bash'), 'code')
+  // 原始工具名不再直接映射：只有 nerve 确认“成功且非只读”后才计一次 coding
+  assert.equal(brain.psyche.noteTool('write'), null)
+  assert.equal(brain.noteTool('coding'), 'coding')
+  assert.equal(brain.noteTool('coding'), 'coding')
+  assert.equal(brain.noteTool('coding'), 'coding')
+  // 引擎关闭时不再累计
+  const engineWas = brain.config.engineEnabled
+  brain.config.engineEnabled = false
+  assert.equal(brain.noteTool('coding'), null)
+  brain.config.engineEnabled = engineWas
   brain.self.noteAgency('paint', 1, { label: '画画' })
   brain.psyche.practiceReframe(0.2)
+
+  // 失败或只是尝试的画画与上网次数不能单独构成习惯
+  const before = gatherSelfGrowth({
+    psyche: brain.psyche, self: brain.self, emotion: brain.emotion,
+    config: brain.config, notebook: brain.notebook, paintings: brain.paintings,
+  })
+  for (let i = 0; i < 5; i++) { brain.psyche.noteTool('web_search'); brain.psyche.noteTool('paint') }
+  const attempted = gatherSelfGrowth({
+    psyche: brain.psyche, self: brain.self, emotion: brain.emotion,
+    config: brain.config, notebook: brain.notebook, paintings: brain.paintings,
+  })
+  assert.deepEqual(attempted.byField['习惯'], before.byField['习惯'])
+  assert.equal(attempted.summary.searchCount, 0)
 
   const growth = gatherSelfGrowth({
     psyche: brain.psyche, self: brain.self, emotion: brain.emotion,
@@ -139,8 +165,9 @@ test('自我档案留空绝不凭空编造：须从日常聊天、写代码、�
   const afterOffline = brain.profiles.view('local', 'self', ownerPeer)
   assert.equal(afterOffline.setup.fields.find(f => f.field === '形象').value, '短发、戴着银色耳钉。')
   assert.match(afterOffline.setup.fields.find(f => f.field === '性格').value, /感受|角度/u)
-  assert.match(afterOffline.setup.fields.find(f => f.field === '偏好').value, /画|代码/u)
-  assert.match(afterOffline.setup.fields.find(f => f.field === '习惯').value, /代码|短话/u)
+  assert.match(afterOffline.setup.fields.find(f => f.field === '偏好').value, /画/u)
+  assert.match(afterOffline.setup.fields.find(f => f.field === '习惯').value, /文件|短话/u)
+  assert.doesNotMatch(afterOffline.setup.fields.find(f => f.field === '偏好').value, /喜欢/u)
   assert.equal(afterOffline.items.some(i => i.origin === 'reflection'), true)
   assert.ok(brain.audit.verify().ok)
 
@@ -154,18 +181,40 @@ test('自我档案留空绝不凭空编造：须从日常聊天、写代码、�
   assert.deepEqual(blankAgain.setup.waitingFields, ['形象'])
   assert.equal(blankAgain.setup.canSelfWrite, true)
 
-  const wrote = await brain.profiles.selfWrite({
+  // 模型编造了依据之外的内容：未通过依据核对，退回由真实事实拼成的离线句，绝不写入编造内容
+  brain.llm.call = async (prompt) => {
+    llmCalls++
+    seenPrompt = prompt
+    return { ok: true, truncated: false, text: '{"偏好":"我偏爱傍晚吹过窗台的微风和红色的咖啡。"}' }
+  }
+  const fabricated = await brain.profiles.selfWrite({
     scope: 'local', kind: 'self', action: 'self-write', version: blankAgain.version, confirmed: true,
   }, ownerPeer)
-  assert.equal(wrote.ok, true)
+  assert.equal(fabricated.ok, true)
   assert.equal(llmCalls, 1)
+  assert.equal(fabricated.setup.fields.find(f => f.field === '偏好').value, '我已经动手完成过自己的画。')
+  assert.doesNotMatch(JSON.stringify(fabricated.setup.fields), /微风|咖啡/u)
+  const blankFaithful = brain.profiles.act({
+    scope: 'local', kind: 'self', action: 'setup', version: fabricated.version,
+    fields: [{ field: '偏好', value: '' }],
+  }, ownerPeer)
+  brain.llm.call = async (prompt) => {
+    llmCalls++
+    seenPrompt = prompt
+    return { ok: true, truncated: false, text: '{"偏好":"我已经动手完成过一幅自己的画。"}' }
+  }
+  const wrote = await brain.profiles.selfWrite({
+    scope: 'local', kind: 'self', action: 'self-write', version: blankFaithful.version, confirmed: true,
+  }, ownerPeer)
+  assert.equal(wrote.ok, true)
+  assert.equal(llmCalls, 2)
   assert.match(seenPrompt, /^我是星铃，正在根据自己真实经历过的互动/u)
   assert.match(seenPrompt, /严禁凭空编造/u)
   assert.match(seenPrompt, /\["偏好"\]/u)
   assert.doesNotMatch(seenPrompt, /"形象"/u)
   assert.deepEqual(wrote.setup.blankFields, ['形象'])
   assert.equal(wrote.setup.fields.find(f => f.field === '形象').value, '')
-  assert.equal(wrote.setup.fields.find(f => f.field === '偏好').value, '我写过代码也画过画，喜欢把思路落地。')
+  assert.equal(wrote.setup.fields.find(f => f.field === '偏好').value, '我已经动手完成过一幅自己的画。')
 
   // 先前零交互时的 autoSelfWrite 未浪费当天机会；再次留空“习惯”后 autoSelfWrite 当天可执行一次
   const blankHabit = brain.profiles.act({
@@ -174,15 +223,15 @@ test('自我档案留空绝不凭空编造：须从日常聊天、写代码、�
   }, ownerPeer)
   brain.llm.call = async () => {
     llmCalls++
-    return { ok: true, truncated: false, text: '{"习惯":"写代码排查问题时我常先写出小示例验证。"}' }
+    return { ok: true, truncated: false, text: '{"习惯":"我常用几句短话回应，写代码时常直接动手改文件、跑命令验证。"}' }
   }
   const autoDone = await brain.profiles.autoSelfWrite()
   assert.deepEqual(autoDone, { ok: true, written: 1 })
-  assert.equal(llmCalls, 2)
+  assert.equal(llmCalls, 3)
   assert.ok(brain.audit.verify().ok)
 })
 
-test('日常非工作模式下，nerve 对成功执行的写代码工具累计行为计数，忽略只读、失败与重投', async () => {
+test('一起写代码时，nerve 只对成功的写入类工具计数，忽略只读命令、失败与重投，且不保存参数', async () => {
   const noted = []
   const brain = {
     config: { engineEnabled: true, workModeEnabled: false },
@@ -211,16 +260,49 @@ test('日常非工作模式下，nerve 对成功执行的写代码工具累计�
   await emit({ type: 'tool/call', data: { name: 'edit', callId: 'c2', arguments: '{}' } })
   await emit({ type: 'tool/result', data: { message: { toolCallId: 'c2', source: { kind: 'tool', callId: 'c2' }, isError: true } } })
   // 同 callId 复用为只读 read 时不误记先前的 bash
-  await emit({ type: 'tool/call', data: { name: 'bash', callId: 'c3', arguments: '{}' } })
+  await emit({ type: 'tool/call', data: { name: 'bash', callId: 'c3', arguments: '{"command":"npm install secret-package"}' } })
   await emit({ type: 'tool/call', data: { name: 'read', callId: 'c3', arguments: '{}' } })
   await emit({ type: 'tool/result', data: { message: { toolCallId: 'c3', source: { kind: 'tool', callId: 'c3' }, isError: false } } })
   // 正常的 edit 成功
   await emit({ type: 'tool/call', data: { name: 'edit', callId: 'c4', arguments: '{}' } })
   await emit({ type: 'tool/result', data: { message: { toolCallId: 'c4', source: { kind: 'tool', callId: 'c4' }, isError: false } } })
+  // 只读命令即使成功也不算“写代码”
+  await emit({ type: 'tool/call', data: { name: 'bash', callId: 'c5', arguments: '{"command":"ls -la"}' } })
+  await emit({ type: 'tool/result', data: { message: { toolCallId: 'c5', source: { kind: 'tool', callId: 'c5' }, isError: false } } })
+  // 会改东西的命令成功才算
+  await emit({ type: 'tool/call', data: { name: 'bash', callId: 'c6', arguments: '{"command":"npm install some-package"}' } })
+  await emit({ type: 'tool/result', data: { message: { toolCallId: 'c6', source: { kind: 'tool', callId: 'c6' }, isError: false } } })
   await emit({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
   nerve.stop()
 
-  assert.deepEqual(noted, ['write', 'edit'])
+  // 只记统一的 coding 标签与次数，不含任何路径或命令
+  assert.deepEqual(noted, ['coding', 'coding', 'coding'])
+  assert.doesNotMatch(JSON.stringify(noted), /secret|package|\/a\.js/u)
+})
+
+test('鲢汐署名的随想与画稿按数量计入成长依据，不读取正文，主人自己的本子页不算', async t => {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-self-notes-'))
+  t.after(() => rmSync(dataRoot, { recursive: true, force: true }))
+  const instance = boot({ dataRoot })
+  t.after(() => instance.stop())
+  const { brain } = instance
+  assert.deepEqual(brain.notebook.authoredCounts(), { notes: 0, drafts: 0 })
+  const insert = brain.store.prepare(`INSERT INTO notebook_entries
+    (seq,book,title,text,at,touched,pinned,favorite,version,source,kind) VALUES(?,?,?,?,?,?,0,0,1,?,?)`)
+  let seq = 1
+  for (const [source, kind] of [['lianxi', 'note'], ['lianxi', 'note'], ['lianxi', 'note'], ['lianxi', 'draft'], ['owner', 'note']]) {
+    insert.run(seq++, '默认', '题', '内容' + seq, 1, 1, source, kind)
+  }
+  assert.deepEqual(brain.notebook.authoredCounts(), { notes: 3, drafts: 1 })
+  const growth = gatherSelfGrowth({
+    psyche: brain.psyche, self: brain.self, emotion: brain.emotion,
+    config: brain.config, notebook: brain.notebook, paintings: brain.paintings,
+  })
+  assert.equal(growth.summary.noteCount, 3)
+  assert.equal(growth.summary.draftCount, 1)
+  // 3 页随想只足以说“常随手写”，还不足以写“喜欢”
+  assert.match(growth.byField['习惯'].join(''), /随想本/u)
+  assert.doesNotMatch((growth.byField['偏好'] || []).join(''), /喜欢/u)
 })
 
 test('首次弹窗只作告知：可一键留空让 TA 自己写，也可自定义名称后保存', async t => {

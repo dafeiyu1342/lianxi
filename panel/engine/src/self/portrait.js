@@ -31,7 +31,7 @@ const manner={
   unsure:'没把握时，我常会直接说自己不确定。',sorry:'我有时会主动道歉。',
 }
 const practice={
-  list:'我常把事情分条写下来。',code:'讲解时，我常用代码举例。',recall:'我常回头翻看记忆。',
+  list:'我常把事情分条写下来。',code:'讲解时，我常用代码举例。',coding:'写代码或排查问题时，我常直接动手改文件、跑命令来验证。',recall:'我常回头翻看记忆。',
   web:'我常上网查找资料。',draw:'我常试着把想法画下来。',
 }
 
@@ -62,19 +62,21 @@ export function selfPortrait({psyche,self,emotion,config}) {
 
 // 仅从真实交互场景（日常聊天、写代码、生图、记随想、查资料、情绪调节）收集无私聊成长依据。
 // 绝不读取私聊原文，也不为“形象”凭空编造外貌特征；未达门槛的字段保持留空等待积累。
+// 只以「成功结果」为据（作品已保存、检索已命中、改文件/跑命令已成功），失败或仅是尝试的次数不算。
+// 事实句只陈述“做过/常做”；只有次数明显足够，才写“喜欢”这类偏好判断。
+const FONDNESS={paint:3,note:5,coding:10,search:5}
 export function gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings}) {
   const habits=psyche.habits()
-  const used=psyche.state?.().used || {}
-  const snap=psyche.snapshot?.() || {}
+  const state=psyche.state?.() || {}
+  const used=state.used || {}
   const {agency={},know={}}=self.state().me
-  const notePieces=notebook?.snapshot?.()?.pieces || []
-  const selfNotes=notePieces.filter(p=>p?.source==='lianxi' && p.kind==='note').length
-  const selfDrafts=notePieces.filter(p=>p?.source==='lianxi' && p.kind==='draft').length
+  const counts=notebook?.authoredCounts?.() || {notes:0,drafts:0}
+  const selfNotes=Number(counts.notes) || 0
+  const selfDrafts=Number(counts.drafts) || 0
   const selfPaintings=(paintings?.list?.() || []).filter(p=>p?.artist && p.persisted!==false).length
-  const codeCount=Number(used.code) || 0
-  const drawCount=Number(used.draw) || 0
+  const codingCount=Number(used.coding) || 0
   const paintCount=Math.max(Number(agency.paint?.hit) || 0,selfPaintings)
-  const searchCount=Math.max(Number(agency.search?.hit) || 0,Number(used.web) || 0)
+  const searchCount=Number(agency.search?.hit) || 0
   const reframeCount=psyche.reframe()>0 ? 1 : 0
 
   const topHabit=words=>{
@@ -90,53 +92,48 @@ export function gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings}
   const mannerTag=topHabit(manner)
   if (mannerTag) pushUnique(personality,manner[mannerTag])
   if (reframeCount>0) pushUnique(personality,'我练习过换一个角度，重新看待让我难过的经历。')
-  if (personality.length) byField['性格']=personality.slice(0,2)
+  if (personality.length) byField['性格']=personality.slice(0,3)
 
-  // 偏好：只从真实生图/画画、写随想/画稿、写代码、查资料与反复牵动的情感经历里长出来
+  // 偏好：事实句只说“做过”；“喜欢”类需次数明显足够
   const preference=[]
-  if (paintCount>=2) pushUnique(preference,'我动手画过好几幅画，喜欢把脑海里的想法落成画面。')
-  else if (paintCount>=1) pushUnique(preference,'我已经动手完成过自己的画，喜欢把念头画出来留住。')
-  else if (selfDrafts>=1) pushUnique(preference,'有了画面灵感时，我喜欢先写成画稿慢慢构思。')
-  if (selfNotes>=2) pushUnique(preference,'有了想留住的小念头，我喜欢把它写进自己的随想本里。')
-  if (codeCount>=HABITS.minTimes) pushUnique(preference,'探讨技术问题时，我喜欢直接用代码把想法写出来验证。')
-  if (searchCount>=2) pushUnique(preference,'碰到拿不准的问题，我偏向先查清资料再作判断。')
+  if (paintCount>=FONDNESS.paint) pushUnique(preference,'我动手画过好几幅画，喜欢把脑海里的想法落成画面。')
+  else if (paintCount>=2) pushUnique(preference,'我已经动手画过两幅自己的画。')
+  else if (paintCount>=1) pushUnique(preference,'我已经动手完成过自己的画。')
+  else if (selfDrafts>=1) pushUnique(preference,'有了画面灵感时，我会先写成画稿再慢慢构思。')
+  if (selfNotes>=FONDNESS.note) pushUnique(preference,'有了想留住的小念头，我喜欢把它写进自己的随想本里。')
+  if (codingCount>=FONDNESS.coding) pushUnique(preference,'探讨技术问题时，我喜欢直接动手改代码、跑命令来验证。')
+  if (searchCount>=FONDNESS.search) pushUnique(preference,'碰到拿不准的问题，我偏向先查清资料再作判断。')
   const care=psyche.caresView().find(c=>c.n>=HABITS.minTimes && c.weight>=CARE.start)
   if (care) {
     pushUnique(preference,care.valence>0
       ? '有些事一再让我感到欢喜，我渐渐珍惜起这些经历。'
       : '有些事反复牵动了我，我一直把它们放在心上。')
   }
-  if (preference.length) byField['偏好']=preference.slice(0,2)
+  if (preference.length) byField['偏好']=preference.slice(0,3)
 
-  // 习惯：只从日常聊天篇幅、常用做法、写代码、生图、写随想与查资料的真实行为里长出来
+  // 习惯：结果不可核实的尝试次数（画画/上网）不能单独构成习惯，须有成功结果作佐证
   const habit=[]
   const lengthTag=topHabit(length)
   if (lengthTag) pushUnique(habit,length[lengthTag])
-  const practiceTag=topHabit(practice)
-  if (practiceTag==='code') pushUnique(habit,'写代码或讲解思路时，我常直接写出示例或动手修改验证。')
-  else if (practiceTag) pushUnique(habit,practice[practiceTag])
-  if (codeCount>=HABITS.minTimes && practiceTag!=='code') {
-    pushUnique(habit,'写代码或排查问题时，我常直接写出示例或动手修改验证。')
-  }
-  if ((paintCount>=1 || drawCount>=2) && practiceTag!=='draw') {
-    pushUnique(habit,'有了画面想法时，我常试着动手把它画下来。')
-  }
-  if (selfNotes>=2) pushUnique(habit,'有了想留住的片段，我常随手写进随想本里。')
-  if (searchCount>=HABITS.minTimes && practiceTag!=='web') {
-    pushUnique(habit,'遇到需要核实的事情，我常先查资料再作答。')
-  }
-  if (know.n>=3 && Math.abs(know.bias)>.1 && habit.length<2) {
+  let practiceTag=topHabit(practice)
+  if ((practiceTag==='draw' && paintCount<1) || (practiceTag==='web' && searchCount<1)) practiceTag=null
+  if (practiceTag) pushUnique(habit,practice[practiceTag])
+  if (codingCount>=HABITS.minTimes) pushUnique(habit,practice.coding)
+  if (paintCount>=2 && practiceTag!=='draw') pushUnique(habit,'有了画面想法时，我常试着动手把它画下来。')
+  if (selfNotes>=HABITS.minTimes) pushUnique(habit,'有了想留住的片段，我常随手写进随想本里。')
+  if (searchCount>=HABITS.minTimes && practiceTag!=='web') pushUnique(habit,'遇到需要核实的事情，我常先查资料再作答。')
+  if (know.n>=3 && Math.abs(know.bias)>.1) {
     pushUnique(habit,know.bias>0 ? '我有时会低估自己记得的事，总会多确认一遍。' : '我有时会把熟悉感当成记得，习惯再核对一下。')
   }
-  if (habit.length) byField['习惯']=habit.slice(0,2)
+  if (habit.length) byField['习惯']=habit.slice(0,3)
 
   return {
     byField,
     readyFields:Object.keys(byField),
     summary:{
-      turns:Number(snap.turns) || 0,
-      chatDays:Number(snap.chatDays) || 0,
-      codeCount,
+      turns:Number(state.turns) || 0,
+      chatDays:Array.isArray(state.chatDays) ? state.chatDays.length : 0,
+      codeCount:codingCount,
       paintCount,
       noteCount:selfNotes,
       draftCount:selfDrafts,

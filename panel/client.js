@@ -1857,6 +1857,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.cancelled': '本次复盘已取消。',
       'settings.skills.reason.withdrawn': '纠正依据已撤回。',
       'settings.skills.reason.privacy': '脱敏检查未通过。',
+      'settings.skills.reason.expired': '上次的临时片段已失效，旧稿不会再提交给模型。',
       'settings.skills.reason.bad-response': '无法核对模型返回的结果。',
       'settings.skills.reason.regression': '没有通过全部检查或未见改善。',
       'settings.skills.reason.changed': '依据已更新，请重新核对。',
@@ -3323,6 +3324,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.reason.cancelled': 'Review cancelled.',
       'settings.skills.reason.withdrawn': 'Supporting corrections were withdrawn.',
       'settings.skills.reason.privacy': 'Privacy checks failed.',
+      'settings.skills.reason.expired': 'The previous excerpts expired. This draft will not be sent to the model again.',
       'settings.skills.reason.bad-response': 'Model result could not be verified.',
       'settings.skills.reason.regression': 'Checks failed or the draft showed no improvement.',
       'settings.skills.reason.changed': 'Evidence changed. Review again.',
@@ -9956,7 +9958,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     const SKILL_TYPES = ['concise-reply','answer-first','listen-first','one-step','verify-first','confirm-scope']
     const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','busy','incomplete','cancelled','withdrawn','privacy','bad-response',
-      'regression','unmet','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
+      'regression','unmet','expired','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
       'limit','inactive','model','stale','integrity','forbidden','unsupported'])
     const skillGroup = row => ['candidate','drafted','evaluated'].includes(row.state) ? 'pending'
       : row.state === 'approved' && row.active ? 'active' : 'history'

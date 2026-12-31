@@ -316,6 +316,38 @@ test('只接替未生效的暂缓稿，原私聊现用版继续工作，新版�
   assert.deepEqual(f.state().items.filter(row=>row.active).map(row=>row.id),[original.id])
 })
 
+test('跨日用完最后两次额度后重启，过期稿不能复盘，三条新纠正仍可继续改进',async t=>{
+  const f=fixture(t,{skillModelReviewEnabled:true,skillDailyLimit:5})
+  const first=practice(f,false)
+  await f.train('listen')
+  const original=await settle(f)
+  await f.train('listen')
+  assert.equal(first.length,4)
+  assert.equal(f.state().items[0].state,'drafted')
+  assert.equal(f.state().quota.remaining,0)
+  f.advance(86400000)
+  f.restart()
+  const calls=practice(f)
+  await f.send('新的一天。')
+  const expired=f.state().items[0]
+  assert.equal(expired.modelReview.reason,'expired')
+  assert.equal(expired.canRetry,false)
+  assert.equal(expired.relearnCount,0)
+  assert.equal(f.act('activate',expired).reason,'review-required')
+  await f.train('listen',2)
+  assert.equal(calls.length,0)
+  assert.equal(f.state().items[0].relearnCount,2)
+  await f.cycle('listen')
+  const fresh=await settle(f)
+  assert.equal(calls.length,4)
+  assert.equal(fresh.version,3)
+  assert.equal(fresh.active,true)
+  assert.equal(f.state().quota.used,5)
+  assert.equal(f.state().items.find(r=>r.id===expired.id).replacedBy,3)
+  assert.deepEqual(f.state().items.find(r=>r.id===original.id).evidence,original.evidence)
+  assert.ok(f.brain.audit.verify().ok)
+})
+
 test('额度补足不重放旧任务，须有三条新纠正才允许重新起草',async t=>{
   const f=fixture(t,{skillModelReviewEnabled:true,dailyLimit:3,bucketShares:{muse:1,speak:0,feel:0,sleep:0}})
   const calls=practice(f)
@@ -466,6 +498,7 @@ test('模型回测不通过时不能自动或手动越过，旧聊天和已撤�
   await g.train('listen',1)
   assert.equal(previous.length,0)
   assert.equal(g.state().items[0].modelReview.reason,'privacy')
+  assert.equal(g.state().items[0].canRelearn,false)
 })
 
 test('复盘中撤销授权，不继续请求、没有生效或写入模型原文',async t=>{

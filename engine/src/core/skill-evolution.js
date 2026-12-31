@@ -313,6 +313,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       proof:proof(refs),review:(review || config.skillModelReviewEnabled===true)?'waiting':'local',choice:null}
     // 在同一保存点释放待审位置。旧版保留原稿、回测和依据，不记作所有者拒绝。
     if (held) {
+      row.policy.replaces=generation(held)
       held.policy.replacedBy=row.policy.version
       held.state='rejected'
       held.decided_at=charge.at
@@ -438,7 +439,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   function canRelearn(row) {
     const result=row.policy?.model
     return row.state==='evaluated' && row.policy?.review==='waiting' && result?.status==='held' &&
-      (['unchanged','not-connected','budget','timeout','unavailable','bad-response'].includes(result.reason) ||
+      (['unchanged','not-connected','budget','timeout','unavailable','bad-response','expired'].includes(result.reason) ||
         (['unmet','regression'].includes(result.reason) && result.total===3)) &&
       !jobs.has(row.id) && automatic() && config.skillModelReviewEnabled===true && granted(row,'auto')
   }
@@ -617,8 +618,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     row.current_score=run.currentScore
     row.draft_score=run.draftScore
     if (row.policy?.review==='waiting') {
+      // 接替时已核对过三份有效片段。额度跨日续办时片段可能已失效，不能与从未通过脱敏混为一谈。
+      const missing=row.policy.replaces?'expired':'privacy'
       const blocked=!config.skillModelReviewEnabled?'cancelled':!run.passed && !refining(row,run)?'regression':
-        !samplesFor(row,refsOf(row))?'privacy':!model?.connected() || (auto && model.autoPaused)?'not-connected':null
+        !samplesFor(row,refsOf(row))?missing:!model?.connected() || (auto && model.autoPaused)?'not-connected':null
       row.policy.model=blocked?{status:'held',reason:blocked}:{status:'pending'}
     }
   }

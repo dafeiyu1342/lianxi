@@ -655,6 +655,12 @@ globalThis.fetch = online
   await refresh()
   check('没有选出新做法时不虚构成绩，展示三条新纠正的条件',
     html().includes('未进入同题回测') && html().includes('有效新纠正 2 / 3') && !html().includes('原答 0'))
+  row.modelReview={status:'held',reason:'expired'}
+  row.canRetry=false
+  await refresh()
+  check('跨日接替稿失效时不允许重发旧片段，仍说明新证据进度',
+    html().includes('临时片段已失效') && html().includes('有效新纠正 2 / 3') && !action('retry'))
+  row.canRetry=true
   row.modelReview={status:'held',reason:'regression',currentScore:2,draftScore:2,total:3,
     checks:['明确需要','本轮例外','保留原话'].map((name,i)=>({name,current:i!==1,draft:i!==1}))}
   await refresh()

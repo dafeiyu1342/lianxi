@@ -1,5 +1,6 @@
 # 设计与验收
 
+- [1.5.0-preview.8 验收](PREVIEW-1.5.0-8.md)记录暂缓稿接替、合成回答判分和 DSH 适配。
 - [1.5.0-preview.7 验收](PREVIEW-1.5.0-7.md)汇总[图片收件](MEDIA-INPUT.md)、[后台模型分工](AUX-MODEL.md)、运行诊断与[分段整理](ALARM-SLICES.md)。
 - [1.5.0-preview.6 验收](PREVIEW-1.5.0-6.md)说明首个请求、面板开销和不同私聊判读的测量范围。
 - [1.5.0-preview.5 验收](PREVIEW-1.5.0-5.md)说明倾诉和求助、复盘调度、预算并发保存与画稿恢复。

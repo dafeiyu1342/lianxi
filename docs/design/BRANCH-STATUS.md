@@ -2,7 +2,7 @@
 
 ## 如何选版本
 
-当前预览包版本为 `1.5.0-preview.7`。上一版固定入口为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。最初的[提速候选](https://github.com/dafeiyu1342/lianxi/commit/0101eebb66a758bc50dfd72c28dc6bdc02678cba)未包含后续的审查修复。回退可选 [v1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。预览包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
+当前预览包版本为 [1.5.0-preview.8](PREVIEW-1.5.0-8.md)。上一版可从 [preview.7 合并提交](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14) 取回。此前的固定标签为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。最初的[提速候选](https://github.com/dafeiyu1342/lianxi/commit/0101eebb66a758bc50dfd72c28dc6bdc02678cba)未包含后续的审查修复。回退可选 [v1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。预览包和市场索引分开管理。安装时核对包内 `package.json`，不用分支名推断版本。
 
 下表为 preview.6 期间的恢复核对，按固定标签列出可复现的源码。每次验证都由对应历史版本创建临时数据，再由候选代码读回。覆盖早期单体快照、新版整份与增量快照、正常停机，以及支持事件回执的版本在最后一份快照之后的提交。
 

@@ -265,6 +265,27 @@ test('同题退步、同答异判、漏判、只打平不会自主采纳',async 
   }
 })
 
+test('已完成同题盲评但没有改善，重复委托不花额度，仍能显式重测',async t=>{
+  for(const passed of [false,true]) {
+    const f=await fixture(t,{skillAutoAdoptEnabled:true,skillModelReviewEnabled:true})
+    const calls=modelFor(f,(phase,data)=>{
+      if (phase==='[skill-write-judge]') return JSON.stringify({checks:data.pairs.map(()=>({a:passed,b:passed}))})
+    })
+    const checked=await f.act('compare',await f.save(),{confirmed:true})
+    assert.equal(checked.result.improved,false)
+    assert.equal(checked.canAdopt,passed)
+    const used=f.state().quota.used
+    const decision=await f.submit({action:'delegate',...ref(checked),confirmed:true})
+    assert.equal(decision.ok,false)
+    assert.equal(calls.length,3)
+    assert.equal(f.state().quota.used,used)
+    assert.equal(f.state().authored.items[0].active,null)
+    const fresh=await f.act('compare',checked,{confirmed:true})
+    assert.equal(calls.length,6)
+    assert.equal(fresh.canAdopt,passed)
+  }
+})
+
 test('模型慢回时不覆盖人工编辑，取消和切换授权会阻止下一步',async t=>{
   for(const action of ['edit','cancel','off','incoming']){
     const f=await fixture(t,{skillModelReviewEnabled:true})

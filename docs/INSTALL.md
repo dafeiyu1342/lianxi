@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.5.0-preview.7<!--/v-->
+版本 <!--v-->1.5.0-preview.8<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版插件为 `local-lianxi-panel-1.5.0-preview.7.tgz`，上一版源码为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-7.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版插件为 `local-lianxi-panel-1.5.0-preview.8.tgz`，上一版源码为 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。插件市场索引单独发布。需要这个预览版时，请核对安装包版本。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-8.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 **换机只带部分内容**时，先在旧设备的「设置 → 记忆与维护 → 留念与迁移」选择条目，下载迁移 JSON。新设备先核对清单，再离线恢复到尚未创建的新目录，最后由主人决定是否切换。完整指令、隐私范围和回退步骤见[换机说明](../panel/docs/TRANSFER.md)。需要原样恢复全部经历时仍用停机备份。
 
@@ -13,7 +13,7 @@
 | 需要 | 说明 |
 |---|---|
 | 独立引擎需要 Node.js ≥ 22.13 | 引擎使用 `node:sqlite`。本地测试覆盖 Node 22.13.0 和 24.24.0。 |
-| 使用面板需要 DSH | 已验证 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 和 0.3.0-rc.4。按宿主 `engines.node` 要求，使用 24.22.3 及以后的 24.x，或 26.13.1 及以上。Node 22 和 25 不在这两个宿主的范围内。 |
+| 使用面板需要 DSH | 已验证 [0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2)、0.4.1-alpha.1、0.4.0-rc.1 和 0.3.0-rc.4。按宿主 `engines.node` 要求，使用 24.22.3 及以后的 24.x，或 26.13.1 及以上。Node 22 和 25 不在上述宿主的范围内。 |
 | 核心无需 `npm install` | 面板和基本引擎可独立运行。要启用本地向量检索，另需可选依赖与模型权重。 |
 | 大模型 API（可选） | 引擎不内置聊天模型。没有模型时，情绪判断回到本地规则，依赖文本生成的复述和主动联系受限。 |
 
@@ -30,7 +30,7 @@
 可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone lianxi-1.5.0-preview.7.bundle lianxi
+git clone lianxi-1.5.0-preview.8.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -90,7 +90,7 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 
 ### 选择缓存行为
 
-原版 DSH 0.3.0-rc.4、0.4.0-rc.1 已通过请求与摘要隔离验证。正常安装面板即可使用。插件按方法内容识别受测入口，只在当前实例临时接入。已识别的旧参考不进入后续请求和新摘要。旧对话和既有摘要不会被清除。其他版本或被改过的循环不能保证相同行为，请先做[宿主复验](../integrations/dsh/README.md)。
+原版 DSH 0.3.0-rc.4、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1 已通过请求与摘要隔离验证。正常安装面板即可使用。插件按方法内容识别受测入口，只在当前实例临时接入。已识别的旧参考不进入后续请求和新摘要。旧对话和既有摘要不会被清除。其他版本或被改过的循环不能保证相同行为，请先做[宿主复验](../integrations/dsh/README.md)。
 
 ### 安装后查看缓存
 
@@ -101,8 +101,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.7.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.7.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.8.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.8.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -230,7 +230,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 1. 停止宿主和自动重启，确认没有进程占用写锁。分别保存原版程序、**完整数据目录**和同级的 `<dataRoot>.backup`（若有）。保留数据库及其日志、配置、快照、画作和隐藏文件（包括已有的 `.credentials.key`）。若使用 `LIANXI_ENCRYPTION_KEY` 或 `LIANXI_AUDIT_SECRET`，请单独保管原值，恢复时使用原凭据环境。
 2. 优先在目录副本上试升级。首次打开 v1 至 v8 库时，`engine/src/core/version.js` 先用 SQLite 的 `VACUUM INTO` 生成 `backups/state-v<旧版本>-<时间戳>.db`，再逐级迁到数据库格式 9。备份失败会阻止迁移。每次升一级使用独立事务。若最后一步出错，已完成的步骤仍会保留，例如停在格式 5。排除故障后可从当前版本续升。完整回退使用停机前的整目录备份。v1 的联系次数与天数从回执和有明确归属的真人原话重建，早期 v2 候选库会执行一次修复。v3 引入新版审计记录。v4 增加冷档和事项。v5 将本子改为即时落库，并记录工作室请求。v6 保存原稿来源及作品回执。v7 增加技能反馈与提案。v8 增加技能版本及使用记录，保留旧审批和额度。v9 建立空的档案表，保留原来的五层记忆，不在升级时读取聊天正文建档。保留已有的 `skill-drafts/` 目录。升级必须一起保留 `snapshots/` 和 `paintings/`。首次恢复会从旧快照导入本子，后续启动以数据库为准。无法辨认撤回原因的旧沉寂行不会重新开放。迁移不会重新触发感受。
 3. 原舞台快照只保留可核对的待处理数量 `legacyPending`。缺少正文或可靠事件号的消息不会被猜测重放。验证历史记忆、绑定设置和睡眠状态，再决定是否切换正式实例。
-4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2、1.5.0-preview.3、1.5.0-preview.4、1.5.0-preview.5 和 1.5.0-preview.6 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
+4. 如需回滚，先停新引擎并另存迁移后的完整目录，保留新增事件用于核对。用配套的旧版代码和迁移前完整目录恢复。数据库格式升级后，旧引擎不能直接打开高于其支持上限的库。1.4.0-preview.8、1.4.0-preview.9、1.5.0-preview.1、1.5.0-preview.2、1.5.0-preview.3、1.5.0-preview.4、1.5.0-preview.5、1.5.0-preview.6、1.5.0-preview.7 和 1.5.0-preview.8 都使用格式 9。单独替换数据库无法恢复同期的凭据和快照。
 
 新版本会在同目录创建私有临时文件、硬链接和恢复标记，请使用支持这些操作和原子重命名的本地文件系统。配置保存中断后，启动时先核对文件与审计结果。未提交的修改恢复原值，已提交的保留新值。若出现 `config-recovery-failed`，保留 `.config.pending`、`.config-*.tmp`、正式配置和数据库，先核对外部改动与配套备份。不要强删标记或用默认配置覆盖现场。
 

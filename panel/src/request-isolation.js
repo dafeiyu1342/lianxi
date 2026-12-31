@@ -1,4 +1,4 @@
-// DSH 0.3.0-rc.4 和 0.4.0-rc.1 在 llm/stream 前冻结请求。仅适配已验证的实例方法，
+// 受测的 DSH 版本在 llm/stream 前冻结请求。仅适配已验证的实例方法，
 // 不改原型、磁盘、会话事件或适配器。独立副本的 buildRequest 不匹配，仍走它自己的 slot。
 import { createHash } from 'node:crypto'
 import { preparing, requestBrief, withoutPrevious } from './lianxi-request.mjs'

@@ -654,7 +654,7 @@ test('二级新学到短问法时真实模拟同类问题，不浪费重试或�
   assert.equal(calls.length,4)
   assert.equal(calls[1].cases[0].input,'请问这个叫什么呢？')
   assert.doesNotMatch(JSON.stringify([calls[1],calls[2]]),/书签|target|同类新说法|合成私聊/u)
-  assert.equal(held.modelReview.reason,'regression')
+  assert.equal(held.modelReview.reason,'unmet')
   assert.equal(f.overview().items[1].active,true)
   assert.equal(f.overview().quota.used,11)
   f.b.config.dailyLimit=7

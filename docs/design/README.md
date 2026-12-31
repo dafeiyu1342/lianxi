@@ -10,7 +10,7 @@
 - [版本与分支核对](BRANCH-STATUS.md)提供历史标签、对应提交和备份范围。
 - [架构与数据契约](ARCHITECTURE-v1.4.md)说明各子系统的职责、数据表和运行边界。
 - [提示词架构与回归清单](PROMPT-ARCHITECTURE.md)列出运行时提示词与工具全景表、防注入/隐私契约与回归验证项。
-- [路线图方向设计提示词](ROADMAP-PROMPTS.md)为 [docs/TODO.md](../TODO.md) 中的 11 项工作列出设计、执行步骤与验收条件。
+- [路线图方向设计提示词](ROADMAP-PROMPTS.md)为 [docs/TODO.md](../TODO.md) 中的 12 项工作列出设计、执行步骤与验收条件。
 - [随笔与画作](STUDIO.md)说明谁可以写、本地画师 18 笔触、HMAC 原创署名账本、外部请求防重复与验收边界。
 - [协议适配](PROVIDERS.md)说明请求取消、业务预算与错误短码。
 - [技能草案](SKILL-EVOLUTION.md)说明反馈来源、确认采纳和撤回。

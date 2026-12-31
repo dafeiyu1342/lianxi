@@ -22,7 +22,7 @@
 | [版本与分支核对](design/BRANCH-STATUS.md) | 固定标签、提交、数据库格式及工作区保留范围 |
 | [本地模型采样](design/LOCAL-PROMPT-REVIEW.md) | 30 条合成请求、换位对照与费用开关 |
 | [提示词架构与回归清单](design/PROMPT-ARCHITECTURE.md) | 运行时提示词/工具全景表、优化原则与回归清单 |
-| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 11 项工作的设计、执行步骤与验收条件 |
+| [路线图方向设计提示词](design/ROADMAP-PROMPTS.md) | 12 项工作的设计、执行步骤与验收条件 |
 | [INSTALL.md](INSTALL.md) | 源码和插件包安装、私聊授权、旧库升级与回滚 |
 | [状态与五层记忆](design/MEMORY-TIERS.md) | 感受工具、记忆沉淀、事项状态、原窗查档 |
 | [真人验收清单](design/LIVE-ACCEPTANCE-CHECKLIST.md) | 网页与 QQ 授权实测步骤和空白记录表 |

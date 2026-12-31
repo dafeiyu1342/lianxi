@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）架构与数据契约
 
-> 1.5.0-preview.6 沿用 1.4 的整体架构和数据库格式 9。当前变化与验证范围见[预览验收](PREVIEW-1.5.0-6.md)。
+> **`1.5.0-preview.9`** 沿用 1.4 的整体三层架构与数据库格式 9，并在 `1.5.0-preview.1`–`preview.9` 陆续落地设置与模型连接优化、请求隔离、技能进化与暂缓接替、后台辅助模型、结构化媒体收件、运行诊断、场景预设、留念换机、原私聊作品摘要、久别衔接、首次建档、事件档案及 API 优先绘图与本地补画。当前变化与验证范围见 [1.5.0-preview.9 验收](PREVIEW-1.5.0-9.md)。
 > 本文档说明子系统、数据契约和演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
@@ -23,38 +23,46 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ```text
 +------------------------------------------------------------------------+
 |  宿主与交互层：panel/src/（DSH 插件，API 前缀 /api/lianxi/*）            |
-|  - index.js        : 认证/同源/owner 门禁、68 字段白名单配置、SSE 推送   |
-|  - nerve.js        : agent/pre-step 入站分流、wrapSelfSpeech、回执跟踪   |
-|  - cognition.js    : 系统提示词段（SECTION_ORDER=950）、请求级动态参考   |
+|  - index.js        : 认证/同源/owner 门禁、77 字段白名单配置、SSE 推送   |
+|  - nerve.js / nerve-delivery.js / onebot.js / media.js                 |
+|                    : 入站分流、结构化媒体收件、wrapSelfSpeech、回执跟踪  |
+|  - cognition.js / request-isolation.js / lianxi-request.mjs            |
+|                    : 系统提示词段（SECTION_ORDER=950）、单次请求动态参考 |
 |  - work-note.js    : 工作模式工具调用/结果安全摘要过滤                   |
 |  - self-state.js   : lianxi_state 无参只读按需状态工具（<= 100 字符）    |
 |  - web-search.js   : lianxi_search 公开联网检索工具（单轮 <= 3 次）      |
-|  - jot.js / draw.js : 私聊新增想法、提议画稿、本地绘画                 |
-|  - memory-vault.js : Owner 专属五层记忆与四态事项管理路由                |
+|  - jot.js / paint.js / draw.js / studio.js                             |
+|                    : 私聊写想法/画稿、API 优先直绘、本地补画与画室路由   |
+|  - profiles.js / skill-evolution.js / memory-vault.js / portable.js    |
+|                    : Owner 档案册、技能审阅、五层记忆与留念/换机迁移     |
 |  - portrait*       : 十景静音循环短片与立绘资源                          |
 +-----------------------------------+------------------------------------+
                                     | 同进程 brain 接口（单实例 .writer.sqlite 写锁）
                                     v
 +------------------------------------------------------------------------+
 |  陪伴引擎内核：engine/src/（内嵌副本 panel/engine/src/ 逐字节同步）       |
-|  - core/       : brain 编排、config 原子写/恢复、clock 睡眠、outreach    |
-|                  llm 分桶预算、rolling-backup、evolution、version 迁移   |
+|  - core/       : brain 编排、proactive-contact、rest-cycle、brain-views |
+|                  config 原子写/恢复、clock、outreach、contact-delivery、 |
+|                  llm 分桶、aux-model、providers、diagnostics、media、    |
+|                  continuity-hint、creation-summary、turn-memory、        |
+|                  skill-*、art-ledger、studio、rolling-backup、version   |
 |  - emotion/    : 13 维结算、judge 潜台词判读、appraise 规则兜底、        |
 |                  experience 适应/克制/余韵、mood-anchor 心境锚、voice    |
-|  - memory/     : 五层记忆、affairs 四态、archive 沉淀、recall/reply 检索 |
-|                  embed 双通道向量、tunnel 联想、cause 因果、consequence  |
-|  - loop/       : 自主欲望/走神/睡眠整理（sleep-llm.js）与动作选择        |
-|  - self/       : 能力统计、缺口、预期预测与自我校准（self.js）           |
+|  - memory/     : 五层记忆、affairs 四态、archive 沉淀、recall/reply、    |
+|                  profiles/event-profiles、embed 双通道、tunnel、cause    |
+|  - loop/       : 自主欲望/走神/睡眠整理（sleep-llm.js）/随笔（essay.js） |
+|  - artist/     : 18 笔触离线渲染（plan/paint/worker）与受控补画 fallback |
+|  - self/       : 内置默认自我 portrait.js、能力/缺口/预期校准 self.js    |
 |  - governance/ : 写闸复核 review.js、HMAC 哈希链审计 audit.js            |
 +-----------------------------------+------------------------------------+
                                     | SQLite 事务 + 原子快照 + 独立密钥文件
                                     v
 +------------------------------------------------------------------------+
 |  本地持久化层：<dataRoot>/（升级前停机全量备份）                          |
-|  - state.db (+ WAL)         : SCHEMA_VERSION = 9 业务与治理表           |
+|  - state.db (+ WAL)         : SCHEMA_VERSION = 9（35 张业务与治理表）    |
 |  - config.json              : 精确字段合并配置（含 .config.pending 恢复）|
 |  - 凭据库 + .credentials.key : AES-256-GCM 加密 main/image/search/embed |
-|  - paintings/       : 图片与元数据，署名另由数据库回执核对             |
+|  - paintings/               : 图片与元数据，署名另由数据库回执核对       |
 |  - 快照与 <dataRoot>.backup/slot-{0,1,2} : 每 12h 滚动全量备份（RPO=12h）|
 +------------------------------------------------------------------------+
 ```
@@ -66,7 +74,8 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ### 3.1 情绪、潜台词判读与实时心境锚
 
 - **十三维连续结算**：按同一份事前状态计算即时反应、余韵、心境与底色；保留混合感受（如悲喜交集）、压抑（`pent`）与饱和保护（单次单维最多接纳 `0.25`，合计最多 `0.55`），详见 [EMOTION.md](EMOTION.md)。
-- **潜台词判读（`modelJudgeEnabled`，默认 `true`）**：收到真人消息时复用主对话模型调用 `buildJudgePrompt`（`engine/src/emotion/judge.js`），识别反话、阴阳怪气、敷衍冷落、混合情绪与余韵哄好/火上浇油。等待超时由离线字段 `judgeWaitMs` 控制（默认 `2500 ms`，夹紧 `50–5000 ms`）；未接模型、超时或解析失败时返回 `null` 并自动回退 `appraise.js` 规则兜底。
+- **潜台词判读（`modelJudgeEnabled`，默认 `true`）**：收到真人消息时默认使用后台对话模型（或经 `auxJudgeEnabled` 单独授权的 [后台辅助模型](AUX-MODEL.md)）调用 `buildJudgePrompt`（`engine/src/emotion/judge.js`），识别反话、阴阳怪气、敷衍冷落、混合情绪与余韵哄好/火上浇油。等待超时由离线字段 `judgeWaitMs` 控制（默认 `2500 ms`，夹紧 `50–5000 ms`）；未接模型、超时、撤权或解析失败时返回 `null` 并自动回退 `appraise.js` 规则兜底，绝不自动切换其他收费服务。
+- **结构化媒体收件（`engine/src/core/media.js`、`panel/src/media.js`）**：仅认网页 `image` 块与经摘要核验的 OneBot 11 适配副本 `source.lianxiMedia`；纯图仅记收件回执不触发判读/向量/提醒/技能学习，图文仅保留脱敏配文，不打开附件也不新增外部视觉调用，详见 [MEDIA-INPUT.md](MEDIA-INPUT.md)。
 - **7 类细分情绪 `nuances`**：白名单为 `jealous`（吃醋）、`possessive`（占有欲）、`excited`（激动兴奋）、`pity`（心疼怜悯）、`furious`（火大）、`sulking`（委屈赌气）、`flustered`（心动害羞）。每次判定最多保留 3 项，有效窗 `NUANCE_MS = 30 min`。
 - **5 类跨轮余韵 `lingering`**：覆盖 `angry`、`jealous`、`hurt`、`sulking`、`excited`，有效窗 `LINGERING_MS = 4 h`（按类型保留 `3–5` 轮，其中 `jealous`/`angry` 5 轮、`sulking`/`hurt` 4 轮、`excited` 3 轮）。若遇诚恳道歉/哄抚且不含新敌意或醋意，则标记 `soothed = true` 推动心境回软。
 - **灵敏度与表达档位**：
@@ -76,9 +85,10 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 ### 3.2 身体时钟、睡眠与主动联系闭环
 
-- **入睡清零醒着时长**：`clock.fallAsleep()` 入睡即清零 `awakeMs`；同时用独立字段 `sleepDriveMs` 持久化困意里的清醒压力分量，避免进程重启时误把 `awakeMs = 0` 当作已睡够而立刻惊醒。仅当 `tidyOnly` 整理任务结束时按原值恢复。
+- **入睡清零醒着时长与分段夜间整理**：`clock.fallAsleep()` 入睡即清零 `awakeMs`；同时用独立字段 `sleepDriveMs` 持久化困意里的清醒压力分量，避免进程重启时误把 `awakeMs = 0` 当作已睡够而立刻惊醒。仅当 `tidyOnly` 整理任务结束时按原值恢复。睡眠整理编排已拆入 `engine/src/core/rest-cycle.js` 并支持分段整理（[ALARM-SLICES.md](ALARM-SLICES.md)）及经 `auxSleepEnabled` 单独授权的辅助模型通道；重评经 `addsTimedAction` 拦阻凭空新增时间行动，归纳经 `declinedGeneralization` 跳过明确无共同规律拒答。
 - **自主循环优先级**：`loop.js` 中 `chooseAction` 遵循 `promised > desire > muse > idle`。
-- **主动联系与送达回执**：`engine/src/core/outreach.js` 的 `reconcile()` 已为明确联系请求（`contact_requests`）接通 `loop.setPromised(!!next(null, true))`。`maybeSpeak()` 依次核验说话时段（`speakStart`–`speakEnd`）、免打扰（`quietStart`–`quietEnd`，优先拦截）、拒绝列表、工作模式、睡眠状态、冷却、预算与模型连通性。移交通过 `wrapSelfSpeech` 包装（首行固定 `（这是你自己的时间，不是对方发来的话。）`）并严分宿主接手（`queued`/`processing`）、输出完成（`output`）与传输回执（`sent`/`delivered`）；结果不明标 `unknown`，绝不自动重发。
+- **主动联系与送达回执（`engine/src/core/proactive-contact.js`、`outreach.js`）**：`outreach.reconcile()` 已为明确联系请求（`contact_requests`）接通 `loop.setPromised(!!next(null, true))`。`maybeSpeak()` 依次核验说话时段（`speakStart`–`speakEnd`）、免打扰（`quietStart`–`quietEnd`，优先拦截）、拒绝列表、工作模式、睡眠状态、冷却、预算与模型连通性；普通问候 24 小时内去重，拟稿落队与临发许可（`canTransmitSpeak`）均经 `claimsCompletion` 拦截口语完成宣称。移交通过 `wrapSelfSpeech` 包装（首行固定 `（这是你自己的时间，不是对方发来的话。）`）并严分宿主接手（`queued`/`processing`）、输出完成（`output`）与传输回执（`sent`/`delivered`）；结果不明标 `unknown`，绝不自动重发。
+- **久别与近况自然衔接（`engine/src/core/continuity-hint.js`）**：仅对原私聊受控独立整句（回归问候 `>= 72h`、主动分享 `2h–7d`）按单次请求临发复核提供固定英文短指引，不报时、不揣测、不追问，`meta` 仅存整数版本，详见 [RETURN-HINTS.md](RETURN-HINTS.md)。
 
 ### 3.3 五层记忆、四态事项、破 200 条检索与双通道嵌入
 
@@ -91,7 +101,10 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - 任一通道缺依赖、未配齐或失败时均 fail-open 退回字面与关键词检索。
 - **Owner 专属五层记忆管理后台（`panel/src/memory-vault.js`）**：路由 `GET/POST /api/lianxi/memory-vault`，强校验 `owner` 身份与同源请求（非 Owner/跨站一律 403）。支持按五层/四态分页检索，以及 `protect`（保护开关）、`withdraw`（撤回）、`restore-archive`（恢复档案）、`sweep-archive`（立即执行一批归档）与 `affair-state`（手动改写 `open`/`done`/`cancelled`）。
 
-[档案册](PROFILES.md)按同一私聊分开管理用户和具名项目。自我页只读显示当前生效的方法、独立反思与主人补充。档案记录用编号、签名和当前可见性核对来源。日常对话不增加档案正文，明确查问还要通过单条授权与单次请求检查。
+[档案册](PROFILES.md)按同一私聊分开管理用户、项目、自我与事件四类视图：
+- 内置 `DEFAULT_SELF`（`engine/src/self/portrait.js`）供首次打开网页面板或无界面安装直接使用；自我页只读呈现身份、内置/主人补充描述、成长特点与当前原私聊生效的方法。
+- 事件档案（`engine/src/memory/event-profiles.js`）按单件事情记录原判断、实际结果与下次做法，区分用户原私聊明确复盘（`personalEvent`）与鲢汐行动/预测/纠正复盘（一次本地补画仅记一次本地绘画经历），旧综合反思单列于「仅本机」。
+- 档案记录用编号、签名和当前可见性核对来源。日常对话不增加档案正文，明确查问还要通过单条授权与单次请求检查（自我页、事件档案、仅本机记录与未确认建议不经引用通道发送）。
 
 ### 3.4 工具、工作模式与外部服务边界
 
@@ -99,9 +112,10 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 |---|---|---|
 | 按需状态自省 | `lianxi_state`（`panel/src/self-state.js`） | 无参只读（`additionalProperties: false`）、受控词表 `<= 100` 字符、受 `selfSenseEnabled` 控制 |
 | 公开联网检索 | `lianxi_search`（`panel/src/web-search.js`） | `query` 1–200 字、`limit` 1–5、单回合限 3 次；优先 Tavily，失败/未填/`free` 依次降级必应与 360；结果清洗 `<= 2000` 字、仅保留 `http(s)` URL、声明为不可信摘要且禁传私密词与密钥 |
-| 图像生成配置 | `panel/src/index.js` + 凭据库 `secret:image` | `imageProtocol` 支持 `openai`（OpenAI 兼容同步）与 `dashscope`（阿里百炼通义万相异步提交 + 轮询转存） |
+| 创作与绘图工具 | `lianxi_jot` / `lianxi_paint` / `lianxi_draw` + `POST /api/lianxi/image-models` | `lianxi_paint` 为默认首选（直调 `openai` 或 `dashscope` 服务，可能计费，失败/额度不足可由 `artist/fallback.js` 受控本地补画）；`lianxi_draw` 纯离线 18 笔触；`lianxi_jot` 仅写本地随笔或画稿；私聊每轮限画 1 幅、群聊/工作模式/查档禁用 |
 | 工作模式安全摘要 | `panel/src/work-note.js` | 仅记录白名单且过敏感名过滤的工具摘要；工作记录严格隔离在来源会话 |
-| 宿主单次请求投影 | `panel/src/request-isolation.js`、`panel/src/lianxi-request.mjs` | 在已核对的请求和摘要入口中过滤本插件旧参考。原私聊可明确翻档，最多 2 条。 |
+| 宿主单次请求投影 | `panel/src/request-isolation.js`、`panel/src/lianxi-request.mjs` | 在已核对的请求和摘要入口中过滤本插件旧参考；承接原私聊明确翻档（最多 2 条）、档案单次引用（最多 2 条）、[原私聊作品摘要](CREATION-SUMMARY.md)与[久别近况衔接](RETURN-HINTS.md) |
+| 场景预设与留念换机 | `panel/src/portable.js`、`panel/src/restore-transfer.mjs` | [场景预设](SCENE-PRESETS.md)仅调后台预算上限并校验 `configRevision`，绝不代开权限；[留念与换机](../../panel/docs/TRANSFER.md)分开提供可阅读留念包与可恢复迁移包，默认排除凭据与聊天原文 |
 
 ### 3.5 治理、配置热更新与 SQLite 表全景（`SCHEMA_VERSION = 9`）
 
@@ -110,11 +124,11 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - `auditEnabled`（日常变更审计开关；配置修改与审批裁决作为安全底线仍保留 HMAC 哈希链验签）。
   - `encryptionEnabled`（默认 `true`）：以 `<dataRoot>/.credentials.key` 或环境变量 `LIANXI_ENCRYPTION_KEY` 提供密钥，使用 AES-256-GCM 加密凭据库中的 4 把独立密钥（`main` / `image` / `search` / `embed`），兼容读取历史明文并在开关切换时同步。
   - 滚动全量备份（`backupEnabled` / `backupIntervalHours` 默认 12h / `backupSlots` 默认 3）：备份至 `<dataRoot>.backup/slot-{0,1,2}`，实际备份年龄由巡检报告给出。恢复需停机并先在副本预演。
-- **原子配置写入与热更新**：`saveConfig(patch)` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **69 个允许字段**（13 个模型连接字段 + 41 个 Owner 字段 + 15 个常规字段），任一非法整批拒绝；支持实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`parallelJudgeEnabled`、`perspectiveHintEnabled`、`backup*` 等。
-- **面板路由清单**：`GET /api/lianxi/ops`（同源所有者只读）、`GET /api/lianxi/status`、`POST /api/lianxi/studio`、`GET /api/lianxi/painting`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/skill-evolution`、`GET/POST /api/lianxi/memory-vault`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/secret`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
-- **SQLite 表全景（`SCHEMA_VERSION = 9`）**：
+- **原子配置写入与热更新**：`saveConfig(patch)` / `commitConfig` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **77 个允许字段**（13 个模型连接字段 + 7 个辅助模型字段 + 4 个预算字段 + 38 个其他所有者字段 + 15 个常规字段），任一非法整批拒绝；支持带 `configRevision` 并发校验及实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`autoEssayDailyLimit`、`aux*`、`skill*`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`parallelJudgeEnabled`、`perspectiveHintEnabled`、`backup*` 等。
+- **面板路由清单（24 个注册入口）**：`GET /api/lianxi/ops`（同源所有者只读审计与备份巡检）、`GET/POST /api/lianxi/ops/diagnostics`（同源所有者运行诊断读取与清零）、`GET /api/lianxi/status`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`POST /api/lianxi/secret`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/skill-evolution`、`GET/POST /api/lianxi/profiles`、`GET/POST /api/lianxi/memory-vault`、`POST /api/lianxi/studio`、`POST /api/lianxi/portable`、`GET /api/lianxi/painting`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/image-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
+- **SQLite 表全景（`SCHEMA_VERSION = 9`，共 35 张表）**：
   - 核心与事件：`meta`、`events`
-  - 记忆与向量：`nodes`、`vectors`、`profile_entries`
+  - 记忆、向量与档案：`nodes`、`vectors`、`profile_entries`（含用户/项目/自我与事件档案）
   - 事项、档案与来源：`memory_affairs`、`memory_archive`、`archive_terms`、`memory_settled`、`memory_sources`
   - 因果学习：`cause_evidence`、`cause_edges`
   - 经历、关系与表达：`experiences`、`observed_replies`、`quiet_sessions`、`contact_days`、`relationship_days`、`expression_pending`、`expression_feedback`
@@ -130,14 +144,14 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 ## 4. 创作与记忆隔离
 
-### 4.1 本子、画稿与逐幅确认
+### 4.1 本子、画稿、服务优先与本地补画
 
-随笔由鲢汐自己写，`engine/src/loop/essay.js` 受独立授权、原有日常额度和走神份额约束。本子不参加五层检索。状态帧只发数量，目录、正文、原图和任务由所有者按需读取。`lianxi_jot` 只在当前私聊追加想法或画稿。`lianxi_draw` 只调用本地画笔。两者均不能请求外部绘图。
+随笔由鲢汐自己写，`engine/src/loop/essay.js` 受独立授权（`autoEssayEnabled`）、配置时区每日篇数上限（`autoEssayDailyLimit`，默认 1，0 取消篇数限制仍受模型预算约束）、日常额度与 `muse` 份额约束；截断时在剩余时限与预算内最多重试 1 次，新消息入队立即打断。本子与画册不参加五层检索；「此刻 → 本子与画册」提供最新随笔与画作预览，目录、正文、原图和任务仅由所有者按需读取。`lianxi_jot` 只在当前私聊追加想法或画稿，`lianxi_draw` 只调用本地画笔。
 
-外部服务只接收鲢汐写下并由所有者确认的原稿。确认绑定版本、画幅、服务配置和上次请求，取消或失败后要重新查看画稿。任务落库后才发送。没有已签收作品的中断任务标为未知，不会自动重试。
+启用 `imageEnabled` 且服务配置完整时，`lianxi_paint` 为私聊默认首选绘图工具（自主走神作画也优先调用服务），无需逐张确认、可能计费，与 `lianxi_draw` 共用私聊每轮一幅名额。遇到额度不足、服务失败、超时或成品不可取且仍具权限与本地画笔时，由 `engine/src/artist/fallback.js` 按原画意受控本地补画，上游状态与本地回执分开记账；取消、撤权、参数非法、内容拦截与不安全地址绝不补画。原窗同一画意在结果未知、取消或保存异常后 10 分钟内禁止自动重提。网页原私聊回复下由签名 `turnPainting` 展示成品，不自动转发 QQ；若通过 `lianxi_jot` 先留画稿，仍在画室绑定版本、画幅、服务配置与上次请求由所有者点击绘制。
 
 ### 4.2 本地画师与署名
-- **离线笔触引擎**：支持 5 配色、3 画幅、3 背景、18 种笔触、1–36 层、`effort <= 100` 与 `0–100` 画布坐标，绝不接受路径、脚本或外链。
+- **离线笔触引擎与受控补画**：支持 5 配色、3 画幅、3 背景、18 种笔触、1–36 层、`effort <= 100` 与 `0–100` 画布坐标，绝不接受路径、脚本或外链；`artist/fallback.js` 仅从已验证画意提取有限画材生成合规本地计划。
 - **线程隔离**：`paint.js` 启动无环境变量（`env: {}`）、堆限制 `64 MB / 12 MB`、超时 `15 s` 的 `worker_threads` 渲染 PNG；全局单任务互斥。
 - **原创署名账本（`art-ledger.js`）**：格式 6 新增 `art_signing_key`、`art_drafts`、`art_intents` 三表，通过 HMAC-SHA256 签名链（`pageSeal` → `ticket` → 图片 SHA-256 `receipt`）核实原创作品与待审画稿；内部 Symbol `artistKey` 隔绝外部篡改。完整设计见 [STUDIO.md](STUDIO.md)。
 
@@ -147,14 +161,15 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 
 ### 4.4 跨模块约束
 
-- [协议适配](PROVIDERS.md)统一宿主与兼容接口的取消和错误边界。主动联系、睡眠和情绪判读沿用原有分桶。
-- [技能进化](SKILL-EVOLUTION.md)由同一私聊的三次明确纠正触发。可由主人审核，或在明确授权后由鲢汐对六类陪伴与做事方法自动回测和采纳。模型复盘须另行授权。默认每天共用 30 次，拒绝、撤回免费。
+- [协议适配](PROVIDERS.md)统一宿主与兼容接口的取消和错误边界。主动联系、睡眠和情绪判读沿用原有分桶；[辅助模型](AUX-MODEL.md)仅按用途授权，失败不自动转其他收费服务。
+- [技能进化](SKILL-EVOLUTION.md)由同一私聊的三次明确纠正触发。可由主人审核，或在明确授权后由鲢汐对六类陪伴与做事方法自动回测和采纳；支持暂缓草稿凭新反馈接替及自定义/恢复版本独立同题回测。模型复盘须另行授权。默认每天共用 30 次，拒绝、撤回免费。
 - [逐轮记忆条](TURN-MEMORY.md)按最终助手消息与回合绑定，只在内存保存受控编号。工作模式排队时以原会话和消息编号摘要保留范围，不缓存正文。
+- 运行诊断（`engine/src/core/diagnostics.js`）按自然日统计判读、主动联系、投递与随笔重试截断，仅同源所有者经 `/api/lianxi/ops/diagnostics` 可读可清，不保存原文、会话号或精确时刻。
 
 ## 5. 演进路线图与当前实证边界
 
 [单次请求](../../integrations/dsh/README.md)只改变模型当前收到的临时数组。用于重启的磁盘快照在 `core/watchdog.js` 中独立保存。按发布顺序选择快照，核对 SQLite 回执，缺块或来源不符时回退。复述、沉淀和因果整理各自批量提交本地同步写入，等待模型时不占用这些事务。
 
-- **离线验收**：双引擎必须逐字节一致。运行根目录全量测试和两套隔离宿主回声测试，按实际输出区分通过、失败和可选模型跳过。
-- **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站与主动联系送达回执闭环、真实付费模型下的 `judge`/`sleep-llm`/`spontaneous` 质量与成本采样、跨天大记忆量 soak 与 `scars`/`detours` 常数校准、线上实例 `<dataRoot>` 的 1.3→1.4（格式 3→4→5→6→7）停机备份与升级切换。
-- [当前待办](../TODO.md)与[原始路线图](ROADMAP-PROMPTS.md)分别记录验收状态和历史设计目标。
+- **离线与隔离实证（截至 `1.5.0-preview.9`）**：双引擎逐字节一致；根目录全量测试、两套 Node（22.13 / 24.24）隔离升级与回退演练、DSH 0.4 网页首次建档与模拟绘图/补画、订阅模型 30 题合成回测、上海真实午夜与 4 轮 120 虚拟日模拟均已实证留档，详见 [PREVIEW-1.5.0-9.md](PREVIEW-1.5.0-9.md) 与 [EVAL-AND-SOAK-REPORT.md](EVAL-AND-SOAK-REPORT.md)。
+- **尚未真实环境实证（严禁虚报）**：授权测试账号的网页 / QQ 真实入站、日常自主触发与语气闭环验收（P0-3，群测暂缓）、真实付费外部模型账单采样与跨多日实机 soak 及 `scars`/`detours` 常数校准（P1-6）、个人档案跨 Agent 共享设计与接入（P2-15）。
+- [当前待办](../TODO.md)与[路线图施工蓝图](ROADMAP-PROMPTS.md)分别记录最新验收状态与待办设计提示词。

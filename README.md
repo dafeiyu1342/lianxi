@@ -57,7 +57,7 @@
 
 *图中为离线演示数据。辅助模型的判读开关仅在示例中开启。*
 
-[本版验证与限制](docs/design/PREVIEW-1.5.0-7.md) · [上一版提速与授权说明](docs/design/PREVIEW-1.5.0-6.md) · [版本与分支](docs/design/BRANCH-STATUS.md)
+[preview.7 验证与限制](docs/design/PREVIEW-1.5.0-7.md) · [上一版提速与授权说明](docs/design/PREVIEW-1.5.0-6.md) · [版本与分支](docs/design/BRANCH-STATUS.md)
 
 ## 调整模型和预算
 
@@ -159,7 +159,7 @@
 - **破 200 条检索上限与双通道嵌入**：最近 200 条满额时自动按关键词、更正标签、受控字段与时间约定扩展检索；本地（默认 1024 维 `Xenova/bge-large-zh-v1.5`）与云端 OpenAI 兼容 `/embeddings` 并存热切换（含 `/api/lianxi/embed-test` 探活与独立加密密钥 `secret:embed`）。
 - **治理开关、滚动备份与热更新**：接通 `reviewEnabled`、`auditEnabled`、`encryptionEnabled`（AES-256-GCM）、每 12h 三格滚动全量备份与预算/意志力/分桶比例/时区热更新；入睡时清零 `awakeMs` 并以独立 `sleepDriveMs` 防止重启误醒。
 
-完整架构与契约见 [总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)。
+完整架构与契约见 [现行架构与数据契约](docs/design/ARCHITECTURE-v1.4.md)。
 
 **升级和恢复。** 引擎在启动、每日维护和备份前检查审计。所有者可以查看异常编号，停机后先在副本中试恢复。见[备份、审计和恢复](docs/INSTALL.md#审计检查和停机恢复)。
 
@@ -297,7 +297,7 @@ node scripts/memory-trace.mjs       # 回放待办、久未确认、结案、归
 
 ## 设计与来源
 
-- [现行总体设计方案 v1.4](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [路线图与验收条件](docs/design/ROADMAP-PROMPTS.md)。
+- [现行架构与数据契约](docs/design/ARCHITECTURE-v1.4.md)、[随笔与画作设计](docs/design/STUDIO.md)、[提示词与工具架构](docs/design/PROMPT-ARCHITECTURE.md)、[待办清单](docs/TODO.md)与 [路线图与验收条件](docs/design/ROADMAP-PROMPTS.md)。
 - [当前重构清单与迁移契约](docs/design/REFACTOR-v2.md)和[初始设计基线](docs/design/DESIGN-v1.1.md)。
 - 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
 - 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**

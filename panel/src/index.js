@@ -43,6 +43,7 @@ import { registerPaint } from './paint.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
+import { MAX_VIDEO_BYTES } from './custom-portrait.js'
 
 export { SECTION_NAME }
 export { registerOneBotTransport } from './nerve-delivery.js'
@@ -84,6 +85,19 @@ const integerRange = (min, max) => value =>
   Number.isInteger(value) && value >= min && value <= max ? null : `必须是 ${min}~${max} 的整数`
 const textLimit = max => value =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? null : `文本最长 ${max} 个字符，不能含控制字符`
+function companionNameError(value) {
+  if (typeof value !== 'string') return '名称必须是字符串'
+  if (value === '') return null
+  const trimmed = value.trim()
+  if (!trimmed || [...trimmed].length > 24 || !trimmed.isWellFormed() ||
+      /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}<>{}\[\]\\`'"@:：/]/u.test(value)) {
+    return '名称须为 1~24 个单行字符，不能含特殊符号或换行'
+  }
+  if (/https?:|www\.|file:|system|ignore|password|secret|token|api[-_]?key|sk-[a-z0-9_-]{4,}/iu.test(trimmed.normalize('NFKC'))) {
+    return '名称不能包含网址、密钥或系统指令字样'
+  }
+  return null
+}
 
 function timezoneError(value) {
   if (value === null) return null // 跟随系统时区
@@ -164,6 +178,7 @@ const AUX_RULES = {
 const OWNER_RULES = {
   ...AUX_RULES,
   ...MODEL_RULES,
+  companionName: companionNameError,
   modelJudgeEnabled: booleanError,
   parallelJudgeEnabled: booleanError,
   perspectiveHintEnabled: booleanError,
@@ -392,6 +407,26 @@ function readJsonBody(req, limit = 1024 * 1024) {
       if (!raw.trim()) return finish(null, null)
       try { finish(null, JSON.parse(raw)) } catch { finish(new Error('bad-json')) }
     })
+    req.on('error', (e) => finish(e instanceof Error ? e : new Error(String(e))))
+  })
+}
+
+function readRawBody(req, limit = MAX_VIDEO_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let done = false
+    const finish = (err, value) => { if (!done) { done = true; err ? reject(err) : resolve(value) } }
+    req.on('data', (c) => {
+      if (done) return
+      size += c.length
+      if (size > limit) {
+        try { req.destroy?.() } catch {}
+        return finish(new Error('too-large'))
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => finish(null, Buffer.concat(chunks)))
     req.on('error', (e) => finish(e instanceof Error ? e : new Error(String(e))))
   })
 }
@@ -1361,6 +1396,109 @@ export async function apply(ctx, config) {
     }), 'lianxi-panel: 立绘短片 ' + id)
   }
 
+  // 自定义形象（图片）与自定义状态动画（视频）管理：已登录可读列表，仅同源所有者可导入/绑定/删除。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      const store = engine.customPortraits
+      if (!store) return fail(503, 'unsupported')
+      if (req.method === 'GET') {
+        if (!sameOrigin(req)) return fail(403, 'forbidden')
+        return sendJson(res, 200, store.list())
+      }
+      if (req.method !== 'POST') return fail(405, 'method-not-allowed')
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      if (!jsonAction(req)) return fail(415, 'json-required')
+      let body
+      try { body = await readJsonBody(req, 8192) }
+      catch (err) { return fail(err?.message === 'too-large' ? 413 : 400, 'invalid-input') }
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'invalid-input')
+      let result
+      try {
+        if (body.action === 'select') result = store.select(body.id ?? null)
+        else if (body.action === 'bind') result = store.bind(body.slot, body.id ?? null)
+        else if (body.action === 'avatar') result = store.setAvatar(body.id ?? null)
+        else if (body.action === 'rename') result = store.rename(body.id, body.name)
+        else if (body.action === 'delete') result = body.confirmed === true ? store.remove(body.id) : { ok: false, reason: 'invalid-input' }
+        else return fail(400, 'invalid-input')
+      } catch { return fail(500, 'storage-error') }
+      if (!result.ok) {
+        const code = result.reason === 'not-found' ? 404 : result.reason === 'limit' ? 409 : 400
+        return sendJson(res, code, result)
+      }
+      publishChange('custom-portraits')
+      return sendJson(res, 200, result)
+    },
+  }), 'lianxi-panel: 自定义形象管理路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits/upload`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      if (req.method !== 'POST') return fail(405, 'method-not-allowed')
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      const store = engine.customPortraits
+      if (!store) return fail(503, 'unsupported')
+      let params
+      try { params = new URL(req.url ?? '', 'http://127.0.0.1').searchParams }
+      catch { return fail(400, 'invalid-input') }
+      let bytes
+      try { bytes = await readRawBody(req, MAX_VIDEO_BYTES) }
+      catch (err) { return fail(err?.message === 'too-large' ? 413 : 400, err?.message === 'too-large' ? 'too-large' : 'invalid-input') }
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      let result
+      try {
+        if (params.get('role') === 'poster') {
+          result = store.setPoster(params.get('id'), bytes)
+        } else {
+          result = store.upload({
+            bytes,
+            name: params.get('name') || '',
+            bindSlot: params.get('slot') || null,
+            activate: params.get('activate') === '1',
+            setAvatar: params.get('avatar') === '1',
+          })
+        }
+      } catch { return fail(500, 'storage-error') }
+      if (!result.ok) {
+        const code = result.reason === 'too-large' ? 413
+          : result.reason === 'unsupported-media' ? 415
+          : result.reason === 'limit' ? 409
+          : result.reason === 'not-found' ? 404 : 400
+        return sendJson(res, code, result)
+      }
+      publishChange('custom-portraits')
+      return sendJson(res, 200, result)
+    },
+  }), 'lianxi-panel: 自定义形象上传路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits/media`,
+    auth: 'required',
+    resource: async (request) => {
+      const store = engine.customPortraits
+      if (!store) return json({ ok: false, reason: 'unsupported' }, 503)
+      let ids, posters
+      try {
+        const url = new URL(request?.url ?? '', 'http://127.0.0.1')
+        ids = url.searchParams.getAll('id')
+        posters = url.searchParams.getAll('poster')
+      } catch { return json({ ok: false, reason: 'invalid-id' }, 400) }
+      if (ids.length !== 1) return json({ ok: false, reason: 'invalid-id' }, 400)
+      if (posters.length > 1 || (posters.length === 1 && posters[0] !== '1')) {
+        return json({ ok: false, reason: 'invalid-poster' }, 400)
+      }
+      return store.serveMedia(request, ids[0], posters[0] === '1')
+    },
+  }), 'lianxi-panel: 自定义形象媒体路由')
+
   // 立绘原图（只读）：同源鉴权，按稳定的白名单编号读取包内原图。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -1446,6 +1584,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
     const value = patch[key]
     const message = rules[key](value, engine.brain.config)
     if (message) invalid.push({ field: key, message })
+    else if (key === 'companionName') clean[key] = value.trim() || '鲢汐'
     else clean[key] = key === 'bucketShares' ? mergedShares(value, engine.brain.config.bucketShares) : value
   }
   if (invalid.length) return fail(400, 'invalid-values', { fields: invalid, message: invalid.map(i => i.message).join('；') })

@@ -27,7 +27,10 @@ import { previousFact, markReplaced, correctionInfo, cuesFor, superseded } from 
 import { createTunnel } from '../memory/tunnel.js'
 import { createNotebook } from '../memory/notebook.js'
 import { createStudio } from './studio.js'
-import { creationQuery } from './creation-summary.js'
+import { creationQuery as rawCreationQuery } from './creation-summary.js'
+import { detectBedtime as rawDetectBedtime } from './bedtime.js'
+import { companionNameOf } from './companion-name.js'
+import { createSelfWriter } from '../self/self-writer.js'
 import { createArtist } from '../artist/paint.js'
 import { createEssayWriter } from '../loop/essay.js'
 import { createPaintings } from '../memory/paintings.js'
@@ -324,7 +327,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
   })
 
-  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods,feedbackHistory:skills.feedbackHistory,psyche,self,emotion})
+  const selfWriter=createSelfWriter({config,model,llm,now})
+  const profiles=createProfiles({store,config,memory,audit,now,methods:skills.methods,feedbackHistory:skills.feedbackHistory,psyche,self,emotion,selfWriter})
+  const creationQuery=text=>rawCreationQuery(text,companionNameOf(config))
+  const detectBedtime=text=>rawDetectBedtime(text,companionNameOf(config))
 
   const queuedInputs = new Set()
   const activeTurns = new Map()
@@ -1554,6 +1560,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         // 内循环开关（设置 museEnabled）：关着不再自主走神，只被动响应用户
         artist.muse()
         if (config.autoEssayEnabled===true) void writer.muse().catch(()=>console.warn('[essay] 自主随笔未完成'))
+        void profiles.autoSelfWrite?.(lifetime.signal).catch(()=>{})
         const mused = novelty ? muse(null, { novelty: true }) : muse(null)
         if (mused) loop.boredom.relief()
         loop.rest(mused ? 30 * (5 / 30) ** loop.status().restless : 5)   // 走神的节奏由心绪长出来：平静 30 分钟一次，最乱 5 分钟
@@ -2037,7 +2044,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     revokeSpeak:speech.revokeSpeak,beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,
     continuityHint,revokeContinuity:continuity.revoke,clearContinuityEvidence:continuity.clearEvidence,
-    creationQuery,creationHint,revokeCreationReferences,
+    creationQuery,creationHint,revokeCreationReferences,detectBedtime,companionName:()=>companionNameOf(config),
     turnMemory:turnMemory.view,profiles,profileHint,referencePermit,revokeReferences,canReference,
     cognition, sleep, psyche, voice, voicePrompt: () => voice.prompt(psyche.closeness()), self, learn, get embedder() { return embeddings() }, cause, retention, noteReply, noteTool, noteWork, noteAgency, reachOut, consequence, canSpeak, enqueueSpeak, speakIntent, pendingSpeak, putDownSpeak, acceptSpeak, willpower, rollingBackup, receive, interact, tickAll, sleepCycle, maybeSleep, maybeDeepTidy, goToSleep, wakeUp, forceAsleep, satisfyWant, reflectSelf, recall, hear, drift, recaller, feel, search, secretState, saveSecret, mainKeyFor, secretFor, bindPendingSecrets, syncSecretEncryption: (enabled = config.encryptionEnabled === true) => syncSecretEncryption(store, { enabled: enabled === true, dataRoot: root }),
   }

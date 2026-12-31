@@ -3,7 +3,9 @@ import { contactWindow } from '../core/outreach.js'
 import { createProfileStore } from './profile-store.js'
 import { createProfileSources } from './profile-sources.js'
 import { safeProfileText, profileQuery, suggestProfile } from './profile-fields.js'
-import { DEFAULT_SELF, selfPortrait } from '../self/portrait.js'
+import { DEFAULT_SELF, SELF_EDITABLE_FIELDS, defaultSelfFor, deriveSelfBlanks, selfPortrait } from '../self/portrait.js'
+import { companionNameOf } from '../core/companion-name.js'
+import { dayKey } from '../core/day.js'
 import { getMeta, setMeta } from '../core/store.js'
 import { createEventProfiles } from './event-profiles.js'
 
@@ -13,7 +15,9 @@ const fail=reason=>({ok:false,reason})
 const target=(scope,kind)=>kind==='self'?'local':scope
 const token=value=>typeof value==='string' && /^[a-f0-9]{64}$/u.test(value)
 const setupKey='profiles:setup:self:v1'
-const editable=new Set(DEFAULT_SELF.slice(1).map(x=>x.field))
+const blankKey='profiles:self:blank:v1'
+const autoWriteDayKey='profiles:self:autowrite:day'
+const editable=new Set(SELF_EDITABLE_FIELDS)
 const selection=(scope,kind)=>kinds.has(kind) && (scope==='local' || token(scope))
 const nameOf=text=>text.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
 // 同一对象的喜欢与不喜欢互斥。不同对象的喜好可以并存。
@@ -34,13 +38,23 @@ function inputError(body) {
   if (action==='setup') {
     const {fields}=body
     if (kind!=='self' || scope!=='local' || !token(version) || Object.keys(body).length!==5 ||
-        !Array.isArray(fields) || ![0,editable.size].includes(fields.length)) return 'invalid-input'
+        !Array.isArray(fields) || fields.length>editable.size) return 'invalid-input'
     const seen=new Set()
     for (const entry of fields) {
       if (!entry || !editable.has(entry.field) || seen.has(entry.field) || Object.keys(entry).length!==2 ||
-          !valid(entry.value,240)) return 'invalid-input'
-      if (!safeProfileText(entry.value)) return 'unsafe'
+          typeof entry.value!=='string') return 'invalid-input'
+      const trimmed=entry.value.trim()
+      if (trimmed) {
+        if (!valid(entry.value,240)) return 'invalid-input'
+        if (!safeProfileText(entry.value)) return 'unsafe'
+      } else if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(entry.value)) return 'invalid-input'
       seen.add(entry.field)
+    }
+    return null
+  }
+  if (action==='self-write') {
+    if (kind!=='self' || scope!=='local' || !token(version) || body.confirmed!==true || Object.keys(body).length!==5) {
+      return 'invalid-input'
     }
     return null
   }
@@ -70,7 +84,7 @@ function inputError(body) {
   return Object.keys(body).length===keys.length && keys.every(k=>Object.hasOwn(body,k)) ? null : 'invalid-input'
 }
 
-export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion}) {
+export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion,selfWriter}) {
   const book=createProfileStore(store,audit)
   const sources=createProfileSources({store,memory,config,book})
   const events=createEventProfiles({store,book,config,sources,self,feedbackHistory})
@@ -80,13 +94,39 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     "AND json_extract(payload,'$.state')='active' AND json_type(payload,'$.note')='object' LIMIT 1")
   const setupPending=()=>getMeta(store,setupKey)===null && !hasSelf.get()
 
+  function readBlanks() {
+    const raw=getMeta(store,blankKey)
+    if (!raw) return []
+    try {
+      const parsed=JSON.parse(raw)
+      if (!Array.isArray(parsed)) return []
+      return [...new Set(parsed.filter(f=>editable.has(f)))]
+    } catch { return [] }
+  }
+  function writeBlanks(list) {
+    const next=[...new Set(list.filter(f=>editable.has(f)))]
+    if (next.length) setMeta(store,blankKey,JSON.stringify(next))
+    else store.prepare('DELETE FROM meta WHERE key=?').run(blankKey)
+  }
+
   function identity(active) {
-    const fields=DEFAULT_SELF.map(({field,value})=>{
+    const who=companionNameOf(config)
+    const defaults=defaultSelfFor(who)
+    const blanks=new Set(readBlanks())
+    const fields=defaults.map(({field,value})=>{
+      if (!editable.has(field)) return {field,value}
       const card=active.get(slot({field,project:null}))
-      return {field,value:editable.has(field) && card?.row.note ? card.item.value : value}
+      if (card?.row.note) return {field,value:card.item.value}
+      if (blanks.has(field)) return {field,value:''}
+      return {field,value}
     })
-    return {setup:{pending:setupPending(),fields},
-      portrait:[...fields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)]}
+    const blankFields=fields.filter(f=>editable.has(f.field) && !f.value).map(f=>f.field)
+    const visibleFields=fields.filter(f=>f.value)
+    return {
+      companionName:who,
+      setup:{pending:setupPending(),fields,blankFields,canSelfWrite:blankFields.length>0},
+      portrait:[...visibleFields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)],
+    }
   }
 
   // 只碰已确认且相关的字段。纠正一旦出现便撤掉旧许可，不靠短期的可见列表记住这一决定。
@@ -147,7 +187,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
       const fields=row.note || evidence.fields
       const {id,state,pinned,cite,updatedAt,revision}=row
       const item={id,...fields,state,pinned,cite,updatedAt,revision,paused:(!!row.notice || row.paused===true) && state==='active',
-        origin:row.note ? (row.proof?'edited':'owner') : evidence.source.origin,
+        origin:row.selfWritten===true ? 'reflection' : row.note ? (row.proof?'edited':'owner') : evidence.source.origin,
         hasSource:!!row.proof,canCite:kind!=='self' && !!session && state==='active'}
       const card={row,item,source:evidence?.source}
       cards.set(id,card)
@@ -176,7 +216,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
       include({id:proof.hash,state:'pending',proof,pinned:false,cite:false,updatedAt:source.at,revision:0},evidence)
     }
     const version=book.sign(['profile-view',scope,kind,book.version(partition,kind),Array.from(cards.values(),c=>[c.row.id,c.row.revision,c.row.proof?.hash]),
-      ...(kind==='self'?[getMeta(store,setupKey)]:[])])
+      ...(kind==='self'?[getMeta(store,setupKey),getMeta(store,blankKey),companionNameOf(config)]:[])])
     return {cards,active,version}
   }
 
@@ -209,16 +249,27 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     }
     function shelve(row) {save('archive',{...row,state:'archived',pinned:false,cite:false})}
     if (action==='setup') {
-      // 只写主人改过的字段，其他值沿用默认档案。旧版可在历史中查看。
+      // 允许留空（空串记入 blank 集合待角色自写，旧版归档到历史）；只写主人改过的字段，未传字段保持原状。
       const current=identity(active).setup.fields
+      const blanks=new Set(readBlanks())
       for (const {field,value} of body.fields) {
-        const note={project:null,field,value:value.trim()}
-        if (current.find(x=>x.field===field).value===note.value) continue
+        const trimmed=value.trim()
+        const existing=current.find(x=>x.field===field)
+        if (!trimmed) {
+          const prior=active.get(slot({project:null,field,value:''}))
+          if (prior) shelve(prior.row)
+          blanks.add(field)
+          continue
+        }
+        blanks.delete(field)
+        const note={project:null,field,value:trimmed}
+        if (existing?.value===note.value) continue
         const prior=active.get(slot(note))
         if (prior) shelve(prior.row)
         save('setup',{id:randomUUID(),revision:0,note,state:'active',confirmedAt:at,confirmedThrough:null,
           slot:slotKey(note),fingerprint:fingerprint(note),pinned:false,cite:false})
       }
+      writeBlanks([...blanks])
       if (getMeta(store,setupKey)===null) {
         const receipt=audit.record('profile_setup_complete',{force:true,payload:{actor:'owner'}})
         if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
@@ -245,7 +296,11 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
         ? {id:randomUUID(),note:next,revision:0,...(card?.row.proof?{proof:card.row.proof}:{})}
         : {...card.row,id:card.row.state==='pending'?randomUUID():id}
       save(action,{...row,state:'active',confirmedAt:at,confirmedThrough:sources.cursor(session),
-        slot:slotKey(next),fingerprint:fingerprint(next),notice:null,paused:false,pinned:card?.item.pinned===true,cite:false})
+        slot:slotKey(next),fingerprint:fingerprint(next),notice:null,paused:false,pinned:card?.item.pinned===true,cite:false,selfWritten:false})
+      if (kind==='self' && editable.has(next.field)) {
+        const blanks=readBlanks().filter(f=>f!==next.field)
+        writeBlanks(blanks)
+      }
     } else if (action==='archive') shelve(card.row)
     else if (action==='remove') {
       const {id,revision,proof}=card.row
@@ -265,10 +320,94 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     if (!owner(peer)) return fail('forbidden')
     const reason=inputError(body)
     if (reason) return fail(reason)
+    if (body.action==='self-write') return fail('invalid-input')
     return memory.transaction(()=>{
       const choice=sources.scopes().get(body.scope)
       return choice ? apply(body,choice.session) : fail('not-found')
     })
+  }
+
+  // 仅写入当前仍处于留空集合且未被主人填写的自我档案字段，绝不覆盖主人已有设定。
+  function commitSelfWritten(entries) {
+    if (!Array.isArray(entries) || !entries.length) return 0
+    return memory.transaction(()=>{
+      if (!audit.verify().ok) return 0
+      const {active}=collect('local','self',null)
+      const blanks=new Set(readBlanks())
+      const at=now()
+      let written=0
+      for (const {field,value} of entries) {
+        if (!editable.has(field) || !blanks.has(field)) continue
+        const trimmed=typeof value==='string' ? value.trim() : ''
+        if (!trimmed || !safeProfileText(trimmed)) continue
+        if (active.has(slot({project:null,field,value:trimmed}))) {
+          blanks.delete(field)
+          continue
+        }
+        const note={project:null,field,value:trimmed}
+        book.write('local','self','self_write',{
+          id:randomUUID(),revision:1,note,state:'active',confirmedAt:at,confirmedThrough:null,
+          slot:slotKey(note),fingerprint:fingerprint(note),pinned:false,cite:false,selfWritten:true,updatedAt:at,
+        })
+        blanks.delete(field)
+        written++
+      }
+      if (written) {
+        writeBlanks([...blanks])
+        if (!audit.verify().ok) throw Error('profile-audit')
+      }
+      return written
+    })
+  }
+
+  function fillOfflineBlanks() {
+    if (!readBlanks().length) return 0
+    return commitSelfWritten(deriveSelfBlanks({psyche,self,emotion,config}))
+  }
+
+  async function selfWrite(body,peer) {
+    if (!owner(peer)) return fail('forbidden')
+    const reason=inputError(body)
+    if (reason || body?.action!=='self-write') return fail(reason || 'invalid-input')
+    const current=collect('local','self',null)
+    if (current.version!==body.version) return fail('stale')
+    if (!audit.verify().ok) return fail('audit')
+    const info=identity(current.active)
+    const blankFields=info.setup.blankFields
+    if (!blankFields.length) return fail('unchanged')
+    const existing=info.setup.fields.filter(f=>editable.has(f.field) && !f.blank && f.value)
+    const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
+    let result=selfWriter ? await selfWriter.compose({blankFields,existing,traits,signal:peer.signal,auto:false}) : fail('not-connected')
+    if (!result.ok && ['not-connected','unavailable','disabled'].includes(result.reason)) {
+      const offline=deriveSelfBlanks({psyche,self,emotion,config}).filter(e=>blankFields.includes(e.field))
+      if (offline.length) result={ok:true,entries:offline}
+    }
+    if (!result.ok) return fail(result.reason)
+    if (!owner(peer)) return fail('forbidden')
+    const after=collect('local','self',null)
+    if (after.version!==body.version) return fail('stale')
+    const written=commitSelfWritten(result.entries)
+    if (!written) return fail('unchanged')
+    return snapshot('local','self',null)
+  }
+
+  async function autoSelfWrite(signal) {
+    if (!selfWriter || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
+        config.workModeEnabled===true || config.auditEnabled!==true) return {ok:false,reason:'disabled'}
+    const blanks=readBlanks()
+    if (!blanks.length) return {ok:false,reason:'unchanged'}
+    const today=dayKey(now(),config.timezone)
+    if (getMeta(store,autoWriteDayKey)===today) return {ok:false,reason:'limit'}
+    const current=collect('local','self',null)
+    const info=identity(current.active)
+    if (!info.setup.blankFields.length) return {ok:false,reason:'unchanged'}
+    setMeta(store,autoWriteDayKey,today)
+    const existing=info.setup.fields.filter(f=>editable.has(f.field) && !f.blank && f.value)
+    const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
+    const result=await selfWriter.compose({blankFields:info.setup.blankFields,existing,traits,signal,auto:true})
+    if (!result.ok) return result
+    const written=commitSelfWritten(result.entries)
+    return written ? {ok:true,written} : {ok:false,reason:'unchanged'}
   }
 
   const versionOf=(windowId,kind)=>book.version(target(sources.scopeOf(windowId),kind),kind)
@@ -299,5 +438,5 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     }
     return {ok:true,items}
   }
-  return {scopes,view,act,reference,versionOf,observe,revokeCorrected,localCards,setupPending,reflectEvents:events.reflect}
+  return {scopes,view,act,selfWrite,autoSelfWrite,fillOfflineBlanks,reference,versionOf,observe,revokeCorrected,localCards,setupPending,reflectEvents:events.reflect}
 }

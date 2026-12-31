@@ -1,7 +1,8 @@
 // 只向同源所有者提供。正文不放进 URL、通用状态或通知。
 const statuses = new Map([
-  ['stale',409],['conflict',409],['unchanged',409],['audit',409],['limit',409],
+  ['stale',409],['conflict',409],['unchanged',409],['audit',409],['limit',409],['busy',409],['disabled',409],
   ['invalid-input',400],['unsafe',400],['not-found',404],['forbidden',403],
+  ['budget',429],['bad-response',502],['not-connected',503],['unavailable',503],['timeout',504],['cancelled',499],
 ])
 
 export function registerProfiles(ctx,{engine,apiBase,owner,sameOrigin,jsonAction,readJsonBody,sendJson,publishChange}) {
@@ -27,7 +28,10 @@ export function registerProfiles(ctx,{engine,apiBase,owner,sameOrigin,jsonAction
       }
       let result
       try {
-        result=req.method==='POST' ? book.act(body,peer)
+        result=req.method==='POST'
+          ? (body?.action==='self-write'
+              ? (typeof book.selfWrite==='function' ? await book.selfWrite(body,peer) : {ok:false,reason:'unsupported'})
+              : book.act(body,peer))
           : params.size ? book.view(params.get('scope'),params.get('kind'),peer) : book.scopes(peer)
       } catch { return fail(500,'storage-error') }
       if (!result.ok) {

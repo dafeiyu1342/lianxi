@@ -14,6 +14,7 @@ import { DEFAULT_CHAT_ENDPOINT } from './chat.js'
 import { secretOrigin } from './secret-origin.js'
 
 export const DEFAULT_CONFIG = {
+  companionName: '鲢汐',         // 陪伴角色显示与自称名称（1–24 字，留空默认「鲢汐」）
   engineEnabled: true,
   museEnabled: true,
   speakEnabled: true,

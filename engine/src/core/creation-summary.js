@@ -2,16 +2,20 @@
 import {createHmac} from 'node:crypto'
 import {contactWindow} from './outreach.js'
 import {ymdIn} from './tz.js'
+import {DEFAULT_COMPANION_NAME,companionNameOf,escapeRegExp,normalizeCompanionName} from './companion-name.js'
 
 const questions = [
   ['painting', /^画(?:了|过)(?:几|多少)(?:幅|张)画$/u, /^(?:画了(?:什么画?|哪些画)|的画有哪些)$/u],
   ['note', /^写(?:了|过)(?:几|多少)篇随笔$/u, /^(?:写了(?:什么(?:随笔)?|哪些随笔)|的随笔有哪些)$/u],
   ['both', /^(?:完成了|创作了|有)(?:几件|多少件?)作品$/u, /^(?:(?:创作了|完成了)(?:什么|哪些)作品|有哪些作品|的作品有哪些)$/u],
 ]
+const defaultAsk=/^(?:鲢汐[，,]?)?你(?:自己)?(今天|最近|一共|总共)?(.+?)(?:呢)?[?？。]?$/u
 
-export function creationQuery(text) {
+export function creationQuery(text, name=DEFAULT_COMPANION_NAME) {
   if (typeof text!=='string' || text.length>48) return null
-  const match=/^(?:鲢汐[，,]?)?你(?:自己)?(今天|最近|一共|总共)?(.+?)(?:呢)?[?？。]?$/u.exec(text.trim())
+  const who=normalizeCompanionName(name)
+  const re=who===DEFAULT_COMPANION_NAME ? defaultAsk : new RegExp(`^(?:${escapeRegExp(who)}[，,]?)?你(?:自己)?(今天|最近|一共|总共)?(.+?)(?:呢)?[?？。]?$`,'u')
+  const match=re.exec(text.trim())
   if (!match) return null
   const [,when,ask]=match
   const period=when==='今天'?'今天':when==='最近'?'近七天':'累计'
@@ -45,7 +49,7 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
   }
 
   function summary(windowId,text,config) {
-    const query=creationQuery(text)
+    const query=creationQuery(text,companionNameOf(config))
     if (!query || !contactWindow(windowId) || config?.engineEnabled!==true || config.stateInjectEnabled!==true ||
         config.auditEnabled!==true || config.workModeEnabled!==false) return null
     const scope=prefix(windowId), at=now(), today=day(at,config.timezone)

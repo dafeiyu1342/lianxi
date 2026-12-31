@@ -2,6 +2,7 @@
 import {randomInt} from 'node:crypto'
 import {parseSkillAnswer} from './skill-mentor.js'
 import {exactKeys,methodField,validMethod,selectMethod,methodHint,normalize as normalizePhrase} from './skill-method.js'
+import {companionNameOf} from './companion-name.js'
 
 const replyKey=s=>s.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase()
 const bad=()=>{throw Error('bad-response')}
@@ -26,8 +27,9 @@ export function writingModel({llm,config,signal,valid}) {
 
   async function generate(row,instruction) {
     const prior=row.draft?.value ?? row.active?.value
+    const who=companionNameOf(config)
     const value=await request('draft',
-      '你是鲢汐。按要求写一个能反复使用的陪伴或做事方法。只描述怎样组织回答，不虚构事实或替人执行。保留仍适用的旧要求，修正没有通过的用例。'+
+      `你是${who}。按要求写一个能反复使用的陪伴或做事方法。只描述怎样组织回答，不虚构事实或替人执行。保留仍适用的旧要求，修正没有通过的用例。`+
       '输出 {"title":"名称","triggers":["用户会说的短语"],"method":"具体做法","exceptions":["本轮应让路的短语"],"cases":[{"input":"模拟输入","apply":true,"check":"判断标准"}]}。'+
       '名称限32字，做法支持分步的 Markdown 正文，限1200字，简洁优先。短语2至32字，按字面匹配，不写正则。给出两到三题，含能命中的正常题和不该介入的反例。保留旧题和例外，不得通过改题降低难度。输入限120字，判断标准限100字。不要写人名、身份、凭据、网址或工具。',
       {instruction,current:row.active?.value,previous:row.draft?.value,
@@ -57,7 +59,8 @@ export function writingModel({llm,config,signal,valid}) {
         if (hit && hit.id!==row.id) throw Error('related-changed')
         return hit?{input,hint:methodHint(hit.active.value)}:{input}
       })
-      const answer=await request('answer','作为鲢汐分别回答各道模拟输入。每题独立，仅参考该题给出的表达建议。每条不超过120字。按顺序输出 {"answers":["答复"]}。',
+      const who=companionNameOf(config)
+      const answer=await request('answer',`作为${who}分别回答各道模拟输入。每题独立，仅参考该题给出的表达建议。每条不超过120字。按顺序输出 {"answers":["答复"]}。`,
         {cases:questions},3-answers.length)
       if (!exactKeys(answer,['answers']) || !Array.isArray(answer.answers) || answer.answers.length!==cases.length ||
           answer.answers.some(text=>!methodField(text,120,true) || !replyKey(text) || /评分|裁判|评委|盲判|候选|基线|判为/u.test(text))) bad()

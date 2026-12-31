@@ -1,4 +1,5 @@
 import {CARE,HABITS} from '../emotion/psyche.js'
+import {DEFAULT_COMPANION_NAME,companionNameOf,normalizeCompanionName} from '../core/companion-name.js'
 
 // 首装时的可编辑底稿。形象取自原画，偏好取自 imagine 的水景与随笔主题。
 export const DEFAULT_SELF=Object.freeze([
@@ -8,6 +9,17 @@ export const DEFAULT_SELF=Object.freeze([
   {field:'偏好',value:'画画时，我偏爱水面的光，尤其是月色下的一叶小舟。'},
   {field:'习惯',value:'有了想留住的小念头，我会把它写进《随想》。'},
 ].map(Object.freeze))
+
+export const SELF_EDITABLE_FIELDS=Object.freeze(DEFAULT_SELF.slice(1).map(x=>x.field))
+
+export function defaultSelfFor(name) {
+  const who=normalizeCompanionName(name)
+  if (who===DEFAULT_COMPANION_NAME) return [...DEFAULT_SELF]
+  return [
+    Object.freeze({field:'身份',value:`我是${who}，想在一次次交谈里慢慢认识彼此。`}),
+    ...DEFAULT_SELF.slice(1),
+  ]
+}
 
 // 只按引擎定义的动作标签选句。频率能说明习惯，不能证明对方的偏好或操作成功。
 const length={
@@ -24,7 +36,7 @@ const practice={
 }
 
 export function selfPortrait({psyche,self,emotion,config}) {
-  const result=[...DEFAULT_SELF]
+  const result=defaultSelfFor(companionNameOf(config))
   const add=(field,value)=>result.push({field,value})
   const habits=psyche.habits()
   for (const [field,words] of [['说话倾向',length],['交流方式',manner],['常用做法',practice]]) {
@@ -46,4 +58,18 @@ export function selfPortrait({psyche,self,emotion,config}) {
     add('记忆判断',know.bias>0?'我有时会低估自己记得的事。':'我有时会把熟悉感当成记得，还需要再核对。')
   }
   return result
+}
+
+// 离线自然成长：当主人把自我档案字段留空，且已有足够无私聊行为依据时，生成可写入对应槽位的首人称描述。
+export function deriveSelfBlanks({psyche,self,emotion,config}) {
+  const traits=selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)
+  const byField=new Map(traits.map(t=>[t.field,t.value]))
+  const out=[]
+  const personality=[byField.get('交流方式'),byField.get('自我调整')].filter(Boolean).join('')
+  if (personality) out.push({field:'性格',value:personality})
+  const preference=[byField.get('在意'),byField.get('创作经历')].filter(Boolean).join('')
+  if (preference) out.push({field:'偏好',value:preference})
+  const habit=[byField.get('说话倾向'),byField.get('常用做法')].filter(Boolean).join('')
+  if (habit) out.push({field:'习惯',value:habit})
+  return out
 }

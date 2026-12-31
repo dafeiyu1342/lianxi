@@ -4,6 +4,7 @@ import {contactWindow} from './outreach.js'
 import {hourIn} from './tz.js'
 import {memoryMetadata,localWork} from '../memory/memory.js'
 import {sourceText,validSource} from '../memory/reply.js'
+import {DEFAULT_COMPANION_NAME,companionNameOf,escapeRegExp,normalizeCompanionName} from './companion-name.js'
 
 const HOUR=3600e3
 const welcome='Welcome them back warmly. No time estimates, guesses, reminders or follow-up questions.'
@@ -13,10 +14,15 @@ const update='Acknowledge their update gently. No guesses, probing, reminders or
 const greeting=/^(?:鲢汐[，, ]*)?(?:我(?:又)?(?:回来|来)(?:了|啦|咯)|好久不见|嗨|哈[喽啰]|你好|早(?:上好|安)|晚上好|午安)(?:呀|啊|啦)?[！!。~～]*$/u
 const progress=/^(?:我(?:来|想和你|想跟你)报个近况|(?:我(?:最近|这阵子|这几天)|(?:最近|这阵子|这几天)我)(?:过得)?(?:还好|挺好|不错|挺顺利)|(?:上次|之前)(?:说的|提到的)?那件事(?:终于)?(?:有结果了|办好了|解决了)|我(?:终于|刚)?忙完了)(?:呀|啊|啦)?[！!。~～]*$/u
 const daily=/^(?:我(?:最近|这几天|这阵子|今天|这段时间)?(?:(?:一直在|刚|正在|在|准备|打算|刚开始|开始)?(?:练琴|看书|读书|画画|学画画|拼拼图|学吉他|练吉他|学做饭|去散步|做饭|种花|养花|出门|回家)|(?:有点|比较|挺)?忙)|我先去忙了|回头聊|下次见|明天见|晚安)(?:了|啦|呀|啊)?[！!。~～]*$/u
-function intent(text) {
+function greetingPattern(name) {
+  const who=normalizeCompanionName(name)
+  if (who===DEFAULT_COMPANION_NAME) return greeting
+  return new RegExp(`^(?:${escapeRegExp(who)}[，, ]*)?(?:我(?:又)?(?:回来|来)(?:了|啦|咯)|好久不见|嗨|哈[喽啰]|你好|早(?:上好|安)|晚上好|午安)(?:呀|啊|啦)?[！!。~～]*$`,'u')
+}
+function intent(text,name=DEFAULT_COMPANION_NAME) {
   if (typeof text!=='string' || text.length>48) return null
   const line=text.trim()
-  if (greeting.test(line)) return welcome
+  if (greetingPattern(name).test(line)) return welcome
   if (progress.test(line)) return update
   return null
 }
@@ -49,7 +55,7 @@ export function createContinuity({store,config,experience,memory,now}) {
       outsideQuiet(config,at) && !experience.quiet(id)
   }
   function capture(id,text,at) {
-    const hint=intent(text)
+    const hint=intent(text,companionNameOf(config))
     if (!hint && (typeof text!=='string' || text.length>48 || !daily.test(text.trim()))) return null
     if (at===undefined) at=now()
     if (!permitted(id,at)) return null
@@ -87,10 +93,11 @@ export function createContinuity({store,config,experience,memory,now}) {
     // 入队时间只管许可有效期。两端都用真正的收件时间，避免队列等待跨过时间边界。
     const previous=current && receipt.get(revision,scope)
     const gap=previous && current.at-previous.at
+    const who=companionNameOf(config)
     if (previous && Number.isSafeInteger(gap) && (hint===welcome ? gap>=72*HOUR : gap>=2*HOUR && gap<=7*24*HOUR) &&
-        current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current))===hint) {
+        current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current),who)===hint) {
       const prior=original(id,previous)
-      if (prior && prior.length<=48 && (daily.test(prior) || (hint===welcome && intent(prior)))) {
+      if (prior && prior.length<=48 && (daily.test(prior) || (hint===welcome && intent(prior,who)))) {
         onOffer(()=>grants.delete(ticket))
         return hint
       }

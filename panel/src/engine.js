@@ -16,6 +16,7 @@ import { join, dirname } from 'node:path'
 import { randomInt } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createCustomPortraits } from './custom-portrait.js'
 
 /** 引擎入口文件的相对路径。 */
 const ENGINE_ENTRY = 'src/index.js'
@@ -30,6 +31,7 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
 const AUX_KEYS = ['auxHostProvider','auxModel','auxMaxTokens','auxJudgeEnabled','auxSleepEnabled','auxJudgeLimit','auxSleepLimit']
 const AUDIT_FIELDS = [
   ...AUX_KEYS,
+  'companionName',
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
   'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'autoEssayDailyLimit', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
@@ -174,6 +176,12 @@ function statusConfig(config) {
     'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
+  if (typeof visible.companionName === 'string') {
+    const trimmed = visible.companionName.trim()
+    if (trimmed && [...trimmed].length <= 24 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>{}\[\]\\`'"@:：/]/u.test(visible.companionName)) {
+      safe.companionName = trimmed
+    }
+  }
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
     if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
   }
@@ -556,6 +564,8 @@ export class EngineHost {
         if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(new URL(configUrl))) throw error
         this.configModule = null
       }
+      const resolvedRoot = this.dataRoot || this.configModule?.defaultDataRoot?.()
+      this.customPortraits = resolvedRoot ? createCustomPortraits({ dataRoot: resolvedRoot }) : null
 
       // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
       try {
@@ -618,6 +628,7 @@ export class EngineHost {
     if (view.paintings && typeof this.brain.studio?.drawing==='boolean') view.paintings.drawing=this.brain.studio.drawing
     return { ...view, configRevision:this.configRevision, studio:!!this.brain.studio,
       selfProfileSetup:this.brain.profiles?.setupPending?.(),
+      customPortraits:this.customPortraits?.summary() ?? null,
       auxUsage:this.brain.llm?.auxUsage?.(), skillRevision:this.brain.skillEvolution?.sequence }
   }
 
@@ -721,6 +732,7 @@ export class EngineHost {
         this.brain.interruptEmbedding?.()
       }
       if ((releaseModel && !live.auxJudgeEnabled) || original.workModeEnabled!==live.workModeEnabled ||
+          original.companionName!==live.companionName ||
           ['engineEnabled','feelEnabled','modelJudgeEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.interruptJudge?.()
       }

@@ -96,10 +96,13 @@ test('已建档者从入口手动打开，取消不写入，保存只提交四�
   assert.equal(f.calls.length,1)
   f.edit();await f.flush()
   old.onClick();await f.flush()
-  for (const text of ['   ','a'.repeat(241),'多行\n输入','𠮷'.repeat(241)]) {
+  for (const text of ['a'.repeat(241),'多行\n输入','𠮷'.repeat(241)]) {
     f.input('习惯').onChange({target:{value:text}});f.render()
     assert.ok(f.button('save').disabled)
   }
+  // 留空允许保存（清空该项让角色自己写）
+  f.input('习惯').onChange({target:{value:'   '}});f.render()
+  assert.equal(f.button('save').disabled,false)
   f.input('习惯').onChange({target:{value:'𠮷'.repeat(240)}});f.render()
   assert.equal(f.button('save').disabled,false)
   f.input('习惯').onChange({target:{value:'慢慢看雨'}});f.render()

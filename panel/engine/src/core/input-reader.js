@@ -7,6 +7,7 @@ import { archiveDays } from '../memory/archive.js'
 import { appraiseText, isQuotedReport } from '../emotion/appraise.js'
 import { createJudge } from '../emotion/judge.js'
 import { LINGERING_MS } from '../emotion/mood-anchor.js'
+import { companionNameOf } from './companion-name.js'
 
 export function createInputReader({
   store, config, now, model, judgeModel, llm, experience, memory, clock, bounded, activeTurns, queuedInputs,
@@ -16,6 +17,7 @@ export function createInputReader({
   let judgeConnection
   const judge = createJudge({
     now,
+    name: () => companionNameOf(config),
     ask: async (prompt, { signal, timeoutMs, onFailure }) => {
       // 走日常闸：这是「读一句话」的正经用途，和对话、反思共用同一本账
       const r = await llm.call(prompt, { purpose: 'judge', gate: 'daily', signal, timeoutMs, includeMeta: true })

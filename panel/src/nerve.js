@@ -415,7 +415,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     turn.final = null
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
-    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
+    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) &&
+        (brain.detectBedtime ? brain.detectBedtime(text) : route.detectBedtime?.(text))) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
     }
     if (!section) return

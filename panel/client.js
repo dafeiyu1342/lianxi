@@ -886,6 +886,32 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.next': '下一张',
       'portrait.auto': '随心情变化',
       'portrait.use': '设为当前形象',
+      'portrait.custom.all': '全部',
+      'portrait.custom.builtin': '内置十景',
+      'portrait.custom.mine': '自定义',
+      'portrait.custom.import': '导入形象 / 视频',
+      'portrait.custom.importing': '正在导入…',
+      'portrait.custom.importHint': '支持 PNG/JPG/WebP 图片（≤10 MB）与 MP4/WebM 状态视频（≤24 MB），存于本机数据目录。',
+      'portrait.custom.videoTag': '视频',
+      'portrait.custom.imageTag': '图片',
+      'portrait.custom.empty': '还没有导入自定义形象或状态视频。',
+      'portrait.custom.bindTitle': '绑定到状态动画',
+      'portrait.custom.slot.awake': '日常',
+      'portrait.custom.slot.happy': '开心',
+      'portrait.custom.slot.listening': '倾听',
+      'portrait.custom.slot.working': '工作',
+      'portrait.custom.slot.drowsy': '困倦',
+      'portrait.custom.slot.asleep': '入睡',
+      'portrait.custom.setAvatar': '设为头像',
+      'portrait.custom.clearAvatar': '恢复默认头像',
+      'portrait.custom.avatarNow': '当前头像',
+      'portrait.custom.activeNow': '当前固定',
+      'portrait.custom.delete': '删除',
+      'portrait.custom.deleteConfirm': '确认删除这条自定义形象/动画？绑定关系会一并移除。',
+      'portrait.custom.err.unsupported-media': '格式不支持，请选择 PNG/JPG/WebP 图片或 MP4/WebM 视频。',
+      'portrait.custom.err.too-large': '文件过大：图片上限 10 MB，视频上限 24 MB。',
+      'portrait.custom.err.limit': '最多保存 32 个自定义形象与动画。',
+      'portrait.custom.err.failed': '操作未能完成，请稍后重试。',
       'portrait.pixel': '切换到点阵形象',
       'portrait.art': '切换到插画',
       'portrait.slow': '刚刚感受到了，稍等一下',
@@ -1170,37 +1196,48 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.unknownTime': '暂无时间',
       'status.loop.nextWake': '下次醒来',
       'profiles.title': '档案册',
-      'selfSetup.title': '认识鲢汐',
-      'selfSetup.edit': '编辑自我档案',
-      'selfSetup.hint': '可以先用这份档案，之后随时在档案册里调整。',
-      'selfSetup.fixed': '身份固定',
+      'selfSetup.title': '认识 {name}',
+      'selfSetup.edit': '编辑自我档案与名称',
+      'selfSetup.hint': '这里只作告知，不用强制填写。可以自定义名称，也可以全部或部分留空，让 {name} 自己在之后的相处与成长里慢慢写，随时能在档案册调整。',
+      'selfSetup.fixed': '当前身份',
+      'selfSetup.name': '自定义名称',
+      'selfSetup.nameHint': '留空默认使用「鲢汐」（1–24 字）',
+      'selfSetup.nameInvalid': '名称须为 1–24 字单行文本，不能含特殊符号或系统指令字样。',
+      'selfSetup.blankHint': '可留空，留空后由 {name} 自己慢慢写',
       'selfSetup.形象': '形象',
       'selfSetup.性格': '性格',
       'selfSetup.偏好': '偏好',
       'selfSetup.习惯': '习惯',
-      'selfSetup.skip': '稍后设置',
+      'selfSetup.skip': '知道了',
+      'selfSetup.leaveBlank': '留空让 TA 自己写',
+      'selfSetup.clearAll': '全部留空',
       'selfSetup.default': '使用默认档案',
-      'selfSetup.save': '保存档案',
-      'selfSetup.invalid': '每项请填写 1 到 240 个字，保持单行。',
+      'selfSetup.save': '保存设置',
+      'selfSetup.invalid': '每项可留空，填写时不超过 240 个字且保持单行。',
       'selfSetup.stale': '档案已在别处更新。重新读取会替换这里的草稿。',
-      'profiles.intro': '用户、项目、鲢汐的自我档案与事件反思',
+      'profiles.intro': '用户、项目、{name} 的自我档案与事件反思',
       'profiles.user': '用户档案',
       'profiles.project': '项目档案',
       'profiles.self': '自我档案',
       'profiles.event': '事件档案',
-      'profiles.eventHelp': '这里显示鲢汐的反思和当前私聊的个人复盘。早期整理保留在「仅本机」。',
-      'profiles.eventLocal': '这里只看鲢汐自己的反思。切换到私聊可查看该窗的个人复盘。',
+      'profiles.eventHelp': '这里显示 {name} 的反思和当前私聊的个人复盘。早期整理保留在「仅本机」。',
+      'profiles.eventLocal': '这里只看 {name} 自己的反思。切换到私聊可查看该窗的个人复盘。',
       'profiles.eventEmpty': '还没有单独记录的事件。',
       'profiles.eventUnavailable': '当前引擎尚未提供事件档案。请升级插件并核对引擎版本。',
       'profiles.eventSubject': '发生的事',
       'profiles.expectation': '原判断',
       'profiles.outcome': '实际结果',
       'profiles.eventNext': '下次做法',
-      'profiles.eventOrigin.lianxi': '鲢汐',
+      'profiles.eventOrigin.lianxi': '{name}',
       'profiles.eventOrigin.user': '用户',
       'profiles.earlier': '早期整理',
       'profiles.earlierHelp': '旧记录按原样保留，仅供查阅。',
-      'profiles.portrait': '鲢汐的自我描述',
+      'profiles.portrait': '{name} 的自我描述',
+      'profiles.selfBlankNote': '以下项目当前留空，等待 {name} 自己慢慢写：{fields}',
+      'profiles.selfWrite': '让 {name} 自己写',
+      'profiles.selfWriteTitle': '让 {name} 自己填写留空的自我档案？',
+      'profiles.selfWriteHelp': '只使用当前名称、已有自我设定和无私聊行为特点补全留空字段，不发送聊天原文或用户资料。接通对话模型时计 1 次日常与走神额度，可能收费；离线时若有足够成长依据则本地补全。',
+      'profiles.selfWriteConfirm': '开始写作',
       'profiles.selfNotes': '个人设定与备注',
       'profiles.editSelf': '编辑自我档案',
       'profiles.kinds': '档案类型',
@@ -1209,7 +1246,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.local': '仅本机',
       'profiles.scopeHelp': '各私聊分开保存。确认后再开启引用，查档时才能在原私聊使用。',
       'profiles.localHelp': '仅保存在本机，不用于聊天回复。',
-      'profiles.selfHelp': '这里记录鲢汐自己的样子与成长。单件事情的反思在「事件档案」。',
+      'profiles.selfHelp': '这里记录 {name} 自己的样子与成长。单件事情的反思在「事件档案」。',
       'profiles.identity': '鲢汐',
       'profiles.system': '系统身份 · 只读',
       'profiles.methods': '这段私聊使用的技能',
@@ -1247,7 +1284,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.source': '查看原件',
       'profiles.hide': '收起原件',
       'profiles.origin.user': '用户原话',
-      'profiles.origin.reflection': '鲢汐的反思',
+      'profiles.origin.reflection': '{name} 的反思',
       'profiles.origin.owner': '主人补充',
       'profiles.origin.edited': '主人修订',
       'profiles.pin': '置顶',
@@ -1289,6 +1326,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.audit': '审计未通过，请核对后再操作。',
       'profiles.err.limit': '已达档案数量上限。',
       'profiles.err.storage-error': '未能确认结果，请刷新核对。',
+      'profiles.err.not-connected': '当前未接通对话模型，且尚无足够的离线成长记录，可先继续相处或接通模型后再试。',
+      'profiles.err.unavailable': '模型服务暂时不可用，请稍后再试。',
+      'profiles.err.disabled': '引擎或写作功能未开启，暂时无法自主写作。',
+      'profiles.err.busy': '正在写作中，请稍候。',
+      'profiles.err.budget': '今日日常或走神额度不足，请明日再试或调整预算。',
+      'profiles.err.timeout': '等待模型超时，请稍后再试。',
+      'profiles.err.bad-response': '本次生成未通过格式或安全核验，未写入档案，可重试。',
+      'profiles.err.cancelled': '本次写作已取消。',
       'status.memory.title': '记忆与事项',
       'status.memory.stats': '记录统计',
       'status.memory.private': '只有面板所有者能查看记忆和事项的内容。',
@@ -1540,6 +1585,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': '持续进化',
       'settings.features.evolution.hint': '允许整理原私聊中的陪伴和做事方法。打开技能面板查看进度或设置自主采纳。',
       'settings.emotion.title': '情绪与脾气表现',
+      'settings.emotion.name': '陪伴名称',
+      'settings.emotion.namePlaceholder': '默认：鲢汐（1–24 字）',
       'settings.emotion.perspective': '换位提示',
       'settings.emotion.perspective.hint': '加一句简短指引，倾诉时先听，工作时先说明能核实的结论。不会增加模型请求。',
       'settings.emotion.liveMood': '实时心境注入',
@@ -2387,6 +2434,32 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.next': 'Next portrait',
       'portrait.auto': 'Follow mood',
       'portrait.use': 'Use portrait',
+      'portrait.custom.all': 'All',
+      'portrait.custom.builtin': 'Built-in',
+      'portrait.custom.mine': 'Custom',
+      'portrait.custom.import': 'Import image / video',
+      'portrait.custom.importing': 'Importing…',
+      'portrait.custom.importHint': 'Supports PNG/JPG/WebP images (≤10 MB) and MP4/WebM status videos (≤24 MB), stored in your data folder.',
+      'portrait.custom.videoTag': 'Video',
+      'portrait.custom.imageTag': 'Image',
+      'portrait.custom.empty': 'No custom portraits or status videos imported yet.',
+      'portrait.custom.bindTitle': 'Bind to status',
+      'portrait.custom.slot.awake': 'Awake',
+      'portrait.custom.slot.happy': 'Happy',
+      'portrait.custom.slot.listening': 'Listening',
+      'portrait.custom.slot.working': 'Working',
+      'portrait.custom.slot.drowsy': 'Drowsy',
+      'portrait.custom.slot.asleep': 'Asleep',
+      'portrait.custom.setAvatar': 'Use as avatar',
+      'portrait.custom.clearAvatar': 'Reset avatar',
+      'portrait.custom.avatarNow': 'Active avatar',
+      'portrait.custom.activeNow': 'Pinned',
+      'portrait.custom.delete': 'Delete',
+      'portrait.custom.deleteConfirm': 'Delete this custom portrait or animation? Its status bindings will also be cleared.',
+      'portrait.custom.err.unsupported-media': 'Unsupported format. Choose a PNG/JPG/WebP image or MP4/WebM video.',
+      'portrait.custom.err.too-large': 'File too large (images up to 10 MB, videos up to 24 MB).',
+      'portrait.custom.err.limit': 'Maximum of 32 custom portraits and animations reached.',
+      'portrait.custom.err.failed': 'Action could not be completed. Please try again.',
       'portrait.pixel': 'Show pixel face',
       'portrait.art': 'Show illustration',
       'portrait.slow': 'Give it a moment',
@@ -2687,37 +2760,48 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.unknownTime': 'No time available',
       'status.loop.nextWake': 'Next wake',
       'profiles.title': 'Profiles',
-      'selfSetup.title': 'Meet Lianxi',
-      'selfSetup.edit': 'Edit Lianxi’s profile',
-      'selfSetup.hint': 'Start with this profile and adjust it anytime in Profiles.',
-      'selfSetup.fixed': 'Fixed identity',
+      'selfSetup.title': 'Meet {name}',
+      'selfSetup.edit': 'Edit self profile & name',
+      'selfSetup.hint': 'Just a quick heads-up—nothing here is required. You can rename {name} or leave any fields blank so {name} fills them in over time, and adjust anytime in Profiles.',
+      'selfSetup.fixed': 'Current identity',
+      'selfSetup.name': 'Custom name',
+      'selfSetup.nameHint': 'Leave empty for default “Lianxi” (1–24 chars)',
+      'selfSetup.nameInvalid': 'Use 1–24 single-line characters without special symbols or system prompt words.',
+      'selfSetup.blankHint': 'Optional—leave blank to let {name} write this later',
       'selfSetup.形象': 'Appearance',
       'selfSetup.性格': 'Personality',
       'selfSetup.偏好': 'Preferences',
       'selfSetup.习惯': 'Habits',
-      'selfSetup.skip': 'Set up later',
+      'selfSetup.skip': 'Got it',
+      'selfSetup.leaveBlank': 'Leave blank for self-write',
+      'selfSetup.clearAll': 'Clear all',
       'selfSetup.default': 'Use default profile',
-      'selfSetup.save': 'Save profile',
-      'selfSetup.invalid': 'Enter 1 to 240 characters per field on a single line.',
+      'selfSetup.save': 'Save settings',
+      'selfSetup.invalid': 'Fields may be left blank; filled values must be 1–240 single-line characters.',
       'selfSetup.stale': 'The profile changed elsewhere. Reloading will replace your draft.',
-      'profiles.intro': 'Personal details, projects, Lianxi and event reflections',
+      'profiles.intro': 'Personal details, projects, {name} and event reflections',
       'profiles.user': 'Personal',
       'profiles.project': 'Projects',
       'profiles.self': 'Self',
       'profiles.event': 'Events',
-      'profiles.eventHelp': 'Lianxi’s reflections and personal accounts from this chat. Earlier summaries are kept under Local only.',
-      'profiles.eventLocal': 'Lianxi’s own reflections. Select a private chat to see its personal accounts.',
+      'profiles.eventHelp': '{name}’s reflections and personal accounts from this chat. Earlier summaries are kept under Local only.',
+      'profiles.eventLocal': '{name}’s own reflections. Select a private chat to see its personal accounts.',
       'profiles.eventEmpty': 'No individual events yet.',
       'profiles.eventUnavailable': 'This engine does not support events. Upgrade the plugin and check the engine version.',
       'profiles.eventSubject': 'What happened',
       'profiles.expectation': 'Initial assessment',
       'profiles.outcome': 'Actual outcome',
       'profiles.eventNext': 'Next time',
-      'profiles.eventOrigin.lianxi': 'Lianxi',
+      'profiles.eventOrigin.lianxi': '{name}',
       'profiles.eventOrigin.user': 'User',
       'profiles.earlier': 'Earlier summaries',
       'profiles.earlierHelp': 'These records are preserved for reference only.',
-      'profiles.portrait': 'How Lianxi sees herself',
+      'profiles.portrait': 'How {name} sees herself',
+      'profiles.selfBlankNote': 'Left blank for {name} to write over time: {fields}',
+      'profiles.selfWrite': 'Let {name} write now',
+      'profiles.selfWriteTitle': 'Let {name} fill in the blank self-profile fields?',
+      'profiles.selfWriteHelp': 'Uses only the current name, existing self-profile entries and chat-free behavior traits—never chat text or user records. Uses 1 daily & reflection call when a chat model is connected (may incur charges), or local traits offline.',
+      'profiles.selfWriteConfirm': 'Write now',
       'profiles.selfNotes': 'Personal settings and notes',
       'profiles.editSelf': 'Edit self profile',
       'profiles.kinds': 'Profile type',
@@ -2726,7 +2810,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.local': 'Local only',
       'profiles.scopeHelp': 'Private chats are separate. Only confirmed entries with citation enabled can be used when requested in the original chat.',
       'profiles.localHelp': 'Saved on this device only. Excluded from replies.',
-      'profiles.selfHelp': 'This is Lianxi’s own identity and growth. Open Events to review individual reflections.',
+      'profiles.selfHelp': 'This is {name}’s own identity and growth. Open Events to review individual reflections.',
       'profiles.identity': 'Lianxi',
       'profiles.system': 'System identity · Read-only',
       'profiles.methods': 'Skills used in this chat',
@@ -2764,7 +2848,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.source': 'View source',
       'profiles.hide': 'Hide source',
       'profiles.origin.user': 'User’s words',
-      'profiles.origin.reflection': 'Lianxi’s reflection',
+      'profiles.origin.reflection': '{name}’s reflection',
       'profiles.origin.owner': 'Owner note',
       'profiles.origin.edited': 'Owner revision',
       'profiles.pin': 'Pin',
@@ -2806,6 +2890,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.audit': 'Audit verification failed. Check the records before continuing.',
       'profiles.err.limit': 'The profile limit has been reached.',
       'profiles.err.storage-error': 'Could not confirm the result. Refresh to check.',
+      'profiles.err.not-connected': 'No chat model is connected and there are not enough offline growth traits yet.',
+      'profiles.err.unavailable': 'Model service is temporarily unavailable. Try again later.',
+      'profiles.err.disabled': 'Engine or writing is disabled right now.',
+      'profiles.err.busy': 'Self-writing is already in progress.',
+      'profiles.err.budget': 'Daily or reflection budget is exhausted.',
+      'profiles.err.timeout': 'The model request timed out. Try again later.',
+      'profiles.err.bad-response': 'The generated draft failed format or safety checks and was not saved.',
+      'profiles.err.cancelled': 'Self-writing was cancelled.',
       'status.memory.title': 'Memories & tasks',
       'status.memory.stats': 'Record counts',
       'status.memory.private': 'Only the panel owner can read memories and tasks.',
@@ -3057,6 +3149,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': 'Self evolution',
       'settings.features.evolution.hint': 'Human approval is required for settings changes. Code never changes automatically. You can separately allow automatic adoption of checked reply rules.',
       'settings.emotion.title': 'Emotion & temperament',
+      'settings.emotion.name': 'Companion name',
+      'settings.emotion.namePlaceholder': 'Default: Lianxi (1–24 chars)',
       'settings.emotion.perspective': 'Perspective hint',
       'settings.emotion.perspective.hint': 'Add a short cue to listen first or lead with verified facts at work. No extra model call.',
       'settings.emotion.liveMood': 'Live mood anchor',
@@ -3903,6 +3997,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-self-fields span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600}
 .lx-self-fields small{color:var(--lx-muted);font-size:12px;font-weight:400}
 .lx-self-fields textarea{display:block;width:100%;margin-top:5px;field-sizing:content;resize:vertical;min-height:66px;max-height:12rem;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
+.lx-self-fields input[type=text]{display:block;width:100%;margin-top:5px;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
 .lx-image-models{display:grid;gap:9px}
 .lx-image-models .lx-model-picker-row>.lx-select{min-width:0}
 .lx-shell .lx-image-models .lx-light-act{min-height:44px;padding-inline:12px;font-size:14px;border-radius:11px}
@@ -4786,6 +4881,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-thumbs [aria-pressed=true]{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-gallery-choices>*{flex:1;font-size:13px!important;padding-inline:5px}
 .lx-gallery-choices .lx-light-act[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--lx-accent-hi)}
+.lx-custom-media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.lx-gallery-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lx-gallery-tabs button{min-height:34px;padding:4px 11px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-soft);color:var(--lx-ink);font-size:13px;font-weight:600}
+.lx-gallery-tabs button[aria-pressed=true]{background:var(--lx-accent);color:var(--lx-card);border-color:var(--lx-accent)}
+.lx-custom-bar{display:grid;gap:8px;padding:10px 12px;border-radius:13px;background:var(--lx-soft);border:1px solid var(--lx-line)}
+.lx-custom-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lx-custom-slots{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lx-custom-slots button{min-height:32px;padding:3px 9px;border-radius:9px;border:1px solid var(--lx-line);background:var(--lx-card);color:var(--lx-ink);font-size:12px}
+.lx-custom-slots button[aria-pressed=true]{background:var(--lx-accent);color:var(--lx-card);border-color:var(--lx-accent)}
+.lx-thumb-badge{position:absolute;right:3px;bottom:3px;padding:1px 4px;border-radius:5px;background:var(--lx-scrim);color:var(--lx-card);font-size:10px;line-height:1.2}
+.lx-thumbs button{position:relative}
+.lx-thumb-video-ph{display:grid;place-items:center;width:100%;height:100%;background:linear-gradient(135deg,var(--lx-accent-soft),var(--lx-sky));color:var(--lx-accent);font-size:11px;font-weight:600}
+.lx-self-blank-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;background:var(--lx-soft);border:1px dashed var(--lx-line);margin-top:8px}
+.lx-shell .lx-danger-act{color:var(--lx-danger)}
 .lx-experience-summary{padding:var(--lx-padding);background:linear-gradient(120deg,var(--lx-surface) 20%,var(--lx-sheen));isolation:isolate;overflow:hidden}
 .lx-experience-summary p{margin:0;overflow-wrap:anywhere}
 .lx-experience-title-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
@@ -5329,17 +5438,50 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 宿主导航在面板载入前就可以显示。小头像内嵌，离线和子路径安装都不请求外部图片。
     const AVATAR_URL = 'data:image/webp;base64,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'
-    function LianxiAvatar({ size = 18 } = {}) {
+    function companionNameFrom(status) {
+      const raw = status?.config?.companionName
+      return typeof raw === 'string' && raw.trim() ? raw.trim() : '鲢汐'
+    }
+    function customMediaUrl(id, poster = false) {
+      return API_BASE + '/custom-portraits/media?id=' + encodeURIComponent(id) + (poster ? '&poster=1' : '')
+    }
+    function customAvatarFrom(status) {
+      const cp = status?.customPortraits
+      if (!cp?.avatarId || !Array.isArray(cp.items)) return ''
+      const item = cp.items.find(i => i?.id === cp.avatarId)
+      if (!item) return ''
+      return customMediaUrl(item.id, item.kind === 'video')
+    }
+    function useBrandIdentity() {
+      const [id, setId] = useState(() => {
+        const s = statusHub.latest?.()
+        return { name: companionNameFrom(s), avatar: customAvatarFrom(s), customPortraits: s?.customPortraits ?? null }
+      })
+      useEffect(() => statusHub.subscribe(s => {
+        const nextName = companionNameFrom(s)
+        const nextAvatar = customAvatarFrom(s)
+        const nextCp = s?.customPortraits ?? null
+        setId(prev => prev.name === nextName && prev.avatar === nextAvatar && prev.customPortraits === nextCp
+          ? prev : { name: nextName, avatar: nextAvatar, customPortraits: nextCp })
+      }, () => {}), [])
+      return id
+    }
+    function LianxiAvatar({ size = 18, src = '' } = {}) {
+      const [broken, setBroken] = useState(false)
+      useEffect(() => { setBroken(false) }, [src])
+      const liveSrc = !broken && src ? src : AVATAR_URL
       return h('img', {
-        src: AVATAR_URL, width: size, height: size, alt: '', 'aria-hidden': 'true', draggable: false,
+        src: liveSrc, width: size, height: size, alt: '', 'aria-hidden': 'true', draggable: false,
+        onError: src ? () => setBroken(true) : undefined,
         style: { display: 'block', flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' },
       })
     }
 
     function Brand({ title }) {
+      const { name, avatar } = useBrandIdentity()
       return h('div', { className: 'lx-signature' },
-        h(LianxiAvatar, { size: 42 }),
-        h('div', null, h('h1', null, '鲢汐'), h('small', null, title || 'LIANXI')))
+        h(LianxiAvatar, { size: 42, src: avatar }),
+        h('div', null, h('h1', null, name), h('small', null, title || (name === '鲢汐' ? 'LIANXI' : name))))
     }
 
     function Blossom({ className = '' }) {
@@ -5414,7 +5556,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
 
       return h('div', { className: 'lx-pixel-face' },
-        h('canvas', { ref: canvasRef, className: 'lx-face-canvas', 'aria-label': '鲢汐的点阵形象',
+        h('canvas', { ref: canvasRef, className: 'lx-face-canvas', 'aria-label': companionNameFrom(status) + '的点阵形象',
           role: 'button', tabIndex: disabled ? -1 : 0, 'aria-disabled': disabled, 'aria-keyshortcuts': '1 2 3',
           onKeyDown: keyFace, onClick: pokeFace }),
         h('canvas', { ref: waveRef, className: 'lx-wave-canvas', width: 220, height: 16, 'aria-hidden': 'true' }))
@@ -5643,22 +5785,145 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return reduced
     }
 
-    function PortraitGallery({ t, current, chosen, choose, close, opener, motion, toggleMotion }) {
+    const CUSTOM_SLOTS = ['awake', 'happy', 'listening', 'working', 'drowsy', 'asleep']
+    function statusSlotFor(status, theme, activity) {
+      if (status?.clock?.asleep || activity === 'asleep') return 'asleep'
+      if (activity === 'working') return 'working'
+      if (activity === 'listening') return 'listening'
+      if (activity === 'drowsy' || activity === 'rest') return 'drowsy'
+      if (theme === 'joy' || theme === 'warm') return 'happy'
+      return 'awake'
+    }
+    function resolveCustomPortrait(customPortraits, status, theme, activity, localChoice) {
+      if (!customPortraits || !Array.isArray(customPortraits.items) || !customPortraits.items.length) return null
+      if (localChoice === 'pixel') return null
+      const byId = new Map(customPortraits.items.map(i => [i.id, i]))
+      const slot = statusSlotFor(status, theme, activity)
+      // 睡眠时优先用睡眠槽绑定；否则若选择了特定自定义项或全局固定自定义项则直接用，再看状态槽位绑定。
+      if (slot === 'asleep' && customPortraits.slotMap?.asleep && byId.has(customPortraits.slotMap.asleep)) {
+        return byId.get(customPortraits.slotMap.asleep)
+      }
+      if (typeof localChoice === 'string' && byId.has(localChoice)) return byId.get(localChoice)
+      if (!PORTRAITS.includes(localChoice) && customPortraits.activeId && byId.has(customPortraits.activeId)) {
+        return byId.get(customPortraits.activeId)
+      }
+      if (!PORTRAITS.includes(localChoice) && customPortraits.slotMap?.[slot] && byId.has(customPortraits.slotMap[slot])) {
+        return byId.get(customPortraits.slotMap[slot])
+      }
+      return null
+    }
+    async function customPortraitPost(body) {
+      const response = await fetch(API_BASE + '/custom-portraits', {
+        method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      })
+      try { return await response.json() } catch { return { ok: false, reason: 'failed' } }
+    }
+    async function captureVideoPoster(file) {
+      if (typeof document === 'undefined' || typeof URL?.createObjectURL !== 'function') return null
+      const objectUrl = URL.createObjectURL(file)
+      try {
+        const video = document.createElement('video')
+        video.muted = true
+        video.playsInline = true
+        video.preload = 'auto'
+        video.src = objectUrl
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('timeout')), 6000)
+          const done = () => { clearTimeout(timer); resolve() }
+          video.onloadeddata = done
+          video.onerror = () => { clearTimeout(timer); reject(new Error('decode')) }
+        })
+        const w = video.videoWidth || 0, hgt = video.videoHeight || 0
+        if (!w || !hgt) return null
+        const scale = Math.min(1, 720 / Math.max(w, hgt))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(w * scale))
+        canvas.height = Math.max(1, Math.round(hgt * scale))
+        const ctx2d = canvas.getContext?.('2d')
+        if (!ctx2d) return null
+        ctx2d.drawImage(video, 0, 0, canvas.width, canvas.height)
+        return await new Promise(resolve => canvas.toBlob(blob => resolve(blob || null), 'image/jpeg', 0.85))
+      } catch { return null } finally {
+        try { URL.revokeObjectURL(objectUrl) } catch {}
+      }
+    }
+    function CustomPortraitSurface({ item, t, motion, active, asleep, activity, onLoad, onError, onClipFailure }) {
+      const videoRef = useRef(null)
+      const systemStill = useSystemStill()
+      const canPlay = item.kind === 'video' && active && motion && !systemStill && activity !== 'offline' && activity !== 'paused'
+      useEffect(() => {
+        if (item.kind !== 'video') return
+        const node = videoRef.current
+        if (!node) return
+        if (!canPlay) {
+          try { node.pause?.() } catch {}
+          onClipFailure?.(false)
+          return
+        }
+        onClipFailure?.(false)
+        try {
+          const p = node.play?.()
+          if (p && typeof p.catch === 'function') p.catch(() => onClipFailure?.(true))
+        } catch { onClipFailure?.(true) }
+      }, [item.id, canPlay])
+      if (item.kind === 'video') {
+        if (!canPlay && item.hasPoster) {
+          return h('span', { className: 'lx-portrait-breath' },
+            h('img', { className: 'lx-portrait-img lx-custom-media', src: customMediaUrl(item.id, true),
+              alt: item.name, draggable: false, onLoad, onError }))
+        }
+        return h('span', { className: 'lx-portrait-breath' },
+          h('video', {
+            ref: videoRef, className: 'lx-portrait-img lx-custom-media',
+            src: customMediaUrl(item.id), poster: item.hasPoster ? customMediaUrl(item.id, true) : undefined,
+            muted: true, loop: true, playsInline: true, autoPlay: canPlay, disablePictureInPicture: true,
+            onLoadedData: () => { onLoad?.(); onClipFailure?.(false) },
+            onError: () => { onClipFailure?.(true); onError?.() },
+          }))
+      }
+      return h('span', { className: 'lx-portrait-breath' },
+        h('img', { className: 'lx-portrait-img lx-custom-media', src: customMediaUrl(item.id),
+          alt: item.name, draggable: false, onLoad, onError }))
+    }
+
+    function PortraitGallery({ t, current, chosen, choose, close, opener, motion, toggleMotion, customPortraits, owner }) {
       const modal = useRef(null)
+      const fileInput = useRef(null)
+      const customItems = Array.isArray(customPortraits?.items) ? customPortraits.items : []
+      const [tab, setTab] = useState('all')
       const [selected, setSelected] = useState(current)
       const [preview, setPreview] = useState(null)
       const [unavailable, setUnavailable] = useState(false)
       const [motionFailed, setMotionFailed] = useState(false)
       const [clipFailed, setClipFailed] = useState(false)
+      const [uploading, setUploading] = useState(false)
+      const [customBusy, setCustomBusy] = useState(false)
+      const [customError, setCustomError] = useState('')
+      const [confirmDelete, setConfirmDelete] = useState(false)
       const systemStill = useSystemStill()
-      const allowPreview = motion && !systemStill && !unavailable && !motionFailed
+      const customById = new Map(customItems.map(i => [i.id, i]))
+      const visibleIds = tab === 'builtin'
+        ? PORTRAITS
+        : tab === 'custom'
+          ? customItems.map(i => i.id)
+          : [...customItems.map(i => i.id), ...PORTRAITS]
+      const selectedCustom = customById.get(selected) || null
+      const isBuiltin = PORTRAITS.includes(selected)
+      const allowPreview = isBuiltin && motion && !systemStill && !unavailable && !motionFailed
       const previewHint = unavailable ? 'portrait.unavailable' : systemStill ? 'portrait.systemStill'
         : !motion ? 'portrait.noMotion' : motionFailed ? 'portrait.previewUnavailable' : 'portrait.audition'
       const actor = useRef(null)
-      const select = next => { setPreview(null); setSelected(next) }
-      const move = add => select(id => PORTRAITS[(PORTRAITS.indexOf(id)+add+PORTRAITS.length)%PORTRAITS.length])
-      const name = id => t('portrait.scene.'+id)
-      const caption = kind => t(kind === 'special' || kind === 'ambient' ? 'portrait.play.'+selected : 'hud.act.'+kind)
+      const select = next => { setPreview(null); setConfirmDelete(false); setCustomError(''); setSelected(next) }
+      const move = add => {
+        if (!visibleIds.length) return
+        select(id => {
+          const idx = visibleIds.indexOf(id)
+          return visibleIds[((idx === -1 ? 0 : idx) + add + visibleIds.length) % visibleIds.length]
+        })
+      }
+      const name = id => customById.has(id) ? customById.get(id).name : t('portrait.scene.'+id)
+      const caption = kind => t(kind === 'special' || kind === 'ambient' ? 'portrait.play.'+(isBuiltin ? selected : '01') : 'hud.act.'+kind)
       const tryAction = hit => {
         // 画廊预览与真实互动隔离，不请求 /interact，允许连续试播动作。
         if (!allowPreview) return
@@ -5683,6 +5948,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           opener.current?.focus?.({ preventScroll: true })
         }
       }, [])
+      useEffect(() => {
+        if (selected && !isBuiltin && !customById.has(selected)) {
+          setSelected(visibleIds[0] || PORTRAITS[0])
+        }
+      }, [customPortraits?.revision])
       // 必须在 showModal 后量宽度，否则窄屏重开时最后一幅会留在可视区域外。
       useEffect(() => {
         setUnavailable(false)
@@ -5694,15 +5964,73 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const view = row.getBoundingClientRect(), box = thumb.getBoundingClientRect()
         if (box.left < view.left + 3 || box.right > view.right - 3) row.scrollLeft += (box.left + box.right - view.left - view.right)/2
         if (row.contains(document.activeElement)) thumb.focus({ preventScroll: true })
-      }, [selected])
+      }, [selected, tab])
+      async function handleUpload(event) {
+        const file = event.target?.files?.[0]
+        if (event.target) event.target.value = ''
+        if (!file || uploading) return
+        setUploading(true)
+        setCustomError('')
+        try {
+          const baseName = String(file.name || '').replace(/\.[^.]+$/u, '').trim().slice(0, 32)
+          const qs = new URLSearchParams()
+          if (baseName) qs.set('name', baseName)
+          const response = await fetch(API_BASE + '/custom-portraits/upload?' + qs.toString(), {
+            method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+            headers: { 'content-type': file.type || 'application/octet-stream' },
+            body: file,
+          })
+          const result = await response.json().catch(() => ({ ok: false, reason: 'failed' }))
+          if (!response.ok || !result?.ok || !result.item?.id) {
+            const key = 'portrait.custom.err.' + (result?.reason || 'failed')
+            setCustomError(t(key) !== key ? t(key) : t('portrait.custom.err.failed'))
+            return
+          }
+          if (result.item.kind === 'video') {
+            const posterBlob = await captureVideoPoster(file)
+            if (posterBlob) {
+              await fetch(API_BASE + '/custom-portraits/upload?role=poster&id=' + encodeURIComponent(result.item.id), {
+                method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+                headers: { 'content-type': 'image/jpeg' },
+                body: posterBlob,
+              }).catch(() => {})
+            }
+          }
+          setTab('all')
+          setSelected(result.item.id)
+        } catch {
+          setCustomError(t('portrait.custom.err.failed'))
+        } finally {
+          setUploading(false)
+        }
+      }
+      async function runCustomAction(body, after) {
+        if (customBusy) return
+        setCustomBusy(true)
+        setCustomError('')
+        try {
+          const res = await customPortraitPost(body)
+          if (!res?.ok) {
+            const key = 'portrait.custom.err.' + (res?.reason || 'failed')
+            setCustomError(t(key) !== key ? t(key) : t('portrait.custom.err.failed'))
+            return
+          }
+          after?.(res)
+        } catch {
+          setCustomError(t('portrait.custom.err.failed'))
+        } finally {
+          setCustomBusy(false)
+        }
+      }
       const activity = { '03':'listening','07':'working','08':'drowsy','09':'rest' }[selected] || 'awake'
+      const posIndex = visibleIds.indexOf(selected)
       return h('dialog', { className: 'lx-gallery', ref: modal, 'aria-label': t('portrait.gallery'),
         onCancel: (e) => { e.preventDefault(); close() },
         onClick: (e) => { if (e.target === e.currentTarget) close() },
         onKeyDown: (e) => {
           if (e.key === 'Home' || e.key === 'End') {
             e.preventDefault()
-            select(e.key === 'Home' ? PORTRAITS[0] : PORTRAITS[PORTRAITS.length-1])
+            if (visibleIds.length) select(e.key === 'Home' ? visibleIds[0] : visibleIds[visibleIds.length-1])
           }
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault()
@@ -5714,36 +6042,102 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         h('div', { className: 'lx-gallery-sheet' },
           h('div', { className: 'lx-gallery-head' },
             h('strong', null, h(Glyph, { name: 'gallery' }), t('portrait.gallery')),
-            h('span', { 'aria-live': 'polite' }, (PORTRAITS.indexOf(selected) + 1) + ' / ' + PORTRAITS.length),
+            h('span', { 'aria-live': 'polite' }, visibleIds.length ? ((posIndex >= 0 ? posIndex : 0) + 1) + ' / ' + visibleIds.length : '0 / 0'),
             h('button', { type: 'button', className: 'lx-motion', 'aria-pressed': motion && !systemStill, disabled:systemStill, onClick: toggleMotion },
               h(Glyph, { name: 'spark', size: 14 }), ' ', t('presence.motion')),
             h('button', { type: 'button', className: 'lx-icon-button', onClick: close, 'aria-label': t('portrait.close') },
               h(Glyph, { name: 'close' }))),
-          h('div', { className: 'lx-gallery-picture' },
-            h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
-              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
-                onLoad:()=>setUnavailable(false), onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
+          h('div', { className: 'lx-gallery-tabs', role: 'group' },
+            [['all','portrait.custom.all'],['builtin','portrait.custom.builtin'],['custom','portrait.custom.mine']].map(([k,labelKey]) =>
+              h('button', { key: k, type: 'button', 'aria-pressed': tab === k, 'data-lianxi-gallery-tab': k,
+                onClick: () => {
+                  setTab(k)
+                  const list = k === 'builtin' ? PORTRAITS : k === 'custom' ? customItems.map(i => i.id) : [...customItems.map(i => i.id), ...PORTRAITS]
+                  if (list.length && !list.includes(selected)) select(list[0])
+                } }, t(labelKey), k === 'custom' && customItems.length > 0 ? ' (' + customItems.length + ')' : '')),
+            owner && h('button', { type: 'button', className: 'lx-light-act', disabled: uploading || customBusy,
+              'data-lianxi-custom-import': true, onClick: () => fileInput.current?.click() },
+              h(Glyph, { name: 'gallery', size: 14 }), ' ', t(uploading ? 'portrait.custom.importing' : 'portrait.custom.import')),
+            owner && h('input', { ref: fileInput, type: 'file', hidden: true, 'data-lianxi-custom-file': true,
+              accept: 'image/png,image/jpeg,image/webp,video/mp4,video/webm', onChange: handleUpload })),
+          owner && h('p', { className: 'lx-sub', style: { margin: 0 } }, t('portrait.custom.importHint')),
+          customError && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-notice': 'error', style: { margin: 0 } }, customError),
+          visibleIds.length === 0 ? h('p', { className: 'lx-notice' }, t('portrait.custom.empty')) : h('div', { className: 'lx-gallery-picture' },
+            h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:isBuiltin && !allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...(isBuiltin ? input : {}) },
+              selectedCustom
+                ? h(CustomPortraitSurface, { key: selectedCustom.id, item: selectedCustom, t, motion, activity, asleep: false, active: true,
+                    onLoad: () => setUnavailable(false), onError: () => setUnavailable(true), onClipFailure: setClipFailed })
+                : h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
+                    onLoad:()=>setUnavailable(false), onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
             [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button',
               onClick: () => move(n), 'aria-label': t(n < 0 ? 'portrait.prev' : 'portrait.next') },
               h(Glyph, { name: n < 0 ? 'left' : 'chevron' })))),
-          h('div', { className:'lx-scene-title' },
-            h('strong', null, selected + ' · ' + name(selected)),
+          visibleIds.length > 0 && h('div', { className:'lx-scene-title' },
+            h('strong', null, selectedCustom ? (selectedCustom.name + ' · ' + t(selectedCustom.kind === 'video' ? 'portrait.custom.videoTag' : 'portrait.custom.imageTag')) : (selected + ' · ' + name(selected))),
             clipFailed && motion && !systemStill && !motionFailed ? h('button', { type:'button', className:'lx-clip-retry',
               onClick:()=>{ setClipFailed(false); actor.current?.retry() } }, t('portrait.retryClip'))
-              : h('span', { role:'status' }, t(previewHint))),
-          h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
+              : isBuiltin && h('span', { role:'status' }, t(previewHint))),
+          isBuiltin && h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
             ['pat','poke','feed','special'].map(kind=>h('button', { key:kind, type:'button', 'data-preview-action':kind,
               'data-playing':preview?.kind===kind || (kind==='special' && preview?.kind==='ambient'), disabled:!allowPreview,
               onClick:()=>tryAction({ kind }) },
               h(Glyph,{ name:kind==='special'?'spark':kind, size:16 }), caption(kind)))),
+          selectedCustom && owner && h('div', { className: 'lx-custom-bar', 'data-lianxi-custom-controls': selectedCustom.id },
+            h('div', { className: 'lx-custom-row' },
+              h('strong', { style: { fontSize: '12px' } }, t('portrait.custom.bindTitle')),
+              h('div', { className: 'lx-custom-slots' },
+                CUSTOM_SLOTS.map(slot => {
+                  const bound = customPortraits?.slotMap?.[slot] === selectedCustom.id
+                  return h('button', { key: slot, type: 'button', 'aria-pressed': bound, disabled: customBusy,
+                    'data-lianxi-bind-slot': slot,
+                    onClick: () => runCustomAction({ action: 'bind', slot, id: bound ? null : selectedCustom.id }) },
+                    t('portrait.custom.slot.' + slot))
+                }))),
+            h('div', { className: 'lx-custom-row' },
+              selectedCustom.hasPoster && h('button', { type: 'button', className: 'lx-light-act', disabled: customBusy,
+                'data-lianxi-custom-avatar': true,
+                onClick: () => runCustomAction({ action: 'avatar', id: customPortraits?.avatarId === selectedCustom.id ? null : selectedCustom.id }) },
+                t(customPortraits?.avatarId === selectedCustom.id ? 'portrait.custom.clearAvatar' : 'portrait.custom.setAvatar')),
+              !confirmDelete
+                ? h('button', { type: 'button', className: 'lx-light-act lx-danger-act', disabled: customBusy, 'data-lianxi-custom-delete': true,
+                    onClick: () => setConfirmDelete(true) }, t('portrait.custom.delete'))
+                : h('span', { className: 'lx-custom-row' },
+                    h('small', null, t('portrait.custom.deleteConfirm')),
+                    h('button', { type: 'button', className: 'lx-light-act', disabled: customBusy, onClick: () => setConfirmDelete(false) }, t('profiles.cancel')),
+                    h('button', { type: 'button', className: 'lx-primary', disabled: customBusy, 'data-lianxi-custom-delete-confirm': true,
+                      onClick: () => runCustomAction({ action: 'delete', id: selectedCustom.id, confirmed: true }, () => {
+                        setConfirmDelete(false)
+                        if (chosen === selectedCustom.id) choose('auto')
+                        select(PORTRAITS[0])
+                      }) }, t('portrait.custom.delete'))))),
           h('div', { className: 'lx-thumbs' },
-            PORTRAITS.map((id) => h('button', { type:'button', key:id, onClick:()=>select(id), title:name(id),
-              'data-art': id, 'aria-label': name(id), 'aria-pressed': id === selected },
-              h('img', { src: portraitUrl(id), alt: '', draggable: false })))),
+            visibleIds.map((id) => {
+              const ci = customById.get(id)
+              return h('button', { type:'button', key:id, onClick:()=>select(id), title:name(id),
+                'data-art': id, 'aria-label': name(id), 'aria-pressed': id === selected },
+                ci
+                  ? (ci.hasPoster
+                      ? h('img', { src: customMediaUrl(ci.id, ci.kind === 'video'), alt: '', draggable: false })
+                      : h('span', { className: 'lx-thumb-video-ph' }, t('portrait.custom.videoTag')))
+                  : h('img', { src: portraitUrl(id), alt: '', draggable: false }),
+                ci && h('span', { className: 'lx-thumb-badge' }, t(ci.kind === 'video' ? 'portrait.custom.videoTag' : 'portrait.custom.imageTag')))
+            })),
           h('div', { className: 'lx-gallery-choices' },
-            h('button', { type: 'button', className: 'lx-light-act', 'aria-pressed': chosen === 'auto',
-              onClick: () => choose('auto') }, h(Glyph, { name: 'spark', size: 16 }), t('portrait.auto')),
-            h('button', { type: 'button', className: 'lx-primary', disabled:unavailable, onClick: () => choose(selected) },
+            h('button', { type: 'button', className: 'lx-light-act', 'aria-pressed': chosen === 'auto' && !customPortraits?.activeId,
+              onClick: () => {
+                if (owner && customPortraits?.activeId) void customPortraitPost({ action: 'select', id: null }).catch(() => {})
+                choose('auto')
+              } }, h(Glyph, { name: 'spark', size: 16 }), t('portrait.auto')),
+            h('button', { type: 'button', className: 'lx-primary', disabled: unavailable || !visibleIds.length || customBusy,
+              onClick: () => {
+                if (selectedCustom) {
+                  if (owner) void runCustomAction({ action: 'select', id: selectedCustom.id }, () => choose(selectedCustom.id))
+                  else choose(selectedCustom.id)
+                } else {
+                  if (owner && customPortraits?.activeId) void customPortraitPost({ action: 'select', id: null }).catch(() => {})
+                  choose(selected)
+                }
+              } },
               h(Glyph, { name: 'check', size: 16 }), t('portrait.use')))))
     }
 
@@ -5768,13 +6162,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [sleeping, setSleeping] = useState(false)
       const clock = status.clock || {}
       const asleep = clock.asleep === true
-      const chosen = PORTRAITS.includes(choice) || choice === 'pixel' ? choice : 'auto'
+      const customPortraits = status.customPortraits || null
+      const customIds = Array.isArray(customPortraits?.items) ? customPortraits.items.map(i => i.id) : []
+      const chosen = PORTRAITS.includes(choice) || customIds.includes(choice) || choice === 'pixel' ? choice : 'auto'
+      const activeCustom = resolveCustomPortrait(customPortraits, status, theme, activity, chosen)
       const actor = useRef(null)
       const held = useRef(null)
       // 一次互动始终在点击时的人物上演完，不能因为情绪回执突然换成另一张图。
       const hold = !asleep && (pending || flash) && held.current
-      // 固定场景只决定醒时画面。睡眠暂用原生闭眼片，醒来保持本机原有选择。
-      const current = asleep ? '09' : PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
+      // 固定场景只决定醒时画面。睡眠暂用原生闭眼片（或绑定的入睡动画），醒来保持本机原有选择。
+      const current = activeCustom ? activeCustom.id : asleep ? '09' : PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
       const pixel = chosen === 'pixel'
       const face = useRef(null)
       const timer = useRef(null)
@@ -5868,9 +6265,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button', className: 'lx-live-art', 'aria-label': asleep ? t('portrait.sleeping') : t('portrait.hint'),
               title: asleep ? t('portrait.sleeping') : t('portrait.hint'), 'aria-keyshortcuts':'1 2 3 4',
-              disabled: off || pending || sleeping, ...input,
-            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling,
-              onError:setFailed, onClipFailure:setClipFailed })),
+              disabled: off || pending || sleeping,
+              ...(activeCustom ? { onClick: () => { if (!disabled) touch('pat', 1) } } : input),
+            }, activeCustom
+              ? h('span', { className: 'lx-scenes', 'aria-hidden': 'true' },
+                  h('span', { className: 'lx-picture-layer', 'data-pic': activeCustom.id, 'data-front': true, 'data-loaded': true },
+                    h(CustomPortraitSurface, { item: activeCustom, t, asleep, activity, motion, active: !gallery,
+                      onLoad: () => setFailed(null), onError: () => setFailed(activeCustom.id),
+                      onClipFailure: failed => setClipFailed(failed ? activeCustom.id : null) })))
+              : h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling,
+                  onError:setFailed, onClipFailure:setClipFailed })),
           !pixel && !gallery && !off && motion && !systemStill && clipFailed===current &&
             h('button',{type:'button',className:'lx-clip-retry','data-lianxi-retry':current,
               onClick:()=>{ if(actor.current?.id===current)actor.current.retry() }},t('portrait.retryClip')),
@@ -5888,7 +6292,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h(Blossom),
               h('strong', { className: 'lx-face-caption', title: caption }, name)),
             status.emotion?.moodText && h('span', { className: 'lx-face-mood-pill' }, status.emotion.moodText),
-            !pixel && h('button', { type:'button', className:'lx-encore', disabled:off || pending || sleeping,
+            !pixel && !activeCustom && h('button', { type:'button', className:'lx-encore', disabled:off || pending || sleeping,
               'data-lianxi-encore': current, title:t('portrait.scene.'+current),
               onClick:()=>reactHere({kind:'special',side:1}) },
               h(Glyph,{ name:'spark',size:15 }), t('portrait.play.'+(asleep ? '09' : current)))),
@@ -5906,7 +6310,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             'data-lianxi-sleep': true },
             h('i', null, h(Glyph, { name: asleep ? 'sun' : 'moon', size: 21 })),
             h('span', null, asleep ? t('hud.QuickWake') : t('hud.QuickSleep')))),
-        gallery && h(PortraitGallery, { t, current, chosen, choose, motion, toggleMotion, opener:galleryButton, close: () => setGallery(false) }))
+        gallery && h(PortraitGallery, { t, current, chosen, choose, motion, toggleMotion, opener:galleryButton,
+          customPortraits, owner: status.studio === true && !window.__LIANXI_PREVIEW__, close: () => setGallery(false) }))
     }
 
     /** 能量、困意、脑疲劳、心境。心境为双向量，零值落在圆环中点。 */
@@ -6057,7 +6462,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 工作页的插画和设置页的小头像共享人物动作，轻触只预览，不代发正式互动。
     function Cameo({ t, id, activity, feeling, small = false }) {
+      const { customPortraits } = useBrandIdentity()
       if (activity==='asleep') id='09'
+      const customItem = resolveCustomPortrait(customPortraits, { clock: { asleep: activity === 'asleep' } }, '', activity, 'auto')
       const systemStill = useSystemStill()
       const actor = useRef(null)
       const [hover, setHover] = useState(false)
@@ -6066,13 +6473,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const still = systemStill || getPreference('lianxi.motion') === 'still'
       const offline = activity === 'offline' || activity === 'paused'
       const action = activity === 'asleep' ? 'ambient' : small ? 'poke' : 'special'
-      const title = t(small ? 'portrait.pokeAck' : 'portrait.play.'+id)
+      const title = customItem ? customItem.name : t(small ? 'portrait.pokeAck' : 'portrait.play.'+id)
       useEffect(() => () => clearTimeout(timer.current),[])
       useEffect(() => {
         if (effect) actor.current?.play({kind:action, side:1})
       },[effect])
       return h('button', { type:'button', className:small ? 'lx-preferences-intro-mark' : 'lx-work-art',
-          'data-cameo':id, 'aria-label':title+' · '+t('portrait.audition'), disabled:offline || still, title,
+          'data-cameo':customItem ? customItem.id : id, 'aria-label':title+' · '+t('portrait.audition'), disabled:offline || still, title,
           onPointerEnter:()=>setHover(true),
           onPointerLeave:()=>setHover(false),
           onClick:()=>{
@@ -6082,8 +6489,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             timer.current=setTimeout(()=>setEffect(null),2300)
           } },
         h('span', {className:'lx-cameo-picture'},
-          h(ActorSurface, {key:id, id, t, control:actor, activity, asleep:activity==='asleep', feeling,
-            motion:!still && (!small || hover || !!effect), active:true })))
+          customItem
+            ? h(CustomPortraitSurface, { key: customItem.id, item: customItem, t, activity, asleep: activity === 'asleep',
+                motion: !still && (!small || hover || !!effect), active: true })
+            : h(ActorSurface, {key:id, id, t, control:actor, activity, asleep:activity==='asleep', feeling,
+                motion:!still && (!small || hover || !!effect), active:true })))
     }
 
 
@@ -6395,6 +6805,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       let accessEpoch = 0
       const owner = status => status?.studio === true || !!status?.memoryTiers
       return {
+        latest: () => last,
         quoteEpoch: () => quoteEpoch,
         accessEpoch: () => accessEpoch,
         revoke() {
@@ -6670,7 +7081,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const PROFILE_KINDS = ['user','project','self','event']
-    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error'])
+    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled'])
     const profileTab = state => state === 'ignored' || state === 'archived' ? 'history' : state
     const profileText = value => typeof value === 'string' && !!value.trim()
     const profileOrigins = ['user','reflection','owner','edited']
@@ -6688,11 +7099,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return {reason:PROFILE_ERRORS.has(data?.reason) ? data.reason : 'storage-error'}
     }
 
-    // 主区域和侧栏可能同时挂载。只有看得见的一个面板承接本次建档。
+    // 主区域和侧栏可能同时挂载。只有看得见的一个面板承接本次建档（首次只作告知，不强制填写）。
     let setupOwner=null, setupShown=false
     const setupFields=['身份','形象','性格','偏好','习惯']
     function SelfSetup({t,shell}) {
-      const tr=key=>t('selfSetup.'+key)
+      const tr=(key,args)=>t('selfSetup.'+key,args)
       const [view,setView]=useState(null)
       const owner=useRef(false), current=useRef(null), modal=useRef(null)
       const native=typeof HTMLDialogElement!=='undefined' && typeof HTMLDialogElement.prototype.showModal==='function'
@@ -6710,7 +7121,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         entry.screen={...screen,entry}
         setView(entry.screen)
       }
-      async function request(entry,fields) {
+      async function request(entry,fields,nextName) {
         if (!live(entry) || entry.request) return
         const writing=Array.isArray(fields)
         const controller=entry.request=new AbortController()
@@ -6718,8 +7129,29 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const timer=setTimeout(()=>controller.abort(),15000)
         let result
         try {
-          const target={scope:'local',kind:'self'}
-          result=await profileCall(writing?null:target,writing?{...target,action:'setup',version:entry.screen.version,fields}:null,controller.signal)
+          if (writing && typeof nextName==='string' && nextName!==entry.screen?.initialName) {
+            const cfgRes=await fetch(API_BASE+'/config',{
+              method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',
+              headers:{'content-type':'application/json'},signal:controller.signal,
+              body:JSON.stringify({patch:{companionName:nextName}}),
+            })
+            const cfgData=await cfgRes.json().catch(()=>null)
+            if (!cfgRes.ok || cfgData?.ok!==true) {
+              result={reason:cfgRes.status===403?'forbidden':'invalid-input'}
+            } else {
+              // 改名会改变 self 视图 version，先重新读取最新 version 再提交档案字段。
+              const target={scope:'local',kind:'self'}
+              const fresh=await profileCall(target,null,controller.signal)
+              if (fresh?.ok && profileText(fresh.version)) {
+                result=await profileCall(null,{...target,action:'setup',version:fresh.version,fields},controller.signal)
+              } else {
+                result=fresh || {reason:'storage-error'}
+              }
+            }
+          } else {
+            const target={scope:'local',kind:'self'}
+            result=await profileCall(writing?null:target,writing?{...target,action:'setup',version:entry.screen.version,fields}:null,controller.signal)
+          }
         } catch { result={reason:'storage-error'} }
         finally { clearTimeout(timer);entry.request=null }
         if (!live(entry)) return
@@ -6734,10 +7166,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             return
           }
           const rows=setup.fields
+          const validRow=(field,r)=>r && typeof r.value==='string' && (field==='身份' ? profileText(r.value) : true)
           if (!writing && Array.isArray(rows) && rows.length===setupFields.length &&
-              setupFields.every(field=>profileText(rows.find(r=>r?.field===field)?.value))) {
+              setupFields.every(field=>validRow(field,rows.find(r=>r?.field===field)))) {
             const initial=Object.fromEntries(rows.map(r=>[r.field,r.value]))
-            return show(entry,{version,initial,values:initial})
+            const initialName=typeof result.companionName==='string' && result.companionName.trim()
+              ? result.companionName.trim() : companionNameFrom(statusHub.latest?.())
+            return show(entry,{version,initial,values:initial,initialName,nameValue:initialName})
           }
         }
         const code=PROFILE_ERRORS.has(result.reason)?result.reason:'storage-error'
@@ -6794,43 +7229,71 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         return ()=>document.removeEventListener('keydown',escape)
       },[view])
       if (!live(entry)) return null
-      const {values,initial,busy,error}=view
+      const {values,initial,busy,error,initialName='鲢汐',nameValue='鲢汐'}=view
+      const displayName=(nameValue || '').trim() || '鲢汐'
       const editable=setupFields.slice(1)
       const count=field=>[...values[field]].length
-      const invalid=field=>!values[field].trim() || count(field)>240 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(values[field])
-      const changed=values && editable.some(field=>values[field]!==initial[field])
+      const invalid=field=>count(field)>240 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(values[field])
+      const nameTrimmed=(nameValue || '').trim()
+      const nameInvalid=nameValue!=='' && (!nameTrimmed || [...nameTrimmed].length>24 || /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}<>{}\[\]\\`'"@:：/]/u.test(nameValue))
+      const nameChanged=(nameTrimmed || '鲢汐')!==initialName
+      const fieldsChanged=values && editable.some(field=>values[field]!==initial[field])
+      const changed=fieldsChanged || nameChanged
       const useDefault=!entry.manual && !changed
       const stale=error==='stale'
       const submit=()=>{
-        if (!active() || !values || stale || (!changed && !useDefault) || editable.some(invalid)) return
-        void request(entry,useDefault?[]:editable.map(field=>({field,value:values[field].trim()})))
+        if (!active() || !values || stale || (!changed && !useDefault) || nameInvalid || editable.some(invalid)) return
+        const payload=useDefault?[]:(fieldsChanged?editable.map(field=>({field,value:values[field].trim()})):[])
+        void request(entry,payload,nameChanged?(nameTrimmed || '鲢汐'):undefined)
       }
-      const title=tr(entry.manual?'edit':'title')
+      const leaveAllBlank=()=>{
+        if (!active() || !values || stale || nameInvalid) return
+        void request(entry,editable.map(field=>({field,value:''})),nameChanged?(nameTrimmed || '鲢汐'):undefined)
+      }
+      const clearDraft=()=>{
+        if (!active() || !values) return
+        const cleared={...values}
+        for (const field of editable) cleared[field]=''
+        show(entry,{...view,values:cleared,error:stale?error:null})
+      }
+      const title=tr(entry.manual?'edit':'title',{name:displayName})
       const content=h(native?'dialog':'div',{ref:modal,role:'dialog','aria-modal':true,'aria-label':title,
         className:'lx-self-setup','data-lianxi-dialog':'self-setup',onCancel:e=>{e.preventDefault();dismiss()}},
         h('form',{onSubmit:e=>{e.preventDefault();submit()}},
-          h('header',null,h(LianxiAvatar,{size:52}),h('div',null,h('h3',null,title),!entry.manual && h('p',null,tr('hint'))),
+          h('header',null,h(LianxiAvatar,{size:52,src:customAvatarFrom(statusHub.latest?.())}),h('div',null,h('h3',null,title),!entry.manual && h('p',null,tr('hint',{name:displayName}))),
             h('button',{type:'button','data-lianxi-self-action':'close','aria-label':t('profiles.close'),
               disabled:!!busy && !!view.version,onClick:dismiss},h(Glyph,{name:'close'}))),
           values ? h('div',{className:'lx-self-fields'},
+            h('label',null,
+              h('span',null,tr('name'),h('small',null,[...nameValue].length+' / 24')),
+              h('input',{type:'text',maxLength:48,value:nameValue,disabled:!!busy,'aria-invalid':nameInvalid,
+                autoComplete:'off',placeholder:tr('nameHint'),'data-lianxi-self-name':true,'aria-label':tr('name'),
+                onChange:e=>{
+                  if (active()) show(entry,{...view,nameValue:e.target.value,error:stale?error:null})
+                }})),
             h('div',null,h('span',null,tr('fixed')),h('p',null,values['身份'])),
             editable.map(field=>h('label',{key:field},
               h('span',null,tr(field),h('small',null,count(field)+' / 240')),
               h('textarea',{rows:field==='形象'?3:2,maxLength:480,value:values[field],disabled:!!busy,'aria-invalid':invalid(field),
+                placeholder:tr('blankHint',{name:displayName}),
                 autoComplete:'off','data-lianxi-self-field':field,'aria-label':tr(field),onChange:e=>{
                   if (active()) show(entry,{...view,values:{...values,[field]:e.target.value},error:stale?error:null})
                 }}))))
             : busy && h('p',{className:'lx-self-fields',role:'status'},t('profiles.loading')),
           h('footer',null,
             error ? h('p',{role:'alert'},stale?tr('stale'):t('profiles.err.'+error))
+              : nameInvalid ? h('p',{role:'alert'},tr('nameInvalid'))
               : values && editable.some(invalid) && h('p',{role:'alert'},tr('invalid')),
             h('button',{type:'button','data-lianxi-self-action':entry.manual?'cancel':'skip',disabled:!!busy && !!view.version,onClick:dismiss},
               entry.manual?t('profiles.cancel'):tr('skip')),
+            values && !stale && (entry.manual
+              ? h('button',{type:'button','data-lianxi-self-action':'clearAll',disabled:!!busy,onClick:clearDraft},tr('clearAll'))
+              : h('button',{type:'button','data-lianxi-self-action':'leaveBlank',disabled:!!busy || nameInvalid,onClick:leaveAllBlank},tr('leaveBlank'))),
             stale || !values
               ? h('button',{type:'button','data-lianxi-self-action':'reload',disabled:!!busy,
                   onClick:()=>{if(active())void request(entry)}},t('profiles.retry'))
               : h('button',{type:'button','data-lianxi-self-action':useDefault?'default':'save',
-                  disabled:!!busy || (!changed && !useDefault) || editable.some(invalid),onClick:submit},tr(useDefault?'default':'save')))))
+                  disabled:!!busy || (!changed && !useDefault) || nameInvalid || editable.some(invalid),onClick:submit},tr(useDefault?'default':'save')))))
       return native ? content : h('div',{className:'lx-self-shade',role:'presentation'},content)
     }
 
@@ -6857,7 +7320,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const pending = useRef(null)
       const mounted = useRef(false)
       const reveal = useRef(null)
-      const tr = (name,values) => t('profiles.'+name,values)
+      const whoRaw = book?.data?.companionName || companionNameFrom(statusHub.latest?.())
+      const whoLabel = whoRaw === '鲢汐' ? t('profiles.identity') : whoRaw
+      const tr = (name,values) => t('profiles.'+name,{name:whoLabel,...values})
       const date = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(t('status.experience.locale')) : null
       const show = next => { live.current=next; setBook(next) }
       const patch = fields => { if (live.current) show({...live.current,...fields}) }
@@ -7161,6 +7626,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
       function confirmation() {
         const {action,body,old,proposed}=confirm
+        if (action==='self-write') {
+          const who=data?.companionName || companionNameFrom(statusHub.latest?.())
+          return h(ConfirmDialog,{title:tr('selfWriteTitle',{name:who}),
+            body:tr('selfWriteHelp'),
+            confirmLabel:tr('selfWriteConfirm'),cancelLabel:tr('cancel'),
+            onCancel:()=>{ if (live.current===book) patch({confirm:null}) },
+            onConfirm:()=>{
+              if (live.current===book && data?.version===body.version && confirm===live.current.confirm) run(book,body)
+            }})
+        }
         return h(ConfirmDialog,{title:tr(action+'Title'),
           body:h('span',{className:'lx-profile-confirm'},
             h('strong',{dir:'auto'},label(selected)+' · '+name(proposed)),
@@ -7185,20 +7660,30 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             onChange:e=>{ if (live.current===book) opening(kind,e.target.value,scopes) }},
             scopes.map(s=>h('option',{key:s.id,value:s.id},label(s))))),
         selected && !self && h('p',{className:'lx-sub'},tr(events?(local?'eventLocal':'eventHelp'):local?'localHelp':'scopeHelp')),
-        selected && self && h('div',{className:'lx-profile-about'},
-          h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38}),
-            h('strong',null,tr('identity')),h('span',{className:'lx-sub'},tr('system'))),
-          h('p',{className:'lx-sub'},tr('selfHelp')),
-          data?.portrait?.length>0 && h('div',{className:'lx-profile-group','data-lianxi-profile-portrait':true},
-            h('div',{className:'lx-profile-head'},h('h4',null,tr('portrait')),
-              button('editSelf',()=>window.dispatchEvent(new CustomEvent('lianxi:edit-self-profile')),
-                {icon:'feather',disabled:!!busy || !!draft || !!confirm})),
-            pairs(data.portrait)),
-          !local && data && h('strong',null,tr('methods')),
-          !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
-          !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
-            h('b',null,m.category==='authored'?m.title:t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
-            h('p',null,m.method)))),
+        selected && self && (()=>{
+          const who=whoLabel
+          const blankList=Array.isArray(data?.setup?.blankFields) ? data.setup.blankFields : []
+          return h('div',{className:'lx-profile-about'},
+            h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38,src:customAvatarFrom(statusHub.latest?.())}),
+              h('strong',null,who),h('span',{className:'lx-sub'},tr('system'))),
+            h('p',{className:'lx-sub'},tr('selfHelp')),
+            data?.portrait?.length>0 && h('div',{className:'lx-profile-group','data-lianxi-profile-portrait':true},
+              h('div',{className:'lx-profile-head'},h('h4',null,tr('portrait',{name:who})),
+                button('editSelf',()=>window.dispatchEvent(new CustomEvent('lianxi:edit-self-profile')),
+                  {icon:'feather',disabled:!!busy || !!draft || !!confirm})),
+              pairs(data.portrait),
+              blankList.length>0 && h('div',{className:'lx-self-blank-box','data-lianxi-self-blanks':blankList.join(',')},
+                h('span',{className:'lx-sub'},tr('selfBlankNote',{name:who,fields:blankList.join('、')})),
+                h('button',{type:'button',className:'lx-primary',disabled:!!busy || !!draft || !!confirm,
+                  'data-lianxi-profile-action':'self-write',
+                  onClick:()=>select({confirm:{action:'self-write',body:{action:'self-write',scope:'local',kind:'self',version:data.version,confirmed:true}}})},
+                  h(Glyph,{name:'spark',size:15}),' ',tr('selfWrite',{name:who})))),
+            !local && data && h('strong',null,tr('methods')),
+            !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
+            !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
+              h('b',null,m.category==='authored'?m.title:t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
+              h('p',null,m.method))))
+        })(),
         busy && h('p',{className:'lx-sub',role:'status'},tr(writing?'saving':'loading')),
         book.error && h('p',{className:'lx-profile-note',role:'alert','data-lianxi-profile-error':book.error},
           tr(book.error==='eventUnavailable'?'eventUnavailable':'err.'+book.error)),
@@ -12252,7 +12737,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const showPresets=owner && Number.isSafeInteger(checkedRevision) && config.llmLimits?.sleep!==undefined
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
-        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
+        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'name companion 名称 名字 称呼 perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget daily quota willpower sleep cache hit tokens 预算 每日调用上限 额度 意志力 睡眠 缓存 命中率',
           advanced: 'daily allocation bucket share 分桶 份额 每日额度分配' },
@@ -12466,6 +12951,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('div',{className:'lx-pref-emotion'},
               h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
               h('h3', { className: 'lx-section-title' }, t('settings.emotion.title'))),
+            owner && h(TextRow, {
+              label: t('settings.emotion.name'),
+              value: config.companionName ?? '鲢汐',
+              placeholder: t('settings.emotion.namePlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ companionName: next ? next.trim() : '' }),
+            }),
             h(SwitchRow, {
               label: t('settings.emotion.liveMood'),
               hint: t('settings.emotion.liveMood.hint'),

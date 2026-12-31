@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版插件为 `local-lianxi-panel-1.5.0-preview.9.tgz`，旧版可取 [1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip) 或 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。[仓库索引](../index.json)中可选固定提交的 1.5.0-preview.9、1.3.0 和 1.2.0。安装时核对版本。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-9.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版插件为 `local-lianxi-panel-1.5.0-preview.9.tgz`，旧版可取 [1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip) 或 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。[仓库索引](../index.json)中可选固定提交的 1.5.0-preview.9、1.3.0 和 1.2.0。受测 DSH 默认选择正式版 1.3.0，请在安装前明确选择 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/3f655c0c078c8c3a25ee7843999f2c7befb19d02/panel)。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-9.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
 
 > **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
@@ -134,6 +134,12 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 3. 重启 DSH 以加载插件和环境变量。点击「鲢汐 · 状态」，在面板的**此刻 / 工作 / 技能 / 设置**导航间切换。
 
 用反向代理挂在子目录时，保留 DSH 页面的同源 `<base href="./">`，让代理向宿主转发请求时剥去该前缀。例如浏览器访问 `/ui/api/lianxi/events`，宿主收到 `/api/lianxi/events`。保留浏览器可见的 Host，转发 WebSocket 升级请求，确保 Cookie 路径匹配页面，允许 SSE 持续推送且不缓存推送流。独立 Web 实例已验证根路径和 `/ui/` 两种入口。
+
+### 通过仓库市场索引安装
+
+在 DSH 设置的插件市场中添加 [鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后查找 `@local/lianxi-panel`。展开版本列表并明确选择 `1.5.0-preview.9`。请自动化安装工具指定完整版本或固定提交，不要让它直接接受默认正式版。
+
+DSH 实际解析出的安装目标固定为 `3f655c0c078c8c3a25ee7843999f2c7befb19d02` 的 `panel/` 目录。索引中此版标注的最低 DSH 为 `0.3.0-rc.4`，建议使用受测的 `0.4.0-rc.2`。无法访问 GitHub 时，可以用离线插件包。安装前仍需停机并备份。
 
 ### 装完后怎么确认
 

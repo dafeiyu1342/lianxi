@@ -156,7 +156,8 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
     const sessions = windowId === undefined && !host.promptState ? undefined : visibleSessions(host.config, windowId)
     if (sessions && !sessions.length) return null
     const { timezone, embedMode, embedFloor, archiveRecallEnabled } = host.config || {}
-    const key = JSON.stringify([q, sessions, excludeId, limits ?? parameters(), timezone, embedMode, embedFloor, archiveRecallEnabled])
+    const model = embedMode==='local' ? host.config.embedLocalModel : undefined
+    const key = JSON.stringify([q, sessions, excludeId, limits ?? parameters(), timezone, embedMode, model, host.embedRevision, embedFloor, archiveRecallEnabled])
     return { q, sessions, key, excludeId }
   }
 

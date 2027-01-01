@@ -5,11 +5,12 @@ import {validatePlan} from './plan.js'
 
 const dimensions={portrait:[840,1120],landscape:[1120,840],square:[960,960]}
 
-export async function renderDrawing(plan,seed) {
+export async function renderDrawing(plan,seed,progress) {
   if (!validatePlan(plan)) throw new Error('无效的本地画稿')
   const [w,h]=dimensions[plan.paper]
-  const s=surface(w,h,plan.palette,seed)
+  const s=surface(w,h,plan.palette,seed,progress)
   wash(s,plan)
+  progress?.()
   for (const layer of plan.layers) {
     s.setOpacity(layer.opacity??1)
     const x=w*layer.x/100, y=h*layer.y/100
@@ -36,6 +37,7 @@ export async function renderDrawing(plan,seed) {
       }
       default:landscape(s,layer,x,y,r,angle,c)
     }
+    progress?.()
   }
   return s.finish()
 }

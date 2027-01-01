@@ -744,8 +744,10 @@ export class EngineHost {
           this.brain.interruptAux?.('sleep',false,{requestOnly:true})
         }
       }
-      if (live.engineEnabled===false || ['embedMode','embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k])) {
-        this.brain.interruptEmbedding?.()
+      if ((original.engineEnabled && !live.engineEnabled) || original.embedMode!==live.embedMode ||
+          (live.embedMode==='local' && original.embedLocalModel!==live.embedLocalModel) ||
+          (live.embedMode==='cloud' && ['embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k]))) {
+        this.brain.interruptEmbedding?.({resumeLocal:original.embedMode!=='local' && live.embedMode==='local'})
       }
       if ((releaseModel && !live.auxJudgeEnabled) || original.workModeEnabled!==live.workModeEnabled ||
           original.companionName!==live.companionName ||

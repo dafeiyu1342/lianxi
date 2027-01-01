@@ -35,7 +35,7 @@ import { createArtist } from '../artist/paint.js'
 import { createEssayWriter } from '../loop/essay.js'
 import { createPaintings } from '../memory/paintings.js'
 import { createLearn } from '../memory/learn.js'
-import { createEmbedder, hashOf, validLocalModel, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
+import { createEmbedder, hashOf, validLocalModel, localWeights, knownLocalDim, validCloudEndpoint } from '../memory/embed.js'
 import { archiveRequest, containsCredential } from '../memory/archive.js'
 import { createProfiles } from '../memory/profiles.js'
 import { profileQuery } from '../memory/profile-fields.js'
@@ -409,7 +409,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       floor: () => config.embedFloor,
       vectors: loadSavedVectors(),
       canIndex: (id, fingerprint) => config.engineEnabled!==false && config.embedMode===kind &&
-        slot.key===key && embedCanIndex(id, fingerprint),
+        slot.key===key && (isCloud || validLocalModel(config.embedLocalModel)===key) && embedCanIndex(id, fingerprint),
       saveVector,
     })
     return slot.embedder
@@ -455,33 +455,37 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   const lifetime = new AbortController()
   lifetime.signal.addEventListener('abort', auxCatalogChanged, {once:true})
-  // 单条消息的云端发送许可独立于判读和夜间全库索引。撤销后不随重开恢复。
-  let embedPermit
+  // 收件、预取和增量索引共用入队时的嵌入来源。换源或关闭后不恢复旧回合的许可。
+  let embedPermit, embedRevision = 0
   function embedInputPermit() {
-    if (config.engineEnabled===false || config.embedMode!=='cloud') return null
+    if (config.engineEnabled===false || config.embedMode==='off') return null
     return (embedPermit ??= new AbortController()).signal
   }
-  function interruptEmbedding() {
+  function interruptEmbedding({resumeLocal=false}={}) {
+    embedRevision++
     embedPermit?.abort()
     embedPermit=null
+    embedSlots.local.embedder?.interrupt()
+    embedSlots.cloud.embedder?.interrupt()
+    if (resumeLocal && config.engineEnabled && config.embedMode==='local' && localWeights(root,config.embedLocalModel)) {
+      void embeddings().ready({retry:true})
+    }
   }
-  function cloudSignal(permit,outer) {
-    if (config.embedMode!=='cloud') return outer
+  function embeddingSignal(permit,outer) {
     if (!permit || permit!==embedInputPermit()) return AbortSignal.abort()
     return AbortSignal.any([permit,lifetime.signal,outer].filter(Boolean))
   }
   function replySignal(windowId,excludeId) {
-    if (config.embedMode!=='cloud') return
     const turn=activeTurns.get(windowId)
     if (!turn && !excludeId) return lifetime.signal
     if (!turn || (excludeId && turn.id!==excludeId)) return AbortSignal.abort()
-    return cloudSignal(turn.embedPermit,turn.turnSignal)
+    return embeddingSignal(turn.embedPermit,turn.turnSignal)
   }
   const learn = createLearn({ memory, audit, config, writeGate: config.writeGate, now, getEmbedder: embeddings,
     signal: lifetime.signal, replySignal })
   let pendingIndexes = Promise.resolve()
   function indexMemories(items,permit) {
-    pendingIndexes = pendingIndexes.then(() => learn.buildIndex(items,cloudSignal(permit))).catch(() => 0)
+    pendingIndexes = pendingIndexes.then(() => learn.buildIndex(items,embeddingSignal(permit))).catch(() => 0)
     return pendingIndexes
   }
   // 「鲢汐此刻」：每轮喂给模型的那段状态 + 记忆。面板把它接到系统提示词上；
@@ -1116,8 +1120,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     input.recallKey=mediaRecallKey(input.mediaReceipt)
     if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
     input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload,receivedAt)
-    const cloud=mediaOnly ? null : embedInputPermit()
-    input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===cloud ? cloud : null
+    const embedding=mediaOnly ? null : embedInputPermit()
+    input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===embedding ? embedding : null
     reader.admit(input,opts)
     // 只快返已提交的回执。首条尚未写完的同号重投留在队列中再次验重。
     if (!store.isTransaction && (rest.tidying || rest.waiting || reader.reading || writer.writing || speech.generating || skills.reviewing)) {
@@ -1151,7 +1155,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       const ticket = {}
       const signal = signalFor(input)
       const feeling = reader.assessmentFor(input,signal)
-      const vectorSignal=cloudSignal(input.embedPermit,signal)
+      const vectorSignal=embeddingSignal(input.embedPermit,signal)
       const [assessment, semantic] = await Promise.all([feeling, meaning ?? semanticCues(payload, vectorSignal, ticket)])
       if (reader.cancelled(input)) return { ok:true, disabled:true }
       if (input.recallKey && recallMark.get(input.recallKey)) return {ok:true,ignored:true,recalled:true}
@@ -1915,7 +1919,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         recaller.stampContext(node)
         recaller.noteExcited(node.id)
         const indexed = learn.buildIndex([{ id: retained.id, content: retained.content }],
-          cloudSignal(turn ? turn.embedPermit : embedInputPermit()))
+          embeddingSignal(turn ? turn.embedPermit : embedInputPermit()))
         if (indexed && typeof indexed.catch === 'function') indexed.catch(() => {})
       }
     } catch { /* 记忆失败不阻断原有回复处理 */ }
@@ -1985,7 +1989,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const save=()=>saveBoundSecret(store,name,value,destination(name,config,endpoint),{encrypt,dataRoot:root})
     if (name!=='image') {
       const result=save()
-      if (name==='embed') interruptEmbedding()
+      if (name==='embed' && config.embedMode==='cloud') interruptEmbedding()
       if (name==='main' && !deferDisconnect && config.chatChannel!=='host') {
         interruptJudge()
         model.disconnect()
@@ -2109,6 +2113,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   })
   const brain = {
     auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
+    get embedRevision() { return embedRevision },
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
     withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,

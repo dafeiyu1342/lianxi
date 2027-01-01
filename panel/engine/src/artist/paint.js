@@ -3,26 +3,42 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {imagine,validatePlan} from './plan.js'
 import {fallbackPlan,shouldUseLocal} from './fallback.js'
 
+export const RENDER_LIMIT_MS=60_000
+
 // 绘图与心跳分线程，画布不接收密钥、真实对话、文件、地址或可执行代码。
 function render(plan,signal) {
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./worker.js',import.meta.url),{
-      workerData:{plan,seed:randomBytes(4).readUInt32BE()},env:{},execArgv:[],
+      workerData:{plan,seed:randomBytes(4).readUInt32BE(),progress:true},env:{},execArgv:[],
       resourceLimits:{maxOldGenerationSizeMb:64,maxYoungGenerationSizeMb:12},
     })
     let done=false
     const stop=()=>finish()
-    const timer=setTimeout(stop,15000)
+    // 进展只延续空闲时限。即使持续有消息，每张画也有独立的总时限。
+    const deadline=setTimeout(stop,RENDER_LIMIT_MS)
+    let idle
+    function progress() {
+      if (done) return
+      clearTimeout(idle)
+      idle=setTimeout(stop,15_000)
+    }
+    progress()
     function finish(bytes) {
       if (done) return
       done=true
-      clearTimeout(timer)
+      clearTimeout(deadline)
+      clearTimeout(idle)
       signal.removeEventListener('abort',stop)
       void worker.terminate().catch(()=>{})
       if (bytes) resolve(Buffer.from(bytes))
       else reject(new Error('本地绘制中断'))
     }
-    worker.once('message',finish)
+    worker.once('online',progress)
+    worker.on('message',data=>{
+      if (data==='progress') progress()
+      else if (data instanceof Uint8Array) finish(data)
+      else stop()
+    })
     worker.once('error',stop)
     worker.once('exit',stop)
     signal.addEventListener('abort',stop,{once:true})

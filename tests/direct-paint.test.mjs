@@ -9,6 +9,7 @@ import * as route from '../engine/src/core/nerve-route.js'
 import {createNerve} from '../panel/src/nerve.js'
 import {registerPaint} from '../panel/src/paint.js'
 import {registerJot} from '../panel/src/jot.js'
+import {RENDER_LIMIT_MS} from '../engine/src/artist/paint.js'
 
 const png=readFileSync(new URL('../assets/icon-180.png',import.meta.url))
 const image=()=>Response.json({data:[{b64_json:png.toString('base64')}]})
@@ -403,7 +404,7 @@ function settled(f) {
       clearTimeout(timer)
       resolve(job)
     })
-    const timer=setTimeout(()=>{stop();reject(Error('painting did not settle'))},15000)
+    const timer=setTimeout(()=>{stop();reject(Error('painting did not settle'))},RENDER_LIMIT_MS+5000)
   })
 }
 

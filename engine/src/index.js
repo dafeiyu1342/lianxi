@@ -6,7 +6,7 @@
 //   - 每秒调 tickAll() 驱动情绪/神经化学/身体时钟/内循环随真实时间演化
 
 import { pathToFileURL } from 'node:url'
-import { existsSync } from 'node:fs'
+import { localWeights } from './memory/embed.js'
 import { prepareDataRoot } from './core/store.js'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -48,8 +48,8 @@ export function boot(options = {}) {
       throw new Error('鲢汐经历检查点无法恢复，停止启动以免覆盖原状态', { cause })
     }
   }
-  // 已安装独立本地权重时提前加载。只读本地文件，不索引原文或调用云端。
-  if (brain.config.engineEnabled && brain.config.embedMode === 'local' && existsSync(`${root}.models`)) {
+  // 已安装当前型号的本地权重时提前加载。只读本地文件，不索引原文或调用云端。
+  if (brain.config.engineEnabled && brain.config.embedMode === 'local' && localWeights(root, brain.config.embedLocalModel)) {
     void brain.embedder.ready()
   }
   // 定时快照（默认每分钟；记忆本体在 sqlite 里自带持久化，这里存的是随时间演化的状态）

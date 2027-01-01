@@ -25,8 +25,9 @@ export function randomSeed(n) {
   }
 }
 
-export function surface(w,h,palette,seed) {
+export function surface(w,h,palette,seed,progress) {
   const data=new Uint8ClampedArray(w*h*3)
+  const rows=Buffer.from(data.buffer)
   const rand=randomSeed(seed)
   const p=colors(palette)
   let opacity=1
@@ -58,17 +59,22 @@ export function surface(w,h,palette,seed) {
       span(j,center-half,center+half,c,alpha)
     }
   }
+  const drift=new Float64Array(w)
   function glow(x,y,rx,ry,c,a=1) {
     const alpha=clamp(a)*opacity
+    // 低于半个色阶的变化在 Uint8ClampedArray 中必然舍回原值，略留浮点余量。
+    const threshold=Math.cbrt(.49/(255*alpha))
+    for (let k=Math.max(0,Math.floor(x-rx));k<Math.min(w,x+rx);k++) drift[k]=((k+.5-x)/rx)**2
     for (let j=Math.max(0,Math.floor(y-ry));j<Math.min(h,y+ry);j++) {
       const fall=1-((j+.5-y)/ry)**2
-      if (fall<=0) continue
-      const length=rx*Math.sqrt(fall)
+      if (fall<=threshold) continue
+      const length=rx*Math.sqrt(fall-threshold)
       for(let k=Math.max(0,Math.floor(x-length));k<Math.min(w,x+length);k++){
-        const t=fall-((k+.5-x)/rx)**2
+        const t=fall-drift[k]
         if(t>0) pixel((w*j+k)*3,c,alpha*t*t*t)
       }
     }
+    progress?.()
   }
   function poly(points,c,a=1) {
     let low=h, high=-1
@@ -79,9 +85,14 @@ export function surface(w,h,palette,seed) {
       const y=j+.5
       hits.length=0
       let [x0,y0]=points.at(-1)
-      for (const [x1,y1] of points) {
+      for (let i=0;i<points.length;i++) {
+        const x1=points[i][0],y1=points[i][1]
         if ((y0<=y)!==(y1<=y)) hits.push(x0+(y-y0)*(x1-x0)/(y1-y0))
         x0=x1; y0=y1
+      }
+      if (hits.length===2) {
+        span(j,Math.min(hits[0],hits[1]),Math.max(hits[0],hits[1]),c,alpha)
+        continue
       }
       hits.sort((a,b)=>a-b)
       for(let k=1;k<hits.length;k+=2) span(j,hits[k-1],hits[k],c,alpha)
@@ -131,8 +142,9 @@ export function surface(w,h,palette,seed) {
       while(stops[j+1][0]<t) j++
       const [from,a]=stops[j], [to,b]=stops[j+1]
       const c=mix(a,b,(t-from)/(to-from))
-      span(y,0,w,c,1)
+      rows.fill(new Uint8ClampedArray(c),y*w*3,(y+1)*w*3)
     }
+    progress?.()
   }
   function finish() {
     const pixels=Buffer.alloc((3*w+1)*h)
@@ -148,6 +160,7 @@ export function surface(w,h,palette,seed) {
         }
       }
     }
+    progress?.()
     const header=Buffer.alloc(13)
     header.writeUInt32BE(w);header.writeUInt32BE(h,4);header[8]=8;header[9]=2
     const chunk=(name,content)=>{

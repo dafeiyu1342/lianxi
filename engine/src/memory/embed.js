@@ -10,12 +10,13 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { embed as requestEmbeddings, ProviderError } from '../core/providers.js'
+import { embed as requestEmbeddings, ProviderError, runProvider } from '../core/providers.js'
 
 export const MEANING = {
   model: 'Xenova/bge-large-zh-v1.5',
   localDim: 1024,
   localPresets: ['Xenova/bge-large-zh-v1.5', 'Xenova/bge-base-zh-v1.5', 'Xenova/bge-small-zh-v1.5'],
+  localLoadTimeoutMs: 90_000,
   cloudTimeoutMs: 15_000,
   // 余弦相似度低于这个算意思不沾边。实测（30 条语料）：相关 top 最低 0.507、无关 top 最高
   // 0.589，两边有重叠——纯余弦分不开「说的是这件事」和「提到过这件事」，所以门槛定在
@@ -128,6 +129,15 @@ function fromRow(row) {
   return null
 }
 
+// 只比较当前型号的 int8 权重。空目录或另一型号不能遮住同级已安装的同一型号。
+export function localWeights(root, model) {
+  if (!root || !isValidLocalModel(model)) return null
+  for (const dir of [root + '/models', root + '.models']) {
+    if (existsSync(dir + '/' + model + '/onnx/model_int8.onnx')) return dir
+  }
+  return null
+}
+
 /**
  * 模型从哪儿找：只在数据目录下，不联网。
  *
@@ -138,10 +148,10 @@ function fromRow(row) {
  * @param {string} root 引擎数据目录
  * @returns {{ cacheDir: string, localModelPath: string, allowRemoteModels: boolean }}
  */
-export function modelEnv(root) {
+export function modelEnv(root, model) {
   // 数据盘的独立权重不随个人数据滚动备份。保留已有实例的库内目录优先级。
   const original = `${root}/models`
-  const dir = !existsSync(original) && existsSync(`${root}.models`) ? `${root}.models` : original
+  const dir = localWeights(root, model) ?? (!existsSync(original) && existsSync(root + '.models') ? root + '.models' : original)
   return { cacheDir: dir, localModelPath: dir, allowRemoteModels: false }
 }
 
@@ -159,7 +169,7 @@ export function modelEnv(root) {
  * @param {(() => string|null)|null} [options.getApiKey=null] - 云端密钥读取函数（仅 cloud）
  * @param {number|null} [options.dimensions=null] - 云端输出维度（可选，64~4096）
  * @param {Function} [options.fetchFn=fetch] - 自定义 fetch（测试注入）
- * @param {number} [options.timeoutMs=MEANING.cloudTimeoutMs] - 云端超时（ms）
+ * @param {number} [options.timeoutMs] - 显式指定时，时限覆盖加载和推理（ms）。
  */
 export function createEmbedder({
   root,
@@ -169,7 +179,7 @@ export function createEmbedder({
   getApiKey = null,
   dimensions = null,
   fetchFn = fetch,
-  timeoutMs = MEANING.cloudTimeoutMs,
+  timeoutMs,
   load = null,
   vectors = {},
   saveVector = null,
@@ -186,6 +196,7 @@ export function createEmbedder({
     ? cloudTemplateOf(cloudModel, validDim)
     : localTemplateOf(localModel)
 
+  let operations = new AbortController()
   let extractor = null
   let loading = null
   let cloudReady = false
@@ -222,32 +233,42 @@ export function createEmbedder({
     return true
   }
 
-  async function ready() {
+  async function loadLocal() {
+    try {
+      if (load) extractor = await load()
+      else {
+        const lib = await import('@huggingface/transformers')
+        Object.assign(lib.env, modelEnv(root, localModel))
+        extractor = await lib.pipeline('feature-extraction', localModel, { dtype:'int8', local_files_only:true })
+      }
+      if (typeof extractor !== 'function') throw new Error('missing-extractor')
+      broken = null
+      return extractor
+    } catch {
+      extractor = null
+      broken = new Error('本地嵌入模型不可用')
+      return null
+    }
+  }
+
+  // 一个模型只启动一次加载。取消或超时只结束当前等待，迟到的成功仍能供下一次查询使用。
+  async function ready({signal, retry=false} = {}) {
+    if (signal?.aborted) return null
     if (activeMode === 'cloud') return cloudReadyFor(readKey())
     if (extractor) return extractor
-    if (broken) return null
     if (!loading) {
-      loading = (async () => {
-        try {
-          if (load) {
-            extractor = await load()
-          } else {
-            const lib = await import('@huggingface/transformers')
-            Object.assign(lib.env, modelEnv(root))
-            extractor = await lib.pipeline('feature-extraction', localModel, { dtype: 'int8',local_files_only:true })
-          }
-          return extractor
-        } catch {
-          broken = new Error('本地嵌入模型不可用')
-          return null
-        }
-      })()
+      if (broken && !retry) return null
+      loading = loadLocal().finally(() => { loading = null })
     }
-    return loading
+    const limit = timeoutMs === undefined ? MEANING.localLoadTimeoutMs : Math.min(timeoutMs, MEANING.localLoadTimeoutMs)
+    const result = await runProvider({ signal, timeoutMs:limit }, async () => ({ ok:true, model:await loading }))
+    if (result.ok) return result.model
+    if (!extractor && result.errorCode === 'timeout') broken = new ProviderError(result)
+    return null
   }
 
   async function encodeLocal(texts, signal) {
-    const fe = await ready()
+    const fe = extractor || await ready({signal})
     if (!fe || signal.aborted) return null
     const out = await fe(texts, { pooling:'cls', normalize:true })
     return out.tolist()
@@ -258,15 +279,19 @@ export function createEmbedder({
   }
 
   async function encode(texts,signal,apiKey) {
-    if (signal?.aborted) return null
+    signal = signal ? AbortSignal.any([signal, operations.signal]) : operations.signal
+    if (signal.aborted) return null
     if (activeMode === 'cloud' && !cloudReadyFor(apiKey)) return null
+    // 只有默认本地调用独立等待冷启动。显式时限仍从调用开始计算。
+    if (activeMode === 'local' && timeoutMs === undefined && !extractor && !await ready({signal})) return null
     const result = await requestEmbeddings({
-      input: texts, signal, timeoutMs,
+      input: texts, signal, timeoutMs:timeoutMs ?? MEANING.cloudTimeoutMs,
       ...(activeMode === 'local' ? { provider:'local', encode:encodeLocal }
         : { endpoint:cloudEndpoint, model:cloudModel, apiKey, dimensions:validDim, fetchFn }),
     })
+    if (signal.aborted) return null
     if (!result.ok) {
-      if (result.errorCode !== 'aborted') broken = new ProviderError(result)
+      if (result.errorCode !== 'aborted' && (activeMode === 'cloud' || extractor || !broken)) broken = new ProviderError(result)
       return null
     }
     if (fixedDim !== null && result.vectors.some(vector => vector.length !== fixedDim)) {
@@ -281,7 +306,8 @@ export function createEmbedder({
 
   // 给一批记忆建向量（内容变了会重算）
   async function index(items, { signal } = {}) {
-    if (signal?.aborted) return 0
+    signal = signal ? AbortSignal.any([signal, operations.signal]) : operations.signal
+    if (signal.aborted) return 0
     const todo = items
       .map((x) => ({ id: x.id, text: String(x.content || '').slice(0, MEANING.chars), h: hashOf(String(x.content || '')) }))
       .filter((x) => (!store.vectors[x.id] || store.vectors[x.id].h !== x.h)
@@ -296,7 +322,7 @@ export function createEmbedder({
       const key = activeMode === 'cloud' ? readKey() : null
       const vecs = await encode(part.map(x => x.text), signal, key)
       if (!vecs || signal?.aborted || (activeMode === 'cloud' && readKey() !== key)) break
-      for (let k = 0; k < part.length; k++) {
+      for (let k = 0; k < part.length && !signal.aborted; k++) {
         const x = part[k]
         // 编码是异步的，排队期间可能发生撤回、归档或改写。
         if (canIndex && !canIndex(x.id,x.h)) continue
@@ -339,12 +365,15 @@ export function createEmbedder({
   function localQuery(input, signal) {
     // 收件联想和回复预取紧挨着查询同一句。只短暂复用本地计算，不缓存候选或可见性。
     const key=createHash('sha256').update(input).digest('hex')
-    if (recentQuery?.key===key) return recentQuery.promise
+    if (recentQuery?.key===key && (recentQuery.done || recentQuery.signal===signal)) return recentQuery.promise
     clearQuery()
     const promise=embed([input], { signal })
-    recentQuery={key,promise,timer:setTimeout(clearQuery,2000).unref()}
+    recentQuery={key,promise,signal,timer:setTimeout(clearQuery,2000).unref()}
     const invalidate=()=>{if (recentQuery?.promise===promise) clearQuery()}
-    promise.then(result=>{if (!result) invalidate()},invalidate)
+    promise.then(result=>{
+      if (!result) invalidate()
+      else if (recentQuery?.promise===promise) recentQuery.done=true
+    },invalidate)
     return promise
   }
   async function inputVector(input, signal, prepare, reuse, reuseOnly) {
@@ -366,8 +395,9 @@ export function createEmbedder({
   async function near(text, { limit = MEANING.top, eligible, signal, prepare, reuse, reuseOnly=false } = {}) {
     const q = String(text || '').trim()
     if (!q || signal?.aborted) return null
+    const source = operations
     const got = await inputVector(MEANING.query + q.slice(0, MEANING.chars), signal, prepare, reuse, reuseOnly)
-    if (!got || signal?.aborted) return null
+    if (!got || signal?.aborted || source !== operations) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []
     const threshold = cut()
@@ -422,7 +452,13 @@ export function createEmbedder({
     clearQuery()
     for (const id of ids) delete store.vectors[id]
   }
-  return { ready, index, near, embed, prune, forget, status }
+  function interrupt() {
+    operations.abort()
+    operations = new AbortController()
+    prepared = new WeakMap()
+    clearQuery()
+  }
+  return { ready, index, near, embed, prune, forget, status, interrupt }
 }
 
 export { quantize, fromRow, toRow, hashOf }

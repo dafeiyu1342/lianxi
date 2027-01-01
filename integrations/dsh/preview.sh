@@ -23,6 +23,10 @@ else
 fi
 source_dir=$(cd -- "$source_dir" && pwd -P)
 env -i "PATH=$PATH" node "$here/prepare.mjs" --verify-host "$source_dir"
+if ! type -P pnpm >/dev/null; then
+  echo '预览需要 pnpm。请先安装并加入启动 DSH 的账号的 PATH，用 pnpm --version 核对。' >&2
+  exit 127
+fi
 trial=$(mktemp -d "${TMPDIR:-/tmp}/lianxi-trial-XXXXXXXX")
 trial=$(cd -- "$trial" && pwd -P)
 mkdir "$trial"/{home,work,data,tmp}

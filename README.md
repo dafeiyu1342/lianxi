@@ -203,7 +203,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。睡着时临时切到 09，醒来恢复原先选择。静态模式和加载期间使用同一段成片的首帧，面板不绘制眼皮或改动五官。手机拦截播放时可点「重试视频」。
 
-试用 `1.6.0-preview.2` 请使用本分支的插件包或 `panel/`。主线的[市场索引](https://github.com/dafeiyu1342/lianxi/blob/main/index.json)另行维护。
+在 DSH 插件市场添加[鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后展开版本列表，手动选择 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)。受测宿主默认选中的是稳定版 1.3.0。
 
 ## 一起过一天
 
@@ -231,9 +231,9 @@
 
 ## 开始使用
 
-**使用独立配置和数据目录试装。** 本分支没有替换市场版本。升级前先停机备份，核对外部绘图和全局技能权限。
+**使用独立配置和数据目录试装。** 升级前先停机备份，核对外部绘图和全局技能权限。市场保留 1.5.0-preview.9、1.3.0 和 1.2.0 的原安装目标。
 
-使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 等上述版本 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
+使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 等版本要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
 1. 在安装 DSH 的账号下核对 `pnpm --version`，再使用 `local-lianxi-panel-1.6.0-preview.2.tgz` 或解压本版源码包。需要回退时可选择 [1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84)、[1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9)、[1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip)、[1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
@@ -254,7 +254,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open Notebook & Gallery from Now. The owner can set up Lianxi’s profile on first use. In a private chat, `lianxi_jot` saves a note or draft, `lianxi_paint` uses the configured service and `lianxi_draw` uses local brushes. An enabled and configured service can be charged without a separate approval, including for idle paintings. Local brushes can create a new interpretation if the service runs out of quota or fails. Disable the external service to keep drawing offline.
 
-Install the `1.6.0-preview.2` package or this branch’s `panel/` folder. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Select [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel) explicitly in the [DSH market index](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json), or install the matching package. The tested host defaults to stable 1.3.0. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 

@@ -71,6 +71,19 @@
       },
       "versions": [
         {
+          "version": "1.6.0-preview.2",
+          "publishTimestamp": 1798795708,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/dafeiyu1342/lianxi",
+            "commit": "df0eedba376e2c497dc4a6914c287d622f6a0011",
+            "path": "panel"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.4"
+          }
+        },
+        {
           "version": "1.5.0-preview.9",
           "publishTimestamp": 1798693864,
           "source": {

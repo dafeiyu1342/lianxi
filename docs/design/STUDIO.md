@@ -76,7 +76,7 @@
 
 ### 独立线程渲染隔离（`paint.js` + `worker.js`）
 - 渲染运行在独立 `worker_threads` 线程：`env: {}`、`execArgv: []`、`resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 12 }`。
-- 每次渲染超时上限 `15 s`，响应 `AbortSignal` 立即终止 Worker；全局同时仅允许 1 个渲染任务（并发返回 `'busy'`）。
+- 渲染线程连续 15 秒没有进展时停止。完成背景、绘制笔触或准备压缩时可报告进展，单幅总时限为 60 秒。取消时立即终止线程。全局同时只允许一幅（并发返回 `'busy'`）。绘图服务的网络时限另计。
 - **本地画笔的调用方式**：
   1. `lianxi_draw` 工具（`panel/src/draw.js`）：经 `brain.drawOwn(windowId, args, signal)` 校验后落盘，仅返回固定短码（`'Local artwork saved.'` / `'Invalid drawing'` / `'Studio busy'` / `'Already drawn this turn'` / `'Gallery full'` / `'Drawing failed'` / `'Unavailable'`），绝不回显路径或内部错误。
   2. 自主走神作画 `artist.muse()`：启动满 `20 分钟`、自主作画间隔 `24 小时`、非工作模式且允许走神时触发；`imagine()` 仅读取 `hour`、`mood`、`dims` 与独立随机源，**绝不读取聊天、本子、图库或冷档**。

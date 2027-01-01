@@ -58,6 +58,18 @@ test('只预热当前型号的本地权重，库内优先，没有文件、关�
   }
 })
 
+test('关闭引擎时立即退出本地预热的等待，不把整段启动时限留给已关闭实例',async t=>{
+  const root=directory(t),gate=Promise.withResolvers()
+  weight(join(root,'models'))
+  const {brain}=start(t,root,()=>gate.promise)
+  const pending=brain.embedder.ready()
+  brain.studio.close()
+  const result=await Promise.race([pending,drain().then(()=>'pending')])
+  gate.resolve(encode)
+  await pending
+  assert.equal(result,null)
+})
+
 test('首次冷启动 44 秒后仍可用，推理单独限制为 15 秒，晚结果不会留下向量', async t => {
   t.mock.timers.enable({ apis:['setTimeout'] })
   const gate = Promise.withResolvers(), blocked = Promise.withResolvers()

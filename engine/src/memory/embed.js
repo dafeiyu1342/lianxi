@@ -261,7 +261,8 @@ export function createEmbedder({
       loading = loadLocal().finally(() => { loading = null })
     }
     const limit = timeoutMs === undefined ? MEANING.localLoadTimeoutMs : Math.min(timeoutMs, MEANING.localLoadTimeoutMs)
-    const result = await runProvider({ signal, timeoutMs:limit }, async () => ({ ok:true, model:await loading }))
+    const waiting = signal ? AbortSignal.any([signal,operations.signal]) : operations.signal
+    const result = await runProvider({ signal:waiting, timeoutMs:limit }, async () => ({ ok:true, model:await loading }))
     if (result.ok) return result.model
     if (!extractor && result.errorCode === 'timeout') broken = new ProviderError(result)
     return null

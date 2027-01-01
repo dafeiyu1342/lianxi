@@ -2101,7 +2101,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return opts=>artist.fallback({title,prompt,size},scene,{...opts,
         valid:()=>origin===creationEpoch && !config.workModeEnabled && opts.valid()})
     },
-    onClose:()=>{ lifetime.abort(); interruptSpeak(); skills.reset(); writer.close(); artist.close() },
+    onClose:()=>{ lifetime.abort(); interruptEmbedding(); interruptSpeak(); skills.reset(); writer.close(); artist.close() },
     notify:notifyStudio})
   const artist=createArtist({studio,artistKey,config,now,
     frame() {

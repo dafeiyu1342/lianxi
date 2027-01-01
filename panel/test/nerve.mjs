@@ -987,7 +987,7 @@ for (const mode of ['工作', '静默', '拒绝', '关闭', '睡眠', '过期', 
   })
 }
 
-for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'duplicate']) {
+for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'max-tokens', 'duplicate']) {
   test('宿主回合结束边界 ' + mode, async t => {
     const { brain, agent, ctx, inbox, nerve, state, emit, admit } = await deliveryFixture(t)
     await nerve.drainSpeak()
@@ -997,12 +997,13 @@ for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'duplicate']
       await emit('turn/start', { turn: 1 })
       await admit()
       await emit('user/message', inbox[0])
-      if (mode === 'interrupted') await emit('assistant/message', { turn: 1, interrupted: true,
+      if (mode === 'interrupted' || mode==='max-tokens') await emit('assistant/message', { turn: 1, interrupted: mode==='interrupted',
         message: { source: { kind: 'model' }, content: [{ type: 'text', text: '半句话' }] } })
       if (mode === 'duplicate') assert.deepEqual((await admit()).messages, [])
-      await emit('turn/end', { turn: 1, reason: { kind: mode === 'interrupted' ? 'aborted' : 'error' } })
+      await emit('turn/end', { turn: 1, reason: { kind: mode === 'interrupted' ? 'aborted' : mode==='max-tokens' ? mode : 'error' } })
     }
-    assert.equal(state().state, mode === 'interrupted' ? 'unknown' : 'failed')
+    assert.equal(state().state, mode === 'interrupted' || mode==='max-tokens' ? 'unknown' : 'failed')
+    assert.equal(state().sentAt, null)
     assert.equal(state().deliveredAt, null)
     assert.equal(brain.self.snapshot().pending, 0)
     await nerve.drainSpeak()

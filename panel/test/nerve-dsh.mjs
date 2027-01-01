@@ -47,7 +47,7 @@ class FixedReply extends llm.LlmAdapter {
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-    yield { type: 'finish', reason: { kind: 'stop' } }
+    yield { type: 'finish', reason: { kind: fixture.truncated ? 'max-tokens' : 'stop' } }
   }
 }
 

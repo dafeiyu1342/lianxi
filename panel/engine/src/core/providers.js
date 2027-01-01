@@ -192,9 +192,20 @@ function answer(text, input, output, total, ...endings) {
 async function hostText({ hostLlm, hostProvider, model, messages, maxTokens, temperature, captureInputUsage }, signal) {
   if (!hostProvider || !hostLlm?.stream) return failed('network')
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
-  const turns = messages.filter(m => m.role !== 'system').map(m => ({
-    role:m.role, content:[{ type:'text', text:m.content }],
-  }))
+  const turns = []
+  for (const m of messages) {
+    if (m.role==='system') continue
+    const turn={role:m.role,content:[{type:'text',text:m.content}]}
+    if (m.role==='assistant') {
+      // DSH 用原来的渠道和型号识别历史答复。只传来源，不复制适配器专用重放数据。
+      const source=m.source
+      if (source?.kind!=='model' || ![source.provider,source.model].every(v=>typeof v==='string' && v.trim())) {
+        return failed('invalid_request')
+      }
+      turn.source={kind:'model',provider:source.provider,model:source.model}
+    }
+    turns.push(turn)
+  }
   if (!turns.length) return failed('bad_response')
   // 独立探针与后台任务各用一次性会话。由 DSH 适配器处理路由，不传真人窗口号。
   const stream = hostLlm.stream({ provider: hostProvider, model, messages: turns, signal, sessionId:randomUUID(),

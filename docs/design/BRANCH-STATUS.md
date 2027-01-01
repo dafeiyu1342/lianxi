@@ -2,7 +2,7 @@
 
 ## 如何选版本
 
-当前预览版 [1.6.0-preview.3](PREVIEW-1.6.0-3.md) 使用[固定提交 `5751377b`](https://github.com/dafeiyu1342/lianxi/tree/5751377b75263127c9617f9f4523edd7ac614f3d/panel)，沿用格式 9。索引保留 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 的安装目标。预览版需手动选择。
+当前预览版 [1.6.0-preview.3](PREVIEW-1.6.0-3.md) 使用[固定提交 `4c74c8e9`](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)，沿用格式 9。索引保留 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 的安装目标。预览版需手动选择。
 
 此前的 [1.6.0-preview.2](PREVIEW-1.6.0-2.md) 基于 [1.6.0-preview.1 的固定提交](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)，沿用数据库格式 9。市场索引固定到 [`df0eedba` 的插件目录](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)，不随分支移动。
 

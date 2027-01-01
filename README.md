@@ -210,7 +210,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。睡着时临时切到 09，醒来恢复原先选择。静态模式和加载期间使用同一段成片的首帧，面板不绘制眼皮或改动五官。手机拦截播放时可点「重试视频」。
 
-在 DSH 插件市场添加[鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后展开版本列表，手动选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/5751377b75263127c9617f9f4523edd7ac614f3d/panel)。受测宿主默认选中的是稳定版 1.3.0。
+在 DSH 插件市场添加[鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后展开版本列表，手动选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)。受测宿主默认选中的是稳定版 1.3.0。
 
 ## 一起过一天
 
@@ -263,7 +263,7 @@ Open Profiles from Now to find your own profile first. Link a verified QQ accoun
 
 Open Notebook & Gallery from Now. The owner can set up Lianxi’s profile on first use. In a private chat, `lianxi_jot` saves a note or draft, `lianxi_paint` uses the configured service and `lianxi_draw` uses local brushes. An enabled and configured service can be charged without a separate approval, including for idle paintings. Local brushes can create a new interpretation if the service runs out of quota or fails. Disable the external service to keep drawing offline.
 
-Select [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/5751377b75263127c9617f9f4523edd7ac614f3d/panel) explicitly in the [DSH market index](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json), or install the matching package. The tested host defaults to stable 1.3.0. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Select [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel) explicitly in the [DSH market index](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json), or install the matching package. The tested host defaults to stable 1.3.0. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 

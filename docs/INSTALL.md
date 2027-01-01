@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 可以从[插件市场索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/5751377b75263127c9617f9f4523edd7ac614f3d/panel)，也可使用 `local-lianxi-panel-1.6.0-preview.3.tgz` 或对应的 `panel/` 目录。原 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011)、[1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-3.md)和[历史版本](design/BRANCH-STATUS.md)。
+> 可以从[插件市场索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)，也可使用 `local-lianxi-panel-1.6.0-preview.3.tgz` 或对应的 `panel/` 目录。原 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011)、[1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-3.md)和[历史版本](design/BRANCH-STATUS.md)。
 
 > **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
@@ -174,7 +174,7 @@ https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json
 
 打开「鲢汐」版本列表，手选 `1.6.0-preview.3`，安装后核对插件的 `package.json`。在 DSH 0.4.0-rc.1 的市场模块中，默认仍选中稳定版 1.3.0。
 
-本版索引固定到 [`5751377b` 的 panel 目录](https://github.com/dafeiyu1342/lianxi/tree/5751377b75263127c9617f9f4523edd7ac614f3d/panel)。旧版 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 继续使用原固定提交。若已试装过同版本的早期候选，请用新包重装并重新加载插件。
+本版索引固定到 [`4c74c8e9` 的 panel 目录](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)。旧版 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 继续使用原固定提交。若已试装过同版本的早期候选，请用新包重装并重新加载插件。
 
 ### 装完后怎么确认
 

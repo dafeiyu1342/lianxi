@@ -4,7 +4,7 @@
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版使用 `local-lianxi-panel-1.6.0-preview.1.tgz` 或当前分支的 `panel/` 目录。原 [1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-1.md)和[历史版本](design/BRANCH-STATUS.md)。
+> 本版使用 `local-lianxi-panel-1.6.0-preview.2.tgz` 或当前分支的 `panel/` 目录。原 [1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-2.md)和[历史版本](design/BRANCH-STATUS.md)。
 
 > **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
@@ -16,8 +16,33 @@
 |---|---|
 | 独立引擎需要 Node.js ≥ 22.13 | 引擎使用 `node:sqlite`。本地测试覆盖 Node 22.13.0 和 24.24.0。 |
 | 使用面板需要 DSH | 已验证 [0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2)、0.4.1-alpha.1、0.4.0-rc.1 和 0.3.0-rc.4。按宿主 `engines.node` 要求，使用 24.22.3 及以后的 24.x，或 26.13.1 及以上。Node 22 和 25 不在上述宿主的范围内。 |
+| 用 DSH 命令安装插件需要 pnpm | 在运行 DSH 的账号中执行 `pnpm --version`。即使包在本地，受测的 DSH CLI 也会调用 pnpm。 |
 | 核心无需 `npm install` | 面板和基本引擎可独立运行。要启用本地向量检索，另需可选依赖与模型权重。 |
 | 大模型 API（可选） | 引擎不内置聊天模型。没有模型时，情绪判断回到本地规则，依赖文本生成的复述和主动联系受限。 |
+
+### 从空白 Linux 服务器开始
+
+下面是使用 Node.js 官方 Linux x64 二进制版的例子。先按 [Node.js 下载说明](https://nodejs.org/en/download) 安装并核对支持的版本。此处使用 Node 24.24.0。已经装好 DSH 的人先看版本，不必覆盖已有安装。
+
+```bash
+node --version
+npm --version
+export PATH="$HOME/.local/bin:$PATH"
+npm install --global --prefix "$HOME/.local" @deepseek-ai/dsh@0.4.0-rc.2 pnpm@12.21.0
+command -v dsh
+pnpm --version
+```
+
+将预览包下载到准备长期保留的目录，在该目录中运行下列命令。这里使用网页配置。已有数据时，暂停对应实例并保存旧版与数据后再操作。
+
+```bash
+dsh plugin --profile web add --offline --ignore-scripts "$PWD/local-lianxi-panel-1.6.0-preview.2.tgz"
+dsh --profile web
+```
+
+- `--offline` 适用于这份自带引擎的本地包。安装 Node、DSH、pnpm 和可选模型需要相应的公共安装包或软件源。在服务管理器中运行 DSH 时，也要让该服务的 PATH 能找到 pnpm。
+- 报 `spawn pnpm ENOENT` 或退出 127 时，先在同一账号核对 `command -v pnpm`。缺失时安装 pnpm，重新打开终端或重新加载服务环境，再执行一次插件安装。不要为了修安装依赖而清空配置目录。参见 [DSH 的插件入口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/apps/cli/src/plugin.ts)和 [pnpm 安装说明](https://pnpm.io/installation)。
+- 打开 DSH 显示的本机入口，登录链接仅供自己使用。首次可以先看面板。无需先装 QQ 桥、向量模型或绘图服务。要让她在聊天里使用工具，还需设置能调用工具的对话模型，并在启用相应工具的预设里打开私聊。
 
 ### 本地向量与权重存放
 
@@ -32,7 +57,7 @@
 可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone lianxi-1.6.0-preview.1.bundle lianxi
+git clone lianxi-1.6.0-preview.2.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -103,8 +128,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.6.0-preview.1.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-preview.1.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.6.0-preview.2.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-preview.2.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -137,7 +162,7 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-previe
 
 ### 识别手中的版本
 
-请检查插件的 `package.json` 和已安装版本是否为 `1.6.0-preview.1`。本次仅发布独立分支和预览包。通过 [main 的市场索引](https://github.com/dafeiyu1342/lianxi/blob/main/index.json) 安装得到的可能是旧版。
+请检查插件的 `package.json` 和已安装版本是否为 `1.6.0-preview.2`。安装本版请使用专用预览包或匹配的源码。通过 [main 的市场索引](https://github.com/dafeiyu1342/lianxi/blob/main/index.json) 安装得到的可能是旧版。
 
 旧索引中的 `1.5.0-preview.9` 保留原安装目标。需要本版功能请明确使用独立分支或本版安装包。
 
@@ -229,7 +254,13 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-previe
 | 使用外部服务 | 独立的绘图凭据、有权出图的模型、服务端能访问的地址、协议及账户额度 | 选 OpenAI 兼容接口或通义万相。兼容接口通常填服务商提供的 API 基础地址，通义可使用默认端点。先保存，再获取列表或手填型号 |
 | 检查间歇失败 | 当前插件版本、DSH 预设、模型名、协议、失败时间、受控错误提示和是否已有成品 | 排除工作模式、密钥与地址不匹配、网络超时、尺寸不支持或服务额度不足。只反馈脱敏信息，勿贴密钥、私聊或完整日志 |
 
-「已配置」只说明本机条件具备。能列出模型也不能证明有出图权限或余额。外部绘图直接发送画意并可能计费。服务结果未知时请先查服务商记录，别反复点击。安装环境相关的进一步排查见[待办清单](TODO.md)。
+「已配置」只说明本机条件具备。能列出模型也不能证明有出图权限或余额。外部绘图直接发送画意并可能计费。服务结果未知时请先查服务商记录，别反复点击。排查时先看以下几项。
+
+1. **工具没有出现。** 核对引擎和创作开关、私聊权限与工作模式。部分预设以 `run_code` 为入口，展开子调用看 `lianxi_draw` 或 `lianxi_paint`。已注册表示宿主接纳了工具，具体对话仍受预设、权限和模型选择影响。
+2. **获取列表成功，出图却找不到路径。** 兼容接口可填写服务根地址、带版本的地址或完整的 `/images/generations`。目录只有带 `/v1` 时可用，选取返回的型号会同时保存修正路径。手填型号保留原地址。若填的是聊天地址或 `/models`，请按服务商文档改正。参见 [OpenAI 兼容图像接口](https://github.com/openai/openai-node/blob/main/src/resources/images.ts)。
+3. **使用通义万相。** 选择异步协议。支持 [万相异步文生图 V1/V2](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/text-to-image-v2-api-reference) 形式的 `/api/v1/services/aigc/text2image/image-synthesis` 和任务查询。使用密钥对应的区域或工作空间，可填基础地址、带 `/api/v1` 的地址或该完整路径。只支持新版多模态生成接口的型号，需要另选兼容型号。不要填 `/compatible-mode/v1` 的聊天地址。
+4. **鉴权、余额或规格报错。** 绘图使用独立密钥。先保存地址，再保存与它匹配的凭据，检查模型 ID、区域、权限、余额与画幅。列表接口不开放时可手填已确认支持该协议的模型。不要把密钥写在地址里。
+5. **服务已受理，但画册没有原图。** 核对服务记录、出图地址能否从 DSH 主机访问、本地数据目录是否可写和剩余空间。返回的图片链接须可从公网直接读取，插件不会向图片地址转发服务密钥。网关超时、下载中断和存储异常后先查账。即使已经补了一幅本地图，原请求仍可能计费。
 
 在「设置 → 工具与服务 → 本子与画图」允许鲢汐记事。保存并连接对话模型后，从「此刻 → 本子与画册 → 本子」请她写一篇。主人不提供正文，署名随笔可读、置顶、标星、导出和删除。没有模型时不会生成替代文本。
 

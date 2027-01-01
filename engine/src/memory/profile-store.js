@@ -56,13 +56,18 @@ export function createProfileStore(db,audit) {
     const seal=stamp(secret,id,scope,kind,payload)
     const result=remove ? erase.run(scope,kind,id) : put.run(id,scope,kind,payload,seal)
     if (result.changes!==1) throw Error('profile-integrity')
-    const actor=action==='pause' || action==='reflect'?'engine':'owner'
+    const actor=['pause','reflect','self_write'].includes(action)?'engine':'owner'
     const receipt=audit.record('profile_'+action,{force:true,payload:{actor,id,seal}})
     if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
     // 即使新增后又删空，旧页的提交许可也不能复用。
     setMeta(db,versionKey(scope,kind),receipt.recordHash)
   }
 
-  return {read,write,current,sign,events:scope=>recent.all(scope).map(verify),
+  function* events(scope,all) {
+    const rows=all ? db.prepare("SELECT * FROM profile_entries WHERE scope=? AND kind='event' "+
+      "ORDER BY json_extract(payload,'$.at') DESC,id") : recent
+    for (const row of iterateRows(rows,scope)) yield verify(row)
+  }
+  return {read,write,current,sign,events,
     version:(scope,kind)=>getMeta(db,versionKey(scope,kind)),scopes:()=>scopes.all('local').map(row=>row.scope)}
 }

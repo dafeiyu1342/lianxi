@@ -16,7 +16,7 @@
 
 import { tokenize, similarity } from '../memory/tokens.js'
 import { NATURE, AROUSAL, BODY } from './emotion.js'
-import { alternateDay, dayKey } from '../core/day.js'
+import { alternateDay, dayKey, sameDay } from '../core/day.js'
 
 export const CARE = { start: 0.5, rate: 0.3, halfDays: 30, floor: 0.05, sameAt: 0.35, max: 40, shown: 6 }
 export const HABIT = {
@@ -50,8 +50,6 @@ export const ACTS = [
   { tag: 'recall', name: '先去翻记忆', tools: ['recall', 'read_source'] },
   { tag: 'web', name: '上网查', tools: ['web_search', 'deep_search', 'read_page', 'image_search', 'view_image', 'search'] },
   { tag: 'draw', name: '画画', tools: ['draw', 'paint'] },
-  // 真实执行成功的改文件/跑命令（只计次，不含参数），与「回复里贴代码」分开计数，避免一次操作重复计。
-  { tag: 'coding', name: '动手改代码', tools: ['coding'] },
   { tag: 'silent', name: '已读不回', tools: ['no_reply'] },
 ]
 
@@ -110,6 +108,8 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   let habit = Object.create(null)   // 主题只作内部索引，短时重复与长期习惯分别衰减
   let used = {}           // { actTag: 次数 } 它实际用过的做法
   let chatDays = new Set()
+  // 宿主已确认完成的私聊轮次。旧快照中的工具尝试次数不能当作成功回执。
+  let rounds = { turns:0, chatDays:0, codeCount:0, searchCount:0, used:{} }
   let turns = 0
   let stepAt = null
   let reframeSkill = 0    // 换个角度想通的本事：越练越会（0~1）
@@ -223,6 +223,22 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
     return a.tag
   }
 
+  function completeRound(tags, coded, searched) {
+    const today = dayKey(now(), resolveTimezone())
+    if (!sameDay(today, rounds.lastDay)) {
+      rounds.lastDay = today
+      rounds.chatDays++
+    }
+    rounds.turns++
+    if (coded) rounds.codeCount++
+    if (searched) rounds.searchCount++
+    for (const tag of tags) {
+      if (!Object.hasOwn(rounds.used, tag)) rounds.used[tag] = 0
+      rounds.used[tag]++
+    }
+  }
+  const interactions = () => ({ ...rounds, used:{...rounds.used} })
+
   /** 它最常用的做法：这就是它的习惯，不评好坏。 */
   function habits() {
     const total = Object.values(used).reduce((sum, n) => sum + n, 0)
@@ -280,7 +296,7 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
   }
 
   function state() {
-    return { cares: cares.map((c) => ({ ...c })), habit: JSON.parse(JSON.stringify(habit)), used: { ...used }, chatDays: [...chatDays], turns, reframeSkill }
+    return { cares: cares.map((c) => ({ ...c })), habit: JSON.parse(JSON.stringify(habit)), used: { ...used }, chatDays: [...chatDays], turns, reframeSkill, rounds:interactions() }
   }
 
   function loadState(s) {
@@ -293,11 +309,12 @@ export function createPsyche({ now = Date.now, timezone = null } = {}) {
       }
     }
     if (s.used) used = { ...s.used }
+    if (s.rounds) rounds = { ...s.rounds, used:{...s.rounds.used} }
     if (Array.isArray(s.chatDays)) chatDays = new Set(s.chatDays)
     if (Number.isFinite(Number(s.turns))) turns = Number(s.turns)
     if (Number.isFinite(Number(s.reframeSkill))) reframeSkill = Math.max(0, Math.min(1, Number(s.reframeSkill)))
   }
 
   const reframe = () => reframeSkill
-  return { reframe, practiceReframe, careFor, careAbout, caresView, habituate, adapt, step, noteReply, noteTool, habits, meet, closeness: closenessNow, contagion, snapshot, state, loadState }
+  return { reframe, practiceReframe, careFor, careAbout, caresView, habituate, adapt, step, noteReply, noteTool, completeRound, interactions, habits, meet, closeness: closenessNow, contagion, snapshot, state, loadState }
 }

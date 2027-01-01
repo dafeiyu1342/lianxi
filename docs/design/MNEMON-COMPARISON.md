@@ -2,6 +2,17 @@
 
 这次对照关注两个问题。鲢汐怎么从纠正里改进陪伴和做事方法，又怎么让所有者核对依据，同时让私聊材料留在获准的范围里？
 
+## 1.6.0-preview.1 与 Mnemon 1.0.12
+
+本轮核对 [Mnemon 1.0.12 源码](https://github.com/omdsh-dev/dsh-mnemon/tree/9c8cf15a563e2593077f00e34ff0c05e4289ef71)。具体行为以[技能说明](SKILL-EVOLUTION.md)为准。
+
+| 参考 | 在鲢汐中的做法 |
+|---|---|
+| [用户级目标与技能任务](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.12/src/host/skill-evolution.ts) | 新技能默认放到 DSH 用户级技能目录。保留旧私聊许可和本机草稿。仅发布经核验的方法文档，不发布任意脚本 |
+| [复盘活跃度](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.12/src/host/review-activity.ts) 与[信号](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.12/src/host/skill-review.ts) | 参考回合、输入长度、工具次数与种类，区分明确指示、方法纠正、成功反馈、流程与替代办法。只提取允许的动作和结果，不外发完整轨迹 |
+| [证据分类](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.12/plugins/dsh-mnemon-source-skills/src/triage.ts) | 使用三段证据、二十步和 0.8 的参考线。鲢汐以原私聊完整回合作为证据单元。自动处理另行校验授权和有效性 |
+| [采纳判据](https://github.com/omdsh-dev/dsh-mnemon/blob/v1.0.12/plugins/dsh-mnemon-source-skills/src/auto-adoption.ts) | 同题比较当前版与草稿版，逐个检查项把关，自主采纳还需适用题出现改善。保留鲢汐每天 30 次的共享额度 |
+
 ## 1.5.0-preview.8 与 Mnemon 1.0.12
 
 对照 [Mnemon v1.0.10 至 v1.0.12 的提交](https://github.com/omdsh-dev/dsh-mnemon/compare/v1.0.10...v1.0.12)，技能扩展和宿主技能进化模块没有变更。本版主要补上鲢汐在同一原私聊继续学习的步骤。新证据积累到三份时，可为符合授权的暂缓稿另起一版。保留旧稿、重新盲评、明确撤回的边界见[技能进化与撤回](SKILL-EVOLUTION.md#暂缓后怎么继续)。

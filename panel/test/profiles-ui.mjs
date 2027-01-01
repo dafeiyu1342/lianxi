@@ -99,6 +99,7 @@ function fixture(t,{owner=true,locale='zh',preview=false,dispatchEvent=noop}={})
   status(owner)
   t.after(()=>{React.unmountAll();assert.deepEqual(errors,[])})
   return {calls,handler:f=>{handler=f},status,pick,find,entry,action,change,press,flush,submit,
+    search:async()=>{pick('page-form',true).props.onSubmit({preventDefault:noop});await flush()},
     click:(name,id)=>press(action(name,id)),kind:k=>press(pick('kind',k)),tab:k=>press(pick('tab',k)),
     page:k=>press(find('subtab',k)),confirm:(key='accept')=>press(find('confirm',key)),
     html:()=>React.renderToMarkup(Status,{t:tr}),
@@ -160,43 +161,102 @@ test('此刻的档案册入口只在可用时显示，打开不加载创作，�
   assert.doesNotMatch(f.html(),/one-user|A12345/)
 })
 
-test('事件档案每件事单独展示，旧整理按需展开，全程只读',async t=>{
+function eventPage(scope,rows,{page=1,q='',id,earlier=false,version='events'}={}) {
+  const filtered=rows.filter(item=>item.origin!=='legacy'?!earlier:scope==='local' && (earlier || q))
+    .filter(item=>Object.values(item).join(' ').toLowerCase().includes(q.toLowerCase()))
+  const total=filtered.length
+  const items=filtered.slice((page-1)*6,page*6).map(item=>item.id===id ? item :
+    {id:item.id,at:item.at,origin:item.origin,subject:item.subject})
+  return {ok:true,scope,kind:'event',version,items,earlier,pagination:{page,pages:Math.max(1,Math.ceil(total/6)),total}}
+}
+
+test('事件档案、早期原件默认只列摘要，按需展开一条，搜索跨页并在切换范围时清空',async t=>{
   const f=fixture(t)
-  const event={id:'e1',at,subject:'计划做书签',expectation:'以为要列全套步骤',
-    outcome:'这次只要第一步',next:'先确认希望的详细程度',origin:'lianxi'}
-  f.handler(req=>{
-    if (req.params.kind!=='event')return
-    if (req.params.scope==='local')return Response.json({ok:true,scope:'local',kind:'event',version:'r3',items:[event],
-      legacy:[{id:'old',at,text:'过往的综合整理'}]})
-    return Response.json({ok:true,scope:req.params.scope,kind:'event',version:'r2',items:[
-      event,{...event,id:'e2',subject:'一起看晚霞',origin:'user',next:'先听完再回应'}],
-      legacy:[]})
+  const rows=Array.from({length:14},(_,i)=>({id:'e'+i,at,subject:'计划做书签'+i,origin:'lianxi',
+    expectation:'准备木片'+i,outcome:'这次只要第一步',next:'核实纸张'+i}))
+  const legacy=Array.from({length:7},(_,i)=>({id:'old'+i,at,origin:'legacy',text:'早期的综合整理'+i}))
+  f.handler(({body})=>{
+    if(body?.kind!=='event')return
+    assert.equal(body.action,'browse')
+    return Response.json(eventPage(body.scope,[...rows,...legacy],body))
   })
   await f.page('vault');await f.click('open');await f.kind('event')
-  assert.deepEqual(f.calls.at(-1).params,{scope:'one',kind:'event'})
-  const first=text(f.pick('event','e1')),second=text(f.pick('event','e2'))
-  assert.match(first,/计划做书签.*原判断.*以为要列全套步骤.*实际结果.*这次只要第一步.*下次.*先确认希望的详细程度/)
-  assert.doesNotMatch(first,/一起看晚霞/)
-  assert.match(second,/一起看晚霞.*先听完再回应/)
-  assert.doesNotMatch(second,/计划做书签/)
-  for(const key of ['add','edit','cite','accept','archive','remove','manage','restore','pin'])assert.ok(!f.action(key),key)
-  assert.doesNotMatch(f.html(),/过往的综合整理|one-user/)
-  assert.match(f.html(),/早期整理保留在「仅本机」/)
+  assert.deepEqual(f.calls.at(-1).body,{scope:'one',kind:'event',action:'browse',q:'',page:1,earlier:false})
+  assert.match(f.html(),/计划做书签5/)
+  assert.doesNotMatch(f.html(),/计划做书签6|核实纸张|准备木片|早期的综合整理|one-user/)
   assert.ok(!f.action('earlier'))
+  await f.press(f.pick('expand','e0'))
+  assert.match(text(f.pick('event','e0')),/原判断.*准备木片0.*实际结果.*第一步.*下次.*核实纸张0/)
+  assert.equal(f.calls.at(-1).body.version,'events')
+  await f.press(f.pick('expand','e1'))
+  assert.doesNotMatch(f.html(),/准备木片0/)
+  assert.match(f.html(),/准备木片1/)
+  await f.click('next-page')
+  assert.equal(f.calls.at(-1).body.page,2)
+  assert.ok(f.pick('event','e6') && !f.pick('event','e1'))
+  assert.doesNotMatch(f.html(),/准备木片/)
+  await f.change('search','核实纸张13')
+  await f.search()
+  assert.equal(f.calls.at(-1).body.page,1)
+  assert.equal(f.calls.at(-1).body.q,'核实纸张13')
+  assert.ok(f.pick('event','e13') && !f.pick('event','e6'))
   await f.change('scope','local')
-  assert.ok(f.pick('event','e1')&&!f.pick('event','e2'))
+  assert.equal(f.calls.at(-1).body.q,'')
   assert.equal(f.action('earlier').props['aria-expanded'],false)
-  const reads=f.calls.length
   await f.click('earlier')
-  assert.match(f.html(),/早期整理.*仅供查阅.*过往的综合整理/s)
-  assert.equal(f.calls.length,reads)
+  assert.ok(!f.pick('event','e0') && f.pick('event','old5'))
+  assert.doesNotMatch(f.html(),/早期的综合整理/)
+  await f.click('next-page')
+  await f.press(f.pick('expand','old6'))
+  assert.match(f.html(),/早期的综合整理6/)
   await f.change('scope','two')
-  assert.deepEqual(f.calls.at(-1).params,{scope:'two',kind:'event'})
-  assert.doesNotMatch(f.html(),/过往的综合整理/)
-  await f.kind('user')
-  assert.match(f.html(),/two-user/)
-  assert.doesNotMatch(f.html(),/计划做书签|先听完再回应|过往的综合整理/)
-  assert.ok(f.calls.every(c=>c.method==='GET'))
+  assert.equal(f.calls.at(-1).body.earlier,false)
+  assert.doesNotMatch(f.html(),/早期的综合整理/)
+  for(const key of ['add','edit','cite','accept','archive','remove','manage','restore','pin'])assert.ok(!f.action(key),key)
+  assert.ok(f.calls.every(c=>c.method==='GET' || (c.body.action==='browse' && !c.url.includes('?'))))
+})
+
+test('按页查看历史，只展开单条，搜索换页时中止旧请求，撤权后迟到详情不展示',async t=>{
+  const f=fixture(t,{locale:'en'})
+  const rows=Array.from({length:8},(_,i)=>row('h'+i,{field:'Past '+i,state:'archived',value:'Hidden '+i}))
+  const packetFor=({page=1,id,q=''})=>{
+    const found=rows.filter(item=>item.value.includes(q))
+    const items=found.slice((page-1)*6,page*6).map(item=>item.id===id?item:{...item,value:undefined})
+    return packet('one','user',items,{history:{page,pages:Math.max(1,Math.ceil(found.length/6)),total:found.length,
+      project:'',counts:[{project:null,count:8}]}})
+  }
+  let deferred
+  f.handler(req=>{
+    if (req.params.scope || req.body?.action==='browse') {
+      if (deferred && req.body?.id) return deferred.promise
+      return Response.json(packetFor(req.body || {}))
+    }
+  })
+  await f.page('vault');await f.click('open');await f.tab('history')
+  assert.ok(f.entry('h0') && !f.entry('h6'))
+  assert.doesNotMatch(f.html(),/Hidden/)
+  await f.press(f.pick('expand','h0'))
+  assert.match(f.html(),/Hidden 0/)
+  await f.click('next-page')
+  assert.ok(f.entry('h6') && !f.entry('h0'))
+  deferred=Promise.withResolvers()
+  await f.press(f.pick('expand','h6'))
+  const stale=f.calls.at(-1).signal
+  await f.change('search','Hidden 7')
+  await f.search()
+  assert.ok(stale.aborted)
+  deferred.resolve(Response.json(packetFor({page:2,id:'h6'})))
+  await f.flush()
+  assert.ok(f.entry('h7') && !f.entry('h6'))
+  assert.doesNotMatch(f.html(),/Hidden 6/)
+  deferred=Promise.withResolvers()
+  await f.press(f.pick('expand','h7'))
+  const late=f.calls.at(-1).signal
+  f.status(false)
+  deferred.resolve(Response.json(packetFor({q:'Hidden 7',id:'h7'})))
+  await f.flush()
+  assert.ok(late.aborted)
+  assert.doesNotMatch(f.html(),/Hidden 7|Past 7|A12345/)
 })
 
 test('只有本机时也能查看形象、习惯与成长，拒绝未绑定的用户事件',async t=>{
@@ -204,12 +264,12 @@ test('只有本机时也能查看形象、习惯与成长，拒绝未绑定的�
   const f=fixture(t,{dispatchEvent:event=>events.push(event)})
   let habit='在安静时写随笔'
   f.handler(req=>{
-    if(!req.params.scope)return Response.json({ok:true,scopes:[scopes.at(-1)]})
+    if(!req.params.scope && !req.body)return Response.json({ok:true,scopes:[scopes.at(-1)]})
     if(req.params.kind==='self')return Response.json(packet('local','self',[],{
       portrait:[{field:'形象',value:'紫色长发'},{field:'习惯',value:habit},{field:'成长',value:'学会了等待'}],
     }))
-    if(req.params.kind==='event')return Response.json({ok:true,scope:'local',kind:'event',version:'r3',legacy:[],
-      items:[{id:'e1',at,origin:'user',subject:'WRONG_PRIVATE_CHAT',expectation:'原判断',outcome:'结果',next:'做法'}]})
+    if(req.body?.kind==='event')return Response.json(eventPage('local',[
+      {id:'e1',at,origin:'user',subject:'WRONG_PRIVATE_CHAT',expectation:'原判断',outcome:'结果',next:'做法'}],req.body))
   })
   await f.page('vault');await f.click('open');await f.kind('self')
   assert.match(text(f.pick('portrait',true)),/紫色长发.*在安静时写随笔.*学会了等待/)
@@ -246,7 +306,7 @@ test('自我档案中动态描述与当窗技能分开，早期宿主仍能打�
   assert.doesNotMatch(f.html(),/METHOD_ONE/)
   await f.kind('user')
   assert.doesNotMatch(f.html(),/银紫色长发|能慢慢听完|METHOD_ONE/)
-  f.handler(req=>req.params.kind==='event'?Response.json({ok:false,reason:'invalid-input'},{status:400}):null)
+  f.handler(req=>req.body?.kind==='event'?Response.json({ok:false,reason:'invalid-input'},{status:400}):null)
   await f.kind('event')
   assert.match(f.html(),/upgrade/i)
   assert.ok(!f.action('add'))
@@ -259,8 +319,8 @@ test('拒绝错窗和结构损坏的事件档案，迟到的旧回复不能覆�
   const data={ok:true,scope:'one',kind:'event',version:'event',items:[
     {id:'e',at,subject:'PRIVATE_EVENT',expectation:'推断',outcome:'结果',next:'做法',origin:'user'}],legacy:[]}
   const delayed=Promise.withResolvers()
-  f.handler(req=>req.params.kind==='event'&&req.params.scope==='one'?delayed.promise:
-    req.params.kind==='event'?Response.json(data):null)
+  f.handler(req=>req.body?.kind==='event'&&req.body.scope==='one'?delayed.promise:
+    req.body?.kind==='event'?Response.json(data):null)
   await f.page('vault');await f.click('open');await f.kind('event')
   const signal=f.calls.at(-1).signal
   await f.change('scope','two')
@@ -269,7 +329,7 @@ test('拒绝错窗和结构损坏的事件档案，迟到的旧回复不能覆�
   await f.flush()
   assert.doesNotMatch(f.html(),/PRIVATE_EVENT|one-user/)
   assert.ok(f.pick('error','storage-error'))
-  f.handler(req=>req.params.kind==='event'?Response.json({...data,scope:'two',legacy:[{id:'invalid',text:'PRIVATE_LEGACY'}]}):null)
+  f.handler(req=>req.body?.kind==='event'?Response.json({...data,scope:'two',legacy:[{id:'invalid',text:'PRIVATE_LEGACY'}]}):null)
   await f.click('refresh')
   assert.doesNotMatch(f.html(),/PRIVATE_EVENT|PRIVATE_LEGACY/)
   assert.ok(f.pick('error','storage-error'))
@@ -535,4 +595,41 @@ test('profiles: refresh on relevant status revisions only, discard open sources,
   await f.click('close')
   rev++;await emit()
   assert.equal(reads(),initial+2)
+})
+
+for (const blank of [true,false]) test('从自我档案直达自定义图片和视频，关闭不提交或丢弃草稿'+(blank?'（未写外貌）':'（已写外貌）'),async t=>{
+  const f=fixture(t)
+  const portrait=[{field:'身份',value:'合成身份'}]
+  if (!blank) portrait.push({field:'形象',value:'手写外貌'})
+  const media={revision:1,items:[],activeId:null,avatarId:null,slotMap:{}}
+  f.handler(req=>{
+    if (req.params.kind==='self') return Response.json(packet(req.params.scope,'self',[],{
+      portrait,setup:{blankFields:blank?['形象']:[]},
+    }))
+  })
+  await f.page('vault');await f.click('open');await f.kind('self')
+  assert.equal(f.action('importPortrait'),undefined)
+  f.status(true,undefined,{studio:false,customPortraits:media})
+  assert.equal(f.action('importPortrait'),undefined)
+  f.status(true,undefined,{studio:true,customPortraits:media})
+  assert.match(text(f.action('importPortrait')),/图片或视频/)
+  if (!blank) assert.match(text(f.pick('portrait',true)),/手写外貌.*图片或视频/)
+  await f.click('add');await f.change('value','不提交的档案草稿')
+  const before=f.calls.length
+  await f.click('importPortrait')
+  assert.equal(f.find('gallery-tab','custom').props['aria-pressed'],true)
+  assert.match(f.find('custom-file',true).props.accept,/image\/png.*video\/mp4/)
+  assert.ok(f.find('custom-import',true))
+  const gallery=nodes(f.find('status','ready')).find(n=>n.props.className==='lx-gallery')
+  gallery.props.onCancel({preventDefault:noop});await f.flush()
+  assert.equal(f.find('custom-file',true),undefined)
+  assert.equal(f.pick('input','value').props.value,'不提交的档案草稿')
+  assert.equal(f.calls.length,before)
+  const old=f.action('importPortrait')
+  await f.press(old)
+  f.status(false);await f.flush()
+  old.props.onClick();await f.flush()
+  assert.equal(f.find('custom-file',true),undefined)
+  assert.equal(f.action('importPortrait'),undefined)
+  assert.doesNotMatch(f.html(),/手写外貌|不提交的档案草稿/)
 })

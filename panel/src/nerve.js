@@ -10,10 +10,7 @@ import { groupSessionFallback } from './onebot.js'
 import { humanInput, legacyMediaReceipt, recalledMedia } from './media.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff, hostContext } from './nerve-delivery.js'
-import { describeTool } from './work-note.js'
-
-// 只有这三类工具可能算“改了代码”，具体是否只读由 describeTool 判断。
-const CODING_TOOLS = new Set(['write', 'edit', 'bash'])
+import { toolKind, toolReceipt } from './work-note.js'
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
@@ -516,7 +513,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return
     try {
       const type = event?.type
-      if (type === 'assistant/message' || type === 'turn/end') {
+      if (type === 'assistant/message' || type === 'turn/end' || type === 'tool/call' || type === 'tool/result') {
         const turn = active.get(windowId)
         const owner = turn?.owner?.deref()
         const session = subject?.session ?? subject
@@ -604,35 +601,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           if (!turn.framed && !intermediate) finishInput(windowId)
         }
       } else if (turn.received && !turn.mediaOnly && (type === 'tool/call' || type === 'tool/result')) {
-        // 一起写代码、改文件、执行写入类命令，只累计成功次数；只读命令不算，绝不保存命令与文件参数。
+        // 按原回合配对，只保留类别。重用编号会令归属不明确，整轮都不再采信这个编号。
+        if (turn.lifetime.signal.aborted || turn.revoked || turn.reading) return
         if (type === 'tool/call') {
-          const toolName = event.data?.name
-          const callId = event.data?.callId
-          if (typeof callId === 'string' && callId.trim()) {
-            turn.codingCalls?.delete(callId)
-            if (CODING_TOOLS.has(toolName) && describeTool(toolName, event.data?.arguments)) {
-              turn.codingCalls ??= new Map()
-              turn.codingCalls.set(callId, true)
-              if (turn.codingCalls.size > 64) turn.codingCalls.delete(turn.codingCalls.keys().next().value)
-            }
-          }
-        } else if (type === 'tool/result') {
-          const msg = event.data?.message
-          const callId = msg?.toolCallId
-          const src = msg?.source
-          if (typeof callId === 'string' && turn.codingCalls?.has(callId) &&
-              src?.kind === 'tool' && src.callId === callId) {
-            turn.codingCalls.delete(callId)
-            const failed = msg.isError === true || (event.data.error !== undefined && event.data.error !== null)
-            turn.notedTools ??= new Set()
-            if (!failed && !turn.notedTools.has(callId) && !turn.lifetime.signal.aborted &&
-                brain.config?.engineEnabled !== false) {
-              turn.notedTools.add(callId)
-              try { brain.noteTool?.('coding') } catch {}
-            }
-          }
+          const { name, callId } = event.data
+          if (typeof callId !== 'string' || !callId.trim() || callId.length > 256) return
+          const calls = turn.toolCalls ??= new Map()
+          if (calls.has(callId)) { calls.set(callId, null); return }
+          if (calls.size >= 256 || typeof name !== 'string' || !name.trim()) return
+          calls.set(callId, toolKind(name, event.data.arguments))
+          workNote?.onEvent(event, windowId)
+        } else {
+          const receipt = toolReceipt(event.data)
+          const kind = receipt && turn.toolCalls?.get(receipt.id)
+          if (!kind) return
+          turn.toolCalls.set(receipt.id, null)
+          workNote?.onEvent(event, windowId)
+          brain.noteToolOutcome?.(windowId, { kind, ok:receipt.ok }, turn.lifetime.signal)
         }
-        workNote?.onEvent(event, windowId)
       }
     } catch { log?.warn?.('[nerve] 会话事件处理失败') }
   }

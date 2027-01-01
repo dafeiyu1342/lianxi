@@ -77,10 +77,33 @@ function parseArgs(raw) {
   }
 }
 
-/**
- * 只分类不记录：按工具名与参数判断是否是“真正改了东西”的写代码动作（只读命令、查看类工具不算）。
- * 返回安全摘要或 null，调用方不得保存参数。
- */
+// 通用工作摘要与代码成长分开。命令执行成功、写文档都不能证明改过代码。
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|pyi|go|rs|java|kt|kts|swift|rb|php|c|cc|cpp|cxx|h|hh|hpp|cs|dart|lua|sh|bash|zsh|ps1|sql|scala|html|css|scss|vue|svelte)$/iu
+
+export function toolKind(name, rawArgs) {
+  if (name === 'write' || name === 'edit') {
+    const args = parseArgs(rawArgs)
+    const path = args.file_path ?? args.path
+    return typeof path === 'string' && SOURCE_FILE.test(path) ? 'coding' : 'write'
+  }
+  if (name === 'bash') return 'command'
+  if (['read','glob','grep','ls'].includes(name)) return 'read'
+  if (['lianxi_search','web_search','search'].includes(name)) return 'search'
+  if (['lianxi_draw','lianxi_paint'].includes(name)) return 'paint'
+  return 'other'
+}
+
+// 只相信宿主的最终工具消息。无结果状态不能推断成功。
+export function toolReceipt(data) {
+  const msg = data?.message
+  const id = msg?.toolCallId
+  if (typeof id !== 'string' || !id.trim() || id.length > 256 || msg.source?.kind !== 'tool' ||
+      msg.source.callId !== id || (msg.role != null && msg.role !== 'tool') || (data.callId != null && data.callId !== id) ||
+      data.interrupted || data.preliminary || msg.preliminary) return null
+  if (data.error != null || msg.isError === true) return { id, ok: false }
+  return msg.isError === false ? { id, ok: true } : null
+}
+
 export function describeTool(name, rawArgs) {
   if (typeof name !== 'string' || !Object.hasOwn(TOOL_SUMMARIES, name)) return null
   const summary = TOOL_SUMMARIES[name](parseArgs(rawArgs))
@@ -159,28 +182,24 @@ export function createWorkNote({ brain = null, logger = null } = {}) {
       if (typeof callId !== 'string' || !callId.trim()) return 0
       const key = callKey(session, callId)
       pending.delete(key)
-      if (typeof name !== 'string' || !Object.hasOwn(TOOL_SUMMARIES, name)) return 0
-      const summary = TOOL_SUMMARIES[name](parseArgs(event.data.arguments))
-      if (typeof summary !== 'string' || !summary) return 0
+      const summary = describeTool(name, event.data.arguments)
+      if (!summary) return 0
       pending.set(key, { summary, session, callId, at: Date.now() })
       if (pending.size > CAP) pending.delete(pending.keys().next().value)
       return 0
     }
 
     if (event.type !== 'tool/result') return 0
-    const message = event.data.message
-    const toolCallId = message?.toolCallId
-    const source = message?.source
-    if (typeof toolCallId !== 'string' || !toolCallId.trim()) return 0
-    if (source?.kind !== 'tool' || source.callId !== toolCallId) return 0
+    const receipt = toolReceipt(event.data)
+    if (!receipt) return 0
+    const { id: toolCallId, ok } = receipt
     const key = callKey(session, toolCallId)
     const entry = pending.get(key)
     if (!entry) return 0
     pending.delete(key)
     if (Date.now() - entry.at > TTL) return 0
 
-    const failed = message.isError === true || (event.data.error !== undefined && event.data.error !== null)
-    if (failed) {
+    if (!ok) {
       try {
         brain.noteWork?.(null, { windowId: session ?? undefined, eventId: toolCallId, ok: false })
       } catch {

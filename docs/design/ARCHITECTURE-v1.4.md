@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）架构与数据契约
 
-> **`1.5.0-preview.10`** 沿用 1.4 的整体三层架构与数据库格式 9，在 `1.5.0-preview.9` 基础上新增自定义陪伴名称（`companionName`）、非强制自我档案告知弹窗与留空自主补全（`self-writer.js`），以及本机魔数校验的自定义形象与状态动画视频导入（`custom-portrait.js`）。前版验收范围见 [1.5.0-preview.9 验收](PREVIEW-1.5.0-9.md)。
+> **`1.6.0-preview.1`** 沿用三层架构与数据库格式 9。自定义称呼和形象独立于聊天记录。只据已完成的真实交互形成自我描述。技能证据保留原窗，已核验的全局方法可安装到 DSH 用户级目录。
 > 本文档说明子系统、数据契约和演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
@@ -163,7 +163,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ### 4.4 跨模块约束
 
 - [协议适配](PROVIDERS.md)统一宿主与兼容接口的取消和错误边界。主动联系、睡眠和情绪判读沿用原有分桶；[辅助模型](AUX-MODEL.md)仅按用途授权，失败不自动转其他收费服务。
-- [技能进化](SKILL-EVOLUTION.md)由同一私聊的三次明确纠正触发。可由主人审核，或在明确授权后由鲢汐对六类陪伴与做事方法自动回测和采纳；支持暂缓草稿凭新反馈接替及自定义/恢复版本独立同题回测。模型复盘须另行授权。默认每天共用 30 次，拒绝、撤回免费。
+- [技能进化](SKILL-EVOLUTION.md)支持从纠正、流程与手写方法起草。全局与原私聊范围分开，审批时核对关联版本。全局采纳写入用户级技能目录。撤回和停用会核验所属文件。
 - [逐轮记忆条](TURN-MEMORY.md)按最终助手消息与回合绑定，只在内存保存受控编号。工作模式排队时以原会话和消息编号摘要保留范围，不缓存正文。
 - 运行诊断（`engine/src/core/diagnostics.js`）按自然日统计判读、主动联系、投递与随笔重试截断，仅同源所有者经 `/api/lianxi/ops/diagnostics` 可读可清，不保存原文、会话号或精确时刻。
 

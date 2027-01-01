@@ -66,11 +66,6 @@ function volatilePages() {
   return {
     atomic: fn => fn(),
     all: () => Array.from(pages.values(), p => ({...p})),
-    counts: () => {
-      let notes = 0, drafts = 0
-      for (const p of pages.values()) if (p.source === 'lianxi') p.kind === 'draft' ? drafts++ : notes++
-      return { notes, drafts }
-    },
     usage: () => ({pieces:pages.size, used:chars([...pages.values()])}),
     get: id => pages.has(id) ? {...pages.get(id)} : null,
     save: p => pages.set(p.id,{...p}),
@@ -93,7 +88,6 @@ function storedPages(store) {
   store.function('notebook_units',{ deterministic:true, directOnly:true }, text => text.length)
   const usage = store.prepare('SELECT count(*) pieces, coalesce(sum(notebook_units(text)),0) used FROM notebook_entries')
   const all = store.prepare('SELECT * FROM notebook_entries ORDER BY seq')
-  const tally = store.prepare("SELECT kind, count(*) n FROM notebook_entries WHERE source='lianxi' GROUP BY kind")
   const get = store.prepare('SELECT * FROM notebook_entries WHERE seq=?')
   const insert = store.prepare(`INSERT INTO notebook_entries
     (book,title,text,touched,pinned,favorite,seq,at,version,source,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
@@ -126,11 +120,6 @@ function storedPages(store) {
     next: () => cursor.get().next,
     advance: n => advance.run(n),
     all: () => all.all().map(decode),
-    counts() {
-      const out = { notes: 0, drafts: 0 }
-      for (const row of tally.all()) out[row.kind === 'draft' ? 'drafts' : 'notes'] = row.n
-      return out
-    },
     usage: () => usage.get(),
     get: id => decode(get.get(seq(id))),
     save(p, oldVersion) {
@@ -161,8 +150,6 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
   const pages = store ? storedPages(store) : volatilePages()
   const tally = store?.prepare('SELECT count(*) n FROM notebook_entries')
   const count = () => tally ? tally.get().n : pages.all().length
-  // 只统计鲢汐署名页的数量，不读取任何正文。
-  const authoredCounts = () => pages.counts()
   let pendingImport = null
   const read = id => seq(id) ? pages.get(id) : null
   const list = filters => filtered(pages.all(),filters)
@@ -306,5 +293,5 @@ export function createNotebook({ now = Date.now, store = null, artistKey } = {})
     return finishImport()
   }
 
-  return { write, read, edit, update, remove, list, snapshot, state, loadState, count, authoredCounts, remaining }
+  return { write, read, edit, update, remove, list, snapshot, state, loadState, count, remaining }
 }

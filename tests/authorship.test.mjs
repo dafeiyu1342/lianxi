@@ -85,7 +85,7 @@ test('走神心跳用一次现有模型额度写署名随笔，关掉授权时�
   assert.equal(brain.skillEvolution.overview(TEST_OWNER).state.enabled,false)
 })
 
-test('技能按剩余额度续办，表达提示仅在原私聊当前轮生效，撤回不耗额度',async t=>{
+test('技能只在原窗续办，全局方法按当前私聊的问题触发，切换模式使旧轮失效，撤回不耗额度',async t=>{
   const dataRoot=scratch(t,{selfEvolutionEnabled:true,skillAutoAdoptEnabled:true,skillDailyLimit:2})
   const brain=createBrain({dataRoot})
   t.after(()=>{brain.studio.close();brain.store.close()})
@@ -116,8 +116,14 @@ test('技能按剩余额度续办，表达提示仅在原私聊当前轮生效�
   assert.doesNotMatch(section.render(a),/SKILL|私有示例|你的回答太绕了/)
   assert.equal(section.render(b),'')
   brain.config.workModeEnabled=true
+  brain.resetSkillReview()
   assert.equal(section.render(a),'')
+  await send(b,'再回答一次吧')
+  assert.match(section.render(b),/有明确结论时先说结论/)
+  assert.doesNotMatch(section.render(b),/私有示例|你的回答太绕了|左侧有路标/)
   brain.config.workModeEnabled=false
+  brain.resetSkillReview()
+  assert.equal(section.render(b),'')
   brain.endTurn(a)
   assert.equal(section.render(a),'')
   await send(a,'再问一次')

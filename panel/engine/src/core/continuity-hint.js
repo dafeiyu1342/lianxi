@@ -20,7 +20,7 @@ function greetingPattern(name) {
   return new RegExp(`^(?:${escapeRegExp(who)}[，, ]*)?(?:我(?:又)?(?:回来|来)(?:了|啦|咯)|好久不见|嗨|哈[喽啰]|你好|早(?:上好|安)|晚上好|午安)(?:呀|啊|啦)?[！!。~～]*$`,'u')
 }
 function intent(text,name=DEFAULT_COMPANION_NAME) {
-  if (typeof text!=='string' || text.length>48) return null
+  if (typeof text!=='string' || (text.length>96 || [...text].length>48)) return null
   const line=text.trim()
   if (greetingPattern(name).test(line)) return welcome
   if (progress.test(line)) return update
@@ -56,7 +56,7 @@ export function createContinuity({store,config,experience,memory,now}) {
   }
   function capture(id,text,at) {
     const hint=intent(text,companionNameOf(config))
-    if (!hint && (typeof text!=='string' || text.length>48 || !daily.test(text.trim()))) return null
+    if (!hint && (typeof text!=='string' || (text.length>96 || [...text].length>48) || !daily.test(text.trim()))) return null
     if (at===undefined) at=now()
     if (!permitted(id,at)) return null
     const {revision,source}=experience.snapshot()
@@ -97,7 +97,7 @@ export function createContinuity({store,config,experience,memory,now}) {
     if (previous && Number.isSafeInteger(gap) && (hint===welcome ? gap>=72*HOUR : gap>=2*HOUR && gap<=7*24*HOUR) &&
         current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current),who)===hint) {
       const prior=original(id,previous)
-      if (prior && prior.length<=48 && (daily.test(prior) || (hint===welcome && intent(prior,who)))) {
+      if (prior && prior.length<=96 && [...prior].length<=48 && (daily.test(prior) || (hint===welcome && intent(prior,who)))) {
         onOffer(()=>grants.delete(ticket))
         return hint
       }

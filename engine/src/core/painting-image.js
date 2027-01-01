@@ -129,8 +129,9 @@ function webp(b) {
   return image
 }
 
-export function imageFormat(bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length<16 || bytes.length>IMAGE_BYTES) return null
+export function imageFormat(bytes, maxBytes = IMAGE_BYTES) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes<=0) return null
+  if (!Buffer.isBuffer(bytes) || bytes.length<16 || bytes.length>maxBytes) return null
   if (bytes.readUInt32BE(0)===0x89504e47 && bytes.readUInt32BE(4)===0x0d0a1a0a && png(bytes)) return 'png'
   if (bytes.readUInt16BE(0)===0xffd8 && jpeg(bytes)) return 'jpg'
   if (['GIF87a','GIF89a'].includes(tag(bytes,0,6)) && gif(bytes)) return 'gif'

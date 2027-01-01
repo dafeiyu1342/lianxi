@@ -10,8 +10,7 @@ import { DEFAULT_COMPANION_NAME, escapeRegExp, normalizeCompanionName } from './
 const immediate = /^(?:(?:鲢汐)?晚安(?:鲢汐|好梦)?|我去睡|我?(?:先|要)睡|我?(?:现在|这就)?(?:先|要)?去?睡(?:了|觉了?))[啦啊呀喽咯哦哟吧哈]*$/u
 const farewell = /^(?:鲢汐|我?困了|明天见|好梦|做个好梦|(?:你也)?早点休息)[啦啊呀哦哟吧哈]*$/u
 
-function bedtimeMatchers(name) {
-  const who = normalizeCompanionName(name)
+function bedtimeMatchers(who) {
   if (who === DEFAULT_COMPANION_NAME) return [immediate, farewell]
   const n = escapeRegExp(who)
   return [
@@ -27,10 +26,13 @@ function bedtimeMatchers(name) {
  */
 export function detectBedtime(text, name = DEFAULT_COMPANION_NAME) {
   const s = String(text ?? '').trim()
-  if (!s || s.length > 24) return false          // 太长的句子多半不是单纯道晚安
+  const who = normalizeCompanionName(name)
+  if (!s || s.includes('\0') || s.length > 24 + (s.includes(who) ? who.length : 0)) return false          // 太长的句子多半不是单纯道晚安
 
   // 只接受完整的即时告别。提醒、否定、转述和问句不能因中间出现“睡觉”就让她入睡。
-  const [imm, bye] = bedtimeMatchers(name)
-  const parts = s.split(/[，,。.!！~～…\s]+/u).filter(Boolean)
+  // 姓名里允许空格和点。先保护完整名字，再切分告别短语。
+  const protectedName = /[ .]/u.test(who)
+  const [imm, bye] = bedtimeMatchers(protectedName ? '\0' : who)
+  const parts = (protectedName ? s.replaceAll(who, '\0') : s).split(/[，,。.!！~～…\s]+/u).filter(Boolean)
   return parts.some(part => imm.test(part)) && parts.every(part => imm.test(part) || bye.test(part))
 }

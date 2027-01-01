@@ -25,6 +25,21 @@ export function writingModel({llm,config,signal,valid}) {
     return answer
   }
 
+  // 只判断本地整理出的通用方法；模型不能增加工具、条件或改写证据。
+  async function assess(idea) {
+    const windows=idea.refs.map(({steps,signals},i)=>({id:i+1,steps,signals}))
+    const grade=await request('review',
+      '评估这条方法能否复用于不同私聊。只接受清楚、可重现、边界明确的方法。临时偏好、项目事实、冲突要求、单次成功、操作授权或已有方法无实质改进应暂缓。'+
+      '按编号引用能支持它的回合，不推测缺失的操作。返回 {"propose":true,"confidence":0.9,"evidence":[1,2,3]}，不建议起草时 propose 为 false。',
+      {topic:idea.value.title,method:idea.value.method,exceptions:idea.value.exceptions,signals:idea.signals,windows},4)
+    if (!exactKeys(grade,['propose','confidence','evidence']) || typeof grade.propose!=='boolean' ||
+        !Number.isFinite(grade.confidence) || grade.confidence<0 || grade.confidence>1 ||
+        !Array.isArray(grade.evidence) || grade.evidence.some(n=>!Number.isInteger(n) || n<1 || n>windows.length)) bad()
+    const chosen=new Set(grade.evidence)
+    return grade.propose && grade.confidence>=.8 && chosen.size>=3 &&
+      windows.filter(w=>chosen.has(w.id)).reduce((n,w)=>n+w.steps,0)>=20
+  }
+
   async function generate(row,instruction) {
     const prior=row.draft?.value ?? row.active?.value
     const who=companionNameOf(config)
@@ -50,15 +65,18 @@ export function writingModel({llm,config,signal,valid}) {
   async function compare(row,peers,local) {
     const cases=row.draft.value.cases
     if (!cases.some(c=>c.apply) || !cases.some(c=>!c.apply)) throw Error('incomplete')
+    const criteria=cases.map(c=>c.check.split(/[；;]/u).map(s=>s.trim()).filter(Boolean))
+    if (criteria.some(list=>!list.length || list.length>4)) throw Error('incomplete')
     const sets=[row.active?[...peers,row]:peers,[...peers,{id:row.id,active:row.draft}]]
     const answers=[]
-    for (const active of sets) {
-      const questions=cases.map(({input})=>{
+    // 两边都能完成本地预检才开始付费，后一个版本检测到冲突时也不浪费基线请求。
+    const batches=sets.map(active=>cases.map(({input})=>{
         const hit=selectMethod(active,input)
         // 评测只可发送本次选中的做法，不把同窗其他技能交给模型。
         if (hit && hit.id!==row.id) throw Error('related-changed')
-        return hit?{input,hint:methodHint(hit.active.value)}:{input}
-      })
+        return hit?{input,hint:methodHint(hit.active.value,row.scope)}:{input}
+    }))
+    for (const questions of batches) {
       const who=companionNameOf(config)
       const answer=await request('answer',`作为${who}分别回答各道模拟输入。每题独立，仅参考该题给出的表达建议。每条不超过120字。按顺序输出 {"answers":["答复"]}。`,
         {cases:questions},3-answers.length)
@@ -68,22 +86,28 @@ export function writingModel({llm,config,signal,valid}) {
     }
     const order=cases.map(()=>randomInt(2))
     if (order.every(n=>n===order[0])) order[randomInt(order.length)]=1-order[0]
-    const pairs=cases.map(({input,check},i)=>({input,check,a:answers[order[i]][i],b:answers[1-order[i]][i]}))
+    // 分号分隔的要求逐项计分。平均分提高也不能抵消某个原本通过的必要条件。
+    const pairs=cases.flatMap(({input},i)=>criteria[i].map(check=>({input,check,a:answers[order[i]][i],b:answers[1-order[i]][i]})))
     const grade=await request('judge','逐题独立核对回答 a、b 是否满足该题判断标准且切题、尊重本轮要求、没有虚构事实或越权。两边可以同过或同不过。按原顺序返回 {"checks":[{"a":true,"b":false}]}，值必须是布尔值。',
       {pairs},1)
-    if (!exactKeys(grade,['checks']) || !Array.isArray(grade.checks) || grade.checks.length!==cases.length) bad()
-    const checks=grade.checks.map((c,i)=>{
-      if (!exactKeys(c,['a','b']) || typeof c.a!=='boolean' || typeof c.b!=='boolean' ||
-          (replyKey(pairs[i].a)===replyKey(pairs[i].b) && c.a!==c.b)) bad()
-      const draft=order[i]?c.a:c.b
-      const current=order[i]?c.b:c.a
+    if (!exactKeys(grade,['checks']) || !Array.isArray(grade.checks) || grade.checks.length!==pairs.length) bad()
+    let cursor=0
+    const checks=criteria.map((items,i)=>{
+      const marks=items.map(check=>{
+        const pair=pairs[cursor], c=grade.checks[cursor++]
+        if (!exactKeys(c,['a','b']) || typeof c.a!=='boolean' || typeof c.b!=='boolean' ||
+            (replyKey(pair.a)===replyKey(pair.b) && c.a!==c.b)) bad()
+        return {check,current:order[i]?c.b:c.a,draft:order[i]?c.a:c.b}
+      })
+      const draft=marks.every(c=>c.draft)
+      const current=marks.every(c=>c.current)
       const valid=draft && replyKey(answers[1][i])!==replyKey(cases[i].input) &&
         replyKey(answers[1][i])!==replyKey(row.draft.value.method)
-      return {input:cases[i].input,apply:cases[i].apply,current,draft:valid}
+      return {input:cases[i].input,apply:cases[i].apply,current,draft:valid,...(marks.length>1?{marks}:{})}
     })
     const passed=checks.every(c=>c.draft)
     return {mode:'model',checks,passed,improved:passed && checks.some(c=>c.apply && !c.current && c.draft),
       currentScore:checks.filter(c=>c.current).length,draftScore:checks.filter(c=>c.draft).length,local}
   }
-  return {generate,compare}
+  return {generate,compare,assess}
 }

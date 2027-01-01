@@ -319,8 +319,8 @@ export function createRestCycle({
         // 事件只归入独立档案。反复出现的表达习惯才有资格作为单独的自我认识通过原写闸。
         const selfReflected=profiles.reflectEvents()
         // 自我档案的留空回填是附带功能，失败不能让整轮睡眠整理回滚。
-        try { profiles.fillOfflineBlanks?.() } catch { /* 审计或写入异常留给下一次重试 */ }
-        for (const trait of selfPortrait({psyche,self,emotion,config})) {
+        try { profiles.fillOfflineBlanks() } catch { console.warn('[profiles] 自我档案暂未整理') }
+        for (const trait of selfPortrait({psyche,self,config})) {
           if (!['说话倾向','交流方式','常用做法','自我调整'].includes(trait.field)) continue
           const key='portrait:last:'+trait.field
           if (getMeta(store,key)===trait.value) continue

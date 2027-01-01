@@ -73,21 +73,74 @@ export function createEventProfiles({store,book,config,sources,self,feedbackHist
     return added.length ? {id:added[0],count:added.length} : null
   }
 
-  function view(scope,session) {
-    const items=book.events('local').map(({id,at,subject,expectation,outcome,next})=>
-      ({id,at,subject,expectation,outcome,next,origin:'lianxi'}))
-    if (session) {
-      for (const {category,at,revision} of feedbackHistory(session)) {
-        const [subject,expectation,outcome]=feedback[category]
-        items.push({id:book.sign(['feedback',scope,revision,category]),at,subject,expectation,outcome,
-          next:policySummary({category,level:1}).method,origin:'lianxi'})
-      }
-      for (const {id,at,proof} of book.events(scope)) {
+  // 独立游标分别核验本机反思、当前私聊复盘和反馈。页面只保留各源的当前项和一页命中。
+  function* entries(scope,session,all) {
+    for (const {id,at,subject,expectation,outcome,next,proof} of book.events(scope,all)) {
+      if (scope==='local') yield {id,at,subject,expectation,outcome,next,origin:'lianxi'}
+      else {
         const event=sources.sourceFor(proof.id,'event',session,proof.revision)
-        if (event?.proof.hash===proof.hash) items.push({id,at,...event.fields})
+        if (event?.proof.hash===proof.hash) yield {id,at,...event.fields}
       }
     }
-    const legacy=scope==='local' ? sources.earlier() : []
+  }
+  function* corrections(scope,session,all) {
+    for (const {category,at,revision} of feedbackHistory(session,all)) {
+      const [subject,expectation,outcome]=feedback[category]
+      yield {id:book.sign(['feedback',scope,revision,category]),at,subject,expectation,outcome,
+        next:policySummary({category,level:1}).method,origin:'lianxi'}
+    }
+  }
+  function* timeline(scope,session,earlier,searching) {
+    const sourcesInView=[]
+    if (!earlier) {
+      sourcesInView.push(entries('local',null,true))
+      if (session) sourcesInView.push(entries(scope,session,true),corrections(scope,session,true))
+    }
+    if (scope==='local' && (earlier || searching)) sourcesInView.push(sources.earlier(true))
+    try {
+      const heads=sourcesInView.map(it=>it.next().value)
+      while (heads.some(Boolean)) {
+        let index=-1
+        for (const [i,row] of heads.entries()) if (row && (index<0 || row.at>heads[index].at)) index=i
+        const row=heads[index]
+        yield row.text===undefined ? row : {...row,origin:'legacy'}
+        heads[index]=sourcesInView[index].next().value
+      }
+    } finally { for (const it of sourcesInView) it.return() }
+  }
+
+  function page(scope,session,request) {
+    const {q,earlier,id}=request
+    if (earlier && scope!=='local') return {ok:false,reason:'invalid-input'}
+    const lower=text=>text.normalize('NFKC').toLowerCase()
+    const needle=lower(q.trim())
+    const limit=6
+    let total=0,items=[],last=[]
+    for (const row of timeline(scope,session,earlier,!!needle)) {
+      const fields=row.origin==='legacy' ? [row.text] : [row.subject,row.expectation,row.outcome,row.next]
+      if (needle && !fields.some(value=>lower(value).includes(needle))) continue
+      if (total%limit===0) {
+        last=[]
+        if (total/limit+1===request.page) items=last
+      }
+      const summary={id:row.id,at:row.at,origin:row.origin}
+      if (row.origin!=='legacy') summary.subject=row.subject
+      last.push(row.id===id ? row : summary)
+      total++
+    }
+    if (!items.length) items=last
+    const pages=Math.max(1,Math.ceil(total/limit)), page=Math.min(request.page,pages)
+    const version=book.sign(['event-page',scope,earlier,needle,page,total,items.map(row=>row.id)])
+    if (id && version!==request.version) return {ok:false,reason:'stale'}
+    if (id && !items.some(row=>row.id===id)) return {ok:false,reason:'not-found'}
+    return {ok:true,scope,kind:'event',earlier,version,items,pagination:{page,pages,total}}
+  }
+
+  function view(scope,session,request) {
+    if (request) return page(scope,session,request)
+    const items=[...entries('local',null,false)]
+    if (session) items.push(...corrections(scope,session,false),...entries(scope,session,false))
+    const legacy=scope==='local' ? [...sources.earlier()] : []
     items.sort((a,b)=>b.at-a.at || a.id.localeCompare(b.id))
     return {ok:true,scope,kind:'event',items,legacy,
       version:book.sign(['event-view',scope,items.map(r=>r.id),legacy.map(r=>r.id)])}

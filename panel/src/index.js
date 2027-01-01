@@ -26,7 +26,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { EngineHost, modelFailureCode } from './engine.js'
+import { EngineHost, modelFailureCode, userSkillRoot } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { groupSessionFallback } from './onebot.js'
@@ -36,14 +36,14 @@ import { registerSelfState } from './self-state.js'
 import { registerWebSearch } from './web-search.js'
 import { registerMemoryVault } from './memory-vault.js'
 import { registerProfiles } from './profiles.js'
-import { registerSkillEvolution } from './skill-evolution.js'
+import { registerSkillEvolution, watchSkillPublication } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { registerPaint } from './paint.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
-import { MAX_VIDEO_BYTES } from './custom-portrait.js'
+import { MAX_POSTER_BYTES, MAX_VIDEO_BYTES } from './custom-portrait.js'
 
 export { SECTION_NAME }
 export { registerOneBotTransport } from './nerve-delivery.js'
@@ -85,18 +85,8 @@ const integerRange = (min, max) => value =>
   Number.isInteger(value) && value >= min && value <= max ? null : `必须是 ${min}~${max} 的整数`
 const textLimit = max => value =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? null : `文本最长 ${max} 个字符，不能含控制字符`
-function companionNameError(value) {
-  if (typeof value !== 'string') return '名称必须是字符串'
-  if (value === '') return null
-  const trimmed = value.trim()
-  if (!trimmed || [...trimmed].length > 24 || !trimmed.isWellFormed() ||
-      /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Zl}\p{Zp}<>{}\[\]\\`'"@:：/]/u.test(value)) {
-    return '名称须为 1~24 个单行字符，不能含特殊符号或换行'
-  }
-  if (/https?:|www\.|file:|system|ignore|password|secret|token|api[-_]?key|sk-[a-z0-9_-]{4,}/iu.test(trimmed.normalize('NFKC'))) {
-    return '名称不能包含网址、密钥或系统指令字样'
-  }
-  return null
+function companionNameError(value, config, engine) {
+  return engine.companionNames?.validCompanionName(value) ? null : '名称最多 24 个字，不能含指令、网址、密钥或特殊符号'
 }
 
 function timezoneError(value) {
@@ -411,23 +401,40 @@ function readJsonBody(req, limit = 1024 * 1024) {
   })
 }
 
-function readRawBody(req, limit = MAX_VIDEO_BYTES) {
+// 已知长度的文件只分配一份缓冲，分块上传按需扩容。拒绝请求时立即释放已读字节。
+function readRawBody(req, limit, signal) {
   return new Promise((resolve, reject) => {
-    const chunks = []
-    let size = 0
-    let done = false
-    const finish = (err, value) => { if (!done) { done = true; err ? reject(err) : resolve(value) } }
-    req.on('data', (c) => {
-      if (done) return
-      size += c.length
-      if (size > limit) {
-        try { req.destroy?.() } catch {}
-        return finish(new Error('too-large'))
+    const header = req.headers['content-length']
+    const expected = header === undefined ? null : Number(header)
+    if (expected > limit) return reject(new Error('too-large'))
+    if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0)) return reject(new Error('invalid-length'))
+    let data = Buffer.alloc(0), size = 0
+    const abort = () => finish(new Error('aborted'))
+    function finish(error) {
+      if (!data) return
+      signal?.removeEventListener('abort', abort)
+      if (error) reject(error)
+      else resolve(data.subarray(0, size))
+      data = null
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    req.on('aborted', abort)
+    req.on('error', finish)
+    req.on('data', chunk => {
+      if (!data) return
+      const end = size + chunk.length
+      if (end > limit) return finish(new Error('too-large'))
+      if (expected !== null && end > expected) return finish(new Error('invalid-length'))
+      if (end > data.length) {
+        const capacity = expected === null ? Math.min(limit, Math.max(end, data.length * 2, 65536)) : expected
+        const next = Buffer.alloc(capacity)
+        data.copy(next, 0, 0, size)
+        data = next
       }
-      chunks.push(c)
+      data.set(chunk, size)
+      size = end
     })
-    req.on('end', () => finish(null, Buffer.concat(chunks)))
-    req.on('error', (e) => finish(e instanceof Error ? e : new Error(String(e))))
+    req.on('end', () => finish(expected !== null && size !== expected ? new Error('invalid-length') : null))
   })
 }
 
@@ -473,6 +480,7 @@ function statusForPeer(status, peer, req) {
   delete out.affairs
   delete out.studio
   delete out.selfProfileSetup
+  delete out.customPortraits
   delete out.skillRevision
   delete out.modelCatalogRevision
   delete out.opsHealth
@@ -523,6 +531,7 @@ const EVOLUTION_CODES = {
 export async function apply(ctx, config) {
   const engine = new EngineHost({
     engineRoot: config.engineRoot || undefined,
+    hostSkillRoot:userSkillRoot(),
     dataRoot: config.dataRoot || undefined,
     hostLlm: ctx.llm || null,
   })
@@ -564,6 +573,7 @@ export async function apply(ctx, config) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
+  watchSkillPublication(ctx,engine.brain?.skillEvolution)
 
   // 群聊只展示搜索工具。限制属于具体 agent 实例，面板卸载时该实例可能仍在运行。
   if (engine.brain !== null && typeof ctx.on === 'function') {
@@ -617,7 +627,7 @@ export async function apply(ctx, config) {
     try {
       section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger,
         config: engine.brain.config, skillHint:engine.brain.skillHint, profileHint:engine.brain.profileHint,
-        continuityHint:engine.brain.continuityHint,
+        companionHint:engine.brain.companionHint, continuityHint:engine.brain.continuityHint,
         creationQuery:engine.brain.creationQuery, creationHint:engine.brain.creationHint })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
@@ -757,7 +767,9 @@ export async function apply(ctx, config) {
       if (status === null) {
         return json({ ok:false, reason:'engine-unavailable' }, 503)
       }
-      return json({ ok: true, status: jsonSafe(status) })
+      const response = json({ ok: true, status: jsonSafe(status) })
+      response.headers.set('cache-control', 'private, no-store')
+      return response
     },
   }), 'lianxi-panel: 状态路由')
 
@@ -827,6 +839,7 @@ export async function apply(ctx, config) {
         if (current !== null && !send(sseFrame({ type:'status', status:jsonSafe(statusForPeer(current,peer,req)) }))) return
         unsubscribe = watcher.subscribe((status, reason) => {
           if ((reason==='profiles' || reason==='models') && !owner(peer)) return
+          if (reason === 'custom-portraits' && (!owner(peer) || !sameOrigin(req))) return
           try { send(sseFrame({type:'status',reason,status:jsonSafe(statusForPeer(status,peer,req))})) }
           catch { finish() }
         }, current)
@@ -1396,42 +1409,62 @@ export async function apply(ctx, config) {
     }), 'lianxi-panel: 立绘短片 ' + id)
   }
 
-  // 自定义形象（图片）与自定义状态动画（视频）管理：已登录可读列表，仅同源所有者可导入/绑定/删除。
+  // 自定义素材跟随宿主所有者。读完请求体后再核对权限和版本，检查与落盘间不让出执行权。
+  function changePortrait(req, res, peer, revision, change) {
+    const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+    if (!owner(peer) || !sameOrigin(req) || req.aborted) return fail(403, 'forbidden')
+    const store = engine.customPortraits
+    if (!store) return fail(503, 'unsupported')
+    const current = store.revision
+    if (!current) return fail(500, 'storage-error')
+    if (revision !== undefined) {
+      if (!Number.isSafeInteger(revision) || revision < 1) return fail(400, 'invalid-input')
+      if (revision !== current) return fail(409, 'stale')
+    }
+    let result
+    try { result = change(store) }
+    catch { return fail(500, 'storage-error') }
+    if (!result.ok) {
+      const code = result.reason === 'too-large' ? 413 : result.reason === 'unsupported-media' ? 415
+        : result.reason === 'limit' || result.reason === 'stale' ? 409 : result.reason === 'not-found' ? 404 : 400
+      return sendJson(res, code, result)
+    }
+    if (store.revision !== current) publishChange('custom-portraits')
+    return sendJson(res, 200, result)
+  }
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: `${API_BASE}/custom-portraits`,
     auth: 'required',
     handler: async (req, res, peer) => {
       const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
-      const store = engine.customPortraits
-      if (!store) return fail(503, 'unsupported')
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
       if (req.method === 'GET') {
-        if (!sameOrigin(req)) return fail(403, 'forbidden')
-        return sendJson(res, 200, store.list())
+        const result = engine.customPortraits?.list()
+        if (!result) return fail(503, 'unsupported')
+        return sendJson(res, result.ok ? 200 : 500, result)
       }
       if (req.method !== 'POST') return fail(405, 'method-not-allowed')
-      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
       if (!jsonAction(req)) return fail(415, 'json-required')
       let body
       try { body = await readJsonBody(req, 8192) }
       catch (err) { return fail(err?.message === 'too-large' ? 413 : 400, 'invalid-input') }
-      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'invalid-input')
-      let result
-      try {
-        if (body.action === 'select') result = store.select(body.id ?? null)
-        else if (body.action === 'bind') result = store.bind(body.slot, body.id ?? null)
-        else if (body.action === 'avatar') result = store.setAvatar(body.id ?? null)
-        else if (body.action === 'rename') result = store.rename(body.id, body.name)
-        else if (body.action === 'delete') result = body.confirmed === true ? store.remove(body.id) : { ok: false, reason: 'invalid-input' }
-        else return fail(400, 'invalid-input')
-      } catch { return fail(500, 'storage-error') }
-      if (!result.ok) {
-        const code = result.reason === 'not-found' ? 404 : result.reason === 'limit' ? 409 : 400
-        return sendJson(res, code, result)
-      }
-      publishChange('custom-portraits')
-      return sendJson(res, 200, result)
+      if (!body || !Object.hasOwn(body, 'id')) return fail(400, 'invalid-input')
+      const { action, id, revision } = body
+      const keys = ['action', 'id', 'revision']
+      if (action === 'bind') keys.push('slot')
+      if (action === 'rename') keys.push('name')
+      if (action === 'delete') keys.push('confirmed')
+      if (Object.keys(body).some(key => !keys.includes(key))) return fail(400, 'invalid-input')
+      return changePortrait(req, res, peer, revision, store => {
+        if (action === 'select') return store.select(id)
+        if (action === 'bind') return store.bind(body.slot, id)
+        if (action === 'avatar') return store.setAvatar(id)
+        if (action === 'rename') return store.rename(id, body.name)
+        if (action === 'delete' && body.confirmed === true) return store.remove(id)
+        return { ok: false, reason: 'invalid-input' }
+      })
     },
   }), 'lianxi-panel: 自定义形象管理路由')
 
@@ -1443,38 +1476,28 @@ export async function apply(ctx, config) {
       const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
       if (req.method !== 'POST') return fail(405, 'method-not-allowed')
       if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
-      const store = engine.customPortraits
-      if (!store) return fail(503, 'unsupported')
       let params
-      try { params = new URL(req.url ?? '', 'http://127.0.0.1').searchParams }
+      try { params = new URL(req.url, 'http://127.0.0.1').searchParams }
       catch { return fail(400, 'invalid-input') }
+      const poster = params.get('role') === 'poster'
+      const keys = poster ? ['role', 'id', 'revision'] : ['name', 'slot', 'activate', 'avatar', 'revision']
+      if (params.size > keys.length || [...params.keys()].some(key => !keys.includes(key) || params.getAll(key).length !== 1) ||
+          ['activate', 'avatar'].some(key => params.has(key) && !/^[01]$/.test(params.get(key))) ||
+          (params.has('revision') && !/^[1-9]\d*$/.test(params.get('revision')))) return fail(400, 'invalid-input')
+      const revision = params.has('revision') ? Number(params.get('revision')) : undefined
+      const limit = poster ? MAX_POSTER_BYTES : MAX_VIDEO_BYTES
       let bytes
-      try { bytes = await readRawBody(req, MAX_VIDEO_BYTES) }
-      catch (err) { return fail(err?.message === 'too-large' ? 413 : 400, err?.message === 'too-large' ? 'too-large' : 'invalid-input') }
-      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
-      let result
-      try {
-        if (params.get('role') === 'poster') {
-          result = store.setPoster(params.get('id'), bytes)
-        } else {
-          result = store.upload({
-            bytes,
-            name: params.get('name') || '',
-            bindSlot: params.get('slot') || null,
-            activate: params.get('activate') === '1',
-            setAvatar: params.get('avatar') === '1',
-          })
-        }
-      } catch { return fail(500, 'storage-error') }
-      if (!result.ok) {
-        const code = result.reason === 'too-large' ? 413
-          : result.reason === 'unsupported-media' ? 415
-          : result.reason === 'limit' ? 409
-          : result.reason === 'not-found' ? 404 : 400
-        return sendJson(res, code, result)
+      try { bytes = await readRawBody(req, limit, peer.signal) }
+      catch (err) {
+        if (!owner(peer)) return fail(403, 'forbidden')
+        return err.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'invalid-input')
       }
-      publishChange('custom-portraits')
-      return sendJson(res, 200, result)
+      return changePortrait(req, res, peer, revision, store => poster
+        ? store.setPoster(params.get('id'), bytes)
+        : store.upload({
+          bytes, name: params.has('name') ? params.get('name') : undefined, bindSlot: params.get('slot'),
+          activate: params.get('activate') === '1', setAvatar: params.get('avatar') === '1',
+        }))
     },
   }), 'lianxi-panel: 自定义形象上传路由')
 
@@ -1482,20 +1505,20 @@ export async function apply(ctx, config) {
     kind: 'exact',
     path: `${API_BASE}/custom-portraits/media`,
     auth: 'required',
-    resource: async (request) => {
+    resource: async (request, peer) => {
+      const allowed = () => owner(peer) && sameOrigin(request) && !request.signal?.aborted
+      if (!allowed()) return json({ ok: false, reason: 'forbidden' }, 403)
       const store = engine.customPortraits
       if (!store) return json({ ok: false, reason: 'unsupported' }, 503)
-      let ids, posters
-      try {
-        const url = new URL(request?.url ?? '', 'http://127.0.0.1')
-        ids = url.searchParams.getAll('id')
-        posters = url.searchParams.getAll('poster')
-      } catch { return json({ ok: false, reason: 'invalid-id' }, 400) }
-      if (ids.length !== 1) return json({ ok: false, reason: 'invalid-id' }, 400)
-      if (posters.length > 1 || (posters.length === 1 && posters[0] !== '1')) {
+      let params
+      try { params = new URL(request.url, 'http://127.0.0.1').searchParams }
+      catch { return json({ ok: false, reason: 'invalid-id' }, 400) }
+      if (params.getAll('id').length !== 1) return json({ ok: false, reason: 'invalid-id' }, 400)
+      if (params.getAll('poster').length > 1 || (params.has('poster') && params.get('poster') !== '1')) {
         return json({ ok: false, reason: 'invalid-poster' }, 400)
       }
-      return store.serveMedia(request, ids[0], posters[0] === '1')
+      const response = await store.serveMedia(request, params.get('id'), params.has('poster'))
+      return allowed() ? response : json({ ok: false, reason: 'forbidden' }, 403)
     },
   }), 'lianxi-panel: 自定义形象媒体路由')
 
@@ -1582,9 +1605,8 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   const invalid = []
   for (const key of keys) {
     const value = patch[key]
-    const message = rules[key](value, engine.brain.config)
+    const message = rules[key](value, engine.brain.config, engine)
     if (message) invalid.push({ field: key, message })
-    else if (key === 'companionName') clean[key] = value.trim() || '鲢汐'
     else clean[key] = key === 'bucketShares' ? mergedShares(value, engine.brain.config.bucketShares) : value
   }
   if (invalid.length) return fail(400, 'invalid-values', { fields: invalid, message: invalid.map(i => i.message).join('；') })

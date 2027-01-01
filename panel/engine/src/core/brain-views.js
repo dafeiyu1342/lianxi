@@ -1,6 +1,7 @@
 // 面板投影与当前私聊参考共享读接口。只缓存计数，不持有已渲染的提示。
 import { createVoice } from '../emotion/voice.js'
 import { normalizeProtocol } from './tools.js'
+import { companionNameOf } from './companion-name.js'
 
 export function createBrainViews(brain, {
   now, activeTurns, expressionStyle, recentTurns, sleepSince, sleepStats, modelUse, affectOf,
@@ -43,7 +44,7 @@ export function createBrainViews(brain, {
       if (turn.who === '对方') localVoice.listen(turn.text)
     }
     return {
-      config: { stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone },
+      config: { companionName:companionNameOf(config), stateInjectEnabled, engineEnabled, feelEnabled, liveMoodEnabled, emotionExpression, emotionSensitivity, workModeEnabled, timezone },
       experience: experience.view(windowId),
       irony: turn?.irony === true && !turn.blocked && !turn.turnSignal?.aborted,
       quiet: experience.quiet(windowId),

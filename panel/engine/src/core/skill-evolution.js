@@ -13,6 +13,8 @@ import {getMeta,setMeta} from './store.js'
 import {dateIn} from './tz.js'
 import {createSerial} from './serial.js'
 import {createSkillWriting} from './skill-writing.js'
+import {createPublication,installedName,installedDocument} from './skill-publication.js'
+import {declinesLearning} from './skill-signals.js'
 
 const states = {draft:'drafted', evaluate:'evaluated', retry:'evaluated', approve:'approved', activate:'approved', reject:'rejected', rollback:'rolled_back'}
 const transitions = {candidate:['draft','reject'],drafted:['evaluate','reject'],evaluated:['approve','activate','reject','retry'],
@@ -28,7 +30,7 @@ const isPending=state=>Object.hasOwn(nextAction,state)
 const lifetime=30*60000
 const generation=row=>row.policy ? row.policy.version : 1
 const fixedText=row=>row.policy ? draftText(planOf(row),row.slug) : skillMarkdown(row.category,row.slug)
-const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft',
+const failure=error=>fail(['bad-state','withdrawn','stale','regression','integrity','unsafe-draft','skill-conflict','skill-storage','forbidden',
   'disabled','invalid-limit','limit','clock','related-changed','review-required','busy','model','budget',
   'invalid','duplicate','unchanged','cancelled','incomplete','unavailable','not-connected','timeout','bad-response'].includes(error.message)?error.message:'verification-failed')
 
@@ -40,13 +42,19 @@ function valid(body) {
   return (!decision || body.confirmed===true) && Object.keys(body).length===(decision?4:3)
 }
 
-export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,model,llm,canRead,privateScopes}) {
+export function createSkillEvolution({store,config,audit,dataRoot,hostSkillRoot,now=Date.now,model,llm,canRead,privateScopes}) {
   const pending=new Map(), excerpts=new Map(), jobs=new Map()
+  const toolTrace=new Map()
+  function tool(windowId,{kind,ok}) {
+    const trace=toolTrace.get(windowId)
+    if (trace && trace.length<24 && usable()) trace.push({kind,ok})
+  }
   // 复盘共用一份日常与走神余额，串行执行整轮，不占用收件和心跳的写入队列。
   const reviews=createSerial()
   let epoch=0, sequence=0
   const enabled=()=>config.selfEvolutionEnabled===true && config.reviewEnabled===true && config.auditEnabled===true
-  const collect=()=>enabled() && config.engineEnabled!==false && !config.workModeEnabled
+  const usable=()=>enabled() && config.engineEnabled!==false
+  const collect=()=>usable() && !config.workModeEnabled
   const automatic=()=>enabled() && config.skillAutoAdoptEnabled===true
   const sign=parts=>createHmac('sha256',getOrCreateAuditSecret(store)).update(JSON.stringify(parts)).digest('hex')
   // 旧记录保留原有验签和导出格式。新记录将方案、父版、依据与复核结果一起签名。
@@ -58,16 +66,31 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     'ON CONFLICT(proposal_id) DO UPDATE SET details=excluded.details')
   // 导出只保留文件，不能挤掉用户正在使用的旧版。暂停的授权占据原位，不能隐式复活更旧版本。
   const approved=store.prepare("SELECT * FROM skill_proposals WHERE owner_hash=? AND category=? AND state='approved' ORDER BY rowid DESC")
+  // 范围与规则一起签名。旧版本没有 audience，始终按原窗验权，不能靠更改配置扩大许可。
+  const available=store.prepare("SELECT p.* FROM skill_proposals p JOIN skill_versions v ON v.proposal_id=p.id "+
+    "WHERE p.category=? AND p.state='approved' AND json_extract(v.details,'$.audience')='global' "+
+    "ORDER BY json_extract(v.details,'$.version') DESC,p.rowid DESC")
+  const latestEdition=store.prepare("SELECT max(json_extract(v.details,'$.version')) n FROM skill_versions v "+
+    "JOIN skill_proposals p ON v.proposal_id=p.id WHERE p.category=?")
+  const global=row=>row.policy?.audience==='global'
   const hasGrant=row=>granted(row,'manual') || granted(row,'active')
   function current(scope,category,except) {
-    for (const raw of approved.iterate(scope,category)) {
+    const rows=scope==='global' ? available.iterate(category) : approved.iterate(scope,category)
+    for (const raw of rows) {
       if (raw.id===except) continue
       const row=checked(raw)
+      if (global(row)!==(scope==='global')) continue
       if (hasGrant(row)) return row
     }
     return null
   }
   const scopeOf=scope=>sign(['skill-scope',scope])
+  const nextEdition=category=>{
+    const {n}=latestEdition.get(category)
+    if (n===null) return 1
+    if (!Number.isSafeInteger(n) || n<1) throw Error('integrity')
+    return n+1
+  }
   const scopeLabel=scope=>scopeOf(scope).slice(0,6).toUpperCase()
   const get=id=>store.prepare('SELECT * FROM skill_proposals WHERE id=?').get(id)
   function checked(row) {
@@ -142,8 +165,29 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
   }
 
-  const writing=createSkillWriting({store,config,model,llm,audit,privateScopes,sign,enabled:collect,automatic,
-    ticket,saveMeta,record,changed:()=>{sequence++},reviews,now})
+  const writing=createSkillWriting({store,config,model,llm,audit,privateScopes,sign,enabled:usable,automatic,canRead,report,
+    ticket,saveMeta,record,changed:()=>{sequence++},reviews,now,publish:row=>published?.sync(installedName(row)),notifyPublication})
+  const listeners=new Set()
+  function watchPublication(listener) {
+    if (typeof listener!=='function') throw TypeError('Expected a publication listener')
+    listeners.add(listener)
+    return ()=>listeners.delete(listener)
+  }
+  function notifyPublication(change) {
+    if (!change) return
+    try { change.commit() }
+    catch { console.warn('[skill-evolution] 已落盘技能的回执需在重启后核对') }
+    for (const listener of listeners) {
+      try { listener() }
+      catch { console.warn('[skill-evolution] 宿主技能目录刷新失败') }
+    }
+  }
+  const published=createPublication({root:hostSkillRoot,dataRoot,store,sign,saveMeta,documents(){
+    if (!usable()) return new Map()
+    if (!audit.verify().ok) throw Error('integrity')
+    const rows=[...eligibleRules('global'),...writing.shared()]
+    return new Map(rows.map(row=>[installedName(row),installedDocument(row)]))
+  }})
 
   // 只认仍可见的同一私聊原件、已收录的助手输出和独立真人回执。解绑不合并历史样本。
   const evidenceSource=
@@ -155,7 +199,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     'JOIN nodes x ON x.id=a.memory_id JOIN nodes y ON y.id=b.memory_id '+
     "WHERE a.source='human' AND b.source='human' "+
     "AND a.event_key IS NOT NULL AND b.event_key IS NOT NULL AND a.revision<b.revision "+
-    "AND x.silenced=0 AND y.silenced=0 AND x.layer='contextual' AND y.layer='contextual' "+
+    "AND x.layer='contextual' AND y.layer='contextual' "+
+    "AND (x.silenced=0 OR EXISTS(SELECT 1 FROM memory_settled s WHERE s.id=x.id AND s.reason='consolidated')) "+
+    "AND (y.silenced=0 OR EXISTS(SELECT 1 FROM memory_settled s WHERE s.id=y.id AND s.reason='consolidated')) "+
     "AND x.session=y.session AND x.sensitivity IN ('internal','public') AND y.sensitivity IN ('internal','public') "+
     "AND x.verification_state IS NOT 'rejected' AND y.verification_state IS NOT 'rejected' "
   const readable=(scope,r)=>sessionKey(r.session)===scope &&
@@ -168,29 +214,33 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     return evidenceRows.all(scope,category,id).filter(r=>readable(scope,r))
   }
   // 只在主人查看原窗事件时核对纠正。只返回类别和时间，不把原话或其他私聊的回执带进档案。
-  const recentFeedback=store.prepare(
+  const feedbackQuery=
     'SELECT f.revision,f.category,b.at,a.memory_id AS previous,b.memory_id AS feedback,'+
     'x.session AS session,y.content AS correction'+evidenceSource+
-    'AND f.owner_hash=? ORDER BY f.revision DESC LIMIT 64')
-  function feedbackHistory(session) {
-    if (!collect() || !contactWindow(session)) return []
+    'AND f.owner_hash=? ORDER BY '
+  const recentFeedback=store.prepare(feedbackQuery+'f.revision DESC LIMIT 64')
+  const allFeedback=store.prepare(feedbackQuery+'b.at DESC,f.revision DESC')
+  function* feedbackHistory(session,all=false) {
+    if (!collect() || !contactWindow(session)) return
     const scope=sessionKey(session), prefix='['+session+'] '
-    return recentFeedback.all(scope).flatMap(r=>{
+    for (const r of (all?allFeedback:recentFeedback).iterate(scope)) {
       if (!POLICY_CATEGORIES.includes(r.category) || r.session!==session || !readable(scope,r) ||
           !r.correction.startsWith(prefix) ||
-          policyCorrection(r.correction.slice(prefix.length),[r.category,'optional-example'])!==r.category) return []
-      return [{category:r.category,at:r.at,revision:r.revision}]
-    })
+          policyCorrection(r.correction.slice(prefix.length),[r.category,'optional-example'])!==r.category) continue
+      yield {category:r.category,at:r.at,revision:r.revision}
+    }
   }
 
   const proof=refs=>sign(['skill-evidence',...refs.map(r=>[r.revision,r.at,r.previous,r.feedback,r.answer,r.question,r.correction])])
 
-  function reply(windowId,revision,eventId,text,question='',offered=[],permitted=false) {
+  function reply(windowId,revision,eventId,text,question='',offered=[],permitted=false,local=false) {
     pending.delete(windowId)
-    if (!collect() || !contactWindow(windowId) || !Number.isSafeInteger(revision)) return
+    if (!usable() || !contactWindow(windowId) || !Number.isSafeInteger(revision)) return
     const replyKey=eventKey(windowId,eventId,'reply')
     if (!replyKey) return
-    const issues=policyIssues(text,question)
+    if (privateScopes && toolTrace.has(windowId) && config.skillDailyLimit!==0) {
+      writing.observe(windowId,revision,replyKey,question,text,toolTrace.get(windowId),permitted)
+    }
     if (offered.length) sequence++
     for (const id of offered) {
       if (typeof id==='object' && id) {
@@ -198,10 +248,12 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
         continue
       }
       const row=get(id)
-      if (row && row.owner_hash===sessionKey(windowId) && row.state==='approved') {
+      if (row && row.state==='approved' && (row.owner_hash===sessionKey(windowId) || global(checked(row)))) {
         store.prepare('INSERT OR IGNORE INTO skill_usage(proposal_id,reply_key,offered_at) VALUES(?,?,?)').run(id,replyKey,now())
       }
     }
+    if (local || !collect()) return
+    const issues=policyIssues(text,question)
     // 只有同一原窗正常完成答复，才可将已暂缓的旧稿交给下一版接替。
     if (permitted && automatic() && config.skillModelReviewEnabled && excerpts.size>=3) advance(windowId,true)
     if (!issues.length) return
@@ -212,7 +264,18 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   }
 
   // 在原始输入事务中计数。没有上一条有效输出或三道开关不齐时，不查询任何技能表。
-  function receive(windowId,revision,text,at,eligible,permitted=false) {
+  function receive(windowId,revision,text,at,eligible,permitted=false,observing=eligible) {
+    toolTrace.delete(windowId)
+    if (observing && declinesLearning(text)) {
+      pending.delete(windowId)
+      writing.stopReview(windowId,sessionKey(windowId))
+      return false
+    }
+    if (!observing) writing.forget(windowId)
+    if (observing && usable() && contactWindow(windowId)) {
+      toolTrace.set(windowId,[])
+      if (toolTrace.size>100) toolTrace.delete(toolTrace.keys().next().value)
+    }
     const prior=pending.get(windowId)
     pending.delete(windowId)
     if (!eligible || !prior || !collect() || at<prior.at || at-prior.at>30*60000) return
@@ -270,8 +333,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     if (store.prepare('SELECT 1 FROM experiences WHERE session_hash=? AND revision>? AND revision<? LIMIT 1')
       .get(scope,prior.revision,revision)) return
     // 同类候选正在复核时，新的纠正仍计入实际收到过该提示的那一版。
+    // reply_key 已绑定当前会话与答复。其他窗口采用全局方法时也应计入这一版的纠正。
     store.prepare('UPDATE skill_usage SET corrected=1 WHERE reply_key=? AND proposal_id IN '+
-      '(SELECT id FROM skill_proposals WHERE owner_hash=? AND category=?)').run(prior.replyKey,scope,category)
+      '(SELECT id FROM skill_proposals WHERE category=?)').run(prior.replyKey,category)
     const key=waitKey(scope,category), saved=getMeta(store,key)
     const batch=waiting(scope,category,saved)
     let result
@@ -320,11 +384,10 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const row={id,slug:category+'-'+id,category,owner_hash:scope,state:'candidate',draft_markdown:'',
       evidence_count:refs.length,current_score:null,draft_score:null,redaction_ok:0,created_at:charge.at,
       decided_at:null,decided_by:null,revision:0}
-    const parent=current(scope,category)
+    const parent=current('global',category)
     const prior=parent && sourcesValid(parent) ? planOf(parent) : null
-    const previous=store.prepare('SELECT count(*) AS n FROM skill_proposals WHERE owner_hash=? AND category=?').get(scope,category).n
-    row.policy={version:previous+1,level:prior?2:1,base:prior,parent:parent?.id ?? null,parentSeal:parent?.seal ?? null,
-      trials:2,recurring:prior?.recurring===true || recurringNeed(category,refs),
+    row.policy={audience:'global',version:nextEdition(category),level:prior?2:1,base:prior,parent:parent?.id ?? null,parentSeal:parent?.seal ?? null,
+      trials:2,recurring:(parent?.owner_hash===scope && prior?.recurring===true) || recurringNeed(category,refs),
       proof:proof(refs),review:(review || config.skillModelReviewEnabled===true)?'waiting':'local',choice:null}
     // 在同一保存点释放待审位置。旧版保留原稿、回测和依据，不记作所有者拒绝。
     if (held) {
@@ -372,7 +435,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
     return false
   }
-  const newest=row=>hasGrant(row) ? current(row.owner_hash,row.category)?.id===row.id
+  const audience=row=>global(row)?'global':row.owner_hash
+  const newest=row=>hasGrant(row) ? current(audience(row),row.category)?.id===row.id
     : approved.get(row.owner_hash,row.category)?.id===row.id
   const checkedRun=row=>row.policy
     ? compareSkills(planOf(row),row.policy.base,row.policy.peers)
@@ -394,51 +458,54 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   function authorized(row) {
     return granted(row,'manual') || (automatic() && granted(row,'active'))
   }
-  function eligibleRules(scope) {
-    if (!collect()) return []
-    return POLICY_CATEGORIES.map(c=>current(scope,c)).filter(row=>row && authorized(row) && sourcesValid(row) && passed(row))
+  function eligibleRules(scope,globalOnly=false) {
+    if (!usable()) return []
+    return POLICY_CATEGORIES.map(c=>{
+      const shared=current('global',c)
+      return shared || (globalOnly || scope==='global' ? null : current(scope,c))
+    }).filter(row=>row && authorized(row) && sourcesValid(row) && passed(row))
       .sort((a,b)=>a.category.localeCompare(b.category))
   }
 
-  // 只用同一原窗中已核验、可能联动的版次。无关技能变更不使待审项过期。
+  // 全局稿不以某个私聊的专属做法为基线。无关技能变更不使待审项过期。
   function basis(row) {
-    const peers=eligibleRules(row.owner_hash).filter(other=>relatedTo(row.category,other.category))
+    const peers=eligibleRules(audience(row)).filter(other=>relatedTo(row.category,other.category))
     const affected=peers.filter(p=>affectsChecks(planOf(row),row.policy?.base,planOf(p)))
     return {peers:peers.map(planOf),key:sign(affected.map(p=>[p.id,p.seal]))}
   }
   function parentChanged(row) {
     if (!row.policy) return false
-    const prior=current(row.owner_hash,row.category,row.id)
+    const prior=current(audience(row),row.category,row.id)
     return (prior?.seal ?? null)!==row.policy.parentSeal || !!(row.policy.base && !sourcesValid(prior))
   }
   function changed(row) {
     return row.policy && (parentChanged(row) || row.policy.context!==basis(row).key)
   }
-  function resolve(windowId,message) {
-    if (!collect() || !contactWindow(windowId)) return {hint:'',ids:[],categories:[]}
+  function resolve(windowId,message,globalOnly=config.workModeEnabled===true) {
+    if (!usable() || !contactWindow(windowId)) return {hint:'',ids:[],categories:[]}
     try {
       const scope=sessionKey(windowId)
-      const rules=eligibleRules(scope)
-      const extra=message!==undefined && privateScopes ? writing.resolve(scopeOf(scope),message) : null
+      const rules=eligibleRules(scope,globalOnly)
+      const extra=message!==undefined && privateScopes ? writing.resolve(globalOnly?'global':scopeOf(scope),message) : null
       if (!rules.length && !extra) return {hint:'',ids:[],categories:[]}
       if (!audit.verify().ok) throw Error('integrity')
       const categories=rules.map(r=>r.category)
       if (message===undefined) return {categories}
       const result=decideSkills(rules.map(planOf),message)
       const ids=rules.filter(r=>result.applied.includes(r.category)).map(r=>r.id)
-      if (extra) ids.push({id:extra.id,version:extra.version})
+      if (extra) ids.push({id:extra.id,version:extra.version,scope:extra.scope})
       return {hint:[result.hint,extra?.hint].filter(Boolean).join('\n'),ids,categories}
     } catch (error) {report(error);return {hint:'',ids:[],categories:[]}}
   }
   const activeRules=windowId=>resolve(windowId).categories
 
-  // 自我档案与回复使用同一原窗和权限判断，展示方法，不复制草案、纠正记录或会话号。
+  // 自我档案和回复使用同一适用范围。只展示方法，不复制草案、纠正记录或会话号。
   function methods(windowId) {
-    if (!collect() || !contactWindow(windowId) || !audit.verify().ok) return []
+    if (!usable() || !contactWindow(windowId) || !audit.verify().ok) return []
     const scope=sessionKey(windowId)
-    return eligibleRules(scope).map(row=>({
+    return eligibleRules(scope,config.workModeEnabled).map(row=>({
       category:row.category,method:method(planOf(row)),version:generation(row),
-    })).concat(privateScopes?writing.methods(scopeOf(scope)):[])
+    })).concat(privateScopes?writing.methods(config.workModeEnabled?'global':scopeOf(scope)):[])
   }
 
   function prune() {
@@ -486,7 +553,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const pages=Math.max(1,Math.ceil(total/size))
     state.progressPagination={page:Math.min(page,pages),pages,total}
     state.progress=rows.map(({scope,category,count,lastAt})=>({
-      scope:scopeLabel(scope),category,count,required:3,lastAt,improving:!!current(scope,category),waiting:count===3,
+      scope:scopeLabel(scope),category,count,required:3,lastAt,improving:!!current('global',category),waiting:count===3,
     }))
   }
 
@@ -498,7 +565,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const refs=refsOf(row), valid=sourcesValid(row,refs)
     const latest=!policy?.replacedBy && (state!=='approved' || newest(row))
     const online=healthy && collect()
-    const active=state==='approved' && latest && online && valid && authorized(row) && passed(row)
+    const active=state==='approved' && latest && healthy && usable() && (global(row) || collect()) &&
+      valid && authorized(row) && passed(row)
     let modelReview=policy?.model
     if (modelReview?.status==='pending') {
       // 拒绝后只保留历史决策，不把签名中的旧排队状态当作仍在运行的任务。
@@ -512,14 +580,14 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       : state==='evaluated' && modelReview && modelReview.status!=='passed'?'model'
       : state==='evaluated' && !passed(row)?'regression':state==='approved' && !active?'inactive':null
     const plan=planOf(row)
-    const partners=online ? eligibleRules(row.owner_hash).filter(p=>relatedTo(category,p.category)).map(planOf) : []
+    const partners=online ? eligibleRules(audience(row)).filter(p=>relatedTo(category,p.category)).map(planOf) : []
     const links=relations(plan,partners)
     for (const prior of policy?.peers ?? []) {
       if (!partners.some(p=>p.category===prior.category)) links.push({category:prior.category,decision:'keep',
         reason:'对方已停用或撤回，本条只按自身条件判断。'})
     }
     const result={id,slug,category,state,revision,evidenceCount,active,latest,blocker,
-      scope:scopeLabel(row.owner_hash),version:generation(row),level:plan.level,method:method(plan),
+      scope:scopeLabel(row.owner_hash),audience:global(row)?'global':'private',version:generation(row),level:plan.level,method:method(plan),
       previousVersion:policy?.parent?generation(checked(get(policy.parent))):null,
       previousMethod:policy?.base?method(policy.base):null,
       adoptedBy:state==='approved'?(row.decided_by==='engine'?'engine':'owner'):null,
@@ -528,7 +596,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       canRollback:state==='approved' && (latest || (row.decided_by==='owner' && !hasGrant(row))),
       canActivate:online && valid && latest && !active && !relatedChanged && config.skillDailyLimit!==0 &&
         (state==='approved'||state==='evaluated') && passed(row),
-      canRetry:!!(online && state==='evaluated' && !jobs.has(id) && valid && policy && !parentChanged(row) &&
+      canRetry:!!(online && state==='evaluated' && !jobs.has(id) && valid && policy && (global(row) || !parentChanged(row)) &&
         (policy.review==='local' ? relatedChanged :
           policy.review==='waiting' && (relatedChanged || modelReview?.status==='held') &&
           config.skillModelReviewEnabled && model?.connected() && samplesFor(row,refs))),
@@ -576,8 +644,9 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       const rows=list.rows.all(pageSize,(currentPage-1)*pageSize)
       const healthy=on && audit.verify().ok
       const state={enabled:on,items:rows.map(row=>view(row,healthy))}
+      if (published) state.host=published.status()
       if (privateScopes) {
-        const authored=writing.view(peer,healthy && collect())
+        const authored=writing.view(peer,healthy && usable())
         if (authored) state.authored=authored
       }
       if (pages>1 || page>1) state.pagination={page:currentPage,pages,total}
@@ -651,7 +720,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     const fromEngine=actor==='engine'
     const exported=before.decided_by==='owner'
     const originalSeal=before.seal
-    let undo
+    let undo,undoHost
     store.exec('SAVEPOINT skill_review')
     try {
       const row=checked(before)
@@ -664,7 +733,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if (!free(action) && !collect()) throw Error('disabled')
       const activating=action==='activate' && row.state==='approved'
       if (activating && authorized(row)) throw Error('bad-state')
-      if (!free(action) && parentChanged(row)) throw Error('related-changed')
+      const rebase=action==='retry' && global(row) && parentChanged(row)
+      if (!free(action) && !rebase && parentChanged(row)) throw Error('related-changed')
       if (activating && !limit()) throw Error('limit')
       if (action==='retry') {
         if (!view(row).canRetry) throw Error('bad-state')
@@ -677,6 +747,16 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if (action==='draft') {
         row.draft_markdown=fixedText(row)
         row.redaction_ok=1
+      }
+      // 同类全局方法已被别窗改版。只有主人明确要求重测，才能基于新版本重新评分。
+      if (rebase) {
+        const base=current('global',row.category)
+        const prior=base && sourcesValid(base) ? planOf(base) : null
+        const refs=refsOf(row)
+        Object.assign(row.policy,{version:nextEdition(row.category),base:prior,level:prior?2:1,
+          parent:base?.id ?? null,parentSeal:base?.seal ?? null,
+          recurring:recurringNeed(row.category,refs) || (base?.owner_hash===row.owner_hash && prior?.recurring===true)})
+        if (row.policy.review==='local') row.policy.choice=localMethod(row.category,refs)
       }
       if (action==='evaluate' || action==='retry') evaluate(row,fromEngine)
       if (action==='approve' || action==='activate') {
@@ -695,7 +775,11 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
       if ((!fromEngine && action==='approve') || (exported && action==='rollback')) {
         undo=draftFile(dataRoot,row,action==='approve')
       }
+      if (published && global(row) && (action==='activate' || action==='rollback' || (action==='approve' && fromEngine))) {
+        undoHost=published.sync(installedName(row))
+      }
       store.exec('RELEASE skill_review')
+      notifyPublication(undoHost)
       sequence++
       if (free(action) && jobs.has(id)) cancel(jobs.get(id))
       return {ok:true,row}
@@ -705,6 +789,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
         // SQLite 可能已经回滚整个事务，连保存点也不存在。确认原记录仍在才能补偿文件。
         if (get(id)?.seal!==originalSeal) throw rollbackError
       }
+      undoHost?.rollback()
       if (undo) undo()
       return fromEngine ? report(error) : failure(error)
     }
@@ -713,6 +798,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 模型任务不占有数据库写锁。重启后不补发，任何过期回调都不能替换新版本。
   function reset() {
     writing.reset()
+    toolTrace.clear()
     sequence++
     epoch++
     pending.clear()
@@ -720,6 +806,13 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     excerpts.clear()
     for (const job of jobs.values()) job.controller.abort()
     jobs.clear()
+    refreshPublished()
+  }
+  // 来源撤回、开关变化和重启时仅处理原本已发布的技能。异常不干扰当前消息的收取。
+  function refreshPublished() {
+    if (!published || store.isOpen===false) return
+    try { notifyPublication(published.sync()) }
+    catch (error) { report(error) }
   }
   const checkJob=job=>{
     if (job.controller.signal.aborted || job.epoch!==epoch || job.connection!==model?.signal || job.connection?.aborted ||
@@ -736,7 +829,7 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     sequence++
   }
   function interrupt(windowId) {
-    if (writing.busy) writing.interrupt(scopeOf(sessionKey(windowId)))
+    if (writing.busy || collect()) writing.interrupt(scopeOf(sessionKey(windowId)),sessionKey(windowId))
     for (const job of jobs.values()) {
       if (job.scope===sessionKey(windowId) && job.started) cancel(job)
     }
@@ -793,6 +886,8 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
     }
   }
   async function finish(windowId,completed) {
+    toolTrace.delete(windowId)
+    if (!completed) writing.forget(windowId)
     const scope=sessionKey(windowId), accepted=[]
     for (const job of jobs.values()) {
       if (job.scope!==scope || !job.auto || job.started) continue
@@ -857,12 +952,19 @@ export function createSkillEvolution({store,config,audit,dataRoot,now=Date.now,m
   // 原件撤回或更正后，相关复盘在下一次发请求前重新验源，不触碰无关窗口。
   function sourcesChanged(ids) {
     sequence++
+    refreshPublished()
     for (const [id,entry] of excerpts) {
       if (!ids.has(entry.previous) && !ids.has(entry.feedback)) continue
       excerpts.delete(id)
       for (const job of jobs.values()) if (job.scope===entry.scope) cancel(job)
     }
   }
-  return {reply,receive,advance,finish,reset,interrupt,resolve,methods,feedbackHistory,sourcesChanged,get reviewing(){return jobs.size>0 || writing.busy},get epoch(){return epoch},
-    api:{overview,act,author,activeRules,get sequence(){return sequence}}}
+  if (published) {
+    try { published.recover() }
+    catch { console.warn('[skill-evolution] 检测到未完成的技能文件变动，请在技能页核对') }
+    refreshPublished()
+  }
+  return {reply,receive,tool,advance,finish,reset,interrupt,resolve,methods,feedbackHistory,sourcesChanged,idle:writing.idle,
+    get reviewing(){return jobs.size>0 || writing.busy},get epoch(){return epoch},
+    api:{overview,act,author,activeRules,watchPublication,get sequence(){return sequence}}}
 }

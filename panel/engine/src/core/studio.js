@@ -43,6 +43,24 @@ function noteResult(row) {
   return ok({note:noteView(row,true)})
 }
 
+// 旧客户端没有 page，仍可读原目录。新面板先筛选全目录，只生成本页的摘要。
+function catalog(rows,page,size,view,meta) {
+  const count=rows.length
+  if (page===undefined) return ok({...meta,count,items:rows.map(view)})
+  const pages=Math.max(1,Math.ceil(count/size))
+  const current=Math.min(page,pages)
+  const start=(current-1)*size
+  return ok({...meta,count,items:rows.slice(start,start+size).map(view),page:current,pages})
+}
+
+function newest(rows) {
+  let item
+  for (const row of rows) {
+    if (!item || row.at>item.at || (row.at===item.at && Number(row.id.slice(1))>Number(item.id.slice(1)))) item=row
+  }
+  return item
+}
+
 // 文件路径、外部签名链接、完整输入和图片字节不会出现在目录。
 function paintingView(row,full=false,legacy=false) {
   const {id,at,ext,version}=row
@@ -354,6 +372,31 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     return ok({id:image.id,persisted:image.persisted})
   }
 
+  // 本子有两种写作回执。旧版署名页、损坏或丢失回执不能仅凭 source 打包。
+  function originalNotes() {
+    if (closed) throw Error('disabled')
+    const pages=notebook.list({kind:'note'})
+    if (!pages.length) return []
+    const receipts=new Map()
+    const check=store.prepare("SELECT request_id,fingerprint,result_id FROM studio_requests WHERE kind='note' AND state='succeeded' AND result_id IN (SELECT 'n'||seq FROM notebook_entries WHERE kind='note')")
+    for (const r of iterateRows(check)) receipts.set(r.result_id,receipts.has(r.result_id)?null:r)
+    return pages.flatMap(row=>{
+      if (row.source!=='lianxi') return []
+      const receipt=receipts.get(row.id)
+      if (!receipt) return []
+      if (receipt.request_id.startsWith('essay:')) {
+        return createHash('sha256').update(row.text.replace(/\s+/gu,'')).digest('hex')===receipt.fingerprint ? [row] : []
+      }
+      const matches=title=>hash(['lianxi','note',row.book,title,row.text,null,null])===receipt.fingerprint
+      if (matches(row.title)) return [row]
+      // 只对确实省略了标题的原始回执兼容旧版截断在空格上的情形，不回写原件。
+      if (!matches('')) return []
+      const oldTitle=Array.from(row.text.replace(/\s+/gu,' ')).slice(0,12).join('')
+      const title=oldTitle.trimEnd()
+      return row.title===oldTitle || row.title===title ? [{...row,title}] : []
+    })
+  }
+
   function run(body) {
     if (closed) return fail('disabled')
     if (!obj(body) || typeof body.action!=='string') return fail('invalid')
@@ -361,31 +404,38 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     const match=(...keys)=>exact(body,['action',...keys])
     const isNote=validId(id,'n'), isPainting=validId(id,'p')
     const legacy=action.startsWith('materials.')
+    if (action==='preview' && match()) {
+      const note=newest(originalNotes())
+      const ids=ledger.originals()
+      const painting=newest(paintings.list().filter(p=>p.local && ids.has(p.id)))
+      return ok({note:note ? noteView(note) : null,painting:painting ? paintingView(painting) : null})
+    }
     if (['notes.list','paintings.list','materials.list','drafts.list'].includes(action)) {
-      const {q='',favorite=false,book='',kind}=body
+      const {q='',favorite=false,book='',kind,page}=body
+      if (page!==undefined && !validVersion(page)) return fail('invalid')
       if (!validText(q,NOTEBOOK_LIMITS.q) || typeof favorite!=='boolean') return fail('invalid')
       if (action==='notes.list') {
-        if (!match('q','book','favorite','kind') || !validText(book,NOTEBOOK_LIMITS.book)
+        if (!match('q','book','favorite','kind','page') || !validText(book,NOTEBOOK_LIMITS.book)
           || (kind!==undefined && !['note','draft'].includes(kind))) return fail('invalid')
-        const {pieces,count,total,totalChars,books,limits}=notebook.snapshot({q,book:book||undefined,favorite,kind})
-        return ok({items:pieces.map(p=>noteView(p)),count,total,totalChars,books,limits})
+        const {pieces,total,totalChars,books,limits}=notebook.snapshot({q,book:book||undefined,favorite,kind})
+        return catalog(pieces,page,6,p=>noteView(p),{total,totalChars,books,limits})
       }
       const needle=q.trim().toLowerCase()
       if (action==='drafts.list') {
-        if (!match('q')) return fail('invalid')
+        if (!match('q','page')) return fail('invalid')
         flush()
         const all=ledger.drafts().map(currentDraft)
-        const items=all.filter(p=>[p.title,p.text].some(x=>x.toLowerCase().includes(needle)))
-          .map(({id,title,text,at,version,size,state})=>({id,title,preview:preview(text),at,version,size,state}))
-        return ok({items,count:items.length,total:all.length,...jobInfo()})
+        const rows=all.filter(p=>[p.title,p.text].some(x=>x.toLowerCase().includes(needle)))
+        return catalog(rows,page,6,({id,title,text,at,version,size,state})=>
+          ({id,title,preview:preview(text),at,version,size,state}),{total:all.length,...jobInfo()})
       }
-      if (!match('q','favorite')) return fail('invalid')
+      if (!match('q','favorite','page')) return fail('invalid')
       const ids=ledger.originals()
       const all=paintings.list().filter(p=>ids.has(p.id)!==legacy)
-      const items=all.reverse().filter(p=>(!favorite || p.favorite) &&
-        [p.prompt,legacy?'':p.artist?.title].some(x=>String(x||'').toLowerCase().includes(needle)))
-        .map(p=>paintingView(p,false,legacy))
-      return ok({items,count:items.length,total:all.length,limit:MAX_PAINTINGS})
+      const rows=all.reverse().filter(p=>(!favorite || p.favorite) &&
+        (legacy?[p.prompt]:[p.artist.title,p.artist.description,p.prompt])
+          .some(x=>typeof x==='string' && x.toLowerCase().includes(needle)))
+      return catalog(rows,page,8,p=>paintingView(p,false,legacy),{total:all.length,limit:MAX_PAINTINGS})
     }
     if (action==='drafts.get' && isNote && match('id')) {
       flush()
@@ -465,32 +515,9 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   }
   return {
     run(body) { try { return run(body) } catch { return fail('storage') } },
-    counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal, paintPermit, paintOwn, canMuse,
+    authoredCounts:creations.authoredCounts, counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal, paintPermit, paintOwn, canMuse,
     get drawing() { return active!==null },
-    // 本子有两种写作回执。旧版署名页、损坏或丢失回执不能仅凭 source 打包。
-    originalNotes() {
-      if (closed) throw Error('disabled')
-      const pages=notebook.list({kind:'note'})
-      if (!pages.length) return []
-      const receipts=new Map()
-      const check=store.prepare("SELECT request_id,fingerprint,result_id FROM studio_requests WHERE kind='note' AND state='succeeded' AND result_id IN (SELECT 'n'||seq FROM notebook_entries WHERE kind='note')")
-      for (const r of iterateRows(check)) receipts.set(r.result_id,receipts.has(r.result_id)?null:r)
-      return pages.flatMap(row=>{
-        if (row.source!=='lianxi') return []
-        const receipt=receipts.get(row.id)
-        if (!receipt) return []
-        if (receipt.request_id.startsWith('essay:')) {
-          return createHash('sha256').update(row.text.replace(/\s+/gu,'')).digest('hex')===receipt.fingerprint ? [row] : []
-        }
-        const matches=title=>hash(['lianxi','note',row.book,title,row.text,null,null])===receipt.fingerprint
-        if (matches(row.title)) return [row]
-        // 只对确实省略了标题的原始回执兼容旧版截断在空格上的情形，不回写原件。
-        if (!matches('')) return []
-        const oldTitle=Array.from(row.text.replace(/\s+/gu,' ')).slice(0,12).join('')
-        const title=oldTitle.trimEnd()
-        return row.title===oldTitle || row.title===title ? [{...row,title}] : []
-      })
-    },
+    originalNotes,
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
     invalidateQuotes() {
       setMeta(store,confirmationRevision,randomUUID())

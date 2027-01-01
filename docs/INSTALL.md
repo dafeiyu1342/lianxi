@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.5.0-preview.10<!--/v-->
+版本 <!--v-->1.6.0-preview.1<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 本版插件为 `local-lianxi-panel-1.5.0-preview.9.tgz`，旧版可取 [1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip) 或 [1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14)。[仓库索引](../index.json)中可选固定提交的 1.5.0-preview.9、1.3.0 和 1.2.0。受测 DSH 默认选择正式版 1.3.0，请在安装前明确选择 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/3f655c0c078c8c3a25ee7843999f2c7befb19d02/panel)。 [preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)、[preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)、[preview.4](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.4)、[preview.3](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.3)、[preview.2](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.2)、[preview.1](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.1) 和[更早的版本](design/BRANCH-STATUS.md)保留原标签。先核对[宿主兼容与验收范围](design/PREVIEW-1.5.0-9.md)，再按[带图导览](../panel/docs/DETAIL.md)查看面板。
+> 本版使用 `local-lianxi-panel-1.6.0-preview.1.tgz` 或当前分支的 `panel/` 目录。原 [1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-1.md)和[历史版本](design/BRANCH-STATUS.md)。
 
 > **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
@@ -32,7 +32,7 @@
 可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone lianxi-1.5.0-preview.9.bundle lianxi
+git clone lianxi-1.6.0-preview.1.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -103,8 +103,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.5.0-preview.9.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-preview.9.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.6.0-preview.1.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-preview.1.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -135,15 +135,15 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.5.0-previe
 
 用反向代理挂在子目录时，保留 DSH 页面的同源 `<base href="./">`，让代理向宿主转发请求时剥去该前缀。例如浏览器访问 `/ui/api/lianxi/events`，宿主收到 `/api/lianxi/events`。保留浏览器可见的 Host，转发 WebSocket 升级请求，确保 Cookie 路径匹配页面，允许 SSE 持续推送且不缓存推送流。独立 Web 实例已验证根路径和 `/ui/` 两种入口。
 
-### 通过仓库市场索引安装
+### 识别手中的版本
 
-在 DSH 设置的插件市场中添加 [鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后查找 `@local/lianxi-panel`。展开版本列表并明确选择 `1.5.0-preview.9`。请自动化安装工具指定完整版本或固定提交，不要让它直接接受默认正式版。
+请检查插件的 `package.json` 和已安装版本是否为 `1.6.0-preview.1`。本次仅发布独立分支和预览包。通过 [main 的市场索引](https://github.com/dafeiyu1342/lianxi/blob/main/index.json) 安装得到的可能是旧版。
 
-DSH 实际解析出的安装目标固定为 `3f655c0c078c8c3a25ee7843999f2c7befb19d02` 的 `panel/` 目录。索引中此版标注的最低 DSH 为 `0.3.0-rc.4`，建议使用受测的 `0.4.0-rc.2`。无法访问 GitHub 时，可以用离线插件包。安装前仍需停机并备份。
+旧索引中的 `1.5.0-preview.9` 保留原安装目标。需要本版功能请明确使用独立分支或本版安装包。
 
 ### 装完后怎么确认
 
-首次安装后，宿主所有者第一次打开网页面板时会看到「认识鲢汐」。可以保留默认档案，或调整形象、性格、偏好和习惯。以后在「此刻 → 档案册 → 自我档案」中编辑。已有个人设定会保留。
+首次安装后，所有者可跳过告知、用默认档案、改名或逐项留空。可从设置重开新手指导。之后在「此刻 → 档案册 → 自我档案」管理文字和自定义形象，支持本地图片与视频。旧档案与授权保留，不以新默认值覆盖旧资料。
 
 通过 AI、命令行或无界面环境安装时，内置档案立即可用。安装程序不需要替所有者填表、提交或打开浏览器。等所有者首次打开支持面板的 DSH 网页，再进行同样的引导。
 
@@ -204,9 +204,11 @@ DSH 实际解析出的安装目标固定为 `3f655c0c078c8c3a25ee7843999f2c7befb
 
 所有者可在「设置 → 日常节律 → 情绪与表达」切换换位提示。默认关闭，开启后宿主在下一次请求组装时读取受控短句。关闭时宿主撤销该指引，已存在的会话历史不会被改写。
 
-点顶部「技能」即可查看进度、待审核、使用中和历史。开启持续进化，保留审批裁决和审计链后才会整理新纠正。在「授权与每日限额」里可以分别打开自主采纳和模型复盘，默认都关闭。每天默认共用 30 次，整理、起草、回测和采纳各扣 1 次。可调 0–300，设 0 暂停推进。查看、拒绝和撤回不扣次数。
+在「技能 → 授权与每日限额」核对持续进化、模型复盘和自主采纳。新技能默认全局，私聊旧版仍保留原范围。没有启用模型时可以保存手写稿，需要采纳时必须完成模型同题回测。
 
-「用于原私聊」是手动启用入口，「仅导出文件」只保存草稿。开启自主采纳后，通过本地回测与关联复核的规则才可在原私聊自动生效。若另行授权模型复盘，还要通过盲评。首次模型请求只带必要的脱敏方法词和合成任务，日常与走神额度都至少剩 4 次才开始。执行一步计一次，若中途余量不足则停在草案阶段。多个原私聊会按整轮排队。换连接或收到新的原窗消息时不会继续原任务。可在「技能」翻页核对或撤回。详见[技能进化](design/SKILL-EVOLUTION.md)。
+全局采纳会在 DSH 的用户技能目录写入方法文档。路径为 `$DSH_HOME/skills`，未设置时为 `~/.dsh/skills`。请确保该目录属于运行 DSH 的用户并可写。项目有同名技能时优先使用项目技能。选择有技能服务的预设，例如 standard。其他进程禁用监听时须重载相应服务，才能刷新既有目录。
+
+只在当前会话使用时，请在写稿时选指定私聊。需要保留本地副本可选「仅导出文件」。切换服务器时，用户技能目录与鲢汐数据目录应分别备份。详见[采纳、权限与撤回](design/SKILL-EVOLUTION.md)。
 
 ### 可选的宿主验证
 
@@ -217,6 +219,17 @@ DSH 实际解析出的安装目标固定为 `3f655c0c078c8c3a25ee7843999f2c7befb
 另可运行 `node --no-global-search-paths scripts/verify-panel-dsh.mjs --root /path/to/dsh`，其中目录需包含 DSH 的 `package.json`。该脚本使用宿主的 Cordis 校验配置与侧栏入口，支持用 `--panel /path/to/package` 测试已解包的插件。
 
 ## 4. 配画图 / 搜索（可选）
+
+### 在另一台设备上准备绘图
+
+| 想做的事 | 最少需要什么 | 怎么核对 |
+|---|---|---|
+| 本机画一幅小景 | 已启用的鲢汐、允许本地画笔、可写的数据目录 | 在普通私聊明确要求使用本地画笔。无需绘图密钥。画册会显示「本地画笔」 |
+| 聊天里请她画 | 当前 DSH 预设能提供工具，对话模型支持工具调用，使用已准入的私聊 | 看工具记录是否有 `lianxi_draw` 或 `lianxi_paint`。群聊和部分受限预设不提供相关工具 |
+| 使用外部服务 | 独立的绘图凭据、有权出图的模型、服务端能访问的地址、协议及账户额度 | 选 OpenAI 兼容接口或通义万相。兼容接口通常填服务商提供的 API 基础地址，通义可使用默认端点。先保存，再获取列表或手填型号 |
+| 检查间歇失败 | 当前插件版本、DSH 预设、模型名、协议、失败时间、受控错误提示和是否已有成品 | 排除工作模式、密钥与地址不匹配、网络超时、尺寸不支持或服务额度不足。只反馈脱敏信息，勿贴密钥、私聊或完整日志 |
+
+「已配置」只说明本机条件具备。能列出模型也不能证明有出图权限或余额。外部绘图直接发送画意并可能计费。服务结果未知时请先查服务商记录，别反复点击。安装环境相关的进一步排查见[待办清单](TODO.md)。
 
 在「设置 → 工具与服务 → 本子与画图」允许鲢汐记事。保存并连接对话模型后，从「此刻 → 本子与画册 → 本子」请她写一篇。主人不提供正文，署名随笔可读、置顶、标星、导出和删除。没有模型时不会生成替代文本。
 

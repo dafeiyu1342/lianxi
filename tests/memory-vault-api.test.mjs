@@ -156,3 +156,32 @@ test('Owner 端到端管理流程：写入、列出、保护、撤回、事项�
   assert.ok(!statusJson.includes('蓝莓蛋糕'))
   assert.ok(!statusJson.includes('杭州的车票'))
 })
+
+test('近期经历只读 POST 全文搜索先过滤再分页，长列表不会卡在第 10000 条',async t=>{
+  const {call,post,dataRoot}=await setup(t)
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(join(dataRoot,'state.db'))
+  t.after(()=>db.close())
+  db.exec("WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<10012) "+
+    "INSERT INTO nodes(id,layer,content,created_at,updated_at,importance,protected,sensitivity,session,tags,silenced) "+
+    "SELECT 'sample-'||i,'contextual','[room-a] 短记录'||i,i,i,0.5,0,'internal','room-a','[]',0 FROM series")
+  db.prepare("UPDATE nodes SET content=? WHERE id='sample-1'").run('[room-a] '+'合成保留记录'.repeat(50)+'清池鱼影')
+  const body={action:'search',view:'tiers',tier:'recent',q:'清池鱼影',limit:6,offset:0}
+  const matched=await post(body)
+  assert.equal(matched.status,200)
+  assert.equal(matched.body.total,1)
+  assert.equal(matched.body.items[0].id,'sample-1')
+  assert.doesNotMatch(JSON.stringify(matched.body),/清池鱼影|room-a|"content"/)
+  assert.equal((await post({...body,q:'room-a'})).body.total,0)
+  const deep=await call('/api/lianxi/memory-vault?view=tiers&tier=recent&limit=6&preview=1&offset=10008')
+  assert.equal(deep.body.items.length,4)
+  assert.equal(deep.body.items.at(-1).id,'sample-1')
+  assert.equal((await post({...body,offset:Number.MAX_SAFE_INTEGER})).body.items.length,0)
+  for(const patch of [{tier:'archive',offset:10008},{q:'x'.repeat(101)},{limit:500},{offset:1.5},{offset:-1},
+    {q:['bad']},{scope:'other'},{view:'detail'},{tier:'invalid'},{content:true}]) {
+    assert.equal((await post({...body,...patch})).status,400)
+  }
+  assert.equal((await post(body,{},null)).status,403)
+  assert.equal((await post(body,{'sec-fetch-site':'cross-site'})).status,403)
+  assert.equal((await post(body,{},{...TEST_OWNER,signal:AbortSignal.abort()})).status,403)
+})

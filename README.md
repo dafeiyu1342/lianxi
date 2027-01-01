@@ -4,14 +4,14 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.5.0-preview.10<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.6.0-preview.1<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
-  <a href="docs/design/PREVIEW-1.5.0-9.md">本版验收</a> ·
+  <a href="docs/design/PREVIEW-1.6.0-1.md">本版验收</a> ·
   <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -22,23 +22,25 @@
 
 ## 这次更新了什么
 
-**自定义名字、自我档案可留空自写，形象和状态动画都能自己导入。** 首次打开面板不再强制填写自我档案——弹窗只作温和告知，可以直接关闭跳过、沿用默认底稿，也可以全部或部分留空，让角色自己在之后的相处与成长里慢慢补全（或在「档案册 → 自我档案」一键请她自己写）。宿主所有者可在首次引导或「设置 → 情绪与表达」中自定义陪伴名称（默认「鲢汐」），并在「形象相册」导入自己的 PNG/JPG/WebP 立绘或 MP4/WebM 状态动画视频，支持绑定到日常、开心、倾听、工作、困倦与入睡六种状态自动切换。
+**一种做法，可以带到其他项目。** 在私聊里说“以后修复问题，先复现，再定位原因，改完后跑回归测试”。到「技能 → 待审核 → 候选」查看依据，起草并做同题回测。新稿默认全局，采纳后支持技能的 DSH 项目和 Agent 可以加载通用方法。原有私聊记录、回测题和凭据不会写进技能文件。
+
+**形象与成长由你决定。** 初次打开可跳过、沿用默认档案，也可以改名或逐项留空。性格、偏好和习惯有反复发生的真实记录才补写。外貌不会自动编造。到「档案册 → 自我档案」导入图片或视频，可单独设置头像、固定形象或为六种状态绑定不同素材。
 
 **请鲢汐画一幅画。** 在网页私聊里说“画一叶小舟，远处有一轮月亮”。配置好的绘图服务会优先出图，服务没额度或暂时失败时可由本地画笔另画一幅。完成后在原对话里看图，也可以从「此刻」直接打开本子与画册。
 
 **升级前请核对绘图设置。** 已启用并配好模型、地址和密钥的服务可以直接接收画意，包含鲢汐空闲时的自主创作，可能按张收费。想只用本地画笔，请先关闭「启用外部绘图服务」。
 
 <p align="center">
-  <img src="panel/docs/images/home-9.png" width="31%" alt="从此刻直接打开本子与画册或档案册">
-  <img src="panel/docs/images/studio-9.png" width="31%" alt="最新随笔和画作预览">
-  <img src="panel/docs/images/skills-9.png" width="31%" alt="候选、草拟与回测、可采纳">
+  <img src="panel/docs/images/settings-16.png" width="31%" alt="模型、调用预算与新手指导">
+  <img src="panel/docs/images/guide-16.png" width="31%" alt="新手指导的六个入口">
+  <img src="panel/docs/images/profile-16.png" width="31%" alt="自我档案与导入媒体入口">
 </p>
 
-首次打开面板可以调整鲢汐的形象、性格、偏好和习惯。不填写也有默认档案。单件事情的反思放进「事件档案」。详见[本版验收与限制](docs/design/PREVIEW-1.5.0-9.md)。
+在「事件档案」查看单件事情的判断、结果和下次做法。首次告知和「设置」首页都可以打开新手指导。详见[本版验收与限制](docs/design/PREVIEW-1.6.0-1.md)。
 
-**一次没学好，还能再试吗？** 同时授权自主采纳和模型复盘后，符合条件的暂缓稿会显示「有效新纠正」。原私聊再积累 3 条有效依据，鲢汐可以另起一稿。新稿必须通过独立回测，旧稿与成绩可在「历史」中查看。[上版回测说明](docs/design/PREVIEW-1.5.0-8.md)
+**一次没学好，还能再试吗？** 同时授权自主采纳和模型复盘后，符合条件的暂缓稿会显示「有效新纠正」。原私聊再积累 3 条有效依据，鲢汐可以另起一稿。新稿必须通过独立回测，旧稿与成绩可在「历史」中查看。[暂缓稿回测说明](docs/design/PREVIEW-1.5.0-8.md)
 
-**学到的习惯会听从你当下的要求。** 平时习惯让鲢汐先听你说，这次明确要结论，她会优先回答。已经好转、还没缓过来和暂时不想被问，分别处理。规则只在学会它的原私聊生效。详见[使用与撤回](docs/design/SKILL-EVOLUTION.md)。
+**学到的习惯会听从你当下的要求。** 即使平时更喜欢她先听，这次明确要结论，她也会优先回答。全局方法按情境使用，私聊专用方法留在原会话。详见[使用与撤回](docs/design/SKILL-EVOLUTION.md)。
 
 **“你今天画了什么？”** 在创作发生的原私聊中单独问起时，鲢汐可以核对[已完成的作品数量](docs/design/CREATION-SUMMARY.md)。标题和内容留在本子与画册。隔了几天回来，只有原私聊的证据足够时，才会在当轮给她一条[简短的回应建议](docs/design/RETURN-HINTS.md)。
 
@@ -81,6 +83,8 @@
 
 ## 鲢汐自己的本子和画册
 
+首页预览只请求最近一篇署名随笔和一幅作品。进入目录后，本子、画稿每页 6 条，画册每页 8 张，搜索先匹配全部可见记录再分页。点标题或缩略图才打开详情。
+
 在「此刻 → 本子与画册 → 本子」点「让鲢汐写一篇」。确认后，她用接通的对话模型写一页自己的随想。你可以读、置顶、标星和导出，不能替她填写正文。旧手记保留原署名。
 
 也可以在「设置 → 工具与服务 → 本子与画图」开启「空闲时自己写随笔」。这项默认关闭。她会在空闲走神时动笔，默认按设置的时区每天最多尝试一次，填 1–999 可改上限，填 0 取消这项次数限制。手动写作不占自动次数。本子和画稿仍合计最多 200 篇、2 万字符单元。手动和自动写作在模型明确截断且预算、时限允许时最多再试一次。每次请求都计入日常和走神额度。只向模型提供固定写作要求、创作主题、时段和心情，不发送聊天、旧笔记或档案。
@@ -121,9 +125,9 @@
 从 **此刻 → 档案册** 进入。用户档案记录你的称呼和习惯，项目档案记录目标与进度。自我档案属于鲢汐，事件档案分开呈现她和你的单件复盘。
 
 <p align="center">
-  <img src="panel/docs/images/setup-9.png" width="31%" alt="首次打开的自我档案">
-  <img src="panel/docs/images/profile-self-9.png" width="31%" alt="鲢汐的形象、习惯与成长">
-  <img src="panel/docs/images/profile-events-9.png" width="31%" alt="一件事一份复盘，区分原判断、结果与下次做法">
+  <img src="panel/docs/images/profile-edit-16.png" width="31%" alt="逐项选择保留、填写或留空">
+  <img src="panel/docs/images/video-16.png" width="31%" alt="绑定自定义状态视频">
+  <img src="panel/docs/images/events-16.png" width="31%" alt="只打开要查看的那次反思">
 </p>
 
 <p align="center">
@@ -143,13 +147,23 @@
 
 ### 让鲢汐学习可复用的做法
 
+<p align="center">
+  <img src="panel/docs/images/candidate-16.png" width="31%" alt="查看候选生成原因">
+  <img src="panel/docs/images/compare-16.png" width="31%" alt="对比已用方法与草稿">
+  <img src="panel/docs/images/active-16.png" width="31%" alt="使用与撤回用户级全局技能">
+</p>
+
+*图中是隔离的 DSH 网页与合成题。结果用来检查流程，不代表真实供应商评分。*
+
+从「技能 → 待审核」查看建议。明确的长期做法、被认可的步骤和确实换方案后成功的流程都可能形成候选。点击「为什么建议起草」可以看判断信号和证据强度。没有足够依据时，也能由你决定是否另写一份。
+
 点顶部的**技能**，可以直接选 **自己写** 或 **让鲢汐起草**。写明哪些话适用、怎样回答、何时让路，再各加一道适用题和例外题。**手写稿、模型稿和取回的旧版都必须通过模型同题回测才能采纳。** 没有连接模型时可以先保存草稿。本地检查只能预检触发条件。
 
 在「待审核」可直接筛选「候选」「草拟与回测」「可采纳」，查看新旧做法的差异和每道题的结果。让鲢汐改写时会保留旧题、判据和例外。**所有题都通过但打平时，只能由你确认采纳。** 委托鲢汐采纳还要至少一道适用题有改善。新版生效前，旧版仍然可用。「使用中」支持改写、撤回和下载 `SKILL.md`，下载不安装。也能在「历史」中把旧版取回为草稿。
 
 比如你说“别急着分析，先听我说”。开启持续进化、审批裁决和审计后，同一私聊里三次独立纠正能形成候选。她会对比新旧做法，也会检查“先倾听”和“一次一步”能否并用。只想倾诉时先听，明确想要下一步时再答。同类问题再出现，可以继续改版。
 
-在「技能 → 授权与每日限额」分别决定是否**自主采纳**和**允许模型复盘**，两项默认关闭。做法只在选定私聊生效。整理、起草、检查和采纳共用每天 30 次，可调 0–300 次。查看、拒绝和撤回不占技能次数。请鲢汐起草或改写一次调用模型 1 次，同题回测最多 3 次。聊天纠正形成的六类规则有独立的可选模型复盘，最多 4 次。服务商可能收费。
+在「技能 → 授权与每日限额」分开设置自主采纳和模型复盘，默认都关闭。整理、起草、检查和采纳默认共享每天 30 次，可调 0–300 次。查看、拒绝和撤回免费。模型起草或改写最多调用 1 次，同题回测最多 3 次，自动复盘最多 4 次。提供方可能收费。
 
 [采纳与撤回规则](docs/design/SKILL-EVOLUTION.md) · [与 dsh-mnemon 的对照](docs/design/MNEMON-COMPARISON.md) · [查看技能联动](panel/docs/images/skill-review.png) · [了解换位提示](docs/design/PROMPT-ARCHITECTURE.md#210-可选的换位提示) · [模型与向量接口](docs/design/PROVIDERS.md)
 
@@ -183,7 +197,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。睡着时临时切到 09，醒来恢复原先选择。静态模式和加载期间使用同一段成片的首帧，面板不绘制眼皮或改动五官。手机拦截播放时可点「重试视频」。
 
-[仓库市场索引](index.json)已保留 1.3.0 和 1.2.0。受测 DSH 默认选中 1.3.0。要使用新功能，请在版本列表选择 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/3f655c0c078c8c3a25ee7843999f2c7befb19d02/panel)，或用同版本的插件包。请用独立配置和数据目录试用。
+试用 `1.6.0-preview.1` 请使用本分支的插件包或 `panel/`。主线的[市场索引](https://github.com/dafeiyu1342/lianxi/blob/main/index.json)另行维护。
 
 ## 一起过一天
 
@@ -211,11 +225,11 @@
 
 ## 开始使用
 
-**市场安装时请明确选择 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/3f655c0c078c8c3a25ee7843999f2c7befb19d02/panel)。** 已有绘图配置的实例可能直接产生费用，请先核对「本子与画图」。
+**使用独立配置和数据目录试装。** 本分支没有替换市场版本。升级前先停机备份，核对外部绘图和全局技能权限。
 
 使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 等上述版本 要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 使用 `local-lianxi-panel-1.5.0-preview.9.tgz` 或解压本版源码包。需要回退时可选择 [1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip)、[1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 使用 `local-lianxi-panel-1.6.0-preview.1.tgz` 或解压本版源码包。需要回退时可选择 [1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84)、[1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9)、[1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip)、[1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
@@ -234,7 +248,7 @@ Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten loc
 
 Open Notebook & Gallery from Now. The owner can set up Lianxi’s profile on first use. In a private chat, `lianxi_jot` saves a note or draft, `lianxi_paint` uses the configured service and `lianxi_draw` uses local brushes. An enabled and configured service can be charged without a separate approval, including for idle paintings. Local brushes can create a new interpretation if the service runs out of quota or fails. Disable the external service to keep drawing offline.
 
-In the plugin market, select `1.5.0-preview.9` explicitly. The tested hosts select stable version `1.3.0` by default. Alternatively, install the bundled `panel/` directory with DSH 0.4.0-rc.2. We also tested 0.4.1-alpha.1, 0.4.0-rc.1 and 0.3.0-rc.4. These hosts require Node.js `^24.22.3 || >=26.13.1`. The standalone engine runs on Node.js 22.13 or newer. **Back up the full data directory before upgrading.** This preview migrates older databases to schema 9. Owners can inspect references below private replies and review local skill drafts before exporting them. Test it in a separate data directory. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Install the `1.6.0-preview.1` package or this branch’s `panel/` folder. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 

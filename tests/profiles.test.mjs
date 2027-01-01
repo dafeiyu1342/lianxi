@@ -593,3 +593,85 @@ test('已绑定窗口更正原件会收回档案许可，解绑只恢复原件�
   assert.match(ask(a),/云舟/u)
   assert.equal(ask(b),'')
 })
+
+test('事件按授权范围流式合并，检索覆盖第 128、64、24 项以外的原件，详情重新核对',t=>{
+  const f=fixture(t), {profiles,store,config}=f.brain
+  Object.assign(config,{selfEvolutionEnabled:true,reviewEnabled:true,auditEnabled:true})
+  const revision=id=>store.prepare('SELECT revision FROM experiences WHERE memory_id=?').get(id).revision
+  const event=(session,text)=>{
+    const id=f.input(session,text)
+    profiles.observe(session,text,id,revision(id),false,null)
+    return id
+  }
+  const first=event(a,'我原以为会开门，结果错过末班车，下次先核对Orchid时刻。')
+  const scope=f.scopes()[0].id
+  event(b,'我原以为会放晴，结果下雨，下次先查海湾天气。')
+  const other=f.scopes().find(s=>s.id!==scope && s.id!=='local').id
+  const question='不要把原始提问暴露在目录里'
+  let originalReply
+  for(let i=0;i<66;i++) {
+    const prior=f.input(a,question)
+    const reply=randomUUID()
+    const correction=f.input(a,i?'你的回答太长了':'请你先说结论')
+    if(!i) originalReply=reply
+    store.prepare('INSERT INTO observed_replies(event_key) VALUES (?)').run(reply)
+    store.prepare('INSERT INTO skill_feedback(revision,prior_revision,reply_key,owner_hash,category) VALUES(?,?,?,?,?)')
+      .run(revision(correction),revision(prior),reply,sessionKey(a),i?'concise-reply':'answer-first')
+  }
+  for(let i=0;i<130;i++) event(a,'我原以为早上能出门，结果推迟到午后'+i+'，下次先看预报。')
+  let early
+  for(let i=0;i<26;i++) {
+    const id=f.input(null,'# 反思\n先听清楚再回答'+(i?'。第'+i+'次':'，还要留意青石小径。'),{tags:['origin:self','record:reflection']})
+    if(!i) early=id
+  }
+  const read=(target=scope,extra={})=>profiles.view(target,'event',owner,{page:1,q:'',earlier:false,...extra})
+  const firstPage=read()
+  assert.equal(firstPage.items.length,6)
+  assert.equal(firstPage.pagination.total,197)
+  assert.ok(firstPage.items.every(row=>!('outcome' in row) && !('next' in row)))
+  assert.doesNotMatch(JSON.stringify(firstPage),/海湾天气|Orchid|原始提问|太长了|预报/)
+  const second=read(scope,{page:2})
+  assert.equal(new Set([...firstPage.items,...second.items].map(row=>row.id)).size,12)
+  const last=read(scope,{page:Number.MAX_SAFE_INTEGER})
+  assert.equal(last.pagination.page,last.pagination.pages)
+  const q='ＯＲＣＨＩＤ'
+  const match=read(scope,{q})
+  assert.equal(match.pagination.total,1)
+  assert.ok(!JSON.stringify(match).includes('Orchid'))
+  const detail={q,id:match.items[0].id,version:match.version}
+  assert.match(read(scope,detail).items[0].next,/Orchid/)
+  for(const target of [other,'local']) {
+    assert.equal(read(target,{q}).pagination.total,0)
+    assert.equal(read(target,detail).ok,false)
+  }
+  assert.equal(read(scope,{q:'海湾天气'}).pagination.total,0)
+  assert.equal(read(other,{q:'海湾天气'}).pagination.total,1)
+  f.brain.self.noteAgency('search',1,{label:'不应被显示的具体问题'})
+  profiles.reflectEvents()
+  const mixed=read()
+  assert.equal(mixed.pagination.total,198)
+  assert.equal(mixed.items[0].origin,'lianxi')
+  assert.ok(mixed.items.slice(1).every(item=>item.origin==='user'))
+  assert.ok(mixed.items.every((item,i)=>i===0 || mixed.items[i-1].at>=item.at))
+  assert.doesNotMatch(JSON.stringify(mixed),/不应被显示/)
+  assert.equal(read('local',{q:'查找资料'}).pagination.total,1)
+  assert.equal(read(other,{q:'直接说结论'}).pagination.total,0)
+  assert.equal(read(scope,{q:'直接说结论'}).pagination.total,1)
+  store.prepare('DELETE FROM observed_replies WHERE event_key=?').run(originalReply)
+  assert.equal(read(scope,{q:'直接说结论'}).pagination.total,0)
+  assert.equal(read(scope,{earlier:true}).reason,'invalid-input')
+  assert.equal(read('local',{earlier:true}).pagination.total,26)
+  const old=read('local',{q:'青石小径'})
+  assert.equal(old.items[0].origin,'legacy')
+  assert.ok(!('text' in old.items[0]))
+  const earlier={q:'青石小径',version:old.version,id:old.items[0].id}
+  assert.match(read('local',earlier).items[0].text,/青石小径/)
+  assert.equal(read(scope,{q:'青石小径'}).pagination.total,0)
+  f.brain.memory.silence(early)
+  assert.equal(read('local',earlier).ok,false)
+  f.brain.memory.silence(first)
+  assert.equal(read(scope,detail).ok,false)
+  assert.equal(read(scope,{q}).pagination.total,0)
+  assert.equal(profiles.view(scope,'event',{...owner,signal:AbortSignal.abort()},detail).reason,'forbidden')
+  assert.ok(Array.isArray(f.view('local','event').legacy))
+})

@@ -1,4 +1,4 @@
-// 主人或鲢汐写的交流方法。触发词只在本机匹配，测试题和标题不进入聊天。
+// 本地匹配只向当前回复提供做法。获准发布的全局版本另写入 DSH 用户目录。
 import {safeLocalText} from '../memory/profile-fields.js'
 import {claimsCompletion} from './outreach.js'
 import {skillRequest} from './skill-policy.js'
@@ -42,8 +42,16 @@ export function validMethod(value) {
 }
 
 function matches(value,text) {
-  return text && value.triggers.some(s=>text.includes(normalize(s))) &&
-    !value.exceptions.some(s=>text.includes(normalize(s)))
+  if (!text || value.exceptions.some(s=>text.includes(normalize(s)))) return false
+  // “不用修复，只说说发生了什么”包含触发词，却明确排除了这项工作。
+  return value.triggers.some(s=>{
+    const word=normalize(s)
+    for (let pos=text.indexOf(word);pos>=0;pos=text.indexOf(word,pos+word.length)) {
+      const prefix=text.slice(Math.max(0,pos-12),pos)
+      if (!/(?:不要|别|不想|不需要|不必|不用|无需|禁止|先不|先别)(?:你|帮我|再|直接|开始|急着|继续|现在|马上|进行)*$/u.test(prefix)) return true
+    }
+    return false
+  })
 }
 
 export function selectMethod(active,message) {
@@ -54,8 +62,9 @@ export function selectMethod(active,message) {
   return hits.length===1 ? hits[0] : null
 }
 
-export function methodHint(value) {
-  return '仅参考本窗已确认的表达建议，不据此认定事实或授权操作。本轮要求优先。'+JSON.stringify(value.method)
+export function methodHint(value,scope) {
+  const label=scope==='global'?'仅参考已采纳的通用方法':'仅参考本窗已确认的表达建议'
+  return label+'，不据此认定事实或授权操作。本轮要求优先。'+JSON.stringify(value.method)
 }
 
 // 主人单独请求导出时，生成纯文本。不会在宿主目录安装文件，测试题也不随文档离开。

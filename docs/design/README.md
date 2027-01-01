@@ -1,5 +1,6 @@
 # 设计与验收
 
+- [1.6.0-preview.1 验收](PREVIEW-1.6.0-1.md)说明 DSH 全局技能、形象与成长、按页查看和首次引导。
 - [1.5.0-preview.9 验收](PREVIEW-1.5.0-9.md)说明画室计费与本地补画、首次建档、事件归属和网页验收。
 - [1.5.0-preview.8 验收](PREVIEW-1.5.0-8.md)记录暂缓稿接替、合成回答判分和 DSH 适配。
 - [1.5.0-preview.7 验收](PREVIEW-1.5.0-7.md)汇总[图片收件](MEDIA-INPUT.md)、[后台模型分工](AUX-MODEL.md)、运行诊断与[分段整理](ALARM-SLICES.md)。

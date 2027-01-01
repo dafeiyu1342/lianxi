@@ -12,7 +12,8 @@
 // 加载失败时引擎保持 null，面板照常渲染，
 // 只是每块都显示「引擎未加载」，不会把整个面板打成白屏。
 
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { randomInt } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -20,6 +21,12 @@ import { createCustomPortraits } from './custom-portrait.js'
 
 /** 引擎入口文件的相对路径。 */
 const ENGINE_ENTRY = 'src/index.js'
+// 与 DSH 的用户级技能目录保持一致。只接受宿主环境，前端和模型均不能指定文件路径。
+export function userSkillRoot(home=process.env.DSH_HOME) {
+  const base=home?.trim() ? home : join(homedir(),'.dsh')
+  const expanded=base==='~' ? homedir() : /^~[\\/]/u.test(base) ? join(homedir(),base.slice(2)) : base
+  return resolve(expanded,'skills')
+}
 const protocols = () => import('../engine/src/core/providers.js')
 
 /** 本面板包的目录（src/ 的上一层）。 */
@@ -176,12 +183,6 @@ function statusConfig(config) {
     'backupIntervalHours', 'backupSlots', 'embedFloor', 'archiveAfterDays', 'emotionSensitivity',
   ]) if (Number.isFinite(visible[key])) safe[key] = visible[key]
   if (visible.embedDimensions === null || Number.isFinite(visible.embedDimensions)) safe.embedDimensions = visible.embedDimensions
-  if (typeof visible.companionName === 'string') {
-    const trimmed = visible.companionName.trim()
-    if (trimmed && [...trimmed].length <= 24 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>{}\[\]\\`'"@:：/]/u.test(visible.companionName)) {
-      safe.companionName = trimmed
-    }
-  }
   for (const key of ['quietStart', 'quietEnd', 'speakStart', 'speakEnd']) {
     if (typeof visible[key] === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(visible[key])) safe[key] = visible[key]
   }
@@ -495,8 +496,9 @@ export class EngineHost {
    * @param {any} [options.hostLlm] - 宿主 DSH 的 ctx.llm（可选，用于宿主渠道桥接与模型列表发现）。
    * @param {Function} [options.fetchFn] - 自定义 fetch（可选，测试可注入）。
    */
-  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000, hostLlm = null, fetchFn = null } = {}) {
+  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000, hostLlm = null, fetchFn = null, hostSkillRoot } = {}) {
     this.engineRoot = engineRoot
+    this.hostSkillRoot = hostSkillRoot
     this.dataRoot = dataRoot
     this.tickMs = tickMs
     this.hostLlm = hostLlm
@@ -542,6 +544,7 @@ export class EngineHost {
       }
       const bootOpts = {
         ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
+        ...(this.hostSkillRoot ? { hostSkillRoot:this.hostSkillRoot } : {}),
         chatFetch: this.chatFetch.bind(this),
         hostLlm: this.hostLlm,
         ...(this.fetchFn ? { embedFetch:this.fetchFn } : {}),
@@ -564,6 +567,8 @@ export class EngineHost {
         if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(new URL(configUrl))) throw error
         this.configModule = null
       }
+      const names = join(this.engineRoot, 'src/core/companion-name.js')
+      this.companionNames = existsSync(names) ? await import(pathToFileURL(names).href) : null
       const resolvedRoot = this.dataRoot || this.configModule?.defaultDataRoot?.()
       this.customPortraits = resolvedRoot ? createCustomPortraits({ dataRoot: resolvedRoot }) : null
 
@@ -625,6 +630,7 @@ export class EngineHost {
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
     const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
     const view=publicStatus(status)
+    if (this.companionNames && view.config) view.config.companionName = this.companionNames.companionNameOf(status.config)
     if (view.paintings && typeof this.brain.studio?.drawing==='boolean') view.paintings.drawing=this.brain.studio.drawing
     return { ...view, configRevision:this.configRevision, studio:!!this.brain.studio,
       selfProfileSetup:this.brain.profiles?.setupPending?.(),
@@ -653,6 +659,10 @@ export class EngineHost {
       if (apiKey !== undefined && (actor !== 'owner' || typeof apiKey !== 'string')) throw new Error('config')
       if (!['owner', 'authenticated'].includes(actor) || !patch || typeof patch !== 'object' ||
           Array.isArray(patch) || Object.hasOwn(patch, 'privateSessionGroups')) throw new Error('config')
+      if (Object.hasOwn(patch, 'companionName')) {
+        if (actor !== 'owner' || !this.companionNames?.validCompanionName(patch.companionName)) throw new Error('config')
+        patch = { ...patch, companionName: this.companionNames.normalizeCompanionName(patch.companionName) }
+      }
       const { config: live, store, model } = this.brain
       if (!Object.isExtensible(live) || !store || store.isOpen === false ||
           Object.values(Object.getOwnPropertyDescriptors(live)).some(d => !d.configurable || !d.writable)) throw new Error('config')
@@ -683,6 +693,12 @@ export class EngineHost {
         store.exec('BEGIN IMMEDIATE')
         let changed = false
         try {
+          // 先用原名核对档案版本，再一起提交。配置回执仍是审计末条，供重启恢复核验。
+          if (options.applySelf) {
+            if (actor !== 'owner' || !Object.hasOwn(patch, 'companionName') ||
+                this.companionNames.companionNameOf(current) !== this.companionNames.companionNameOf(live)) throw new Error('config')
+            options.applySelf()
+          }
           const receipt = auditConfig(this.brain, actor, patch, current, next)
           resetContinuity=['engineEnabled','stateInjectEnabled','feelEnabled','liveMoodEnabled','workModeEnabled',
             'auditEnabled','quietStart','quietEnd','timezone'].some(k=>original[k]!==next[k])
@@ -740,6 +756,10 @@ export class EngineHost {
       else if (original.sleepEnabled && !live.sleepEnabled) this.brain.interruptSleep?.({alarmOnly:true})
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) {
         this.brain.interruptSpeak?.({revoked:typeof this.brain.revokeSpeak==='function'})
+      }
+      if (['engineEnabled','workModeEnabled','auditEnabled','museEnabled','companionName','creativeNotesEnabled',
+        'localDrawingEnabled','imageEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) {
+        this.brain.profiles?.interruptSelfWrite?.()
       }
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()

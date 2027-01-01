@@ -65,8 +65,7 @@ test('从此刻主动打开真实预览，最新署名随笔和本地原图可�
   const painting={id:'p3',title:'晚霞',medium:'service',local:true,source:'lianxi',at:47}
   const f=fixture(t,{studio:body=>{
     const res={
-      'notes.list':{items:[{...note,id:'n7',at:50,source:'owner',title:'旧日手记'}, {...note,id:'n1',at:31,title:'较早的置顶'},note]},
-      'paintings.list':{items:[{...painting,at:63,id:'p9',title:'旧导入',imported:true},painting]},
+      preview:{note,painting},
       'notes.get':{note:{...note,text:'屋檐上的风铃响了几声。'}},
       'paintings.get':{painting:{...painting,description:'光落在湖面。'}},
     }[body.action]
@@ -74,7 +73,7 @@ test('从此刻主动打开真实预览，最新署名随笔和本地原图可�
   }})
   assert.equal(f.requests.length,0)
   await f.press('data-lianxi-creation-launch',true)
-  assert.deepEqual(f.requests.map(r=>r.body),[{action:'notes.list',kind:'note'},{action:'paintings.list'}])
+  assert.deepEqual(f.requests.map(r=>r.body),[{action:'preview'}])
   assert.ok(f.requests.every(r=>r.opts.mode==='same-origin'&&r.opts.redirect==='error'&&r.opts.cache==='no-store'))
   assert.match(f.read(),/风来时.*屋檐上的风铃/s)
   assert.doesNotMatch(f.read(),/较早的置顶|旧日手记|旧导入|PRIVATE_METADATA|响了几声|光落在湖面/)
@@ -93,7 +92,8 @@ test('从此刻主动打开真实预览，最新署名随笔和本地原图可�
 test('未授权不读，离开预览后取消迟到请求，空画册提供下一步',async t=>{
   const slow=Promise.withResolvers()
   let empty=false
-  const f=fixture(t,{allowed:false,studio:()=>empty?Response.json({ok:true,items:[]}):slow.promise})
+  const f=fixture(t,{allowed:false,studio:body=>empty?Response.json(body.action==='preview'
+    ? {ok:true,note:null,painting:null} : {ok:true,items:[],count:0,total:0,page:1,pages:1}):slow.promise})
   assert.equal(f.find('data-lianxi-creation-launch',true),undefined)
   assert.equal(f.find('data-lianxi-profile-launch',true),undefined)
   assert.equal(f.requests.length,0)
@@ -103,7 +103,7 @@ test('未授权不读，离开预览后取消迟到请求，空画册提供下�
   assert.equal(f.find('data-lianxi-profile-kind','self'),undefined)
   await f.press('data-lianxi-subtab','brain')
   assert.ok(f.requests.every(req=>req.opts.signal.aborted))
-  slow.resolve(Response.json({ok:true,items:[{id:'n6',title:'过期',preview:'不应显示',at:7,kind:'note',source:'lianxi'}]}))
+  slow.resolve(Response.json({ok:true,note:{id:'n6',title:'过期',preview:'不应显示',at:7,kind:'note',source:'lianxi'},painting:null}))
   await tick();f.render()
   empty=true
   await f.press('data-lianxi-creation-launch',true)
@@ -115,15 +115,23 @@ test('未授权不读，离开预览后取消迟到请求，空画册提供下�
   assert.equal(f.find('data-lianxi-creation-item','notes'),undefined)
 })
 
-test('预览读到部分目录后权限被撤回，不显示已拿到的内容或服务端原始错误',async t=>{
-  const f=fixture(t,{studio:body=>body.action==='notes.list' ?
-    Response.json({ok:true,items:[{id:'n7',at:12,title:'PRIVATE_NOTE',source:'lianxi',kind:'note',preview:'PRIVATE_BODY'}]}) :
-    Response.json({ok:false,reason:'PRIVATE_ERROR'},{status:403})})
+test('预览请求时权限被撤回，不显示响应里的内容或服务端原始错误',async t=>{
+  const f=fixture(t,{studio:()=>Response.json({ok:false,reason:'PRIVATE_ERROR',
+    note:{id:'n7',at:12,title:'PRIVATE_NOTE',source:'lianxi',kind:'note',preview:'PRIVATE_BODY'}},{status:403})})
   await f.press('data-lianxi-creation-launch',true)
   assert.doesNotMatch(f.read(),/PRIVATE_NOTE|PRIVATE_BODY|PRIVATE_ERROR/)
   assert.equal(f.find('data-lianxi-creation-item','notes'),undefined)
   assert.equal(f.find('data-lianxi-studio-tab','notes'),undefined)
-  assert.equal(f.requests.length,2)
+  assert.equal(f.requests.length,1)
+})
+
+test('预览收到旧资料或非署名笔记时不展示，也不再请求整份目录',async t=>{
+  const f=fixture(t,{studio:()=>Response.json({ok:true,
+    note:{id:'n7',at:12,title:'旧日手记',source:'owner',kind:'note',preview:'不可展示'},
+    painting:{id:'p9',title:'旧导入',imported:true,at:14,medium:'local',local:true}})})
+  await f.press('data-lianxi-creation-launch',true)
+  assert.doesNotMatch(f.read(),/旧日手记|不可展示|旧导入/)
+  assert.equal(f.requests.length,1)
 })
 
 test('没有候选也能手写或让鲢汐起草，阶段空态说明门槛，浏览不会触发写入',async t=>{
@@ -163,4 +171,40 @@ test('技能按候选、草拟及可采纳分开，失分稿不得进入采纳�
   assert.doesNotMatch(f.read(),/应当暂缓/)
   assert.ok(!f.find('data-lianxi-skill-action','activate').props.disabled)
   assert.ok(f.requests.every(req=>req.opts.method!=='POST'))
+})
+
+test('技能编辑默认全局，切到使用中和历史时收起审核筛选，不触发模型和发布',async t=>{
+  const review={enabled:true,items:[],progress:[],host:{count:2,conflicts:0,target:'user-dsh'},
+    quota:{used:9,limit:30,remaining:21},authored:{global:true,modelReady:true,scopes:[],items:[]}}
+  const f=fixture(t,{review})
+  await f.press('data-view','skills')
+  assert.ok(f.find('data-lianxi-skill-stage','candidate'))
+  await f.press('data-lianxi-write','new')
+  assert.equal(f.find('data-lianxi-write-field','scope').props.value,'global')
+  assert.match(f.read(),/DSH 用户技能目录/)
+  await f.press('data-lianxi-write','cancel')
+  for (const tab of ['active','history','progress']) {
+    await f.press('data-lianxi-skill-view',tab)
+    assert.equal(f.find('data-lianxi-skill-stage','candidate'),undefined)
+  }
+  await f.press('data-lianxi-skill-view','pending')
+  assert.ok(f.find('data-lianxi-skill-stage','candidate'))
+  assert.ok(f.requests.every(r=>r.opts.method==='GET'))
+})
+
+test('流程建议只展示通用方法与依据汇总，待选择时不出现越级采纳按钮',async t=>{
+  const review={enabled:true,items:[],progress:[],host:{count:1,conflicts:1,target:'user-dsh'},
+    quota:{used:1,limit:30,remaining:29},authored:{global:true,modelReady:true,scopes:[],
+      items:[{id:'sample',scope:'global',version:0,revision:1,canAdopt:false,suggestion:{
+        title:'核对资料',method:'核对时间与来源。',level:'once',windows:1,steps:3,
+        confidence:.75,signals:['directive','procedure']}}]}}
+  const f=fixture(t,{review})
+  await f.press('data-view','skills')
+  await f.press('data-lianxi-skill-stage','candidate')
+  assert.match(f.read(),/全局文件缺失或被改动/)
+  assert.match(f.read(),/明确的长期要求/)
+  assert.ok(f.find('data-lianxi-write','prepare'))
+  assert.ok(f.find('data-lianxi-write','dismiss'))
+  assert.equal(f.find('data-lianxi-write','adopt'),undefined)
+  assert.ok(f.requests.every(r=>r.opts.method==='GET'))
 })

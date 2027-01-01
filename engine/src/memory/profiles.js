@@ -3,9 +3,10 @@ import { contactWindow } from '../core/outreach.js'
 import { createProfileStore } from './profile-store.js'
 import { createProfileSources } from './profile-sources.js'
 import { safeProfileText, profileQuery, suggestProfile } from './profile-fields.js'
-import { DEFAULT_SELF, SELF_EDITABLE_FIELDS, defaultSelfFor, deriveSelfBlanks, gatherSelfGrowth, selfPortrait } from '../self/portrait.js'
+import { DEFAULT_SELF, SELF_EDITABLE_FIELDS, defaultSelfFor, gatherSelfGrowth, selfPortrait } from '../self/portrait.js'
 import { companionNameOf } from '../core/companion-name.js'
-import { dayKey } from '../core/day.js'
+import { dayKey, sameDay } from '../core/day.js'
+import { grounded } from '../self/self-writer.js'
 import { getMeta, setMeta } from '../core/store.js'
 import { createEventProfiles } from './event-profiles.js'
 
@@ -84,7 +85,7 @@ function inputError(body) {
   return Object.keys(body).length===keys.length && keys.every(k=>Object.hasOwn(body,k)) ? null : 'invalid-input'
 }
 
-export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,emotion,notebook,paintings,selfWriter}) {
+export function createProfiles({store,config,memory,audit,now,methods,feedbackHistory,psyche,self,authoredCounts,selfWriter}) {
   const book=createProfileStore(store,audit)
   const sources=createProfileSources({store,memory,config,book})
   const events=createEventProfiles({store,book,config,sources,self,feedbackHistory})
@@ -96,24 +97,25 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
 
   function readBlanks() {
     const raw=getMeta(store,blankKey)
-    if (!raw) return []
-    try {
-      const parsed=JSON.parse(raw)
-      if (!Array.isArray(parsed)) return []
-      return [...new Set(parsed.filter(f=>editable.has(f)))]
-    } catch { return [] }
+    if (raw===null) return []
+    const parsed=JSON.parse(raw)
+    if (!Array.isArray(parsed) || !parsed.every(field=>editable.has(field)) ||
+        new Set(parsed).size!==parsed.length) throw Error('profile-integrity')
+    return parsed
   }
   function writeBlanks(list) {
-    const next=[...new Set(list.filter(f=>editable.has(f)))]
-    if (next.length) setMeta(store,blankKey,JSON.stringify(next))
-    else store.prepare('DELETE FROM meta WHERE key=?').run(blankKey)
+    const value=list.length ? JSON.stringify(list) : null
+    if (getMeta(store,blankKey)===value) return
+    if (value===null) store.prepare('DELETE FROM meta WHERE key=?').run(blankKey)
+    else setMeta(store,blankKey,value)
+    if (getMeta(store,blankKey)!==value) throw Error('profile-integrity')
   }
 
   function growthOf() {
-    return gatherSelfGrowth({psyche,self,emotion,config,notebook,paintings})
+    return gatherSelfGrowth({psyche,authoredCounts:authoredCounts(config)})
   }
 
-  function identity(active,growth=null) {
+  function identity(active) {
     const who=companionNameOf(config)
     const defaults=defaultSelfFor(who)
     const blanks=new Set(readBlanks())
@@ -126,14 +128,14 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     })
     const blankFields=fields.filter(f=>editable.has(f.field) && !f.value).map(f=>f.field)
     // 没有留空项时不做任何成长依据的计算。
-    const ready=blankFields.length ? (growth ?? growthOf()) : null
+    const ready=blankFields.length ? growthOf() : null
     const readyFields=ready ? blankFields.filter(f=>ready.readyFields.includes(f)) : []
     const waitingFields=blankFields.filter(f=>!readyFields.includes(f))
     const visibleFields=fields.filter(f=>f.value)
     return {
       companionName:who,
-      setup:{pending:setupPending(),fields,blankFields,readyFields,waitingFields,canSelfWrite:readyFields.length>0,...(ready?{growth:ready.summary}:{})},
-      portrait:[...visibleFields,...selfPortrait({psyche,self,emotion,config}).slice(DEFAULT_SELF.length)],
+      setup:{pending:setupPending(),defaults:defaults.slice(1),fields,blankFields,readyFields,waitingFields,canSelfWrite:readyFields.length>0,...(ready?{growth:ready.summary}:{})},
+      portrait:[...visibleFields,...selfPortrait({psyche,self,config}).slice(DEFAULT_SELF.length)],
     }
   }
 
@@ -235,11 +237,11 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
       ...(kind==='self'?identity(collection.active):{})}
   }
 
-  function view(scope,kind,peer) {
+  function view(scope,kind,peer,request) {
     if (!owner(peer)) return fail('forbidden')
     if (!selection(scope,kind==='event'?'self':kind)) return fail('invalid-input')
     const choice=sources.scopes().get(scope)
-    if (kind==='event' && choice) return events.view(scope,choice.session)
+    if (kind==='event' && choice) return events.view(scope,choice.session,request)
     return choice ? snapshot(scope,kind,choice.session) : fail('not-found')
   }
 
@@ -259,6 +261,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     if (action==='setup') {
       // 允许留空（空串记入 blank 集合待角色自写，旧版归档到历史）；只写主人改过的字段，未传字段保持原状。
       const current=identity(active).setup.fields
+      const previous=getMeta(store,blankKey)
       const blanks=new Set(readBlanks())
       for (const {field,value} of body.fields) {
         const trimmed=value.trim()
@@ -278,8 +281,9 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
           slot:slotKey(note),fingerprint:fingerprint(note),pinned:false,cite:false})
       }
       writeBlanks([...blanks])
-      if (getMeta(store,setupKey)===null) {
-        const receipt=audit.record('profile_setup_complete',{force:true,payload:{actor:'owner'}})
+      const initial=getMeta(store,setupKey)===null
+      if (initial || previous!==getMeta(store,blankKey)) {
+        const receipt=audit.record(initial?'profile_setup_complete':'profile_setup_change',{force:true,payload:{actor:'owner'}})
         if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
         setMeta(store,setupKey,receipt.recordHash)
         if (getMeta(store,setupKey)!==receipt.recordHash) throw Error('profile-integrity')
@@ -304,7 +308,7 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
         ? {id:randomUUID(),note:next,revision:0,...(card?.row.proof?{proof:card.row.proof}:{})}
         : {...card.row,id:card.row.state==='pending'?randomUUID():id}
       save(action,{...row,state:'active',confirmedAt:at,confirmedThrough:sources.cursor(session),
-        slot:slotKey(next),fingerprint:fingerprint(next),notice:null,paused:false,pinned:card?.item.pinned===true,cite:false,selfWritten:false})
+        slot:slotKey(next),fingerprint:fingerprint(next),notice:null,paused:false,pinned:card?.item.pinned===true,cite:false,selfWritten:action==='restore' && row.selfWritten===true})
       if (kind==='self' && editable.has(next.field)) {
         const blanks=readBlanks().filter(f=>f!==next.field)
         writeBlanks(blanks)
@@ -335,109 +339,91 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     })
   }
 
-  // 仅写入当前仍处于留空集合且未被主人填写的自我档案字段，绝不覆盖主人已有设定。
-  function commitSelfWritten(entries) {
-    if (!Array.isArray(entries) || !entries.length) return 0
+  const enabled=()=>store.isOpen!==false && config.engineEnabled && config.auditEnabled && !config.workModeEnabled
+
+  // 交付前重读版本、留白和事实。模型等待期间的手填、撤权、作品删除都不能被旧稿覆盖。
+  function commitGrowth(version,entries) {
     return memory.transaction(()=>{
-      if (!audit.verify().ok) return 0
-      const {active}=collect('local','self',null)
+      if (!audit.verify().ok) return fail('audit')
+      const current=collect('local','self',null)
+      if (version!==current.version) return fail('stale')
       const blanks=new Set(readBlanks())
+      const {byField}=growthOf()
       const at=now()
-      let written=0
       for (const {field,value} of entries) {
-        if (!editable.has(field) || !blanks.has(field)) continue
-        const trimmed=typeof value==='string' ? value.trim() : ''
-        if (!trimmed || !safeProfileText(trimmed)) continue
-        if (active.has(slot({project:null,field,value:trimmed}))) {
-          blanks.delete(field)
-          continue
-        }
-        const note={project:null,field,value:trimmed}
+        if (!blanks.has(field) || current.active.has(slot({field,project:null})) ||
+            !safeProfileText(value) || !grounded(value,byField[field])) return fail('stale')
+      }
+      for (const {field,value} of entries) {
+        const note={project:null,field,value}
         book.write('local','self','self_write',{
           id:randomUUID(),revision:1,note,state:'active',confirmedAt:at,confirmedThrough:null,
           slot:slotKey(note),fingerprint:fingerprint(note),pinned:false,cite:false,selfWritten:true,updatedAt:at,
         })
         blanks.delete(field)
-        written++
       }
-      if (written) {
-        writeBlanks([...blanks])
-        if (!audit.verify().ok) throw Error('profile-audit')
-      }
-      return written
+      writeBlanks([...blanks])
+      if (!audit.verify().ok) throw Error('profile-audit')
+      return {ok:true,written:entries.length}
     })
   }
 
+  function prepareGrowth(version) {
+    if (!enabled()) return fail('disabled')
+    const blanks=readBlanks()
+    if (!version && !blanks.length) return fail('unchanged')
+    if (!audit.verify().ok) return fail('audit')
+    const current=collect('local','self',null)
+    if (version && current.version!==version) return fail('stale')
+    if (!blanks.length) return fail('unchanged')
+    const growth=growthOf()
+    const readyFields=blanks.filter(field=>growth.readyFields.includes(field) && !current.active.has(slot({field,project:null})))
+    if (!readyFields.length) return fail('insufficient-evidence')
+    const entries=readyFields.map(field=>({field,value:growth.byField[field].join('')}))
+    return {ok:true,version:current.version,entries,blankFields:readyFields,evidenceByField:growth.byField}
+  }
+
   function fillOfflineBlanks() {
-    if (!readBlanks().length) return 0
-    return commitSelfWritten(deriveSelfBlanks({psyche,self,emotion,config,notebook,paintings}))
+    const plan=prepareGrowth()
+    if (!plan.ok) return 0
+    const result=commitGrowth(plan.version,plan.entries)
+    return result.ok ? result.written : 0
+  }
+
+  async function writeGrowth(plan,signal,peer) {
+    if (store.isTransaction) return fail('busy')
+    const auto=!peer
+    const today=dayKey(now(),config.timezone)
+    if (auto && sameDay(today,getMeta(store,autoWriteDayKey))) return fail('limit')
+    const reserve=()=>memory.transaction(()=>{
+      if (sameDay(today,getMeta(store,autoWriteDayKey))) return false
+      setMeta(store,autoWriteDayKey,today)
+      if (getMeta(store,autoWriteDayKey)!==today) throw Error('profile-integrity')
+      return true
+    })
+    const result=await selfWriter.compose({blankFields:plan.blankFields,evidenceByField:plan.evidenceByField,
+      signal,...(auto && {reserve})})
+    if (signal?.aborted || !enabled() || (auto && !config.museEnabled)) return fail('cancelled')
+    if (!auto && !owner(peer)) return fail('forbidden')
+    if (!result.ok && !['not-connected','budget'].includes(result.reason)) return result
+    const saved=commitGrowth(plan.version,result.ok ? result.entries : plan.entries)
+    if (!saved.ok || auto) return saved
+    return {...snapshot('local','self',null),source:result.ok ? 'model' : 'offline'}
   }
 
   async function selfWrite(body,peer) {
     if (!owner(peer)) return fail('forbidden')
     const reason=inputError(body)
-    if (reason || body?.action!=='self-write') return fail(reason || 'invalid-input')
-    const current=collect('local','self',null)
-    if (current.version!==body.version) return fail('stale')
-    if (!audit.verify().ok) return fail('audit')
-    const growth=growthOf()
-    const info=identity(current.active,growth)
-    const blankFields=info.setup.blankFields
-    if (!blankFields.length) return fail('unchanged')
-    const readyFields=info.setup.readyFields
-    if (!readyFields.length) return fail('insufficient-evidence')
-    const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
-    let result=selfWriter
-      ? await selfWriter.compose({blankFields:readyFields,existing,evidenceByField:growth.byField,signal:peer.signal,auto:false})
-      : fail('not-connected')
-    // 模型不可用、超时、额度不足或输出未通过依据核对时，退回由真实事实句直接拼成的离线文本（不再消耗模型，也不编造）。
-    if (!result.ok && ['not-connected','unavailable','disabled','timeout','budget','bad-response'].includes(result.reason)) {
-      const offline=deriveSelfBlanks({psyche,self,emotion,config,notebook,paintings}).filter(e=>readyFields.includes(e.field))
-      if (offline.length) result={ok:true,entries:offline}
-    }
-    if (!result.ok) return fail(result.reason)
-    if (!owner(peer)) return fail('forbidden')
-    const after=collect('local','self',null)
-    if (after.version!==body.version) return fail('stale')
-    const written=commitSelfWritten(result.entries)
-    if (!written) return fail('unchanged')
-    return snapshot('local','self',null)
+    if (reason || body.action!=='self-write') return fail(reason || 'invalid-input')
+    const plan=prepareGrowth(body.version)
+    return plan.ok ? writeGrowth(plan,peer.signal,peer) : plan
   }
 
-  let autoWriting=false
   async function autoSelfWrite(signal) {
-    if (autoWriting || !selfWriter || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
-        config.workModeEnabled===true || config.auditEnabled!==true) return {ok:false,reason:'disabled'}
-    const blanks=readBlanks()
-    if (!blanks.length) return {ok:false,reason:'unchanged'}
-    const today=dayKey(now(),config.timezone)
-    if (getMeta(store,autoWriteDayKey)===today) return {ok:false,reason:'limit'}
-    const current=collect('local','self',null)
-    const growth=growthOf()
-    const info=identity(current.active,growth)
-    if (!info.setup.blankFields.length) return {ok:false,reason:'unchanged'}
-    const readyFields=info.setup.readyFields
-    // 没有真实交互依据时绝不调用模型，也不浪费当天的自动成长机会。
-    if (!readyFields.length) return {ok:false,reason:'insufficient-evidence'}
-    const existing=info.setup.fields.filter(f=>editable.has(f.field) && f.value)
-    autoWriting=true
-    try {
-      const result=await selfWriter.compose({blankFields:readyFields,existing,evidenceByField:growth.byField,signal,auto:true})
-      if (!result.ok) {
-        if (!['not-connected','disabled','busy','insufficient-evidence','cancelled'].includes(result.reason)) {
-          setMeta(store,autoWriteDayKey,today)
-        }
-        return result
-      }
-      setMeta(store,autoWriteDayKey,today)
-      // 等待模型期间开关、权限或库可能已变，落库前重新核对。
-      if (signal?.aborted || store.isOpen===false || config.engineEnabled!==true || config.museEnabled!==true ||
-          config.workModeEnabled===true || config.auditEnabled!==true) return {ok:false,reason:'cancelled'}
-      const written=commitSelfWritten(result.entries)
-      return written ? {ok:true,written} : {ok:false,reason:'unchanged'}
-    } finally {
-      autoWriting=false
-    }
+    if (signal?.aborted) return fail('cancelled')
+    if (config.museEnabled!==true) return fail('disabled')
+    const plan=prepareGrowth()
+    return plan.ok ? writeGrowth(plan,signal) : plan
   }
 
   const versionOf=(windowId,kind)=>book.version(target(sources.scopeOf(windowId),kind),kind)
@@ -462,11 +448,11 @@ export function createProfiles({store,config,memory,audit,now,methods,feedbackHi
     if (!owner(peer)) return fail('forbidden')
     const items=[]
     for (const kind of kinds) for (const row of book.read('local',kind)) {
-      if (row.state!=='active' || row.proof || !row.note || row.paused || row.notice || row.cite) continue
+      if (row.state!=='active' || row.proof || row.selfWritten || !row.note || row.paused || row.notice || row.cite) continue
       const {project,field,value}=row.note
       items.push({id:row.id,revision:row.revision,kind,project,field,value,pinned:row.pinned})
     }
     return {ok:true,items}
   }
-  return {scopes,view,act,selfWrite,autoSelfWrite,fillOfflineBlanks,reference,versionOf,observe,revokeCorrected,localCards,setupPending,reflectEvents:events.reflect}
+  return {scopes,view,act,selfWrite,autoSelfWrite,interruptSelfWrite:selfWriter.interrupt,fillOfflineBlanks,reference,versionOf,observe,revokeCorrected,localCards,setupPending,reflectEvents:events.reflect}
 }

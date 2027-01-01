@@ -56,7 +56,39 @@ async function withReview(t) {
   return {...f,compare:row=>f.act('compare',row,{confirmed:true}),get brain(){return f.brain}}
 }
 
-test('手写无需伪造三条纠正，但仅本地通过绝不能采纳。模型同题回测通过才在原私聊启用',async t=>{
+test('全局稿保留原有盲评和撤回边界，在新网页、QQ 私聊与工作模式按需生效',async t=>{
+  const f=await withReview(t)
+  const draft=await f.act('save',null,{scope:'global',value:method})
+  assert.equal(draft.validScope,true)
+  const test=await f.act('test',draft)
+  assert.equal(test.canAdopt,false)
+  const checked=await f.compare(test)
+  assert.ok(checked.canAdopt)
+  const active=await f.act('adopt',checked,{confirmed:true})
+  f.restart()
+  for (const id of [first,second,'web:new','onebot-private-887']) {
+    const hint=await f.hint('我刚下班了。',id)
+    assert.match(hint,/松一口气/)
+    assert.doesNotMatch(hint,/原窗|本窗|收工后慢一点|下班了|只聊行程/)
+    assert.equal(await f.hint('收工啦，只聊行程',id),'')
+  }
+  assert.equal(await f.hint('收工啦','onebot-group-887'),'')
+  assert.equal(f.state().authored.items[0].offers,0)
+  const turn=await f.brain.receive({windowId:second,eventId:randomUUID(),payload:'我下班了。'})
+  f.brain.skillHint(second,delivered=>{delivered();delivered()})
+  const id=randomUUID()
+  f.brain.noteReply('可以松一口气了。',{windowId:second,eventId:id,excludeId:turn.memoryId})
+  await f.brain.endTurn(second,{turnId:id,turn:1,seq:2})
+  f.restart()
+  assert.equal(f.state().authored.items[0].offers,1)
+  f.brain.config.workModeEnabled=true
+  assert.match(await f.hint('收工啦','web:new'),/松一口气/)
+  f.brain.config.workModeEnabled=false
+  await f.act('withdraw',active,{confirmed:true})
+  assert.equal(await f.hint('下班了',second),'')
+})
+
+test('手写无需伪造三条纠正，但仅本地通过绝不能采纳。显式原窗的稿件只在该窗启用',async t=>{
   const f=await fixture(t)
   const s=f.state()
   assert.equal(s.authored.scopes.length,2)

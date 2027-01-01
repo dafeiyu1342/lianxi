@@ -732,9 +732,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         turn.receipt.tags && !turn.blocked && !turn.media && config.engineEnabled) {
       psyche.completeRound(turn.receipt.tags,turn.coded,turn.searched)
     }
-    if (accepted && completed && turn.paintingId && !turn.blocked && turn.creationOrigin===creationEpoch) {
-      try { studio.bindTurn({session:windowId,turnId:completed.turnId,turn:completed.turn,seq:completed.seq},turn.paintingId,artistKey) }
-      catch { console.warn('[studio] 作品已保存，无法关联本轮答复') }
+    if (accepted && completed && turn.painting && !turn.blocked) {
+      const {id,permit,origin}=turn.painting
+      try {
+        if (permit ? permit===paintInputPermit(windowId) : origin===creationEpoch) {
+          studio.bindTurn({session:windowId,turnId:completed.turnId,turn:completed.turn,seq:completed.seq},id,artistKey)
+        }
+      } catch { console.warn('[studio] 作品已保存，无法关联本轮答复') }
     }
     if (accepted && turn.skillReply && turn.skillEpoch===skills.epoch) {
       const {eventId,text,local}=turn.skillReply
@@ -750,7 +754,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
     if (turn.drawn) return 'limit'
     const result=await artist.paint(plan,valid,signal,()=>turn.creationOrigin===creationEpoch ? windowId : undefined,
-      id=>{ turn.paintingId=id })
+      id=>{ turn.painting={id,origin:turn.creationOrigin} })
     if (result==='drawn' || result==='temporary') turn.drawn=true
     return result
   }
@@ -786,8 +790,9 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const turn=activeTurns.get(windowId)
     const valid=()=>store.isOpen!==false && activeTurns.get(windowId)===turn && !turn.blocked &&
       !turn.localReply && !turn.media && !turn.turnSignal?.aborted && !signal?.aborted &&
-      turn.creationOrigin===creationEpoch && !config.workModeEnabled
-    if (!turn?.id || !turn.paintKey || !turn.paintPermit || !valid() ||
+      !config.workModeEnabled
+    // 起笔前核对原窗资格。服务受理后，时区和本子等引用设置不能让已付费的原图丢失。
+    if (!turn?.id || turn.creationOrigin!==creationEpoch || !turn.paintKey || !turn.paintPermit || !valid() ||
         turn.paintPermit!==paintInputPermit(windowId)) return 'unavailable'
     if (turn.drawn) return 'limit'
     if (artist.busy) return 'busy'
@@ -806,7 +811,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return result.reason
     }
     if (!valid()) return 'unavailable'
-    turn.paintingId=result.id
+    // 补画取得的是当次本地落笔的权限，不能借此恢复这轮早先失效的创作引用。
+    turn.painting=result.fallback ? {id:result.id,origin:creationEpoch} : {id:result.id,permit:turn.paintPermit}
     if (result.fallback) return result.persisted ? 'fallback-'+result.fallback : 'fallback-temporary'
     return result.persisted ? 'drawn' : 'temporary'
   }
@@ -1996,16 +2002,18 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       }
       return result
     }
+    let result,release
     store.exec('SAVEPOINT image_secret')
     try {
-      const result=save()
-      studio.invalidateQuotes()
+      result=save()
+      release=studio.invalidateQuotes({defer:true})
       store.exec('RELEASE image_secret')
-      return result
     } catch (error) {
       store.exec('ROLLBACK TO image_secret; RELEASE image_secret')
       throw error
     }
+    release()
+    return result
   }
 
   /** 画图配好了吗：开关开着、端点/模型/密钥都有（通义万相协议的端点留空就用官方默认）。 */
@@ -2097,9 +2105,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     },
     fallback({title,text:prompt,size},scene) {
       if (!config.localDrawingEnabled || config.workModeEnabled) return null
-      const origin=creationEpoch
       return opts=>artist.fallback({title,prompt,size},scene,{...opts,
-        valid:()=>origin===creationEpoch && !config.workModeEnabled && opts.valid()})
+        valid:()=>!config.workModeEnabled && opts.valid()})
     },
     onClose:()=>{ lifetime.abort(); interruptEmbedding(); interruptSpeak(); skills.reset(); writer.close(); artist.close() },
     notify:notifyStudio})
@@ -2115,7 +2122,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
     get embedRevision() { return embedRevision },
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
-    withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit,
+    withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit, interruptDrawing:artist.interrupt,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     revokeSpeak:speech.revokeSpeak,beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

@@ -528,11 +528,17 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     get lastIssue() { return lastIssue },
     originalNotes,
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
-    invalidateQuotes() {
+    revokeFallback() { if (active) active.fallback=null },
+    invalidateQuotes({keepManual=false,defer=false}={}) {
       setMeta(store,confirmationRevision,randomUUID())
-      lastIssue=undefined
-      if (active) active.stale=true
-      if (active?.valid) active.controller.abort()
+      // 中断请求无法回滚，必须先提交设置。
+      const release=()=>{
+        lastIssue=undefined
+        if (active) active.stale=true
+        if (active && (!keepManual || active.valid)) active.controller.abort()
+      }
+      if (defer) return release
+      release()
     },
     bindTurn(scope,id,key) {
       if (closed || typeof artistKey!=='symbol' || key!==artistKey) return

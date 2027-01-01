@@ -47,7 +47,7 @@ function render(plan,signal) {
 }
 
 export function createArtist({studio,artistKey,config,now,frame}) {
-  let brush=null, closed=false, retryAt=0
+  let brush=null, automatic=null, closed=false, retryAt=0
   const enabled=()=>!closed && config.engineEnabled===true && config.localDrawingEnabled===true
   async function paint(plan,valid,signal,origin,onSaved,serviceId) {
     if (!enabled() || !valid() || signal?.aborted) return 'unavailable'
@@ -86,16 +86,24 @@ export function createArtist({studio,artistKey,config,now,frame}) {
     const permit=studio.paintPermit()
     if (!permit && !enabled()) return
     retryAt=now()+30*60000
+    automatic=new AbortController()
     const scene=imagine(f)
     const awake=()=>!closed && config.engineEnabled && !config.workModeEnabled && config.museEnabled
     if (permit) {
       // 只发本地想象出的场景。外部失败时，本地画笔复用当时的画面，不重新构思或重发。
       const size={square:'1024x1024',portrait:'1024x1536',landscape:'1536x1024'}[scene.paper]
-      void studio.paintOwn({requestId:randomUUID(),title:scene.title,prompt:scene.description,size,permit,valid:awake,scene},artistKey)
+      void studio.paintOwn({requestId:randomUUID(),title:scene.title,prompt:scene.description,size,permit,valid:awake,scene,signal:automatic.signal},artistKey)
         .catch(()=>console.warn('[studio] 自主绘制未完成'))
     } else {
-      void paint(scene,()=>awake() && frame().ready).catch(()=>{})
+      void paint(scene,()=>awake() && frame().ready,automatic.signal).catch(()=>{})
     }
   }
-  return {paint,muse,fallback,get busy(){return !!brush},close(){ closed=true;brush?.abort() }}
+  function interrupt() {
+    if (!config.engineEnabled || !config.museEnabled || config.workModeEnabled) automatic?.abort()
+    if (!config.engineEnabled || !config.localDrawingEnabled) {
+      studio.revokeFallback()
+      brush?.abort()
+    }
+  }
+  return {paint,muse,fallback,interrupt,get busy(){return !!brush},close(){ closed=true;brush?.abort() }}
 }

@@ -687,7 +687,7 @@ export class EngineHost {
         if ((patch.auxJudgeEnabled===true || patch.auxSleepEnabled===true) &&
             !this.brain.auxAvailable({...live,...patch})) throw new Error('invalid-aux')
       }
-      let committed = false, keyChanged = false, releaseModel, resetContinuity
+      let committed = false, keyChanged = false, releaseModel, releasePaint, resetContinuity
       commit(patch, root, (current, next, publish) => {
         // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
         store.exec('BEGIN IMMEDIATE')
@@ -707,8 +707,11 @@ export class EngineHost {
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
-          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint','workModeEnabled']
-            .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
+          // 已确认的手动画稿沿用提交时的型号。关闭服务或变更目的地须立即停止旧请求。
+          const revokeService=['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageApiEndpoint']
+            .some(key=>next[key]!==original[key])
+          if (revokeService || next.imageModel!==original.imageModel || next.workModeEnabled!==original.workModeEnabled)
+            releasePaint=this.brain.studio?.invalidateQuotes?.({keepManual:!revokeService,defer:true})
           if (actor === 'owner') this.brain.bindPendingSecrets?.(next,patch)
           if (apiKey?.trim() && next.chatChannel !== 'host') {
             savingKey = true
@@ -731,6 +734,7 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      releasePaint?.()
       if (typeof releaseModel === 'function') releaseModel()
       for (const kind of ['Judge','Sleep']) {
         const key='aux'+kind
@@ -776,6 +780,8 @@ export class EngineHost {
       } else if (resetContinuity) {
         this.brain.revokeContinuity?.()
       }
+      if (['engineEnabled','museEnabled','localDrawingEnabled'].some(k=>original[k] && !live[k]) ||
+          (!original.workModeEnabled && live.workModeEnabled)) this.brain.interruptDrawing?.()
       if (['creativeNotesEnabled','localDrawingEnabled','imageEnabled','workModeEnabled','timezone']
         .some(k=>original[k]!==live[k])) this.brain.revokeCreationReferences?.()
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()

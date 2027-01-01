@@ -5,6 +5,8 @@ import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createBrain} from '../engine/src/core/brain.js'
+import * as configModule from '../engine/src/core/config.js'
+import {EngineHost} from '../panel/src/engine.js'
 import * as route from '../engine/src/core/nerve-route.js'
 import {createNerve} from '../panel/src/nerve.js'
 import {registerPaint} from '../panel/src/paint.js'
@@ -27,7 +29,7 @@ function fixture(t,respond=image,options={}) {
   }))
   const calls=[]
   const open=()=>createBrain({dataRoot,now:()=>at,paintFetch(url,init){
-    calls.push({url,body:JSON.parse(init.body),signal:init.signal})
+    calls.push({url,method:init.method,body:init.method==='GET'?undefined:JSON.parse(init.body),signal:init.signal})
     return respond(url,init)
   },chatFetch:()=>assert.fail('unexpected text model request')})
   let brain=open()
@@ -583,4 +585,125 @@ test('同一作品只记录一次画画习惯和一次最终反馈，补画如�
     assert.deepEqual(records.map(r=>[r.success,r.fallback===true]),mode==='cancelled'?[]:[[succeeded,mode==='fallback']],mode)
     assert.equal(f.run('paintings.list').total,succeeded?1:0)
   }
+})
+
+function pendingPaint(t,options={}) {
+  const late=Promise.withResolvers()
+  const f=fixture(t,()=>late.promise,options)
+  const host=new EngineHost({dataRoot:f.dataRoot})
+  Object.assign(host,{brain:f.brain,configModule})
+  return {f,late,save:patch=>host.saveConfig(patch,{actor:'owner'})}
+}
+
+test('配置切换只撤对应授权，原服务图仍能关联原窗完整回执，删除后不可取',async t=>{
+  for (const [patch,medium] of [
+    [{timezone:'Asia/Shanghai'},'service'],[{creativeNotesEnabled:false},'service'],
+    [{localDrawingEnabled:false},'service'],[{museEnabled:false},'service'],[{timezone:'Asia/Shanghai'},'local'],
+  ]) {
+    const {f,late,save}=pendingPaint(t)
+    const turn=await f.receive()
+    const scope={session:sid,turnId:randomUUID(),turn:1,seq:5}
+    const drawing=f.ask()
+    f.advance(4.9)
+    save(patch)
+    late.resolve(medium==='service'?image():new Response('quota',{status:429}))
+    assert.match(await drawing,medium==='service'?/Original artwork saved/:/Local fallback artwork saved/)
+    assert.equal(f.calls.length,1)
+    f.brain.noteReply('画好啦。',{windowId:sid,eventId:scope.turnId,excludeId:turn.memoryId})
+    await f.brain.endTurn(sid,scope)
+    f.restart()
+    const shown=f.brain.studio.turnPainting(scope)
+    assert.equal(shown.medium,medium)
+    assert.equal(f.brain.studio.turnPainting({...scope,session:'web:other'}),null)
+    assert.ok(f.run('paintings.remove',{id:shown.id,expectedVersion:1}).ok)
+    assert.equal(f.brain.studio.turnPainting(scope),null)
+  }
+})
+
+test('配置切换后重新开启本地或自主，旧请求没有补画权限',async t=>{
+  for (const mode of ['local','muse']) {
+    const {f,late,save}=pendingPaint(t)
+    await f.receive()
+    let drawing
+    if (mode==='muse') {
+      f.brain.endTurn(sid)
+      f.brain.loop.tick=()=>({reason:'urge',action:{type:'muse'}})
+      f.advance(21)
+      await f.brain.tickAll()
+      save({museEnabled:false})
+      save({museEnabled:true})
+    } else {
+      drawing=f.ask()
+      save({localDrawingEnabled:false})
+      save({localDrawingEnabled:true})
+    }
+    late.resolve(new Response('quota',{status:429}))
+    await drawing
+    const job=await settled(f)
+    assert.equal(f.calls.length,1)
+    assert.equal(f.calls[0].signal.aborted,mode==='muse')
+    assert.equal(job.state,mode==='muse'?'cancelled':'failed')
+    assert.equal(f.run('paintings.list').total,0)
+  }
+})
+
+test('配置切换中撤掉外部绘图或进入工作，旧私聊服务任务停止，重开不复活',async t=>{
+  for (const [key,value] of [['workModeEnabled',true],['imageEnabled',false],['imageModel','other']]) {
+    const {f,late,save}=pendingPaint(t)
+    const old=f.brain.config[key]
+    await f.receive()
+    const drawing=f.ask()
+    save({[key]:value})
+    save({[key]:old})
+    assert.equal(f.calls[0].signal.aborted,true)
+    late.resolve(image())
+    assert.match(await drawing,/stopped/)
+    assert.equal(f.run('paintings.list').total,0)
+    assert.equal(f.calls.length,1)
+  }
+})
+
+test('配置切换保留手动画稿的原型号，关闭服务、取消凭据或换地址立即中止',async t=>{
+  for (const mode of ['model','work','key','disable','endpoint','engine']) {
+    const stopped=mode!=='model' && mode!=='work'
+    const {f,late,save}=pendingPaint(t,{imageProtocol:stopped?'dashscope':'openai'})
+    await f.receive()
+    assert.equal(f.brain.jotIdea(sid,{kind:'draft',text:idea.prompt,title:idea.title}),'saved')
+    f.brain.endTurn(sid)
+    const [{id}]=f.run('drafts.list').items
+    const {draft,configToken}=f.run('drafts.get',{id})
+    const input={draftId:id,expectedVersion:draft.version,configToken,confirmed:true,requestId:randomUUID()}
+    assert.equal(f.run('paint.start',input).job.state,'running')
+    if (mode==='key') f.brain.saveSecret('image','')
+    if (mode==='disable') save({imageEnabled:false})
+    if (mode==='endpoint') save({imageApiEndpoint:'https://other.example.com/v1'})
+    if (mode==='engine') save({engineEnabled:false})
+    if (mode==='model') save({imageModel:'other'})
+    if (mode==='work') save({workModeEnabled:true})
+    late.resolve(stopped?Response.json({output:{task_id:'late_task'}}):image())
+    const job=await settled(f)
+    assert.equal(f.calls[0].signal.aborted,stopped,mode)
+    assert.equal(job.state,stopped?'cancelled':'succeeded',mode)
+    assert.deepEqual(f.run('paint.start',input).job,job)
+    assert.deepEqual(f.calls.map(call=>call.method),['POST'])
+    assert.equal(f.run('paintings.list').total,stopped?0:1)
+  }
+})
+
+for (const target of ['config','secret']) test('配置切换提交失败不误取消仍获授权的在途原图 '+target,async t=>{
+  const {f,late,save}=pendingPaint(t)
+  await f.receive()
+  const drawing=f.ask()
+  f.brain.store.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE test_parent(id INTEGER PRIMARY KEY);
+    CREATE TABLE test_child(id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER refuse_commit AFTER ${target==='config'
+      ? "INSERT ON audit_log WHEN NEW.op='config_change'"
+      : "UPDATE ON meta WHEN NEW.key='studio:approval-revision'"}
+      BEGIN INSERT INTO test_child VALUES (2); END`)
+  if (target==='config') assert.throws(()=>save({imageEnabled:false}),/config-save-failed/)
+  else assert.throws(()=>f.brain.saveSecret('image','synthetic-rotation'),/FOREIGN KEY/)
+  late.resolve(image())
+  assert.match(await drawing,/Original artwork saved/)
+  assert.equal(f.calls.length,1)
 })

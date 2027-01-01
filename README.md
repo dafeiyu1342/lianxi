@@ -20,6 +20,19 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 让 DSH 的 AI 安装
+
+先让 AI 用 `plugin_manager` 的 `list_bundles` 核对是否已经装过。确认安装范围后，将下面的 JSON 作为工具参数。复制时保留完整提交号和 `&path:/panel`。
+
+```json
+{
+  "action": "install_bundle",
+  "target": "git+https://github.com/dafeiyu1342/lianxi.git#4c74c8e9d29c57f3792d4bd35974fd87230a0a28&path:/panel"
+}
+```
+
+这是 Git 仓库的子目录安装地址。`@local/lianxi-panel` 是安装后的包名，在 npm 按名字搜索可能返回 404。`index.json` 供市场读取，不能作为安装包。已安装的服务升级前请[停机备份](docs/INSTALL.md#6-升级备份回滚)。[查看安装结果和排查方法](docs/INSTALL.md#ai-安装与核对)
+
 ## 这次更新了什么
 
 **每人一份全局档案。** 打开「此刻 → 档案册」，最先看到的是「我的档案」。同一个 QQ 换窗口仍归在一起。如果这个 QQ 也是你的，在「管理来源」里把它归到「我的档案」。项目按名称查看，单件反思按时间集中展示。普通聊天记忆仍遵守原有可见范围。

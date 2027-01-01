@@ -10,8 +10,8 @@
   - 综合能力与画室已合入主分支。1.3 → 1.4.0-preview.3 在两个 Node 版本完成[隔离升级和完整回退](INSTALL.md#6-升级备份回滚)。验收范围截至候选版，未停机或切换线上。
 - [x] **P0-2：`feat/lianxi-notes-studio`（本子/画室/本地画师）收尾、内嵌同步与合入** — [设计提示词](design/ROADMAP-PROMPTS.md#2-p0-2featlianxi-notes-studio-收尾内嵌同步与合入)
   - `brain.drawOwn` 和内嵌画笔已接通，工作室测试通过原稿确认、重启、并发与旧资料隔离回归。真实服务商质量另验。
-- [ ] **P0-3：授权测试账号网页 / QQ 真实入站与主动联系送达回执闭环验收** — [设计提示词](design/ROADMAP-PROMPTS.md#3-p0-3授权测试账号网页--qq-真实入站与主动联系送达回执闭环验收)
-  - [1.6.0-preview.3](design/PREVIEW-1.6.0-3.md) 已在独立 DSH 网页复核收件、忙后复查、取消、工作模式和刷新防重。旧 QQ 适配器会漏传发送前的最终正文，需使用配套副本。此前的单条私聊观察与本轮验收分开，群测暂缓。见[分通道记录](design/LIVE-ACCEPTANCE-CHECKLIST.md)。
+- [x] **P0-3：授权测试账号网页 / QQ 私聊真实入站、主动联系与回执核对** — [设计提示词](design/ROADMAP-PROMPTS.md#3-p0-3授权测试账号网页--qq-真实入站与主动联系送达回执闭环验收)
+  - [1.6.0-preview.3](design/PREVIEW-1.6.0-3.md) 已核对原生网页收件、自然问候、忙后复查、取消、防重和授权私聊。真实 QQ 的测试句、定向提醒各一条，网关受理，按编号复核通过，收件人确认看到。设备未提供独立送达回执。群聊实测按约定暂缓，见[分通道记录](design/LIVE-ACCEPTANCE-CHECKLIST.md)。
 
 ## P1（近期推进）
 
@@ -37,7 +37,7 @@
 - [x] **P1-5：待办事项（`affairs`）与主动联系承诺（`outreach.reconcile -> loop.setPromised`）边界梳理与可选联动** — [设计提示词](design/ROADMAP-PROMPTS.md#5-p1-5affairs-与主动联系承诺边界梳理与可选联动)
   - 保持两类记录独立，未增加主动轻问。可核对的同一原件办完或取消时只撤销未发提醒，重新打开事项不会恢复旧提醒。
 - [ ] **P1-6：真实外部模型质量/成本采样、跨天长期实机运行（soak）与 `scars`/`detours` 常数校准** — [设计提示词](design/ROADMAP-PROMPTS.md#6-p1-6真实外部模型质量成本采样长期-soak-与常数校准)
-  - 本轮[模型采样](design/PREVIEW-1.6.0-3.md)含 20 次完整输出测量和 2 次辅助判读。已核对订阅用量表，服务未提供逐笔费用。已在两组 120 个虚拟日记录疤痕、绕路和新捷径，完成独立恢复和备份逐槽复验。保留原参数，多日实机表现及逐笔费用单列，见[稳定性记录](design/EVAL-AND-SOAK-REPORT.md)。
+  - [真实通道采样](design/PREVIEW-1.6.0-3.md) 区分超时、截断和本地参数失败。已有 21 次完整用量、公开单价折算和订阅表核对，服务未给逐笔账单。发布代码 120 个虚拟日及三槽还原通过，保留原参数。真实时钟与费用边界见[稳定性记录](design/EVAL-AND-SOAK-REPORT.md)。
 - [x] **P1-7：Agent 轻量换位思考认知提示（来源 `engine/docs/gap-analysis.md`）** — [设计提示词](design/ROADMAP-PROMPTS.md#7-p1-7agent-轻量换位思考认知提示)
   - 默认关闭，所有者可在「设置 → 日常节律」切换。[八题对照和代理盲审](design/LOCAL-PROMPT-REVIEW.md)已完成，切题表现有波动，不能保证某个模型的回复质量。
 - [x] **P1-8：多功能分支合入后的分支与文档口径归整** — [设计提示词](design/ROADMAP-PROMPTS.md#8-p1-8多功能分支合入后的分支与文档口径归整)

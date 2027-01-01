@@ -176,6 +176,25 @@ https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json
 
 本版索引固定到 [`4c74c8e9` 的 panel 目录](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)。旧版 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 继续使用原固定提交。若已试装过同版本的早期候选，请用新包重装并重新加载插件。
 
+### AI 安装与核对
+
+`plugin_manager` 的 `install_bundle` 接受安装目标，可以用固定提交的 Git 子目录，也可以用安装机器上的本地包绝对路径。先 `list_bundles`，再确认操作对应的是正确的配置。安装会影响共享该配置的会话。
+
+```json
+{
+  "action": "install_bundle",
+  "target": "git+https://github.com/dafeiyu1342/lianxi.git#4c74c8e9d29c57f3792d4bd35974fd87230a0a28&path:/panel"
+}
+```
+
+- 网页中的仓库浏览链接、包名、市场索引和可安装的软件包用途不同。不要把 `index.json`、仓库根目录、`tree/提交号/panel` 网页或整个源码 ZIP 传给安装器。不要把预览版号直接当作 Git 提交。
+- 无法解析 Git 提交时，核对地址里是否保留 `#` 后的完整提交和 `&path:/panel`。在终端使用时要给整个地址加引号。再核对安装环境的 Git、pnpm 及 GitHub 网络访问。安装器可能需要下载几十 MB。
+- 离线使用面板包时，把 `target` 换成安装机实际可见的 `.tgz` 绝对路径。其他机器看不到聊天里的附件路径。如果拿到组合包，先解压，选择文件名以 `local-lianxi-panel-` 开头的包。
+- 返回 `application: applied` 后再调用 `list_bundles`，核对包名、版本和启用状态。其他结果按返回的 `nextStep` 处理。等待超时先查安装清单，避免重复提交。无需修改版本限制或添加无关权限。
+
+在两个空白 web 配置分别调用 DSH 0.4.0-rc.1 的安装服务，完整 Git 地址和本地面板包都返回 `applied`。前者在受测网络上约 132 秒，后者约 2.4 秒。两种方式都用 `list_bundles` 核实了版本、目录和内嵌引擎，随后分别通过 13 步隔离自检。安装耗时随网络、缓存和机器变化。
+
+
 ### 装完后怎么确认
 
 首次安装后，所有者可跳过告知、用默认档案、改名或逐项留空。可从设置重开新手指导。之后在「此刻 → 档案册 → 自我档案」管理文字和自定义形象，支持本地图片与视频。旧档案与授权保留，不以新默认值覆盖旧资料。

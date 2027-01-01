@@ -26,7 +26,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { EngineHost, modelFailureCode } from './engine.js'
+import { EngineHost, modelFailureCode, userSkillRoot } from './engine.js'
 import { StatusWatcher, sseFrame } from './watch.js'
 import { createNerve } from './nerve.js'
 import { groupSessionFallback } from './onebot.js'
@@ -36,13 +36,14 @@ import { registerSelfState } from './self-state.js'
 import { registerWebSearch } from './web-search.js'
 import { registerMemoryVault } from './memory-vault.js'
 import { registerProfiles } from './profiles.js'
-import { registerSkillEvolution } from './skill-evolution.js'
+import { registerSkillEvolution, watchSkillPublication } from './skill-evolution.js'
 import { registerJot } from './jot.js'
 import { registerDraw } from './draw.js'
 import { registerPaint } from './paint.js'
 import { studioAction, paintingResource } from './studio.js'
 import { CLIPS, clipName } from './portrait/clips.js'
 import { portraitPoster, portraitVideo } from './portrait-video.js'
+import { MAX_POSTER_BYTES, MAX_VIDEO_BYTES } from './custom-portrait.js'
 
 export { SECTION_NAME }
 export { registerOneBotTransport } from './nerve-delivery.js'
@@ -84,6 +85,9 @@ const integerRange = (min, max) => value =>
   Number.isInteger(value) && value >= min && value <= max ? null : `必须是 ${min}~${max} 的整数`
 const textLimit = max => value =>
   typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? null : `文本最长 ${max} 个字符，不能含控制字符`
+function companionNameError(value, config, engine) {
+  return engine.companionNames?.validCompanionName(value) ? null : '名称最多 24 个字，不能含指令、网址、密钥或特殊符号'
+}
 
 function timezoneError(value) {
   if (value === null) return null // 跟随系统时区
@@ -164,6 +168,7 @@ const AUX_RULES = {
 const OWNER_RULES = {
   ...AUX_RULES,
   ...MODEL_RULES,
+  companionName: companionNameError,
   modelJudgeEnabled: booleanError,
   parallelJudgeEnabled: booleanError,
   perspectiveHintEnabled: booleanError,
@@ -194,7 +199,7 @@ const OWNER_RULES = {
   imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
   imageProtocol: v => ['openai', 'dashscope'].includes(v) ? null : '画图协议只能是 openai / dashscope',
   searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
-  imageApiEndpoint: endpointError,
+  imageApiEndpoint: value => endpointError(value) || (/[\\?#]/u.test(value) ? '绘图地址不能带查询参数、锚点或反斜线' : null),
   searchApiEndpoint: endpointError,
   imageModel: textLimit(100),
   embedMode: v => ['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off',
@@ -396,6 +401,43 @@ function readJsonBody(req, limit = 1024 * 1024) {
   })
 }
 
+// 已知长度的文件只分配一份缓冲，分块上传按需扩容。拒绝请求时立即释放已读字节。
+function readRawBody(req, limit, signal) {
+  return new Promise((resolve, reject) => {
+    const header = req.headers['content-length']
+    const expected = header === undefined ? null : Number(header)
+    if (expected > limit) return reject(new Error('too-large'))
+    if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0)) return reject(new Error('invalid-length'))
+    let data = Buffer.alloc(0), size = 0
+    const abort = () => finish(new Error('aborted'))
+    function finish(error) {
+      if (!data) return
+      signal?.removeEventListener('abort', abort)
+      if (error) reject(error)
+      else resolve(data.subarray(0, size))
+      data = null
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    req.on('aborted', abort)
+    req.on('error', finish)
+    req.on('data', chunk => {
+      if (!data) return
+      const end = size + chunk.length
+      if (end > limit) return finish(new Error('too-large'))
+      if (expected !== null && end > expected) return finish(new Error('invalid-length'))
+      if (end > data.length) {
+        const capacity = expected === null ? Math.min(limit, Math.max(end, data.length * 2, 65536)) : expected
+        const next = Buffer.alloc(capacity)
+        data.copy(next, 0, 0, size)
+        data = next
+      }
+      data.set(chunk, size)
+      size = end
+    })
+    req.on('end', () => finish(expected !== null && size !== expected ? new Error('invalid-length') : null))
+  })
+}
+
 /** 往 Node ServerResponse 写 JSON（handler 用；content-length 按字节算，中文不截断）。 */
 function sendJson(res, status, body) {
   const buf = Buffer.from(JSON.stringify(body), 'utf8')
@@ -438,6 +480,7 @@ function statusForPeer(status, peer, req) {
   delete out.affairs
   delete out.studio
   delete out.selfProfileSetup
+  delete out.customPortraits
   delete out.skillRevision
   delete out.modelCatalogRevision
   delete out.opsHealth
@@ -488,18 +531,27 @@ const EVOLUTION_CODES = {
 export async function apply(ctx, config) {
   const engine = new EngineHost({
     engineRoot: config.engineRoot || undefined,
+    hostSkillRoot:userSkillRoot(),
     dataRoot: config.dataRoot || undefined,
     hostLlm: ctx.llm || null,
   })
 
   // 引擎加载失败不是致命错误：面板照常打开，只是每块都显示「引擎未加载」。
   await engine.start(ctx.get?.('appReady'))
+  // 后续路由或工具登记可能中断，须先把写锁和心跳的清理交给宿主。
+  try {
+    ctx.effect(() => () => engine.stop(), 'lianxi-panel: 引擎生命周期')
+  } catch (error) {
+    engine.stop()
+    throw error
+  }
   if (engine.error !== null) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
 
   // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
   const stateTools = new Set()
+  const drawingTools = {imageEnabled:new Set(),localDrawingEnabled:new Set()}
   function attachTool(scope,setting,register) {
     if (!engine.brain) return
     let dispose = null
@@ -508,7 +560,9 @@ export async function apply(ctx, config) {
         if (engine.brain?.config?.engineEnabled && engine.brain.config[setting] &&
             (setting!=='imageEnabled' || engine.brain.imageReady?.()===true)) {
           dispose ??= register(scope,engine.brain)
+          if (typeof dispose==='function') drawingTools[setting]?.add(refresh)
         } else {
+          drawingTools[setting]?.delete(refresh)
           dispose?.()
           dispose = null
         }
@@ -517,7 +571,7 @@ export async function apply(ctx, config) {
     scope.effect(() => {
       stateTools.add(refresh)
       refresh()
-      return () => { stateTools.delete(refresh); dispose?.() }
+      return () => { stateTools.delete(refresh); drawingTools[setting]?.delete(refresh); dispose?.() }
     },'lianxi-panel: '+setting)
   }
   function attachState(scope) {
@@ -529,6 +583,7 @@ export async function apply(ctx, config) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['tools'],attachState)
   else attachState(ctx)
+  watchSkillPublication(ctx,engine.brain?.skillEvolution)
 
   // 群聊只展示搜索工具。限制属于具体 agent 实例，面板卸载时该实例可能仍在运行。
   if (engine.brain !== null && typeof ctx.on === 'function') {
@@ -582,7 +637,7 @@ export async function apply(ctx, config) {
     try {
       section = createSection({ cognition: engine.brain.cognition, logger: ctx.logger,
         config: engine.brain.config, skillHint:engine.brain.skillHint, profileHint:engine.brain.profileHint,
-        continuityHint:engine.brain.continuityHint,
+        companionHint:engine.brain.companionHint, continuityHint:engine.brain.continuityHint,
         creationQuery:engine.brain.creationQuery, creationHint:engine.brain.creationHint })
       const dispose = section.register(ctx)
       if (dispose) ctx.effect(() => dispose, 'lianxi-panel: 鲢汐此刻')
@@ -612,6 +667,10 @@ export async function apply(ctx, config) {
   const catalogs = new Set()
   function readStatus() {
     const status = engine.status()
+    if (status?.tools?.image) {
+      status.tools.image.registered=drawingTools.imageEnabled.size>0
+      status.tools.image.localRegistered=drawingTools.localDrawingEnabled.size>0
+    }
     return status && { ...status, modelCatalogRevision }
   }
   const watcher = new StatusWatcher({
@@ -619,6 +678,14 @@ export async function apply(ctx, config) {
     intervalMs: 1000,
     coalesce: true,
   })
+  const streams = new Set()
+  let catalogTimer
+  ctx.effect(() => () => {
+    clearTimeout(catalogTimer)
+    for (const finish of catalogs) finish('cancelled')
+    for (const finish of streams) finish()
+    watcher.stop()
+  }, 'lianxi-panel: 状态观察者')
   watcher.start(engine.brain?.bus)
   let imageCatalog
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
@@ -629,27 +696,19 @@ export async function apply(ctx, config) {
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
   }
   // 目录变化只通知版本，禁止在宿主事件里发起模型发现。
-  if (typeof ctx.on === 'function') ctx.effect(() => {
-    let timer
+  if (typeof ctx.on === 'function') {
     const changed = provider => {
       modelCatalogRevision++
       engine.brain?.auxCatalogChanged?.(provider)
       for (const finish of catalogs) finish('stale')
-      clearTimeout(timer)
-      timer = setTimeout(() => publishChange('models'), 80)
-      timer.unref?.()
+      clearTimeout(catalogTimer)
+      catalogTimer = setTimeout(() => publishChange('models'), 80)
+      catalogTimer.unref?.()
     }
-    const routes = ctx.on('llm/adapters-updated', changed)
-    const models = ctx.on('llm/models-updated', changed)
-    return () => { clearTimeout(timer); routes?.(); models?.() }
-  }, 'lianxi-panel: 宿主模型目录')
-  // 插件卸载时停掉采样器。
-  const streams = new Set()
-  ctx.effect(() => () => {
-    for (const finish of catalogs) finish('cancelled')
-    for (const finish of streams) finish()
-    watcher.stop()
-  }, 'lianxi-panel: 状态观察者')
+    for (const event of ['llm/adapters-updated','llm/models-updated']) {
+      ctx.effect(() => ctx.on(event,changed), 'lianxi-panel: 宿主模型目录')
+    }
+  }
 
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/studio',auth:'required',
@@ -722,7 +781,9 @@ export async function apply(ctx, config) {
       if (status === null) {
         return json({ ok:false, reason:'engine-unavailable' }, 503)
       }
-      return json({ ok: true, status: jsonSafe(status) })
+      const response = json({ ok: true, status: jsonSafe(status) })
+      response.headers.set('cache-control', 'private, no-store')
+      return response
     },
   }), 'lianxi-panel: 状态路由')
 
@@ -792,6 +853,7 @@ export async function apply(ctx, config) {
         if (current !== null && !send(sseFrame({ type:'status', status:jsonSafe(statusForPeer(current,peer,req)) }))) return
         unsubscribe = watcher.subscribe((status, reason) => {
           if ((reason==='profiles' || reason==='models') && !owner(peer)) return
+          if (reason === 'custom-portraits' && (!owner(peer) || !sameOrigin(req))) return
           try { send(sseFrame({type:'status',reason,status:jsonSafe(statusForPeer(status,peer,req))})) }
           catch { finish() }
         }, current)
@@ -1071,7 +1133,8 @@ export async function apply(ctx, config) {
           engine.fetchImageModels({signal:AbortSignal.any([signal,catalog.signal])}),result=>{
           if (engine.configRevision!==configRevision) return sendJson(res,409,{ok:false,reason:'stale'})
           if (!result.ok) return sendJson(res,200,{ok:false,configRevision,reason:'fetch-models-failed',errorCode:modelFailureCode(result)})
-          return sendJson(res,200,{ok:true,configRevision,models:result.models,count:result.models.length})
+          return sendJson(res,200,{ok:true,configRevision,models:result.models,count:result.models.length,
+            ...(result.useV1 ? {useV1:true} : {})})
         })
       } finally { if (imageCatalog===catalog) imageCatalog=null }
     }),
@@ -1361,6 +1424,119 @@ export async function apply(ctx, config) {
     }), 'lianxi-panel: 立绘短片 ' + id)
   }
 
+  // 自定义素材跟随宿主所有者。读完请求体后再核对权限和版本，检查与落盘间不让出执行权。
+  function changePortrait(req, res, peer, revision, change) {
+    const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+    if (!owner(peer) || !sameOrigin(req) || req.aborted) return fail(403, 'forbidden')
+    const store = engine.customPortraits
+    if (!store) return fail(503, 'unsupported')
+    const current = store.revision
+    if (!current) return fail(500, 'storage-error')
+    if (revision !== undefined) {
+      if (!Number.isSafeInteger(revision) || revision < 1) return fail(400, 'invalid-input')
+      if (revision !== current) return fail(409, 'stale')
+    }
+    let result
+    try { result = change(store) }
+    catch { return fail(500, 'storage-error') }
+    if (!result.ok) {
+      const code = result.reason === 'too-large' ? 413 : result.reason === 'unsupported-media' ? 415
+        : result.reason === 'limit' || result.reason === 'stale' ? 409 : result.reason === 'not-found' ? 404 : 400
+      return sendJson(res, code, result)
+    }
+    if (store.revision !== current) publishChange('custom-portraits')
+    return sendJson(res, 200, result)
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      if (req.method === 'GET') {
+        const result = engine.customPortraits?.list()
+        if (!result) return fail(503, 'unsupported')
+        return sendJson(res, result.ok ? 200 : 500, result)
+      }
+      if (req.method !== 'POST') return fail(405, 'method-not-allowed')
+      if (!jsonAction(req)) return fail(415, 'json-required')
+      let body
+      try { body = await readJsonBody(req, 8192) }
+      catch (err) { return fail(err?.message === 'too-large' ? 413 : 400, 'invalid-input') }
+      if (!body || !Object.hasOwn(body, 'id')) return fail(400, 'invalid-input')
+      const { action, id, revision } = body
+      const keys = ['action', 'id', 'revision']
+      if (action === 'bind') keys.push('slot')
+      if (action === 'rename') keys.push('name')
+      if (action === 'delete') keys.push('confirmed')
+      if (Object.keys(body).some(key => !keys.includes(key))) return fail(400, 'invalid-input')
+      return changePortrait(req, res, peer, revision, store => {
+        if (action === 'select') return store.select(id)
+        if (action === 'bind') return store.bind(body.slot, id)
+        if (action === 'avatar') return store.setAvatar(id)
+        if (action === 'rename') return store.rename(id, body.name)
+        if (action === 'delete' && body.confirmed === true) return store.remove(id)
+        return { ok: false, reason: 'invalid-input' }
+      })
+    },
+  }), 'lianxi-panel: 自定义形象管理路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits/upload`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const fail = (status, reason) => sendJson(res, status, { ok: false, reason })
+      if (req.method !== 'POST') return fail(405, 'method-not-allowed')
+      if (!owner(peer) || !sameOrigin(req)) return fail(403, 'forbidden')
+      let params
+      try { params = new URL(req.url, 'http://127.0.0.1').searchParams }
+      catch { return fail(400, 'invalid-input') }
+      const poster = params.get('role') === 'poster'
+      const keys = poster ? ['role', 'id', 'revision'] : ['name', 'slot', 'activate', 'avatar', 'revision']
+      if (params.size > keys.length || [...params.keys()].some(key => !keys.includes(key) || params.getAll(key).length !== 1) ||
+          ['activate', 'avatar'].some(key => params.has(key) && !/^[01]$/.test(params.get(key))) ||
+          (params.has('revision') && !/^[1-9]\d*$/.test(params.get('revision')))) return fail(400, 'invalid-input')
+      const revision = params.has('revision') ? Number(params.get('revision')) : undefined
+      const limit = poster ? MAX_POSTER_BYTES : MAX_VIDEO_BYTES
+      let bytes
+      try { bytes = await readRawBody(req, limit, peer.signal) }
+      catch (err) {
+        if (!owner(peer)) return fail(403, 'forbidden')
+        return err.message === 'too-large' ? fail(413, 'too-large') : fail(400, 'invalid-input')
+      }
+      return changePortrait(req, res, peer, revision, store => poster
+        ? store.setPoster(params.get('id'), bytes)
+        : store.upload({
+          bytes, name: params.has('name') ? params.get('name') : undefined, bindSlot: params.get('slot'),
+          activate: params.get('activate') === '1', setAvatar: params.get('avatar') === '1',
+        }))
+    },
+  }), 'lianxi-panel: 自定义形象上传路由')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: `${API_BASE}/custom-portraits/media`,
+    auth: 'required',
+    resource: async (request, peer) => {
+      const allowed = () => owner(peer) && sameOrigin(request) && !request.signal?.aborted
+      if (!allowed()) return json({ ok: false, reason: 'forbidden' }, 403)
+      const store = engine.customPortraits
+      if (!store) return json({ ok: false, reason: 'unsupported' }, 503)
+      let params
+      try { params = new URL(request.url, 'http://127.0.0.1').searchParams }
+      catch { return json({ ok: false, reason: 'invalid-id' }, 400) }
+      if (params.getAll('id').length !== 1) return json({ ok: false, reason: 'invalid-id' }, 400)
+      if (params.getAll('poster').length > 1 || (params.has('poster') && params.get('poster') !== '1')) {
+        return json({ ok: false, reason: 'invalid-poster' }, 400)
+      }
+      const response = await store.serveMedia(request, params.get('id'), params.has('poster'))
+      return allowed() ? response : json({ ok: false, reason: 'forbidden' }, 403)
+    },
+  }), 'lianxi-panel: 自定义形象媒体路由')
+
   // 立绘原图（只读）：同源鉴权，按稳定的白名单编号读取包内原图。
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -1409,9 +1585,6 @@ export async function apply(ctx, config) {
       }
     },
   }), 'lianxi-panel: 立绘图片路由')
-
-  // 引擎跟着插件一起活：插件卸载时停掉它自己那颗心跳。
-  ctx.effect(() => () => engine.stop(), 'lianxi-panel: 引擎生命周期')
 }
 
 // 配置和保存模型共用唯一写入口。只有字段、取值和宿主身份全部通过后才触碰磁盘。
@@ -1430,8 +1603,8 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   const auxiliary = keys.some(key=>Object.hasOwn(AUX_RULES,key))
   if (auxiliary && (!keys.every(key=>Object.hasOwn(AUX_RULES,key)) || modelOnly)) return fail(400,'bad-patch')
   if ((auxiliary || Object.hasOwn(body,'configRevision')) && !modelOnly) {
-    const imageModel=keys.length===1 && keys[0]==='imageModel'
-    if (!auxiliary && !imageModel && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
+    const drawing=keys.every(key=>['imageModel','imageApiEndpoint','imageProtocol'].includes(key))
+    if (!auxiliary && !drawing && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
     if (body.configRevision!==engine.configRevision) return fail(409,'stale',{configRevision:engine.configRevision})
   }
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES
@@ -1444,7 +1617,7 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   const invalid = []
   for (const key of keys) {
     const value = patch[key]
-    const message = rules[key](value, engine.brain.config)
+    const message = rules[key](value, engine.brain.config, engine)
     if (message) invalid.push({ field: key, message })
     else clean[key] = key === 'bucketShares' ? mergedShares(value, engine.brain.config.bucketShares) : value
   }

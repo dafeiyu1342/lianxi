@@ -24,7 +24,7 @@ export function renderPerspectiveHint({enabled=false,workMode=false}={}) {
  * @param {object} [options.config]
  * @param {(windowId:string, onOffer?:Function)=>string} [options.skillHint]
  */
-export function createSection({ cognition = null, logger = null, config, skillHint, profileHint, continuityHint, creationQuery, creationHint } = {}) {
+export function createSection({ cognition = null, logger = null, config, skillHint, profileHint, companionHint, continuityHint, creationQuery, creationHint } = {}) {
   const said = new Map()
   const brief = typeof cognition?.renderBrief === 'function'
   const activeRegistrations = []
@@ -110,8 +110,10 @@ export function createSection({ cognition = null, logger = null, config, skillHi
         const sections=[]
         if (mem) sections.push('Memory\n' + mem)
         if (mood) sections.push('Mood\n' + mood)
-        if (currentRequest && !archive && continuityHint && currentEntry.turnSignal && currentEntry.frame===frame) {
-          const hint=continuityHint(windowId,excludeId,onOffer)
+        if (currentRequest && !archive && currentEntry.turnSignal && currentEntry.frame===frame) {
+          const name=companionHint?.(windowId,excludeId)
+          if (name) sections.push(name)
+          const hint=continuityHint?.(windowId,excludeId,onOffer)
           if (hint) sections.push(hint)
         }
         if (!archive && config?.selfEvolutionEnabled===true && skillHint) {

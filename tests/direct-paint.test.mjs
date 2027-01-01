@@ -5,10 +5,13 @@ import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createBrain} from '../engine/src/core/brain.js'
+import * as configModule from '../engine/src/core/config.js'
+import {EngineHost} from '../panel/src/engine.js'
 import * as route from '../engine/src/core/nerve-route.js'
 import {createNerve} from '../panel/src/nerve.js'
 import {registerPaint} from '../panel/src/paint.js'
 import {registerJot} from '../panel/src/jot.js'
+import {RENDER_LIMIT_MS} from '../engine/src/artist/paint.js'
 
 const png=readFileSync(new URL('../assets/icon-180.png',import.meta.url))
 const image=()=>Response.json({data:[{b64_json:png.toString('base64')}]})
@@ -26,7 +29,7 @@ function fixture(t,respond=image,options={}) {
   }))
   const calls=[]
   const open=()=>createBrain({dataRoot,now:()=>at,paintFetch(url,init){
-    calls.push({url,body:JSON.parse(init.body),signal:init.signal})
+    calls.push({url,method:init.method,body:init.method==='GET'?undefined:JSON.parse(init.body),signal:init.signal})
     return respond(url,init)
   },chatFetch:()=>assert.fail('unexpected text model request')})
   let brain=open()
@@ -199,6 +202,78 @@ test('服务与本地工具同轮只取一幅，等待期间锁住其他窗口�
   assert.equal(f.calls.length,1)
 })
 
+test('将聊天接口误填成绘图接口时不注册、不发请求，提示核对地址',async t=>{
+  for (const [imageProtocol,tail] of [['openai','/v1/chat/completions'],['openai','/v1/responses'],
+    ['openai','/v1/models'],['dashscope','/compatible-mode/v1/'],['dashscope','/api/v1/services/aigc/multimodal-generation/generation']]) {
+    const f=fixture(t,image,{imageProtocol,imageApiEndpoint:'https://art.example.com'+tail})
+    const info=f.brain.status().tools.image
+    assert.equal(info.configured,false,tail)
+    assert.equal(info.lastIssue,'endpoint')
+    await f.receive()
+    assert.equal(await f.ask(),'Unavailable')
+    assert.equal(f.calls.length,0)
+  }
+})
+
+test('网关超时后保留结果未明，重启和换消息都不能自动重付',async t=>{
+  const nested={error:{code:'504',message:'gateway timeout'}}
+  for (const [status,body,imageProtocol] of [
+    [408],[502],[504],[200,nested],[200,{data:[nested]}],[200,nested,'dashscope'],
+    [200,{error:{code:'gateway_timeout'}}],[500,nested],[500,nested,'dashscope'],
+  ]) {
+    const f=fixture(t,()=>body?Response.json(body,{status}):new Response('PRIVATE_UPSTREAM',{status}),
+      {localDrawingEnabled:false,...(imageProtocol?{imageProtocol}:{})})
+    await f.receive()
+    assert.match(await f.ask(),/unknown/i)
+    const job=f.run('drafts.list').latest
+    assert.equal(job.state,'unknown')
+    assert.equal(job.issue,status===502?'upstream':'timeout')
+    f.restart()
+    assert.deepEqual(f.run('paint.status',{requestId:job.requestId}).job,job)
+    await f.receive('那张画怎么样了')
+    assert.equal(await f.brain.paintOwn(sid,idea),'recent')
+    assert.equal(f.calls.length,1)
+  }
+})
+
+test('万相返回任务取消和错误码时，仍按同一任务停止，不补画',async t=>{
+  for (const at of ['submit','poll']) {
+    const f=fixture(t,(_,init)=>Response.json(init.method==='POST' && at==='poll'
+      ? {output:{task_id:'A',task_status:'PENDING'}}
+      : {code:'TaskCanceled',output:{task_id:'A',task_status:'CANCELED'}}),{imageProtocol:'dashscope'})
+    await f.receive()
+    assert.match(await f.ask(),/stopped/i)
+    assert.equal(f.run('drafts.list').latest.state,'cancelled')
+    assert.equal(f.run('paintings.list').total,0)
+    assert.deepEqual(f.calls.map(c=>c.method),at==='submit'?['POST']:['POST','GET'])
+  }
+})
+
+test('只存固定错误分类。确认拒绝、鉴权和不支持的参数不会被本地画笔绕过',async t=>{
+  for (const [status,code,issue,local] of [
+    [401,'InvalidApiKey','auth',false], [403,'Forbidden','access',false],
+    [403,'insufficient_quota','quota',true], [429,'rate_limit_exceeded','rate_limit',true],
+    [400,'invalid_size','size',false], [400,'content_policy_violation','policy',false],
+    [422,'InvalidParameter','invalid_request',false], [404,'ModelNotFound','model',true],
+    [200,401,'auth',false], [200,'403','access',false],
+    [404,'NotFound','endpoint',true], [200,'DataInspectionFailed','policy',false],
+  ]) {
+    const f=fixture(t,()=>Response.json({error:{code,message:'PRIVATE_UPSTREAM'}},{status}))
+    await f.receive()
+    const reply=await f.ask()
+    const job=f.run('drafts.list').latest
+    assert.equal(job.issue,issue,code)
+    assert.equal(job.state,'failed')
+    assert.equal(!!job.fallbackPaintingId,local,code)
+    assert.equal(f.brain.status().tools.image.lastIssue,issue)
+    assert.doesNotMatch(JSON.stringify([job,reply,f.brain.status().tools.image]),/PRIVATE_UPSTREAM|synthetic-service-only/)
+    f.brain.saveSecret('image','new-test-credential')
+    assert.equal(f.brain.status().tools.image.lastIssue,undefined)
+    assert.equal(f.run('drafts.list').latest.issue,issue)
+    assert.equal(f.calls.length,1)
+  }
+})
+
 test('失联后保持未知，不能通过同一回合、旧编号和手动画稿入口重发',async t=>{
   const f=fixture(t,async()=>{throw Error('synthetic disconnect')},{localDrawingEnabled:false})
   const eventId=randomUUID()
@@ -349,7 +424,7 @@ function settled(f) {
       clearTimeout(timer)
       resolve(job)
     })
-    const timer=setTimeout(()=>{stop();reject(Error('painting did not settle'))},15000)
+    const timer=setTimeout(()=>{stop();reject(Error('painting did not settle'))},RENDER_LIMIT_MS+5000)
   })
 }
 
@@ -432,6 +507,43 @@ test('手动画稿共享一张本地补画回执，旧请求重放不重绘，�
   assert.equal(f.run('drafts.get',{id}).latest.fallbackPaintingId,undefined)
   assert.equal(f.brain.creationHint(sid,question,signal),'')
   assert.equal(f.run('paintings.list').total,0)
+})
+
+test('同一画稿重绘后核对每幅实际成品，原窗之外不可见，删除原稿后不再计数',async t=>{
+  let attempts=0
+  const f=fixture(t,()=>++attempts===1?new Response('quota',{status:429}):image())
+  await f.receive()
+  assert.equal(f.brain.jotIdea(sid,{kind:'draft',text:idea.prompt,title:idea.title}),'saved')
+  f.brain.endTurn(sid)
+  const [{id}]=f.run('drafts.list').items
+  const draw=async()=>{
+    const {draft,configToken}=f.run('drafts.get',{id})
+    const input={draftId:id,expectedVersion:draft.version,configToken,confirmed:true,requestId:randomUUID()}
+    assert.equal(f.run('paint.start',input).job.state,'running')
+    return settled(f)
+  }
+  const count=()=>f.brain.studio.authoredCounts(f.brain.config).paintCount
+  const first=await draw()
+  assert.equal(first.state,'failed')
+  assert.equal(count(),1)
+  f.brain.config.imageEnabled=false
+  assert.equal(count(),1)
+  f.brain.config.imageEnabled=true
+  assert.equal((await draw()).state,'succeeded')
+  f.restart()
+  assert.equal(count(),2)
+  const question='你今天画了什么？'
+  for (const windowId of [sid,'web:other']) {
+    const signal=new AbortController().signal
+    await f.receive(question,{windowId,signal,turnSignal:signal})
+    assert.equal(f.brain.creationHint(windowId,question,signal),windowId===sid?'今天在本私聊完成了2幅画。':'')
+  }
+  f.brain.config.localDrawingEnabled=false
+  assert.equal(count(),1)
+  f.brain.config.localDrawingEnabled=true
+  assert.equal(f.run('notes.remove',{id,expectedVersion:1}).ok,true)
+  assert.equal(count(),0)
+  assert.equal(f.run('paintings.list').total,2)
 })
 
 test('画笔关闭、换服务、原回合结束或工作模式开始后，迟到的失败不能发起补画',async t=>{
@@ -524,4 +636,188 @@ test('同一作品只记录一次画画习惯和一次最终反馈，补画如�
     assert.deepEqual(records.map(r=>[r.success,r.fallback===true]),mode==='cancelled'?[]:[[succeeded,mode==='fallback']],mode)
     assert.equal(f.run('paintings.list').total,succeeded?1:0)
   }
+})
+
+test('取消本轮或结束旧回合立即释放画笔，不阻塞另一私聊',async t=>{
+  for (const cause of ['abort','end']) {
+    const f=fixture(t)
+    const turn=new AbortController(),tool=new AbortController()
+    await f.receive('画湖面',{turnSignal:turn.signal})
+    await f.receive('画江景',{windowId:'web:other'})
+    const drawing=f.brain.drawOwn(sid,local,tool.signal)
+    if (cause==='abort') turn.abort()
+    else f.brain.endTurn(sid)
+    await new Promise(resolve=>setImmediate(resolve))
+    const next=await f.ask(idea,'web:other')
+    assert.equal(await drawing,'unavailable')
+    assert.equal(tool.signal.aborted,false)
+    assert.match(next,/Original artwork saved/)
+    assert.equal(f.run('paintings.list').total,1)
+  }
+})
+
+test('图文和同轮追加的图片不能借用之前的创作权限',async t=>{
+  for (const append of [true,false]) {
+    const f=fixture(t), turnSignal=new AbortController().signal
+    if (append) await f.receive('画一下月亮',{turnSignal})
+    await f.receive(append?'':'看一下这个',{turnSignal,media:{kind:'image'}})
+    assert.equal(f.brain.jotIdea(sid,{kind:'note',text:'月光'}),'unavailable')
+    assert.equal(await f.brain.drawOwn(sid,local),'unavailable')
+    assert.equal(await f.ask(),'Unavailable')
+    assert.equal(f.run('notes.list').total,0)
+    assert.equal(f.run('paintings.list').total,0)
+    assert.equal(f.calls.length,0)
+  }
+})
+
+test('同轮追加纯图会中止仍在等待的绘制，迟到结果不入册',async t=>{
+  const late=Promise.withResolvers()
+  const f=fixture(t,()=>late.promise)
+  const turnSignal=new AbortController().signal
+  await f.receive('画湖面',{turnSignal})
+  const task=f.ask()
+  assert.equal(f.calls.length,1)
+  await f.receive('',{turnSignal,media:{kind:'image'}})
+  assert.equal(f.calls[0].signal.aborted,true)
+  late.resolve(image())
+  assert.match(await task,/stopped/)
+  assert.equal(f.run('paintings.list').total,0)
+})
+
+test('无关的设置修改不改变本地画的原窗署名和本轮展示',async t=>{
+  const f=fixture(t)
+  const host=Object.assign(new EngineHost({dataRoot:f.dataRoot}),{brain:f.brain,configModule})
+  const turn=await f.receive()
+  const drawing=f.brain.drawOwn(sid,local)
+  host.saveConfig({timezone:'Asia/Shanghai'},{actor:'owner'})
+  assert.equal(await drawing,'drawn')
+  host.saveConfig({creativeNotesEnabled:false,imageEnabled:false},{actor:'owner'})
+  const scope={session:sid,turnId:randomUUID(),turn:1,seq:5}
+  f.brain.noteReply('画好啦。',{windowId:sid,eventId:scope.turnId,excludeId:turn.memoryId})
+  await f.brain.endTurn(sid,scope)
+  f.restart()
+  assert.equal(f.brain.studio.authoredCounts(f.brain.config).paintCount,1)
+  assert.equal(f.brain.studio.turnPainting(scope)?.medium,'local')
+  assert.equal(f.brain.studio.turnPainting({...scope,session:'web:other'}),null)
+})
+
+function pendingPaint(t,options={}) {
+  const late=Promise.withResolvers()
+  const f=fixture(t,()=>late.promise,options)
+  const host=new EngineHost({dataRoot:f.dataRoot})
+  Object.assign(host,{brain:f.brain,configModule})
+  return {f,late,save:patch=>host.saveConfig(patch,{actor:'owner'})}
+}
+
+test('配置切换只撤对应授权，原服务图仍能关联原窗完整回执，删除后不可取',async t=>{
+  for (const [patch,medium] of [
+    [{timezone:'Asia/Shanghai'},'service'],[{creativeNotesEnabled:false},'service'],
+    [{localDrawingEnabled:false},'service'],[{museEnabled:false},'service'],[{timezone:'Asia/Shanghai'},'local'],
+  ]) {
+    const {f,late,save}=pendingPaint(t)
+    const turn=await f.receive()
+    const scope={session:sid,turnId:randomUUID(),turn:1,seq:5}
+    const drawing=f.ask()
+    f.advance(4.9)
+    save(patch)
+    late.resolve(medium==='service'?image():new Response('quota',{status:429}))
+    assert.match(await drawing,medium==='service'?/Original artwork saved/:/Local fallback artwork saved/)
+    assert.equal(f.calls.length,1)
+    f.brain.noteReply('画好啦。',{windowId:sid,eventId:scope.turnId,excludeId:turn.memoryId})
+    await f.brain.endTurn(sid,scope)
+    f.restart()
+    const shown=f.brain.studio.turnPainting(scope)
+    assert.equal(shown.medium,medium)
+    assert.equal(f.brain.studio.turnPainting({...scope,session:'web:other'}),null)
+    assert.ok(f.run('paintings.remove',{id:shown.id,expectedVersion:1}).ok)
+    assert.equal(f.brain.studio.turnPainting(scope),null)
+  }
+})
+
+test('配置切换后重新开启本地或自主，旧请求没有补画权限',async t=>{
+  for (const mode of ['local','muse']) {
+    const {f,late,save}=pendingPaint(t)
+    await f.receive()
+    let drawing
+    if (mode==='muse') {
+      f.brain.endTurn(sid)
+      f.brain.loop.tick=()=>({reason:'urge',action:{type:'muse'}})
+      f.advance(21)
+      await f.brain.tickAll()
+      save({museEnabled:false})
+      save({museEnabled:true})
+    } else {
+      drawing=f.ask()
+      save({localDrawingEnabled:false})
+      save({localDrawingEnabled:true})
+    }
+    late.resolve(new Response('quota',{status:429}))
+    await drawing
+    const job=await settled(f)
+    assert.equal(f.calls.length,1)
+    assert.equal(f.calls[0].signal.aborted,mode==='muse')
+    assert.equal(job.state,mode==='muse'?'cancelled':'failed')
+    assert.equal(f.run('paintings.list').total,0)
+  }
+})
+
+test('配置切换中撤掉外部绘图或进入工作，旧私聊服务任务停止，重开不复活',async t=>{
+  for (const [key,value] of [['workModeEnabled',true],['imageEnabled',false],['imageModel','other']]) {
+    const {f,late,save}=pendingPaint(t)
+    const old=f.brain.config[key]
+    await f.receive()
+    const drawing=f.ask()
+    save({[key]:value})
+    save({[key]:old})
+    assert.equal(f.calls[0].signal.aborted,true)
+    late.resolve(image())
+    assert.match(await drawing,/stopped/)
+    assert.equal(f.run('paintings.list').total,0)
+    assert.equal(f.calls.length,1)
+  }
+})
+
+test('配置切换保留手动画稿的原型号，关闭服务、取消凭据或换地址立即中止',async t=>{
+  for (const mode of ['model','work','key','disable','endpoint','engine']) {
+    const stopped=mode!=='model' && mode!=='work'
+    const {f,late,save}=pendingPaint(t,{imageProtocol:stopped?'dashscope':'openai'})
+    await f.receive()
+    assert.equal(f.brain.jotIdea(sid,{kind:'draft',text:idea.prompt,title:idea.title}),'saved')
+    f.brain.endTurn(sid)
+    const [{id}]=f.run('drafts.list').items
+    const {draft,configToken}=f.run('drafts.get',{id})
+    const input={draftId:id,expectedVersion:draft.version,configToken,confirmed:true,requestId:randomUUID()}
+    assert.equal(f.run('paint.start',input).job.state,'running')
+    if (mode==='key') f.brain.saveSecret('image','')
+    if (mode==='disable') save({imageEnabled:false})
+    if (mode==='endpoint') save({imageApiEndpoint:'https://other.example.com/v1'})
+    if (mode==='engine') save({engineEnabled:false})
+    if (mode==='model') save({imageModel:'other'})
+    if (mode==='work') save({workModeEnabled:true})
+    late.resolve(stopped?Response.json({output:{task_id:'late_task'}}):image())
+    const job=await settled(f)
+    assert.equal(f.calls[0].signal.aborted,stopped,mode)
+    assert.equal(job.state,stopped?'cancelled':'succeeded',mode)
+    assert.deepEqual(f.run('paint.start',input).job,job)
+    assert.deepEqual(f.calls.map(call=>call.method),['POST'])
+    assert.equal(f.run('paintings.list').total,stopped?0:1)
+  }
+})
+
+for (const target of ['config','secret']) test('配置切换提交失败不误取消仍获授权的在途原图 '+target,async t=>{
+  const {f,late,save}=pendingPaint(t)
+  await f.receive()
+  const drawing=f.ask()
+  f.brain.store.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE test_parent(id INTEGER PRIMARY KEY);
+    CREATE TABLE test_child(id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER refuse_commit AFTER ${target==='config'
+      ? "INSERT ON audit_log WHEN NEW.op='config_change'"
+      : "UPDATE ON meta WHEN NEW.key='studio:approval-revision'"}
+      BEGIN INSERT INTO test_child VALUES (2); END`)
+  if (target==='config') assert.throws(()=>save({imageEnabled:false}),/config-save-failed/)
+  else assert.throws(()=>f.brain.saveSecret('image','synthetic-rotation'),/FOREIGN KEY/)
+  late.resolve(image())
+  assert.match(await drawing,/Original artwork saved/)
+  assert.equal(f.calls.length,1)
 })

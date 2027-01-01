@@ -281,7 +281,7 @@ test('同窗中间出现另一条真人输入时不把纠正配给更早的回�
 
 const automatic={...enabled,skillAutoAdoptEnabled:true,timezone:'Asia/Shanghai'}
 
-test('只自动采纳新候选，四步各计一次，重启后仅在本私聊启用，撤回不写技能文件',async t=>{
+test('只自动采纳新候选，四步各计一次，重启后跨私聊启用，撤回不写技能文件',async t=>{
   const f=fixture(t,automatic)
   assert.deepEqual(f.overview().quota,{day:'2026-01-01',limit:30,used:0,remaining:30})
   await f.candidate()
@@ -295,7 +295,8 @@ test('只自动采纳新候选，四步各计一次，重启后仅在本私聊�
   assert.equal(f.advance().steps,0)
   assert.equal(f.overview().quota.used,4)
   assert.deepEqual(f.active(),['concise-reply'])
-  for(const id of ['paired','unrelated','onebot-group-test','group:team',' '])assert.deepEqual(f.active(id),[])
+  for(const id of ['paired','unrelated','onebot-private-test'])assert.deepEqual(f.active(id),['concise-reply'])
+  for(const id of ['onebot-group-test','group:team',' '])assert.deepEqual(f.active(id),[])
   f.restart()
   assert.deepEqual(f.active(),['concise-reply'])
   assert.equal(f.overview().quota.used,4)
@@ -305,7 +306,7 @@ test('只自动采纳新候选，四步各计一次，重启后仅在本私聊�
     f.b.config[key]=true
   }
   f.b.config.workModeEnabled=true
-  assert.deepEqual(f.active(),[])
+  assert.deepEqual(f.active(),['concise-reply'])
   f.b.config.workModeEnabled=false
   f.b.config.skillDailyLimit=0
   assert.deepEqual(f.active(),['concise-reply'])
@@ -453,28 +454,36 @@ test('扣额写入失败时整步回滚，签名损坏不能恢复额度或打�
 })
 
 test('跨窗共用 30 次，耗尽后第 31 步等到次日，已收集的第三份有效纠正不丢失',async t=>{
-  const f=fixture(t,automatic)
-  for (let i=0;i<9;i++) {
+  const f=fixture(t,enabled)
+  // 同类方法不再每个窗口采纳一次。用人工弃稿占 26 次，验证整个实例的共用账本。
+  for (let i=0;i<13;i++) {
     const windowId='scope-'+i
     for(let n=0;n<3;n++) await f.sample({windowId})
-    f.advance(windowId)
+    assert.ok(f.act('draft',f.overview().items[0]).ok)
+    assert.ok(f.act('reject',f.overview().items[0],{confirmed:true}).ok)
+  }
+  assert.equal(f.overview().quota.used,26)
+  f.b.config.skillAutoAdoptEnabled=true
+  for (const windowId of ['first-scope','next-scope']) {
+    for(let n=0;n<3;n++) await f.sample({windowId})
   }
   const state=f.overview()
   assert.equal(state.quota.used,30)
-  assert.equal(state.items.filter(row=>row.active).length,7)
-  assert.equal(state.items.filter(row=>row.state==='drafted').length,1)
-  assert.equal(state.items.length,8)
-  assert.equal(f.advance('scope-7').reason,'limit')
+  assert.equal(state.items.filter(row=>row.active).length,1)
+  assert.equal(state.progress[0].count,3)
+  assert.equal(state.progress[0].waiting,true)
+  assert.equal(f.advance('next-scope').reason,'limit')
   assert.equal(f.overview().quota.used,30)
   f.restart()
+  f.b.config.skillAutoAdoptEnabled=true
   f.time(Date.UTC(2026,0,2))
-  await f.say('早上好','scope-8')
-  f.advance('scope-8')
-  assert.deepEqual(f.active('scope-8'),['concise-reply'])
+  await f.say('早上好','first-scope')
+  assert.equal(f.overview().quota.used,0)
+  await f.say('早上好','next-scope')
+  assert.deepEqual(f.active('next-scope'),['concise-reply'])
   assert.equal(f.overview().quota.used,4)
-  assert.deepEqual(f.active('scope-7'),[])
-  f.advance('scope-7')
-  assert.equal(f.overview().quota.used,6)
+  assert.equal(f.overview().items[0].version,15)
+  assert.deepEqual(f.overview().progress,[])
   assert.ok(f.b.audit.verify().ok)
 })
 
@@ -584,7 +593,7 @@ for (const independent of [false,true]) test('继承的问法复验最初依据�
   }
   assert.equal(f.overview().items[0].version,2)
   assert.ok(await hint())
-  assert.equal(await hint('paired'),'')
+  assert.ok(await hint('paired'))
   for(const row of originals) assert.ok(f.b.memory.vault.withdraw(row.memoryId).ok)
   for(let n=0;n<2;n++) {
     assert.equal(Boolean(await hint()),independent)
@@ -614,7 +623,7 @@ test('关闭自主采纳不暂停手动启用的新版，但继承的原始证�
     await f.say('请问这个叫什么？')
     assert.ok(f.b.skillHint(privateWindow))
     f.b.endTurn(privateWindow)
-    assert.deepEqual(f.active('paired'),[])
+    assert.deepEqual(f.active('paired'),['concise-reply'])
   }
   assert.ok(f.b.memory.vault.withdraw(evidence[0].memoryId).ok)
   assert.deepEqual(f.active(),[])

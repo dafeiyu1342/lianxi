@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { createSleepLlm, createSleepReframe, guardSleepCalls } from '../loop/sleep-llm.js'
+import { companionNameOf } from './companion-name.js'
 import { getMeta, setMeta } from './store.js'
 import { superseded } from '../memory/corrections.js'
 import { dayKey, sameDay } from './day.js'
@@ -261,8 +262,9 @@ export function createRestCycle({
       (!online || (!connection?.aborted && !target.autoPaused && target.connected())), !!aux)
     const session = { call:(prompt, opts) => llmCore.call(prompt,{...opts,signal}) }
     const protect = call => guard(alarm && call ? input => waitForTidy(() => call(input)) : call)
-    const sleepLlm = protect(llm || (online ? createSleepLlm(session) : null))
-    const sleepReframe = protect(reframe || (online ? createSleepReframe(session) : null))
+    const nameOf = () => companionNameOf(config)
+    const sleepLlm = protect(llm || (online ? createSleepLlm(session, nameOf) : null))
+    const sleepReframe = protect(reframe || (online ? createSleepReframe(session, nameOf) : null))
     if (sleepLlm) modelUse.retell++
     if (sleepReframe) modelUse.reframe++
     try {
@@ -316,7 +318,9 @@ export function createRestCycle({
         }
         // 事件只归入独立档案。反复出现的表达习惯才有资格作为单独的自我认识通过原写闸。
         const selfReflected=profiles.reflectEvents()
-        for (const trait of selfPortrait({psyche,self,emotion,config})) {
+        // 自我档案的留空回填是附带功能，失败不能让整轮睡眠整理回滚。
+        try { profiles.fillOfflineBlanks() } catch { console.warn('[profiles] 自我档案暂未整理') }
+        for (const trait of selfPortrait({psyche,self,config})) {
           if (!['说话倾向','交流方式','常用做法','自我调整'].includes(trait.field)) continue
           const key='portrait:last:'+trait.field
           if (getMeta(store,key)===trait.value) continue

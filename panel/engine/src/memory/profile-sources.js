@@ -23,7 +23,7 @@ export function createProfileSources({store,memory,config,book}) {
   const proofOfSpeech=store.prepare(`SELECT source FROM experiences WHERE revision=? AND session_hash=? AND memory_id=?
     AND event_key IS NOT NULL AND source IN ('human','work') AND at=?`)
   const insights=store.prepare("SELECT id FROM nodes WHERE layer='self' AND session IS NULL AND silenced=0 "+
-    "AND content LIKE '# 反思'||char(10)||'%' ORDER BY created_at DESC,rowid DESC LIMIT 24")
+    "AND content LIKE '# 反思'||char(10)||'%' ORDER BY created_at DESC,rowid DESC LIMIT ?")
 
   function scopes() {
     const choices=new Map()
@@ -78,12 +78,12 @@ export function createProfileSources({store,memory,config,book}) {
     for (const notice of notices) if (!seen.has(notice.id)) ids.push(notice)
     return ids.map(({id,revision})=>sourceFor(id,kind,session,revision)).filter(Boolean)
   }
-  function earlier() {
-    return insights.all().flatMap(({id})=>{
-      if (memory.get(id)?.tags.some(t=>t.startsWith('portrait:'))) return []
+  function* earlier(all=false) {
+    for (const {id} of insights.iterate(all?-1:24)) {
+      if (memory.get(id)?.tags.some(t=>t.startsWith('portrait:'))) continue
       const entry=sourceFor(id,'self',null)
-      return entry ? [{id:entry.proof.hash,at:entry.source.at,text:entry.source.text}] : []
-    })
+      if (entry) yield {id:entry.proof.hash,at:entry.source.at,text:entry.source.text}
+    }
   }
   return {scopeOf,scopes,sourceFor,candidates,cursor,earlier}
 }

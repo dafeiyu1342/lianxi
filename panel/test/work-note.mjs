@@ -3,7 +3,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWorkNote } from '../src/work-note.js'
+import { createWorkNote, describeTool } from '../src/work-note.js'
 
 function mockBrain(workModeEnabled = true) {
   const calls = []
@@ -127,6 +127,19 @@ test('按会话和 callId 关联，并支持相同 ID 并发', () => {
     ['写入文件：second.js', 'session-b'],
     ['修改文件：first.js', 'session-a'],
   ])
+})
+
+test('describeTool 只把真正会改东西的工具当作写代码，只读命令、未知工具与原型属性名一律不算', () => {
+  assert.equal(describeTool('edit', '{"file_path":"/a/app.js"}'), '修改文件：app.js')
+  assert.equal(describeTool('write', { path: '/a/new.js' }), '写入文件：new.js')
+  assert.equal(describeTool('bash', '{"command":"npm install x"}'), '执行命令：npm')
+  for (const command of ['ls -la', 'cat a.js', 'grep x .', 'find . -name x']) {
+    assert.equal(describeTool('bash', JSON.stringify({ command })), null, command)
+  }
+  assert.equal(describeTool('bash', '{}'), null)
+  assert.equal(describeTool('read', '{}'), null)
+  assert.equal(describeTool('toString', '{}'), null)
+  assert.equal(describeTool(undefined, '{}'), null)
 })
 
 test('相同摘要的不同调用各记录一次，重投同一调用不重复', () => {

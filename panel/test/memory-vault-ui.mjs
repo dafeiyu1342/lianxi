@@ -69,7 +69,7 @@ const t = ctx.locale.bind('lianxiPanel')
 const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
 
 const requests = []
-let interceptPost
+let interceptPost,interceptDetail
 const mockTiers = { identity: 1, rules: 0, knowledge: 0, recent: 1, archive: 1 }
 const mockAffairs = { open: 1, stale: 0, done: 0, cancelled: 0 }
 const baseStatus = {
@@ -93,6 +93,7 @@ globalThis.fetch = async (url, init = {}) => {
       if (interceptPost) return interceptPost(init)
       return { ok: true, status: 200, json: async () => ({ ok: true, action: JSON.parse(init.body).action, result: { moved: 1 }, tiers: mockTiers, affairs: mockAffairs }) }
     }
+    if (s.includes('view=detail') && interceptDetail) return interceptDetail(init)
     if (s.includes('view=affairs')) {
       return {
         ok: true, status: 200,
@@ -163,7 +164,12 @@ check('owner 渲染管理区与近期记录', ownerHtml.includes('data-lianxi-va
 check('已发起近期层 GET 请求', requests.some(r => r.method === 'GET' && r.url.includes('tier=recent')))
 
 // 3. 点击撤回 -> 弹出二次确认框 -> 确认后才发 POST
-const withdrawBtn = findNode(t1, n => n.props?.['data-lianxi-vault-action'] === 'withdraw')
+const recentExpand = findNode(t1, n => n.props?.['data-lianxi-vault-action'] === 'expand')
+check('近期条目默认折叠，不展开危险操作',recentExpand?.props['aria-expanded']===false && !ownerHtml.includes('data-lianxi-vault-action="withdraw"'))
+check('近期经历默认每页六条',requests.some(r=>r.url.includes('tier=recent') && r.url.includes('limit=6')))
+recentExpand?.props.onClick()
+const expanded=await renderAndFlush()
+const withdrawBtn = findNode(expanded.tree, n => n.props?.['data-lianxi-vault-action'] === 'withdraw')
 withdrawBtn.props.onClick()
 const { tree: t2, html: confirmHtml } = await renderAndFlush()
 check('撤回前没有立刻发 POST', !requests.some(r => r.method === 'POST' && r.body?.action === 'withdraw'))
@@ -173,8 +179,58 @@ confirmBtn.props.onClick()
 const { tree: t3 } = await renderAndFlush()
 check('确认后发送 withdraw POST', requests.some(r => r.method === 'POST' && r.body?.action === 'withdraw' && r.body?.id === 'r1'))
 
+// 3b. 关键词不放进 URL。搜索、详情交错时，只处理最后一个仍可见的请求。
+const searchBox=tree=>findNode(tree,n=>n.props?.['data-lianxi-vault-search'])
+const searchForm=tree=>findNode(tree,n=>n.props?.className==='lx-vault-toolbar')
+const vaultAction=(tree,name)=>findNode(tree,n=>n.props?.['data-lianxi-vault-action']===name)
+const row=i=>({id:'query-'+i,tier:'recent',layer:'contextual',preview:'合成游记'+i,chars:66,
+  createdAt:Date.now(),origin:'user',recordType:'speech',canWithdraw:true})
+const result=(offset=0)=>Response.json({ok:true,view:'tiers',tier:'recent',total:7,
+  items:Array.from({length:offset===6?1:6},(_,i)=>row(offset+i))})
+const staleQuery=Promise.withResolvers()
+let staleSignal
+interceptPost=init=>{
+  const query=JSON.parse(init.body)
+  if(query.q==='过期搜索'){staleSignal=init.signal;return staleQuery.promise}
+  return result(query.offset)
+}
+async function submit(tree,q) {
+  searchBox(tree).props.onChange({target:{value:q}})
+  const changed=await renderAndFlush()
+  searchForm(changed.tree).props.onSubmit({preventDefault(){}})
+  return renderAndFlush()
+}
+const slow=await submit(t3,'过期搜索')
+const found=await submit(slow.tree,'山间旅行')
+check('替换搜索立即取消旧请求',staleSignal?.aborted)
+check('以 JSON 搜索，不把关键词放在 URL',requests.at(-1).body?.q==='山间旅行' &&
+  requests.at(-1).body?.action==='search' && !requests.at(-1).url.includes('?'))
+check('只显示本页六个摘要',found.html.includes('合成游记5') && !found.html.includes('合成游记6'))
+vaultAction(found.tree,'next').props.onClick()
+const nextPage=await renderAndFlush()
+check('第二页保留检索词与正确偏移',nextPage.html.includes('合成游记6') &&
+  requests.at(-1).body?.offset===6 && requests.at(-1).body?.q==='山间旅行')
+staleQuery.resolve(result())
+const latest=await renderAndFlush()
+check('过期结果不能覆盖下一页',!latest.html.includes('合成游记5') && latest.html.includes('合成游记6'))
+const staleDetail=Promise.withResolvers()
+let detailSignal
+interceptDetail=init=>{detailSignal=init.signal;return staleDetail.promise}
+vaultAction(latest.tree,'expand').props.onClick()
+const opening=await renderAndFlush()
+const replaced=await submit(opening.tree,'新查询')
+check('替换搜索立即收起正在读的全文并回第一页',detailSignal?.aborted &&
+  requests.at(-1).body?.offset===0 && replaced.html.includes('合成游记0'))
+staleDetail.resolve(Response.json({ok:true,view:'detail',item:{...row(6),content:'不应留下的旧全文'}}))
+check('已中止的正文不回填',!(await renderAndFlush()).html.includes('不应留下的旧全文'))
+interceptDetail=null
+interceptPost=null
+vaultAction(replaced.tree,'clear').props.onClick()
+const cleared=await renderAndFlush()
+check('清除后恢复无条件的 GET 第一页',cleared.html.includes('窗台风铃响了') && requests.at(-1).method==='GET')
+
 // 4. 切到第 5 层沉淀档案
-const archiveTab = findNode(t3, n => n.props?.['data-lianxi-vault-tier'] === 'archive')
+const archiveTab = findNode(cleared.tree, n => n.props?.['data-lianxi-vault-tier'] === 'archive')
 archiveTab.props.onClick()
 const { tree: t4, html: archiveHtml } = await renderAndFlush()
 check('显示沉淀档案内容', archiveHtml.includes('去年春天的旧归档'))

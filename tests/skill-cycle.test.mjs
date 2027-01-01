@@ -69,7 +69,7 @@ test('单次纠正先成为独立事件，原窗撤回即隐藏，不能跳过�
   assert.deepEqual(events(),[])
 })
 
-test('同轮心境与已学方法服从眼前要求，二选一仅在学习过的原窗生效',async t=>{
+test('同轮心境与已学方法服从眼前要求，新规则跨私聊生效但不进群',async t=>{
   const f=fixture(t,{feelEnabled:true,liveMoodEnabled:true})
   for(const key of ['listen','direct','next']) await f.train(key,6)
   assert.equal(f.state().items.filter(row=>row.active).length,3)
@@ -98,13 +98,31 @@ test('同轮心境与已学方法服从眼前要求，二选一仅在学习过�
   assert.doesNotMatch((await probe('我今天还是难过吗？')).style,/先说结论/)
   assert.match((await probe('我该怎么做？先给第一步。')).style,/只给眼前/)
   assert.doesNotMatch((await probe('我该怎么做？这次一次性都列出来。')).style,/只给眼前/)
-  for(const id of [a,b,'unrelated','onebot-group-77']){
+  for(const id of [a,b,'unrelated','onebot-private-77','onebot-group-77']){
     const {style}=await probe('周末看展还是爬山？',id)
-    if(id===a)assert.match(style,/先说结论/)
+    if(id!=='onebot-group-77')assert.match(style,/先说结论/)
     else assert.equal(style,'')
+    assert.doesNotMatch(style,/今天挺难受|半小时|window-private|下次直接告诉我结论吧/)
   }
   assert.equal(f.state().quota.used,used)
   assert.equal(f.brain.llm.usage().used,0)
+})
+
+test('全局只共享方法，不能拼不同私聊的原件；原窗有证据撤回则所有窗立即停用',async t=>{
+  const f=fixture(t)
+  await f.train('listen',2)
+  await f.train('listen',1,b)
+  assert.equal(f.state().items.length,0)
+  const source=await f.cycle('listen')
+  const row=f.state().items[0]
+  assert.equal(row.audience,'global')
+  assert.equal(row.evidence.length,3)
+  await f.send('我只想倾诉，先听我说完。','onebot-private-77')
+  assert.match(f.brain.skillHint('onebot-private-77'),/感受/)
+  f.brain.memory.silence(source.memoryId)
+  assert.equal(f.brain.skillHint('onebot-private-77'),'')
+  assert.deepEqual(f.api().activeRules(b),[])
+  assert.equal(f.state().items[0].blocker,'withdrawn')
 })
 
 test('可看 1/3、2/3 和原窗，未完成输出不计，证据不回显原话',async t=>{
@@ -123,7 +141,7 @@ test('可看 1/3、2/3 和原窗，未完成输出不计，证据不回显原话
   assert.equal(item.evidence.length,3)
   assert.equal(item.version,1)
   assert.equal(item.active,true)
-  assert.deepEqual(f.api().activeRules(b),[])
+  assert.deepEqual(f.api().activeRules(b),['listen-first'])
   assert.equal(f.state().quota.used,4)
 })
 
@@ -265,7 +283,7 @@ test('自主暂缓稿只由原窗三份新证据接替，保留旧稿与成绩�
   assert.equal(calls.length,4)
   assert.equal(f.state().quota.used,7)
   assert.deepEqual(f.api().activeRules(a),['listen-first'])
-  assert.deepEqual(f.api().activeRules(b),[])
+  assert.deepEqual(f.api().activeRules(b),['listen-first'])
   const saved=f.state().items.find(row=>row.id===old.id)
   assert.equal(saved.replacedBy,current.version)
   assert.equal(saved.latest,false)
@@ -738,7 +756,7 @@ test('自我档案按原窗显示正在使用的方法，技能改版、撤回�
   f.brain.endTurn(b)
   const other=list().find(s=>s.id!==current.id && s.id!=='local')
   assert.ok(other)
-  assert.deepEqual(methods(other.id),[])
+  assert.deepEqual(methods(other.id),methods(current.id))
   await f.train('listen')
   const second=f.state().items[0]
   assert.equal(methods(current.id)[0].version,2)
@@ -750,7 +768,7 @@ test('自我档案按原窗显示正在使用的方法，技能改版、撤回�
   assert.equal(profile().view(current.id,'self',{principal:{kind:'member'}}).reason,'forbidden')
 })
 
-test('三次同类纠正能在原请求及新说法再现，例外与别窗仍不采用',async t=>{
+test('三次同类纠正在别窗也能识别新说法；群聊、转述和例外不采用',async t=>{
   const contrasts={
     direct:['从东门还是西门走，哪边好？','先讲依据，最后说结论。'],
     short:['这是什么意思？','请把这个概念详细说明并举例。'],
@@ -765,7 +783,8 @@ test('三次同类纠正能在原请求及新说法再现，例外与别窗仍�
     assert.equal(row.active,true,key)
     assert.ok(row.checks.some(c=>c.name==='同类新说法' && c.draft),key)
     assert.doesNotMatch(row.markdown,/今天挺难受的|该从哪边走|这是什么？|我该怎么做/)
-    for (const [message,w,expected] of [[cases[key][0],a,true],[similar,a,true],[except,a,false],[similar,b,false],
+    for (const [message,w,expected] of [[cases[key][0],a,true],[similar,a,true],[except,a,false],[similar,b,true],
+      [except,b,false],[similar,'group:other',false],
       ['她说“'+similar+'”',a,false],['请原样保留：'+similar,a,false],['晚上好',a,false]]) {
       await f.send(message,w)
       assert.equal(Boolean(f.brain.skillHint(w)),expected,key+' '+message)
@@ -907,7 +926,10 @@ test('三次纠正按明确做法投票，原窗重启和撤回后仍使用已�
     assert.match(f.brain.skillHint(a),yes)
     assert.doesNotMatch(f.brain.skillHint(a),no)
     await f.brain.endTurn(a)
-    for(const [input,w] of [['先确认范围。',b],['只讨论思路，别问我范围。',a]]){
+    await f.send('先确认范围。',b)
+    assert.match(f.brain.skillHint(b),yes)
+    await f.brain.endTurn(b)
+    for(const [input,w] of [['只讨论思路，别问我范围。',b],['只讨论思路，别问我范围。',a]]){
       await f.send(input,w)
       assert.equal(f.brain.skillHint(w),'')
       await f.brain.endTurn(w)
@@ -962,7 +984,7 @@ test('已授权的实际范围与转述不积累技能，真实扩大仍仅在�
   for (let i=0;i<3;i++) await feedback('请把标题改成蓝色，其他地方别动。',reply,'先问清楚范围')
   f.restart()
   assert.deepEqual(f.api().activeRules(a),['confirm-scope'])
-  assert.deepEqual(f.api().activeRules(b),[])
+  assert.deepEqual(f.api().activeRules(b),['confirm-scope'])
   assert.equal(f.state().quota.used,4)
   assert.ok(f.brain.audit.verify().ok)
 })
@@ -1052,13 +1074,14 @@ test('两个原私聊同时进入复盘，余额只够一份时不互相消耗�
   const state=f.state()
   assert.equal(state.items.find(row=>row.id===first).active,true)
   const other=state.items.find(row=>row.id!==first)
-  assert.equal(other.modelReview.reason,'budget')
+  assert.equal(other.blocker,'related-changed')
+  assert.equal(other.canActivate,false)
   assert.equal(other.active,false)
   assert.equal(f.act('retry',other).reason,'budget')
   assert.equal(f.state().quota.used,7)
   assert.equal(pending.calls.length,4)
   assert.equal(f.brain.llm.usage().gates.daily.remaining,1)
-  assert.deepEqual(f.api().activeRules(b),[])
+  assert.deepEqual(f.api().activeRules(b),['listen-first'])
 })
 
 test('原会话同编号已收消息重投不打断复盘，新输入仍终止后续请求',async t=>{

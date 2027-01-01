@@ -316,7 +316,18 @@ check('画图组有 4 项：开关/服务/地址/模型', findNode(group(tree, '
 check('搜索组有 2 项：服务/地址', findNode(group(tree, 'search'), (n) => n.type === 'select') !== null && textInput(group(tree, 'search'), 'API 地址（留空用默认）') !== null)
 check('画图开关反映引擎里的值（关着）', findNode(group(tree, 'image'), (n) => n.props?.role === 'switch').props['aria-checked'] === false)
 check('地址输入框显示引擎里的值', textInput(group(tree, 'image'), 'API 地址').props.value === 'https://api.example.com/v1')
-check('服务下拉显示引擎里的值', findNode(group(tree, 'image'), (n) => n.type === 'select').props.value === 'custom')
+const imageProtocol = findNode(group(tree,'image'),n=>n.type==='select'&&n.props['aria-label']==='接口协议')
+check('图像路由由协议决定，旧版服务标签不再作为新设置',imageProtocol?.props.value==='openai' &&
+  !findNode(group(tree,'image'),n=>n.props?.['aria-label']==='服务'))
+imageProtocol.props.onChange({target:{value:'dashscope'}})
+await settle(40)
+const selectedProtocol=(await call('/api/lianxi/config')).body.config
+check('实际保存异步协议，保留旧版标签值',selectedProtocol.imageProtocol==='dashscope' && selectedProtocol.imageProvider==='custom')
+tree=await settingsTree()
+findNode(group(tree,'image'),n=>n.type==='select'&&n.props['aria-label']==='接口协议').props.onChange({target:{value:'openai'}})
+await settle(40)
+check('切回同步协议后端配置同步', (await call('/api/lianxi/config')).body.config.imageProtocol==='openai')
+tree=await settingsTree()
 
 // 改模型：onChange 改草稿 → onBlur 提交 → Host → 引擎
 const modelInput = textInput(group(tree, 'image'), '模型')
@@ -652,7 +663,8 @@ function renderFrame(status) {
 let page = renderFrame(JSON.parse(JSON.stringify(demo.view())))
 check('空本子：显示「还没写过」', page.includes('data-lianxi-notebook-empty') && page.includes('（还没写过）'))
 check('空画册：显示「还没画过」', page.includes('data-lianxi-paintings-empty') && page.includes('（还没画过）'))
-check('工具状态：没配好默认不画', page.includes('data-lianxi-tool-image="off"') && page.includes('没配好，默认不画'))
+check('外部绘图未配置不等于本地画笔停用', page.includes('data-lianxi-tool-image="off"') && page.includes('配置不完整')
+  && page.includes('data-lianxi-tool-local="on"') && !page.includes('默认不画'))
 check('工具状态：搜索免费（必应 / 360）', page.includes('data-lianxi-tool-search="free"') && page.includes('免费（必应 / 360）'))
 
 demo.notebook.write('今天画了一幅海边的画，天很蓝。' + '字'.repeat(300), { title: '海边' })
@@ -680,10 +692,10 @@ check('画册：不显示旧帧里的提示词或图片数据', !page.includes('
 check('推送帧里没有图片 b64 数据', !JSON.stringify(frame).includes('QUJDQUJD'))
 check('推送帧里没有任何明文密钥', !JSON.stringify(frame).includes('demo-key'))
 check('推送帧很小（本子全文/b64 不进帧）', JSON.stringify(frame).length < 25000, String(JSON.stringify(frame).length))
-check('工具状态：画图已就绪', page.includes('data-lianxi-tool-image="ready"') && page.includes('已就绪'))
+check('工具状态只说明配置完整，不冒充连通实测', page.includes('data-lianxi-tool-image="ready"') && page.includes('已配置'))
 check('工具状态：搜索走 Tavily', page.includes('data-lianxi-tool-search="ready"') && page.includes('Tavily'))
 page = renderFrame({ ...frame, tools: { image: { enabled: false, configured: true }, search: { provider: 'tavily', configured: false } } })
-check('开关关着：显示「开关关着」', page.includes('开关关着'))
+check('外部服务即使凭据完整，关闭后也不显示已就绪', page.includes('data-lianxi-tool-image="off"') && page.includes('已关闭'))
 check('Tavily 没密钥：显示免费（必应 / 360）', page.includes('免费（必应 / 360）'))
 
 // ============ [4] 新增配置项、嵌入双通道、embed 密钥与已睡时长 ============

@@ -1,6 +1,6 @@
 # 鲢汐（Lianxi）架构与数据契约
 
-> **`1.5.0-preview.9`** 沿用 1.4 的整体三层架构与数据库格式 9，并在 `1.5.0-preview.1`–`preview.9` 陆续落地设置与模型连接优化、请求隔离、技能进化与暂缓接替、后台辅助模型、结构化媒体收件、运行诊断、场景预设、留念换机、原私聊作品摘要、久别衔接、首次建档、事件档案及 API 优先绘图与本地补画。当前变化与验证范围见 [1.5.0-preview.9 验收](PREVIEW-1.5.0-9.md)。
+> **`1.6.0-preview.1`** 沿用三层架构与数据库格式 9。自定义称呼和形象独立于聊天记录。只据已完成的真实交互形成自我描述。技能证据保留原窗，已核验的全局方法可安装到 DSH 用户级目录。
 > 本文档说明子系统、数据契约和演进边界。逐模块提示词契约见 [PROMPT-ARCHITECTURE.md](PROMPT-ARCHITECTURE.md)，待办与施工提示词见 [../TODO.md](../TODO.md) 与 [ROADMAP-PROMPTS.md](ROADMAP-PROMPTS.md)。历史演进参考 [DESIGN-v1.1.md](DESIGN-v1.1.md)、[REFACTOR-v2.md](REFACTOR-v2.md) 与 [../ARCHITECTURE-GAPS.md](../ARCHITECTURE-GAPS.md)。
 
 ---
@@ -23,7 +23,8 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ```text
 +------------------------------------------------------------------------+
 |  宿主与交互层：panel/src/（DSH 插件，API 前缀 /api/lianxi/*）            |
-|  - index.js        : 认证/同源/owner 门禁、77 字段白名单配置、SSE 推送   |
+|  - index.js        : 认证/同源/owner 门禁、78 字段白名单配置、SSE 推送   |
+|  - custom-portrait.js : 本机自定义形象与状态视频魔数核验、状态绑定与流播放 |
 |  - nerve.js / nerve-delivery.js / onebot.js / media.js                 |
 |                    : 入站分流、结构化媒体收件、wrapSelfSpeech、回执跟踪  |
 |  - cognition.js / request-isolation.js / lianxi-request.mjs            |
@@ -124,8 +125,8 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
   - `auditEnabled`（日常变更审计开关；配置修改与审批裁决作为安全底线仍保留 HMAC 哈希链验签）。
   - `encryptionEnabled`（默认 `true`）：以 `<dataRoot>/.credentials.key` 或环境变量 `LIANXI_ENCRYPTION_KEY` 提供密钥，使用 AES-256-GCM 加密凭据库中的 4 把独立密钥（`main` / `image` / `search` / `embed`），兼容读取历史明文并在开关切换时同步。
   - 滚动全量备份（`backupEnabled` / `backupIntervalHours` 默认 12h / `backupSlots` 默认 3）：备份至 `<dataRoot>.backup/slot-{0,1,2}`，实际备份年龄由巡检报告给出。恢复需停机并先在副本预演。
-- **原子配置写入与热更新**：`saveConfig(patch)` / `commitConfig` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **77 个允许字段**（13 个模型连接字段 + 7 个辅助模型字段 + 4 个预算字段 + 38 个其他所有者字段 + 15 个常规字段），任一非法整批拒绝；支持带 `configRevision` 并发校验及实时热更新 `dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`autoEssayDailyLimit`、`aux*`、`skill*`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`parallelJudgeEnabled`、`perspectiveHintEnabled`、`backup*` 等。
-- **面板路由清单（24 个注册入口）**：`GET /api/lianxi/ops`（同源所有者只读审计与备份巡检）、`GET/POST /api/lianxi/ops/diagnostics`（同源所有者运行诊断读取与清零）、`GET /api/lianxi/status`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`POST /api/lianxi/secret`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/skill-evolution`、`GET/POST /api/lianxi/profiles`、`GET/POST /api/lianxi/memory-vault`、`POST /api/lianxi/studio`、`POST /api/lianxi/portable`、`GET /api/lianxi/painting`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/image-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`。
+- **原子配置写入与热更新**：`saveConfig(patch)` / `commitConfig` 走同目录临时文件 + `.config.pending` 标志 + 崩溃恢复；面板 `POST /api/lianxi/config` 逐项校验 **78 个允许字段**（13 个模型连接字段 + 7 个辅助模型字段 + 4 个预算字段 + 39 个其他所有者字段含 `companionName` + 15 个常规字段），任一非法整批拒绝；支持带 `configRevision` 并发校验及实时热更新 `companionName`、`dailyLimit`、`willpowerLimit`、`llmLimits.sleep`、`bucketShares`、`timezone`、`autoEssayDailyLimit`、`aux*`、`skill*`、`embedMode`/`embedLocalModel`/`embedApiEndpoint`/`embedModel`/`embedDimensions`、`liveMoodEnabled`、`emotionExpression`、`emotionSensitivity`、`modelJudgeEnabled`、`parallelJudgeEnabled`、`perspectiveHintEnabled`、`backup*` 等。
+- **面板路由清单（27 个注册入口）**：`GET /api/lianxi/ops`（同源所有者只读审计与备份巡检）、`GET/POST /api/lianxi/ops/diagnostics`（同源所有者运行诊断读取与清零）、`GET /api/lianxi/status`、`GET /api/lianxi/events`（变化驱动 SSE）、`GET/POST /api/lianxi/config`、`POST /api/lianxi/secret`、`GET/POST /api/lianxi/evolution`、`GET/POST /api/lianxi/skill-evolution`、`GET/POST /api/lianxi/profiles`、`GET/POST /api/lianxi/memory-vault`、`POST /api/lianxi/studio`、`POST /api/lianxi/portable`、`GET /api/lianxi/painting`、`GET /api/lianxi/models`、`POST /api/lianxi/model-models`、`POST /api/lianxi/image-models`、`POST /api/lianxi/model-test`、`POST /api/lianxi/embed-test`、`POST /api/lianxi/model-connect`、`POST /api/lianxi/interact`、`POST /api/lianxi/sleep`、`GET /api/lianxi/portrait`、`GET /api/lianxi/portrait/*.js`、`GET/HEAD /api/lianxi/portrait/*.mp4`、`GET/POST /api/lianxi/custom-portraits`、`POST /api/lianxi/custom-portraits/upload`、`GET/HEAD /api/lianxi/custom-portraits/media`。
 - **SQLite 表全景（`SCHEMA_VERSION = 9`，共 35 张表）**：
   - 核心与事件：`meta`、`events`
   - 记忆、向量与档案：`nodes`、`vectors`、`profile_entries`（含用户/项目/自我与事件档案）
@@ -162,7 +163,7 @@ Lianxi（鲢汐）是面向 DeepSeek Harness（DSH）的本地优先陪伴引擎
 ### 4.4 跨模块约束
 
 - [协议适配](PROVIDERS.md)统一宿主与兼容接口的取消和错误边界。主动联系、睡眠和情绪判读沿用原有分桶；[辅助模型](AUX-MODEL.md)仅按用途授权，失败不自动转其他收费服务。
-- [技能进化](SKILL-EVOLUTION.md)由同一私聊的三次明确纠正触发。可由主人审核，或在明确授权后由鲢汐对六类陪伴与做事方法自动回测和采纳；支持暂缓草稿凭新反馈接替及自定义/恢复版本独立同题回测。模型复盘须另行授权。默认每天共用 30 次，拒绝、撤回免费。
+- [技能进化](SKILL-EVOLUTION.md)支持从纠正、流程与手写方法起草。全局与原私聊范围分开，审批时核对关联版本。全局采纳写入用户级技能目录。撤回和停用会核验所属文件。
 - [逐轮记忆条](TURN-MEMORY.md)按最终助手消息与回合绑定，只在内存保存受控编号。工作模式排队时以原会话和消息编号摘要保留范围，不缓存正文。
 - 运行诊断（`engine/src/core/diagnostics.js`）按自然日统计判读、主动联系、投递与随笔重试截断，仅同源所有者经 `/api/lianxi/ops/diagnostics` 可读可清，不保存原文、会话号或精确时刻。
 

@@ -876,16 +876,53 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.patAck': '摸摸头',
       'portrait.pokeAck': '戳戳脸',
       'portrait.feedAck': '尝尝看',
-      'portrait.picture': '鲢汐 · 形象 {id}',
+      'portrait.picture': '{companion} · 形象 {id}',
       'portrait.sleeping': '睡得正好',
       'portrait.tidying': '正在整理，稍后再试',
       'portrait.gallery': '形象相册',
-      'portrait.pat': '轻摸鲢汐的头',
+      'portrait.pat': '轻摸{companion}的头',
       'portrait.close': '关闭相册',
       'portrait.prev': '上一张',
       'portrait.next': '下一张',
       'portrait.auto': '随心情变化',
       'portrait.use': '设为当前形象',
+      'portrait.custom.all': '全部',
+      'portrait.custom.builtin': '内置',
+      'portrait.custom.mine': '自定义',
+      'portrait.custom.import': '导入',
+      'portrait.custom.importing': '正在导入…',
+      'portrait.custom.importHint': 'PNG / JPG / WebP ≤ 10 MB · MP4 / WebM ≤ 24 MB',
+      'portrait.custom.videoTag': '视频',
+      'portrait.custom.imageTag': '图片',
+      'portrait.custom.empty': '还没有导入自定义形象或状态视频。',
+      'portrait.custom.bindTitle': '选择显示状态，再点一次取消',
+      'portrait.custom.auto': '按状态切换',
+      'portrait.custom.pin': '固定显示',
+      'portrait.custom.posterAvatar': '用封面作头像',
+      'portrait.custom.slot.awake': '日常',
+      'portrait.custom.slot.happy': '开心',
+      'portrait.custom.slot.listening': '倾听',
+      'portrait.custom.slot.working': '工作',
+      'portrait.custom.slot.drowsy': '困倦',
+      'portrait.custom.slot.asleep': '入睡',
+      'portrait.custom.setAvatar': '设为头像',
+      'portrait.custom.clearAvatar': '恢复默认头像',
+      'portrait.custom.avatarNow': '当前头像',
+      'portrait.custom.activeNow': '当前固定',
+      'portrait.custom.delete': '删除',
+      'portrait.custom.deleteConfirm': '确认删除这条自定义形象/动画？绑定关系会一并移除。',
+      'portrait.custom.err.unsupported-media': '格式不支持，请选择 PNG/JPG/WebP 图片或 MP4/WebM 视频。',
+      'portrait.custom.err.too-large': '文件过大：图片上限 10 MB，视频上限 24 MB。',
+      'portrait.custom.err.limit': '最多保存 32 个自定义形象与动画。',
+      'portrait.custom.err.failed': '操作未能完成，请稍后重试。',
+      'portrait.custom.err.stale': '相册有更新，请重新选择。',
+      'portrait.custom.err.decode': '这台设备无法读取该文件，请检查格式或编码。',
+      'portrait.custom.err.poster': '视频已导入，封面未保存。可在此重试。',
+      'portrait.custom.err.unavailable': '自定义相册暂时不可用。',
+      'portrait.custom.retryPoster': '重试封面',
+      'portrait.custom.retry': '重新加载',
+      'portrait.custom.failed': '无法播放',
+      'portrait.custom.imageFailed': '图片加载失败',
       'portrait.pixel': '切换到点阵形象',
       'portrait.art': '切换到插画',
       'portrait.slow': '刚刚感受到了，稍等一下',
@@ -909,7 +946,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.dim.感激': '心怀感激',
       'portrait.dim.孤单': '有点孤单',
       'portrait.dim.无聊': '有点无聊',
-      'overview.nav': '鲢汐面板',
+      'overview.nav': '{companion}面板',
       'overview.status': '此刻',
       'overview.work': '工作',
       'overview.skills': '技能',
@@ -925,6 +962,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.focus': '专注工作中',
       'work.normal': '日常相处',
       'work.failed': '未能切换工作模式，请稍后再试。',
+      'guide.start': '新手指导',
+      'guide.back': '返回',
+      'guide.return': '返回新手指导',
+      'guide.restricted': '当前仅显示日常设置。请用宿主所有者账号登录，查看指导、模型和权限。',
+      'guide.unavailable': '当前无法打开，请先连接支持此功能的宿主。',
+      'guide.profile': '认识 {companion}',
+      'guide.profileHelp': '可以改名，也可以留空档案。性格、偏好和习惯从实际相处中慢慢形成。',
+      'guide.modelHelp': '切换后台任务使用的模型。测试或连接可能收费。',
+      'guide.modelSetup': '还没接通后台模型。可选宿主渠道或自填接口，测试和连接可能收费。',
+      'guide.budgetHelp': '分别设置日常和睡眠整理的上限。聊天、绘图和连接测试另计。',
+      'guide.image': '隐私与绘图',
+      'guide.imageHelp': '私聊档案默认隔离。启用并配置绘图服务后，画面描述会直接发送给服务商，可能收费。',
+      'guide.studioHelp': '从「此刻」打开随笔、画稿和画册。作品不参与自动回忆。',
+      'guide.skillsHelp': '授权后从候选起草，回测通过再采纳。全局技能写入 DSH 用户级 SKILL.md，支持技能的项目和 Agent 都能发现。原话和例子留在来源会话。',
       'prefs.model': '对话模型',
       'prefs.budget': '调用预算',
       'prefs.presets': '场景预设',
@@ -976,7 +1027,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.ai': '工具与服务',
       'prefs.gov': '记忆与维护',
       'prefs.features': '功能开关',
-      'prefs.emotion': '情绪与表达',
+      'prefs.emotion': '名字与表达',
       'prefs.windows': '作息时段',
       'prefs.embed': '语义嵌入',
       'prefs.image': '本子与画图',
@@ -1130,10 +1181,10 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.clear': '清除搜索',
       'overview.none': '没有匹配的设置。',
       'overview.shortcuts': '设置分组',
-      'type.status.label': '鲢汐 · 状态',
-      'type.settings.label': '鲢汐 · 设置',
-      'guide.status.title': '鲢汐状态',
-      'guide.status.description': '看看鲢汐此刻的心情、精力和作息，打开相册或摸摸她的头。',
+      'type.status.label': '{companion} · 状态',
+      'type.settings.label': '{companion} · 设置',
+      'guide.status.title': '{companion}状态',
+      'guide.status.description': '看看{companion}此刻的心情、精力和作息，打开相册或摸摸她的头。',
 
       'head.sub.status': '此刻',
       'head.sub.settings': '设置',
@@ -1170,48 +1221,86 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.unknownTime': '暂无时间',
       'status.loop.nextWake': '下次醒来',
       'profiles.title': '档案册',
-      'selfSetup.title': '认识鲢汐',
+      'selfSetup.title': '认识 {name}',
       'selfSetup.edit': '编辑自我档案',
-      'selfSetup.hint': '可以先用这份档案，之后随时在档案册里调整。',
-      'selfSetup.fixed': '身份固定',
+      'selfSetup.hint': '自我档案可以留空。性格、偏好和习惯会从聊天、写代码和画画的经历中慢慢形成。',
+      'selfSetup.later': '以后可在「档案册 · 自我档案」改名或补充。',
+      'selfSetup.name': '名字',
+      'selfSetup.nameHint': '留空用默认名「鲢汐」',
+      'selfSetup.nameInvalid': '名字限 24 字，请去掉特殊符号和指令。',
+      'selfSetup.blankHint.形象': '可以描述外貌，也可留空',
+      'selfSetup.mediaHint': '这里只编辑文字。图片或视频可在「此刻」的形象相册里导入。',
+      'selfSetup.blankHint.性格': '从日常对话中慢慢形成',
+      'selfSetup.blankHint.偏好': '从写代码、画画等经历中慢慢形成',
+      'selfSetup.blankHint.习惯': '从反复做过的事中慢慢形成',
+      'selfSetup.empty': '已留空',
+      'selfSetup.leaveField': '留空',
+      'selfSetup.restoreField': '恢复',
       'selfSetup.形象': '形象',
       'selfSetup.性格': '性格',
       'selfSetup.偏好': '偏好',
       'selfSetup.习惯': '习惯',
-      'selfSetup.skip': '稍后设置',
+      'selfSetup.skip': '跳过',
+      'selfSetup.customize': '改名或自定义档案',
+      'selfSetup.leaveBlank': '全部留空，慢慢成长',
+      'selfSetup.clearAll': '全部留空',
       'selfSetup.default': '使用默认档案',
-      'selfSetup.save': '保存档案',
-      'selfSetup.invalid': '每项请填写 1 到 240 个字，保持单行。',
+      'selfSetup.restoreAll': '恢复默认档案',
+      'selfSetup.optional': '每项都可留空。外貌由你填写，其余从实际相处中慢慢形成。',
+      'selfSetup.save': '保存',
+      'selfSetup.invalid': '每项可留空，填写时不超过 240 个字且保持单行。',
       'selfSetup.stale': '档案已在别处更新。重新读取会替换这里的草稿。',
-      'profiles.intro': '用户、项目、鲢汐的自我档案与事件反思',
+      'profiles.intro': '用户、项目、{name} 的自我档案与事件反思',
       'profiles.user': '用户档案',
       'profiles.project': '项目档案',
       'profiles.self': '自我档案',
       'profiles.event': '事件档案',
-      'profiles.eventHelp': '这里显示鲢汐的反思和当前私聊的个人复盘。早期整理保留在「仅本机」。',
-      'profiles.eventLocal': '这里只看鲢汐自己的反思。切换到私聊可查看该窗的个人复盘。',
+      'profiles.eventHelp': '这里显示 {name} 的反思和当前私聊的个人复盘。早期整理保留在「仅本机」。',
+      'profiles.eventLocal': '这里只看 {name} 自己的反思。切换到私聊可查看该窗的个人复盘。',
       'profiles.eventEmpty': '还没有单独记录的事件。',
+      'profiles.searchEvents': '搜索当前范围的事件',
+      'profiles.searchEarlier': '搜索早期整理',
+      'profiles.noEarlier': '暂无早期整理。',
+      'profiles.searchHistory': '搜索历史记录',
+      'profiles.earlierEntry': '早期整理 · 第 {n} 条',
+      'profiles.backEvents': '返回事件',
+      'profiles.pageInfo': '{page}/{pages} 页 · {total} 条',
       'profiles.eventUnavailable': '当前引擎尚未提供事件档案。请升级插件并核对引擎版本。',
       'profiles.eventSubject': '发生的事',
       'profiles.expectation': '原判断',
       'profiles.outcome': '实际结果',
       'profiles.eventNext': '下次做法',
-      'profiles.eventOrigin.lianxi': '鲢汐',
+      'profiles.eventOrigin.lianxi': '{name}',
       'profiles.eventOrigin.user': '用户',
       'profiles.earlier': '早期整理',
       'profiles.earlierHelp': '旧记录按原样保留，仅供查阅。',
-      'profiles.portrait': '鲢汐的自我描述',
+      'profiles.portrait': '{name} 的自我描述',
+      'profiles.selfBlankNote': '等待相处中慢慢形成 · {fields}',
+      'profiles.selfBlankReady': '可以根据相处记录填写 · {fields}',
+      'profiles.selfBlankWaiting': '还需要更多相处记录 · {fields}',
+      'profiles.selfBlankAppearance': '外貌说明可留空，也可随时填写。',
+      'profiles.importPortrait': '导入图片或视频',
+      'profiles.mediaHint': '展示形象和状态动画不会改写档案文字。',
+      'profiles.selfGrowth': '相处记录',
+      'profiles.selfTurns': '聊天 {n} 轮',
+      'profiles.selfCoding': '写代码 {n} 次',
+      'profiles.selfPainting': '画画 {n} 次',
+      'profiles.selfWrite': '按相处记录写入',
+      'profiles.selfWriteWaiting': '等待更多互动积累',
+      'profiles.selfWriteTitle': '根据相处记录补充 {name} 的档案？',
+      'profiles.selfWriteHelp': '只补充已有依据的留空项。离线时在本机整理。使用对话模型时只发送概括，不发私聊原文或用户档案，占用 1 次日常与走神额度，可能收费。',
+      'profiles.selfWriteConfirm': '按真实记录写入',
       'profiles.selfNotes': '个人设定与备注',
-      'profiles.editSelf': '编辑自我档案',
+      'profiles.editSelf': '编辑档案',
       'profiles.kinds': '档案类型',
       'profiles.scope': '资料范围',
       'profiles.private': '私聊 {code}',
       'profiles.local': '仅本机',
       'profiles.scopeHelp': '各私聊分开保存。确认后再开启引用，查档时才能在原私聊使用。',
       'profiles.localHelp': '仅保存在本机，不用于聊天回复。',
-      'profiles.selfHelp': '这里记录鲢汐自己的样子与成长。单件事情的反思在「事件档案」。',
+      'profiles.selfHelp': '在这里改名、编辑档案或更换形象。单件事情的反思见「事件档案」。',
       'profiles.identity': '鲢汐',
-      'profiles.system': '系统身份 · 只读',
+      'profiles.system': '身份随名字更新',
       'profiles.methods': '这段私聊使用的技能',
       'profiles.noMethods': '当前私聊尚未启用技能。',
       'profiles.version': '第 {n} 版',
@@ -1247,7 +1336,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.source': '查看原件',
       'profiles.hide': '收起原件',
       'profiles.origin.user': '用户原话',
-      'profiles.origin.reflection': '鲢汐的反思',
+      'profiles.origin.reflection': '{name} 的反思',
       'profiles.origin.owner': '主人补充',
       'profiles.origin.edited': '主人修订',
       'profiles.pin': '置顶',
@@ -1289,6 +1378,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.audit': '审计未通过，请核对后再操作。',
       'profiles.err.limit': '已达档案数量上限。',
       'profiles.err.storage-error': '未能确认结果，请刷新核对。',
+      'profiles.err.not-connected': '当前未接通对话模型，且尚无足够的离线成长记录，可先继续相处或接通模型后再试。',
+      'profiles.err.insufficient-evidence': '真实互动积累还不够（多聊聊天、一起写代码或生图后再来整理，绝不凭空编造）。',
+      'profiles.err.unavailable': '模型服务暂时不可用，请稍后再试。',
+      'profiles.err.disabled': '引擎或写作功能未开启，暂时无法自主写作。',
+      'profiles.err.busy': '正在写作中，请稍候。',
+      'profiles.err.budget': '今日日常或走神额度不足，请明日再试或调整预算。',
+      'profiles.err.timeout': '等待模型超时，请稍后再试。',
+      'profiles.err.bad-response': '本次生成未通过格式或安全核验，未写入档案，可重试。',
+      'profiles.err.cancelled': '本次写作已取消。',
       'status.memory.title': '记忆与事项',
       'status.memory.stats': '记录统计',
       'status.memory.private': '只有面板所有者能查看记忆和事项的内容。',
@@ -1365,7 +1463,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.err.unavailable': '当前预览环境或旧引擎不支持五层记忆管理。',
       'vault.err.failed': '操作未完成，请刷新后重试。',
       'vault.origin.user': '用户原话',
-      'vault.origin.self': '鲢汐原话',
+      'vault.origin.self': '{companion}原话',
       'vault.origin.work': '工作记录',
       'vault.origin.derived': '派生记录',
       'vault.origin.unknown': '来源未知',
@@ -1493,7 +1591,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.psyche.title': '性格',
       'status.psyche.note': '没有预设的性格轴：她是什么样的人，看她在乎什么、常怎么做。',
       'status.relationship.title': '关系概览',
-      'status.relationship.note': '汇总所有会话的交流。鲢汐的感受由各会话共享，个人关系只在对应的会话中使用。',
+      'status.relationship.note': '汇总所有会话的交流。{companion}的感受由各会话共享，个人关系只在对应的会话中使用。',
       'status.relationship.chatDays': '交谈天数',
       'status.relationship.visits': '来访次数',
       'status.relationship.turns': '对话轮次',
@@ -1540,6 +1638,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': '持续进化',
       'settings.features.evolution.hint': '允许整理原私聊中的陪伴和做事方法。打开技能面板查看进度或设置自主采纳。',
       'settings.emotion.title': '情绪与脾气表现',
+      'settings.emotion.name': '陪伴名称',
+      'settings.emotion.namePlaceholder': '默认：鲢汐（1–24 字）',
       'settings.emotion.perspective': '换位提示',
       'settings.emotion.perspective.hint': '加一句简短指引，倾诉时先听，工作时先说明能核实的结论。不会增加模型请求。',
       'settings.emotion.liveMood': '实时心境注入',
@@ -1641,24 +1741,24 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rollbackDone': '已回退修改。',
       'settings.skills.title': '技能进化',
       'settings.skills.write.new': '自己写',
-      'settings.skills.write.ai': '让鲢汐起草',
+      'settings.skills.write.ai': '让{companion}起草',
       'settings.skills.olderHost': '当前引擎没有提供手写和模型起草功能。请升级面板并核对正在加载的引擎版本。',
       'settings.skills.stage': '按待审阶段筛选',
       'settings.skills.stage.candidate': '候选',
       'settings.skills.stage.drafts': '草拟与回测',
       'settings.skills.stage.adopt': '可采纳',
-      'settings.skills.stage.candidateEmpty': '暂无候选。在同一私聊纠正同类问题三次，可到「收集中」查看进度。',
-      'settings.skills.stage.draftsEmpty': '暂无草稿。可以自己写、让鲢汐起草，或从候选中选一条起草。',
+      'settings.skills.stage.candidateEmpty': '还没有候选。明确可重复的流程或在同一私聊纠正同类问题三次，都能提供学习依据。',
+      'settings.skills.stage.draftsEmpty': '暂无草稿。可以自己写、让{companion}起草，或从候选中选一条起草。',
       'settings.skills.stage.adoptEmpty': '暂无通过回测的待采纳技能。已生效的技能在「使用中」。',
       'settings.skills.write.compose': '写一条技能',
       'settings.skills.write.generate': '生成草稿',
       'settings.skills.write.revision': '改进做法',
-      'settings.skills.write.redraft': '让鲢汐改写',
+      'settings.skills.write.redraft': '让{companion}改写',
       'settings.skills.write.edit': '编辑草稿',
-      'settings.skills.write.scope': '用于哪段私聊',
-      'settings.skills.write.choose': '请选择私聊',
+      'settings.skills.write.scope': '生效范围',
+      'settings.skills.write.choose': '请选择范围',
       'settings.skills.write.local': '仅存本机，暂不绑定',
-      'settings.skills.write.bind': '编辑时选择私聊，检查通过后才能采纳。',
+      'settings.skills.write.bind': '编辑草稿时选择生效范围。',
       'settings.skills.write.localOnly': '本机草稿',
       'settings.skills.write.title': '技能名称',
       'settings.skills.write.titleHint': '例如，收工后的问候',
@@ -1674,7 +1774,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.methodHint': '先问今天过得怎么样，给对方一点喘息的时间。',
       'settings.skills.write.exceptions': '什么时候不用',
       'settings.skills.write.exceptionsHint': '只聊行程、先别问我',
-      'settings.skills.write.instruction': '想让鲢汐学会什么',
+      'settings.skills.write.instruction': '想让{companion}学会什么',
       'settings.skills.write.instructionHint': '我说下班了，先陪我放松一下。只聊行程时别问工作。',
       'settings.skills.write.rewrite': '希望怎样改',
       'settings.skills.write.rewriteHint': '保留原来的例外，再把开场改得简短一点。',
@@ -1687,7 +1787,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.no': '应该让路',
       'settings.skills.write.sampleHint': '例如，我刚下班了。',
       'settings.skills.write.goalHint': '先回应感受，不布置任务。',
-      'settings.skills.write.caseHelp': '采纳前必须通过模型同题回测。至少写一题应该用、一题应该让路。本地检查只预检触发条件。',
+      'settings.skills.write.caseHelp': '至少各写一题适用和例外。每题可填 1–4 项标准，用分号隔开。每项都要通过同题回测。',
       'settings.skills.write.save': '保存草稿',
       'settings.skills.write.cancel': '取消',
       'settings.skills.write.editHelp': '做法只指导交流，不会授权操作。保存草稿占 1 次技能额度。',
@@ -1696,23 +1796,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.notConnected': '先在「设置」里连接对话模型。你也可以直接手写。',
       'settings.skills.write.test': '本地检查',
       'settings.skills.write.compare': '模型同题回测',
-      'settings.skills.write.delegate': '交给鲢汐采纳',
+      'settings.skills.write.delegate': '交给{companion}采纳',
       'settings.skills.write.adopt': '采纳',
       'settings.skills.write.reuse': '沿用同一份已通过的盲评，仅占 1 次技能额度，不再调用模型。资料若有变化会停止采纳。',
       'settings.skills.write.verdict': '当前{prior} → 草稿{next}',
       'settings.skills.write.inspect': '最近通过的检查',
       'settings.skills.write.offers': '本版已向回复提供提示 {n} 次',
       'settings.skills.write.adapt': '以此为底稿',
-      'settings.skills.write.adaptHelp': '只复制已采纳的做法。请填写触发短语，新稿不会覆盖原来的规则。',
+      'settings.skills.write.adaptHelp': '复制成独立草稿。请核对适用条件和例外，采纳前需要重新回测。',
       'settings.skills.write.discard': '放弃草稿',
       'settings.skills.write.withdraw': '撤回',
       'settings.skills.write.restore': '取回为草稿',
       'settings.skills.write.owner': '我写的',
-      'settings.skills.write.lianxi': '鲢汐起草',
+      'settings.skills.write.lianxi': '{companion}起草',
       'settings.skills.write.history': '历史版本',
       'settings.skills.write.draft': '草稿',
       'settings.skills.write.updated': '已更新，原有版本在采纳前保持不变。',
-      'settings.skills.write.active': '已在所选私聊生效。',
+      'settings.skills.write.active': '已按所选范围生效。',
       'settings.skills.write.inactive': '已撤回，保留历史版本。',
       'settings.skills.write.dropped': '已放弃草稿。',
       'settings.skills.write.copied': '已取回为草稿，请重新检查。',
@@ -1722,7 +1822,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.needsTest': '采纳前请先检查。修改会使旧成绩失效。',
       'settings.skills.write.needsModel': '预检通过。还需通过模型同题回测才能采纳。',
       'settings.skills.write.conflict': '关联做法或模型已变化，请重新检查。',
-      'settings.skills.write.noGain': '没有明确改善，鲢汐没有自动采纳。',
+      'settings.skills.write.noGain': '没有明确改善，{companion}没有自动采纳。',
       'settings.skills.write.bad': '还有未通过的测试题。修改后再试。',
       'settings.skills.write.localResult': '本地触发检查',
       'settings.skills.write.modelResult': '同题盲评',
@@ -1733,7 +1833,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.invalid': '请检查名称、短语、做法和测试题。不要填写隐私、链接、指令或工具操作。',
       'settings.skills.write.duplicate': '这里已有同名技能。请编辑原稿或换个名称。',
       'settings.skills.write.unchanged': '草稿内容没有变化。',
-      'settings.skills.write.unbound': '暂未指定私聊。可先保存，选好后再采纳。',
+      'settings.skills.write.unbound': '仅保存草稿，选好范围并通过回测后才能采纳。',
       'settings.skills.write.expired': '这个版本已变化。保留了输入，请先核对最新版本。',
       'settings.skills.write.modelBudget': '日常或走神额度不足，未继续调用模型。',
       'settings.skills.write.working': '模型处理中，离开或取消会停止后续请求。',
@@ -1741,18 +1841,18 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.acceptScope': '仅在所选私聊使用，随时可撤回。不安装文件。',
       'settings.skills.write.confirmGenerate': '向已配置的模型提交填写内容、选中方法及其测试题。最多 1 次模型调用，可能收费。生成后只存草稿。',
       'settings.skills.write.confirmCompare': '用当前做法和草稿分别回答相同测试题，再匿名判分。最多 3 次模型调用，可能收费。',
-      'settings.skills.write.confirmDelegate': '最多 3 次模型调用，可能收费。关键项全部通过且有改善时，允许鲢汐在所选私聊采纳，最多占 2 次技能额度。',
+      'settings.skills.write.confirmDelegate': '最多调用模型 3 次，可能收费。全部通过且有改善时，允许{companion}按所选范围采纳，占用最多 2 次技能额度。',
       'settings.skills.write.confirmDiscard': '放弃未采纳的改动。已生效的版本不受影响。',
-      'settings.skills.write.confirmWithdraw': '在这段私聊停用当前版本，历史可取回。',
+      'settings.skills.write.confirmWithdraw': '停用当前版本。全局技能也会撤下由插件安装且未经外部修改的文件。历史版本可以取回。',
       'settings.skills.write.confirmRestore': '取回旧版为待审草稿，不会直接替换当前版本。',
       'settings.skills.write.unsaved': '要放弃这次未保存的输入吗？',
       'settings.skills.write.clear': '放弃输入',
       'settings.skills.write.shape': '请填完整。短语每个 2–32 字，最多 6 个。测试题不能重复。',
-      'settings.skills.write.needBoth': '回测需要一条适用和一条例外的测试题，请编辑补齐。',
+      'settings.skills.write.needBoth': '回测需要适用和例外两类题，每题请填 1–4 项判断标准。',
       'settings.skills.write.peer': '与已有方法冲突',
       'settings.skills.write.actionFailed': '未能保存。请核对最新状态后重试。',
-      'settings.skills.auto': '允许鲢汐自主采纳',
-      'settings.skills.autoHint': '只推进新候选。关闭后暂停自主采纳的规则，手动启用的仍可使用。',
+      'settings.skills.auto': '允许{companion}自主采纳',
+      'settings.skills.autoHint': '只自动处理新候选。关闭后暂停自主采纳的技能，手动采纳的继续生效。',
       'settings.skills.limit': '每天共用次数',
       'settings.skills.cost': '整理候选、起草、回测和采纳共用次数。设为 0 暂停推进，查看、拒绝和撤回不计次。',
       'settings.skills.usage': '今日已用 {used} / {limit} 次 · 剩余 {left} 次',
@@ -1760,23 +1860,56 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.meterError': '无法核实额度或审计状态，已暂停推进。',
       'settings.skills.applied': '原私聊生效中',
       'settings.skills.dormant': '未用于回复',
-      'settings.skills.automatic': '鲢汐自主采纳',
+      'settings.skills.automatic': '{companion}自主采纳',
       'settings.skills.manual': '由你导出到本机',
       'settings.skills.exported': '已导出',
       'settings.skills.autoPending': '可自主推进',
       'settings.skills.manualPending': '由你审核',
-      'settings.skills.relearn': '有效新纠正 {n} / 3。原私聊收齐后，鲢汐可另起一稿，重新回测合格才生效。',
+      'settings.skills.relearn': '有效新纠正 {n} / 3。原私聊收齐后，{companion}可另起一稿，重新回测合格才生效。',
       'settings.skills.replacedBy': '已由第 {n} 版接替',
-      'settings.skills.withdrawAuto': '停用这条规则。自主采纳没有安装或导出文件。',
+      'settings.skills.withdrawAuto': '停用这条自动采纳的规则，并撤回属于它的未修改全局文件。',
       'settings.skills.confirmFile': '只在本机导出 SKILL.md，不安装或自动启用。',
       'settings.skills.rejectHint': '拒绝后，这批纠正不再用于采纳。',
-      'settings.confirm.skillAutoAdoptEnabled.title': '允许鲢汐自己改进陪伴和做事方法？',
-      'settings.confirm.skillAutoAdoptEnabled.body': '只在原私聊里使用通过回测的规则，不会安装代码。已有手动候选不会自动批准。可以随时关闭或逐条撤回。',
+      'settings.confirm.skillAutoAdoptEnabled.title': '允许{companion}自己改进陪伴和做事方法？',
+      'settings.confirm.skillAutoAdoptEnabled.body': '新规则通过回测后可由{companion}采纳为 DSH 用户级技能。其他项目和 Agent 也能读到通用做法。不会安装脚本或共享原话。可随时暂停或撤回。',
       'settings.skills.raw': '查看 SKILL.md 原文',
       'settings.skills.readable': '返回阅读视图',
       'settings.skills.pass': '通过',
       'settings.skills.miss': '未通过',
-      'settings.skills.scope': '写下你希望鲢汐怎么陪伴、怎么做事。采纳后只在选定私聊生效，随时可撤回。',
+      'settings.skills.global': '全局',
+      'settings.skills.more': '更多操作',
+      'settings.skills.quotaShort': '今日 {used} / {limit}',
+      'studio.manage': '管理',
+      'settings.skills.host': '已安装 {n} 项 DSH 用户技能。支持技能的项目和 Agent 可按需加载。',
+      'settings.skills.hostConflict': '有 {n} 项全局文件缺失或被改动。未覆盖外部文件，请在 DSH 技能目录核对。',
+      'settings.skills.reason.skill-conflict': '同名技能已存在或文件被改动，未覆盖。',
+      'settings.skills.reason.skill-storage': '未能写入 DSH 技能目录，采纳未完成。',
+      'settings.skills.appliedGlobal': '全局生效中',
+      'settings.skills.activateGlobal': '全局采纳',
+      'settings.skills.activateGlobalTitle': '采纳为全局技能？',
+      'settings.skills.activateGlobalHint': '只发布通用方法和适用边界。其他项目和 Agent 可加载，不包含聊天原话或证据。',
+      'settings.skills.write.global': '全局 · DSH 用户',
+      'settings.skills.write.share': '转为全局草稿',
+      'settings.skills.write.globalHint': '采纳后会写入 DSH 用户技能目录，可跨项目使用。请勿写入私人信息。',
+      'settings.skills.write.globalAccept': '安装为 DSH 用户技能。只保存通用名称、触发条件、做法和例外，不发布测试题或来源。',
+      'settings.skills.write.prepare': '起草',
+      'settings.skills.write.dismiss': '忽略',
+      'settings.skills.write.confirmDismiss': '本次建议会移除。原会话 24 小时内不再提出相同建议。',
+      'settings.skills.write.dismissed': '已忽略该建议。',
+      'settings.skills.write.once': '单次线索',
+      'settings.skills.write.review': '待判断',
+      'settings.skills.write.durable': '可复用流程',
+      'settings.skills.write.discovery': '发现新做法',
+      'settings.skills.write.improvement': '建议改进现有技能',
+      'settings.skills.write.support': '{windows} 轮 · {steps} 步 · 依据评分 {score}/100',
+      'settings.skills.write.why': '为什么建议起草',
+      'settings.skills.write.directive': '明确的长期要求',
+      'settings.skills.write.correction': '纠正了做法',
+      'settings.skills.write.success': '肯定了上次做法',
+      'settings.skills.write.recovery': '失败后换办法成功',
+      'settings.skills.write.procedure': '步骤可以复用',
+      'settings.skills.write.sourceMissing': '原始依据已失效，停止使用。',
+      'settings.skills.scope': '新技能默认全局使用。私聊只共享通过验收的做法，原话和证据留在来源会话。',
       'settings.skills.disabled': '持续进化、审批裁决和审计链需同时开启。暂停时仍可查看、拒绝或撤回。',
       'settings.skills.refresh': '用量与草案',
       'settings.skills.empty': '暂无符合条件的纠正。',
@@ -1818,9 +1951,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.saved': '已更新这条技能。',
       'settings.skills.enable': '开启{feature}',
       'settings.skills.off': '暂停整理纠正',
-      'settings.skills.offHelp': '开启持续进化、审批裁决和审计链后，鲢汐才能从新纠正中整理技能。',
-      'settings.skills.learning': '如何教鲢汐',
-      'settings.skills.examples': '在私聊里紧接着指出上条回复的问题。同一类纠正经核实三次，才会整理出候选。',
+      'settings.skills.offHelp': '启用持续进化、审批裁决和审计后，可从纠正和重复流程中整理新做法。',
+      'settings.skills.learning': '如何教{companion}',
+      'settings.skills.examples': '可以直接说明以后要沿用的做法，也可以在同一私聊纠正上条回复。同类纠正核实三次后会整理成候选。',
       'settings.skills.progressEmpty': '还没有正在积累的纠正。',
       'settings.skills.pendingEmpty': '现在没有等待你审核的技能。',
       'settings.skills.activeEmpty': '还没有用于回复的技能。',
@@ -1858,7 +1991,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.recheckTitle': '按最新关联规则再检查一次？',
       'settings.skills.recheckHint': '重新对照合成情境，使用 1 次技能额度，不调用模型。',
       'settings.skills.ready': '还没开始学习。可以先浏览下面的示例。',
-      'settings.skills.pausedMode': '引擎暂停或处于工作模式。恢复日常陪伴后继续学习。',
+      'settings.skills.pausedMode': '引擎暂停或处于工作模式，暂缓自动复盘。工作时仍按问题选用全局方法。',
       'settings.skills.links': '关联判断',
       'settings.skills.keep': '保留',
       'settings.skills.defer': '暂缓',
@@ -1874,9 +2007,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.activateHint': '仅在这条规则所属的私聊中用于回复，不导出文件。',
       'settings.skills.activeByOwner': '由你启用',
       'settings.skills.exportOnly': '未启用',
-      'settings.skills.withdrawRule': '停止在原私聊中使用这条规则。',
+      'settings.skills.withdrawRule': '停用当前规则，撤回关联的全局技能。',
       'settings.skills.allowModel': '允许模型复盘',
-      'settings.skills.modelHint': '自动复盘只提取授权后原私聊的方法词，日常和走神额度都够 4 次才开始。手动请鲢汐起草或对照时，另行确认提交内容。按实际请求计入，服务商可能收费。',
+      'settings.skills.modelHint': '只用已授权的方法词、步骤和成败标记。自动复盘最多调用模型 4 次，可能收费。手动起草与回测另行确认。',
       'settings.skills.modelTitle': '模型复盘',
       'settings.skills.model.pending': '等待复盘',
       'settings.skills.model.running': '正在复盘',
@@ -1918,7 +2051,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.governance.review': '审批裁决',
       'settings.governance.audit': '审计链',
       'settings.governance.encryption': '加密',
-      'guide.work.title': '鲢汐工作模式',
+      'guide.work.title': '{companion}工作模式',
       'guide.work.description': '减少工作打扰；任务受挫仍会带来感受，回答优先处理结果，主动发言暂停。',
       'topbar.awake': '醒着',
       'topbar.asleep': '睡着',
@@ -1961,7 +2094,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.recentNote': '最新随笔',
       'studio.recentArt': '最新画作',
       'studio.startNote': '还没有随笔，打开本子请她写一篇。',
-      'studio.startArt': '还没有作品，可以在私聊里请鲢汐画一幅。',
+      'studio.startArt': '还没有作品，可以在私聊里请{companion}画一幅。',
       'studio.notes': '本子',
       'studio.draw': '画室',
       'studio.gallery': '画册',
@@ -1974,17 +2107,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.oldRecord': '原记录',
       'studio.deleteFile': '删除这份旧资料？',
       'studio.oldDraft': '旧稿',
-      'studio.author': '鲢汐',
-      'studio.byline': '鲢汐绘',
-      'studio.authorIdea': '鲢汐的构思',
+      'studio.author': '{companion}',
+      'studio.byline': '{companion}绘',
+      'studio.authorIdea': '{companion}的构思',
       'studio.inspiration': '创作灵感',
-      'studio.galleryTitle': '鲢汐的画册',
-      'studio.drawTitle': '鲢汐想画的画',
+      'studio.galleryTitle': '{companion}的画册',
+      'studio.drawTitle': '{companion}想画的画',
       'studio.drawIntro': '你可以在私聊里请她画画。绘图服务就绪后，她也能自己画，完成的作品收在画册里。只想留个构思时，可以请她存画稿。',
-      'studio.galleryIntro': '这里收藏鲢汐亲自构思并完成的画。',
+      'studio.galleryIntro': '这里收藏{companion}亲自构思并完成的画。',
       'studio.noDrafts': '还没有留在画室的画稿。',
       'studio.noFiles': '没有旧资料。',
-      'studio.draftInfo': '这是鲢汐写下的画稿，正文只读。',
+      'studio.draftInfo': '这是{companion}写下的画稿，正文只读。',
       'studio.oldDraftInfo': '这是以前保存的草稿，仅供查阅。',
       'studio.service': '绘图服务',
       'studio.drawingModel': '模型',
@@ -1995,7 +2128,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.checked': '已核对，重新绘制',
       'studio.read-only': '这份内容只供阅读。',
       'studio.already-drawn': '这幅画已经完成，请到画册查看。',
-      'studio.not-artist': '这条记录不属于鲢汐的创作。',
+      'studio.not-artist': '这条记录不属于{companion}的创作。',
       'studio.draft-changed': '画稿已更新。请重新核对这份画稿。',
       'studio.close': '收起',
       'studio.loading': '正在读取…',
@@ -2006,21 +2139,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.save': '保存',
       'studio.edit': '编辑',
       'studio.remove': '删除',
-      'studio.essayTitle': '鲢汐的随笔',
+      'studio.essayTitle': '{companion}的随笔',
       'studio.essayIntro': '她会按此刻的心情自己选题、写下想法。你可以读、收藏或置顶。',
-      'studio.compose': '让鲢汐写一篇',
-      'studio.composeTitle': '请鲢汐现在动笔？',
+      'studio.compose': '让{companion}写一篇',
+      'studio.composeTitle': '请{companion}现在动笔？',
       'studio.composeBody': '使用已连接的模型。输出截断时最多再试一次，每次请求都计入日常和走神额度，可能收费。只提供创作主题、时段和心情，不发送聊天或旧笔记。',
       'studio.composeYes': '请她写',
-      'studio.composing': '鲢汐正在写随笔…',
-      'studio.essayDisabled': '请先开启引擎和「允许鲢汐写本子和画稿」。',
+      'studio.composing': '{companion}正在写随笔…',
+      'studio.essayDisabled': '请先开启引擎和「允许{companion}写本子和画稿」。',
       'studio.essayRest': '她正在休息或工作，等空闲时再请她写吧。',
       'studio.essayModel': '请在设置中接通对话模型后再请她写。',
       'studio.essayBusy': '她正在忙，稍后再请她写吧。',
       'studio.essayBudget': '今天的日常或走神额度已用完。',
       'studio.essayFailed': '这次没有写成，未新增随笔。',
       'studio.essayUnknown': '未确认写作结果。请先刷新本子，避免重复调用。',
-      'studio.essayOriginal': '鲢汐写下的原文，仅供阅读。',
+      'studio.essayOriginal': '{companion}写下的原文，仅供阅读。',
       'studio.pin': '置顶',
       'studio.unpin': '取消置顶',
       'studio.pinned': '已置顶',
@@ -2030,15 +2163,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.onlyStars': '仅标星',
       'studio.search': '查找',
       'studio.searchNotes': '搜索标题或正文',
-      'studio.searchArt': '查找作品',
+      'studio.searchArt': '搜索画名或画意',
       'studio.empty': '没有符合条件的内容。',
-      'studio.more': '显示更多',
+      'studio.prevPage': '上一页',
+      'studio.nextPage': '下一页',
+      'studio.resetSearch': '清除筛选',
+      'studio.page': '第 {page} / {pages} 页',
+      'studio.results': '找到 {n} 条',
       'studio.allBooks': '全部分册',
       'studio.allKinds': '全部类型',
+      'studio.filterNotes': '筛选类型、分册和标星',
       'studio.note': '笔记',
       'studio.draft': '画稿',
       'studio.sourceOwner': '我',
-      'studio.sourceLianxi': '鲢汐',
+      'studio.sourceLianxi': '{companion}',
       'studio.sourceLegacy': '早期记录',
       'studio.untitled': '无标题',
       'studio.book': '分册',
@@ -2072,9 +2210,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.landscape': '横幅',
       'studio.review': '立即绘制',
       'studio.directJob': '直接绘制',
-      'studio.fallbackArt': '鲢汐已用本地画笔补画，作品在画册中。',
+      'studio.fallbackArt': '{companion}已用本地画笔补画，作品在画册中。',
       'studio.fee': '将把下方画稿原文发送到 {target}，绘制一张，可能产生费用。',
-      'studio.approvalInfo': '这份画稿只保存在本机。手动提交后会把画稿发给上方服务，可能收费。',
+      'studio.approvalInfo': '点击「立即绘制」会把画稿发给上方服务，可能收费。',
       'studio.disclaimer': '取消后服务商仍可能计费。',
       'studio.cancelJob': '取消绘制',
       'studio.cancelTitle': '取消这次绘制？',
@@ -2088,10 +2226,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.retry': '重试',
       'studio.working': '正在提交，请稍候…',
       'studio.latest': '最近一次绘制',
-      'studio.running': '绘制中…',
+      'studio.running': '绘制中',
+      'studio.waiting': '绘制中…外部服务最多等待 5 分钟，请勿重复提交。',
       'studio.succeeded': '已画好，作品在画册里。',
       'studio.cancelled': '已取消绘制。',
-      'studio.failed': '绘制失败。',
+      'studio.failed': '外部服务绘制失败。',
       'studio.unknown': '暂时无法确认结果。请先查询进度，避免重复计费。',
       'studio.network': '连接中断，请重试。',
       'studio.invalid': '内容或格式不符合要求，请检查后重试。',
@@ -2109,11 +2248,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.config-changed': '绘图设置已变化。请核对新服务和模型，再点「立即绘制」。',
       'studio.error': '操作未完成，请重试。',
       'status.tools.title': '工具',
-      'status.tools.image': '画图',
+      'status.tools.image': '外部绘图',
+      'status.tools.localDrawing': '本地画笔',
       'status.tools.search': '搜索',
-      'status.tools.imageReady': '已就绪',
-      'status.tools.imageOff': '开关关着',
-      'status.tools.imageMissing': '没配好，默认不画',
+      'status.tools.imageReady': '已配置',
+      'status.tools.imageOff': '已关闭',
+      'status.tools.imageMissing': '配置不完整',
       'status.tools.searchTavily': 'Tavily',
       'status.tools.searchFree': '免费（必应 / 360）',
 
@@ -2147,18 +2287,61 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind}（天）',
 
       'settings.image.title': '本子与画图',
+      'image.issue.auth': '绘图密钥无效或已过期，请核对后重新保存。',
+      'image.issue.access': '没有绘图权限。请核对账号、区域和模型授权。',
+      'image.issue.quota': '绘图额度不足。请查看绘图账号的余额和限额。',
+      'image.issue.rate_limit': '绘图请求过于频繁，请稍后再试。',
+      'image.issue.policy': '内容未通过服务审核。请查看服务商的内容要求。',
+      'image.issue.endpoint': '请核对绘图协议和 API 地址，包括版本路径。',
+      'image.issue.model': '请核对模型 ID，确认它支持当前协议的图片生成。',
+      'image.issue.size': '该模型可能不支持此尺寸，请核对画幅或换用兼容模型。',
+      'image.issue.invalid_request': '绘图参数未被接受。请核对协议、模型和画幅。',
+      'image.issue.network': '无法连接绘图服务。请检查宿主网络和服务地址。',
+      'image.issue.timeout': '绘图服务响应超时，请先核对服务记录。',
+      'image.issue.upstream': '绘图服务异常，请查看服务状态和任务记录。',
+      'image.issue.bad_response': '服务返回的格式不匹配，请核对接口协议和模型。',
+      'image.issue.download': '原图下载失败。请先到服务商查看作品，避免重复计费。',
+      'image.issue.storage': '本地保存失败。请检查磁盘空间和目录权限，重画前核对账单。',
+      'status.tools.imageRegistered': '已注册',
+      'status.tools.imageMissingTool': '未注册',
+      'status.tools.imageWork': '工作模式暂停私聊调用',
+      'settings.image.engine': '引擎已关闭。请先在「功能开关」启用引擎。',
+      'settings.image.off': '外部绘图已关闭，可先填写配置。',
+      'settings.image.work': '工作模式暂停私聊外部绘图。请先切回日常模式，再发绘图请求。',
+      'settings.image.needEndpoint': '请先填写绘图 API 地址。',
+      'settings.image.needKey': '请保存单独的画图密钥，对话密钥不会自动用于绘图。',
+      'settings.image.needModel': '请选择或手填支持出图的模型 ID。',
+      'settings.image.unregistered': '宿主未注册 lianxi_paint。请确认当前 DSH 已加载面板和工具服务。',
+      'settings.image.registered': '宿主已注册 lianxi_paint。当前私聊还需允许工具调用。',
+      'settings.image.configured': '已填写绘图配置，当前宿主未报告工具注册状态。',
+      'settings.image.localMissing': '本地画笔已开启，但宿主未注册 lianxi_draw。',
+      'settings.image.legacy': '此宿主缺少配置版本号。请更新面板及宿主后再修改绘图接口。',
+      'settings.image.unsaved': '尚未保存。当前设置仍为「{value}」。',
+      'settings.image.invalidEndpoint': '端点必须是 http(s):// 开头的服务地址，不含密钥、查询参数或片段。',
+      'settings.image.saveFailed': '绘图设置未确认保存，请重新读取后核对。',
+      'settings.image.keyFailed': '画图密钥未确认保存。请核对地址及保存权限。',
+      'settings.image.latest': '绘图提示',
+      'settings.image.help': '画图前检查',
+      'settings.image.toolHelp': '在 DSH 私聊中检查当前预设和对话模型是否允许工具。lianxi_paint 也可能通过 run_code 调用。群聊不提供绘图。',
+      'settings.image.costHelp': '画图密钥和余额由绘图服务管理。获取目录只查型号，不能证明能出图。手填模型时请核对协议和画幅。',
+      'settings.image.resultHelp': '实际试画可能收费。服务最多等待 5 分钟，宿主或网关可能提前结束。结果不明时先查画室和服务账单，勿重复提交。开启本地画笔后，部分失败可在本机补画。',
+      'settings.image.openaiHelp': '填服务商的接口前缀，例如 https://…/v1，也可填完整的 /images/generations 地址。',
+      'settings.image.dashHelp': '通义万相使用异步 text2image。留空用百炼默认地址，或填服务根地址、/api/v1、以 /image-synthesis 结尾的完整地址。请勿填聊天地址 /compatible-mode/v1。',
+      'settings.image.dashPlaceholder': '留空使用 dashscope.aliyuncs.com',
+      'settings.image.useV1': '仅补上 /v1 后查到目录。选择型号会同时保存 /v1 地址，手填不改地址。',
+      'settings.image.listed': '已获取 {n} 个模型。请确认所选型号支持出图。',
       'settings.image.enabled': '启用外部绘图服务',
-      'settings.image.hint': '配置好地址、模型和密钥后，她能在私聊中按要求作画，也能在空闲时自己画。直接发送画面描述，不再逐张确认，服务商可能收费。',
-      'settings.image.local': '允许鲢汐用本地画笔作画',
+      'settings.image.hint': '配置后，私聊或空闲创作会直接发送画面描述，不逐张确认，可能收费。',
+      'settings.image.local': '允许{companion}用本地画笔作画',
       'settings.image.localHint': '她可在本机独立完成作品，无需外部绘图服务。作品收在她的画册里。',
       'settings.image.protocol': '接口协议',
-      'settings.image.creative': '允许鲢汐写本子和画稿',
+      'settings.image.creative': '允许{companion}写本子和画稿',
       'settings.image.creativeHint': '她可以在私聊中记下自己的想法与创作构思。',
       'settings.image.autoEssay': '空闲时自己写随笔',
       'settings.image.autoEssayHint': '使用已连接的对话模型。按设置的时区每天计次，失败或中断也算一次。手动请她写不占自动次数。',
       'settings.image.essayLimit': '每日自动写作次数',
       'settings.image.essayBudget': '填 0 不限次数。每次模型请求仍计入日常和走神预算，输出截断最多重试一次。',
-      'settings.confirm.autoEssayEnabled.title': '允许鲢汐空闲时调用模型写随笔？',
+      'settings.confirm.autoEssayEnabled.title': '允许{companion}空闲时调用模型写随笔？',
       'settings.confirm.autoEssayEnabled.body': '服务商可能收费。她只用时段和心情选题，不发送聊天、记忆或旧手记。关闭走神或本子授权会暂停自动写作。',
       'settings.image.provider': '服务',
       'settings.image.protocol.openai': 'OpenAI 兼容（同步）',
@@ -2307,7 +2490,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': '我确认',
       'settings.confirm.cancel': '取消',
       'settings.confirm.skillModelReviewEnabled.title': '允许用已连接的模型复盘技能？',
-      'settings.confirm.skillModelReviewEnabled.body': '自动复盘仅取授权后原私聊里的必要方法词，初审、两次模拟和盲评最多调用 4 次。手动起草与对照另行确认，可能收费。其他会话、冷档、本子、画稿和工具记录不发送。关闭后停止复盘并丢弃待处理片段。',
+      'settings.confirm.skillModelReviewEnabled.body': '仅发送授权后的必要方法词、步骤类别、成败标记和合成回测题。每轮自动复盘最多 4 次模型请求，可能收费。不发送聊天正文、文件或工具参数。关闭会取消在途复盘。',
       'settings.confirm.selfEvolutionEnabled.title': '开启持续进化？',
       'settings.confirm.selfEvolutionEnabled.body': '允许整理明确纠正、对指定参数提出建议。参数变更需人工审批，不会自动修改代码。已授权的自主采纳会随此开关恢复。',
       'settings.confirm.reviewEnabled.title': '关闭审批裁决？',
@@ -2377,16 +2560,53 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.patAck': 'Head pat',
       'portrait.pokeAck': 'Cheek tap',
       'portrait.feedAck': 'A treat',
-      'portrait.picture': 'Lianxi · Portrait {id}',
+      'portrait.picture': '{companion} · Portrait {id}',
       'portrait.sleeping': 'Sleeping',
       'portrait.tidying': 'Organizing notes. Try again shortly.',
       'portrait.gallery': 'Portraits',
-      'portrait.pat': 'Pat Lianxi',
+      'portrait.pat': 'Pat {companion}',
       'portrait.close': 'Close portraits',
       'portrait.prev': 'Previous portrait',
       'portrait.next': 'Next portrait',
       'portrait.auto': 'Follow mood',
       'portrait.use': 'Use portrait',
+      'portrait.custom.all': 'All',
+      'portrait.custom.builtin': 'Built-in',
+      'portrait.custom.mine': 'Custom',
+      'portrait.custom.import': 'Import',
+      'portrait.custom.importing': 'Importing…',
+      'portrait.custom.importHint': 'PNG / JPG / WebP ≤ 10 MB · MP4 / WebM ≤ 24 MB',
+      'portrait.custom.videoTag': 'Video',
+      'portrait.custom.imageTag': 'Image',
+      'portrait.custom.empty': 'No custom portraits or status videos imported yet.',
+      'portrait.custom.bindTitle': 'Choose states. Tap again to remove.',
+      'portrait.custom.auto': 'Follow state',
+      'portrait.custom.pin': 'Pin portrait',
+      'portrait.custom.posterAvatar': 'Use cover as avatar',
+      'portrait.custom.slot.awake': 'Awake',
+      'portrait.custom.slot.happy': 'Happy',
+      'portrait.custom.slot.listening': 'Listening',
+      'portrait.custom.slot.working': 'Working',
+      'portrait.custom.slot.drowsy': 'Drowsy',
+      'portrait.custom.slot.asleep': 'Asleep',
+      'portrait.custom.setAvatar': 'Use as avatar',
+      'portrait.custom.clearAvatar': 'Reset avatar',
+      'portrait.custom.avatarNow': 'Active avatar',
+      'portrait.custom.activeNow': 'Pinned',
+      'portrait.custom.delete': 'Delete',
+      'portrait.custom.deleteConfirm': 'Delete this custom portrait or animation? Its status bindings will also be cleared.',
+      'portrait.custom.err.unsupported-media': 'Unsupported format. Choose a PNG/JPG/WebP image or MP4/WebM video.',
+      'portrait.custom.err.too-large': 'File too large (images up to 10 MB, videos up to 24 MB).',
+      'portrait.custom.err.limit': 'Maximum of 32 custom portraits and animations reached.',
+      'portrait.custom.err.failed': 'Action could not be completed. Please try again.',
+      'portrait.custom.err.stale': 'The gallery changed. Please select again.',
+      'portrait.custom.err.decode': 'Cannot decode this file. Check the format or codec.',
+      'portrait.custom.err.poster': 'Video imported. Retry saving the cover.',
+      'portrait.custom.err.unavailable': 'Custom portraits are unavailable.',
+      'portrait.custom.retryPoster': 'Retry cover',
+      'portrait.custom.retry': 'Reload',
+      'portrait.custom.failed': 'Playback failed',
+      'portrait.custom.imageFailed': 'Image failed to load',
       'portrait.pixel': 'Show pixel face',
       'portrait.art': 'Show illustration',
       'portrait.slow': 'Give it a moment',
@@ -2410,7 +2630,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'portrait.dim.感激': 'Grateful',
       'portrait.dim.孤单': 'Lonely',
       'portrait.dim.无聊': 'Bored',
-      'overview.nav': 'Lianxi panel',
+      'overview.nav': '{companion} panel',
       'overview.status': 'Now',
       'overview.work': 'Work',
       'overview.skills': 'Skills',
@@ -2426,6 +2646,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'work.focus': 'Focusing',
       'work.normal': 'Everyday rhythm',
       'work.failed': 'Could not change work mode. Please try again.',
+      'guide.start': 'Getting started',
+      'guide.back': 'Back',
+      'guide.return': 'Back to guide',
+      'guide.restricted': 'Only daily settings are available. Sign in as the host owner for the guide, models and permissions.',
+      'guide.unavailable': 'Connect to a compatible host to use this feature.',
+      'guide.profile': 'Meet {companion}',
+      'guide.profileHelp': 'Change the name or leave the profile blank. Personality, preferences and habits can grow from shared experiences.',
+      'guide.modelHelp': 'Switch the background model. Tests and connections may incur charges.',
+      'guide.modelSetup': 'No background model connected. Choose a host channel or your own endpoint. Tests and connections may incur charges.',
+      'guide.budgetHelp': 'Set daily and sleep limits separately. Chat, artwork and connection tests are counted separately.',
+      'guide.image': 'Privacy and art costs',
+      'guide.imageHelp': 'Private profiles are separate by default. Once enabled and configured, an art service receives descriptions directly and may charge you.',
+      'guide.studioHelp': 'Open Now for notes, sketches and artwork. These stay out of automatic recall.',
+      'guide.skillsHelp': 'Allow learning, draft a candidate and test before adopting. A global skill creates a DSH user SKILL.md that projects and agents with skill support can discover. Messages and examples stay in the original chat.',
       'prefs.model': 'Chat model',
       'prefs.budget': 'Budget',
       'prefs.presets': 'Usage presets',
@@ -2477,7 +2711,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'prefs.ai': 'Tools & services',
       'prefs.gov': 'Data & access',
       'prefs.features': 'Feature switches',
-      'prefs.emotion': 'Emotion & expression',
+      'prefs.emotion': 'Name & expression',
       'prefs.windows': 'Daily schedule',
       'prefs.embed': 'Embeddings',
       'prefs.image': 'Journal & art',
@@ -2631,11 +2865,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'overview.clear': 'Clear search',
       'overview.none': 'No matching settings.',
       'overview.shortcuts': 'Setting groups',
-      'type.status.label': 'Lianxi · Status',
-      'type.settings.label': 'Lianxi · Settings',
-      'guide.status.title': 'Lianxi status',
-      'guide.status.description': 'Check in on Lianxi’s mood, energy and sleep, open her gallery or give her a pat.',
-      'guide.work.title': 'Lianxi work mode',
+      'type.status.label': '{companion} · Status',
+      'type.settings.label': '{companion} · Settings',
+      'guide.status.title': '{companion} status',
+      'guide.status.description': 'Check in on {companion}’s mood, energy and sleep, open her gallery or give her a pat.',
+      'guide.work.title': '{companion} work mode',
       'guide.work.description': 'Fewer work interruptions. Setbacks still have an emotional effect; responses focus on outcomes, and proactive messages pause.',
       'topbar.awake': 'Awake',
       'topbar.asleep': 'Asleep',
@@ -2687,37 +2921,75 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.experience.unknownTime': 'No time available',
       'status.loop.nextWake': 'Next wake',
       'profiles.title': 'Profiles',
-      'selfSetup.title': 'Meet Lianxi',
-      'selfSetup.edit': 'Edit Lianxi’s profile',
-      'selfSetup.hint': 'Start with this profile and adjust it anytime in Profiles.',
-      'selfSetup.fixed': 'Fixed identity',
+      'selfSetup.title': 'Meet {name}',
+      'selfSetup.edit': 'Edit self profile',
+      'selfSetup.hint': 'The profile is optional. Personality, preferences and habits can grow from chats, coding and artwork.',
+      'selfSetup.later': 'Edit the name or profile later in Profiles → Self.',
+      'selfSetup.name': 'Name',
+      'selfSetup.nameHint': 'Leave blank for the default name, Lianxi',
+      'selfSetup.nameInvalid': 'Use up to 24 characters without special symbols or instructions.',
+      'selfSetup.blankHint.形象': 'Describe the appearance or leave it blank',
+      'selfSetup.mediaHint': 'This field is text only. Open Portraits in Now to import an image or video.',
+      'selfSetup.blankHint.性格': 'Grows from everyday conversations',
+      'selfSetup.blankHint.偏好': 'Grows from activities like coding and drawing',
+      'selfSetup.blankHint.习惯': 'Grows from repeated actions',
+      'selfSetup.empty': 'Blank',
+      'selfSetup.leaveField': 'Clear',
+      'selfSetup.restoreField': 'Restore',
       'selfSetup.形象': 'Appearance',
       'selfSetup.性格': 'Personality',
       'selfSetup.偏好': 'Preferences',
       'selfSetup.习惯': 'Habits',
-      'selfSetup.skip': 'Set up later',
+      'selfSetup.skip': 'Skip',
+      'selfSetup.customize': 'Customize name or profile',
+      'selfSetup.leaveBlank': 'Leave all blank to grow',
+      'selfSetup.clearAll': 'Clear all',
       'selfSetup.default': 'Use default profile',
-      'selfSetup.save': 'Save profile',
-      'selfSetup.invalid': 'Enter 1 to 240 characters per field on a single line.',
+      'selfSetup.restoreAll': 'Use defaults',
+      'selfSetup.optional': 'All fields are optional. You choose the appearance. Other fields can grow through interaction.',
+      'selfSetup.save': 'Save',
+      'selfSetup.invalid': 'Fields may be left blank; filled values must be 1–240 single-line characters.',
       'selfSetup.stale': 'The profile changed elsewhere. Reloading will replace your draft.',
-      'profiles.intro': 'Personal details, projects, Lianxi and event reflections',
+      'profiles.intro': 'Personal details, projects, {name} and event reflections',
       'profiles.user': 'Personal',
       'profiles.project': 'Projects',
       'profiles.self': 'Self',
       'profiles.event': 'Events',
-      'profiles.eventHelp': 'Lianxi’s reflections and personal accounts from this chat. Earlier summaries are kept under Local only.',
-      'profiles.eventLocal': 'Lianxi’s own reflections. Select a private chat to see its personal accounts.',
+      'profiles.eventHelp': '{name}’s reflections and personal accounts from this chat. Earlier summaries are kept under Local only.',
+      'profiles.eventLocal': '{name}’s own reflections. Select a private chat to see its personal accounts.',
       'profiles.eventEmpty': 'No individual events yet.',
+      'profiles.searchEvents': 'Search events',
+      'profiles.searchEarlier': 'Search summaries',
+      'profiles.noEarlier': 'No earlier summaries yet.',
+      'profiles.searchHistory': 'Search history',
+      'profiles.earlierEntry': 'Earlier summary {n}',
+      'profiles.backEvents': 'Back to events',
+      'profiles.pageInfo': '{page}/{pages} · {total} total',
       'profiles.eventUnavailable': 'This engine does not support events. Upgrade the plugin and check the engine version.',
       'profiles.eventSubject': 'What happened',
       'profiles.expectation': 'Initial assessment',
       'profiles.outcome': 'Actual outcome',
       'profiles.eventNext': 'Next time',
-      'profiles.eventOrigin.lianxi': 'Lianxi',
+      'profiles.eventOrigin.lianxi': '{name}',
       'profiles.eventOrigin.user': 'User',
       'profiles.earlier': 'Earlier summaries',
       'profiles.earlierHelp': 'These records are preserved for reference only.',
-      'profiles.portrait': 'How Lianxi sees herself',
+      'profiles.portrait': 'How {name} sees herself',
+      'profiles.selfBlankNote': 'Left blank to grow naturally from real chats, coding and drawing: {fields}',
+      'profiles.selfBlankReady': 'Ready to write from real interactions: {fields}',
+      'profiles.selfBlankWaiting': 'Still gathering real interactions (never made up): {fields}',
+      'profiles.selfBlankAppearance': 'Leave the appearance blank or describe it anytime.',
+      'profiles.importPortrait': 'Import image or video',
+      'profiles.mediaHint': 'Portraits and status animations leave the profile text unchanged.',
+      'profiles.selfGrowth': 'Interactions',
+      'profiles.selfTurns': '{n} chat turns',
+      'profiles.selfCoding': '{n} coding actions',
+      'profiles.selfPainting': '{n} drawings',
+      'profiles.selfWrite': 'Write from interactions',
+      'profiles.selfWriteWaiting': 'Waiting for interactions',
+      'profiles.selfWriteTitle': 'Write {name}’s blank self-profile fields from real interactions?',
+      'profiles.selfWriteHelp': 'Organizes only blank fields backed by real chat, coding, drawing or note interactions—never invents details and never sends chat text or user records. Uses 1 daily & reflection call when a chat model is connected (may incur charges), or writes locally offline.',
+      'profiles.selfWriteConfirm': 'Write from interactions',
       'profiles.selfNotes': 'Personal settings and notes',
       'profiles.editSelf': 'Edit self profile',
       'profiles.kinds': 'Profile type',
@@ -2726,9 +2998,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.local': 'Local only',
       'profiles.scopeHelp': 'Private chats are separate. Only confirmed entries with citation enabled can be used when requested in the original chat.',
       'profiles.localHelp': 'Saved on this device only. Excluded from replies.',
-      'profiles.selfHelp': 'This is Lianxi’s own identity and growth. Open Events to review individual reflections.',
+      'profiles.selfHelp': 'Edit the name, profile or portrait here. Open Events for individual reflections.',
       'profiles.identity': 'Lianxi',
-      'profiles.system': 'System identity · Read-only',
+      'profiles.system': 'Identity follows the name',
       'profiles.methods': 'Skills used in this chat',
       'profiles.noMethods': 'No skills enabled for this chat.',
       'profiles.version': 'Version {n}',
@@ -2764,7 +3036,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.source': 'View source',
       'profiles.hide': 'Hide source',
       'profiles.origin.user': 'User’s words',
-      'profiles.origin.reflection': 'Lianxi’s reflection',
+      'profiles.origin.reflection': '{name}’s reflection',
       'profiles.origin.owner': 'Owner note',
       'profiles.origin.edited': 'Owner revision',
       'profiles.pin': 'Pin',
@@ -2806,6 +3078,15 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.err.audit': 'Audit verification failed. Check the records before continuing.',
       'profiles.err.limit': 'The profile limit has been reached.',
       'profiles.err.storage-error': 'Could not confirm the result. Refresh to check.',
+      'profiles.err.not-connected': 'No chat model is connected and there are not enough offline growth traits yet.',
+      'profiles.err.insufficient-evidence': 'Not enough real interaction yet—chat, code or draw together first rather than making details up.',
+      'profiles.err.unavailable': 'Model service is temporarily unavailable. Try again later.',
+      'profiles.err.disabled': 'Engine or writing is disabled right now.',
+      'profiles.err.busy': 'Self-writing is already in progress.',
+      'profiles.err.budget': 'Daily or reflection budget is exhausted.',
+      'profiles.err.timeout': 'The model request timed out. Try again later.',
+      'profiles.err.bad-response': 'The generated draft failed format or safety checks and was not saved.',
+      'profiles.err.cancelled': 'Self-writing was cancelled.',
       'status.memory.title': 'Memories & tasks',
       'status.memory.stats': 'Record counts',
       'status.memory.private': 'Only the panel owner can read memories and tasks.',
@@ -2882,7 +3163,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'vault.err.unavailable': 'Memory manager is unavailable in this preview or engine version.',
       'vault.err.failed': 'Request failed. Refresh and try again.',
       'vault.origin.user': 'User’s words',
-      'vault.origin.self': 'Lianxi’s words',
+      'vault.origin.self': '{companion}’s words',
       'vault.origin.work': 'Work record',
       'vault.origin.derived': 'Derived record',
       'vault.origin.unknown': 'Unknown',
@@ -3010,7 +3291,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'status.psyche.title': 'Character',
       'status.psyche.note': 'No preset personality axes: who she is shows in what she cares about and how she tends to act.',
       'status.relationship.title': 'Relationship overview',
-      'status.relationship.note': 'Totals across all conversations. Lianxi shares one emotional state. Personal relationships stay within their own chats.',
+      'status.relationship.note': 'Totals across all conversations. {companion} shares one emotional state. Personal relationships stay within their own chats.',
       'status.relationship.chatDays': 'Chat days',
       'status.relationship.visits': 'Visits',
       'status.relationship.turns': 'Turns',
@@ -3057,6 +3338,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.features.evolution': 'Self evolution',
       'settings.features.evolution.hint': 'Human approval is required for settings changes. Code never changes automatically. You can separately allow automatic adoption of checked reply rules.',
       'settings.emotion.title': 'Emotion & temperament',
+      'settings.emotion.name': 'Companion name',
+      'settings.emotion.namePlaceholder': 'Default: Lianxi (1–24 chars)',
       'settings.emotion.perspective': 'Perspective hint',
       'settings.emotion.perspective.hint': 'Add a short cue to listen first or lead with verified facts at work. No extra model call.',
       'settings.emotion.liveMood': 'Live mood anchor',
@@ -3158,24 +3441,24 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.evolution.rollbackDone': 'Change rolled back.',
       'settings.skills.title': 'Skill evolution',
       'settings.skills.write.new': 'Write my own',
-      'settings.skills.write.ai': 'Ask Lianxi',
+      'settings.skills.write.ai': 'Ask {companion}',
       'settings.skills.olderHost': 'This engine does not support manual or model drafting. Upgrade the panel and check the loaded engine version.',
       'settings.skills.stage': 'Filter by review stage',
       'settings.skills.stage.candidate': 'Candidates',
       'settings.skills.stage.drafts': 'Drafts & tests',
       'settings.skills.stage.adopt': 'Ready to adopt',
-      'settings.skills.stage.candidateEmpty': 'No candidates yet. Correct the same issue three times in one private chat. Track progress under Learning.',
-      'settings.skills.stage.draftsEmpty': 'No drafts yet. Write your own, ask Lianxi, or draft from a candidate.',
+      'settings.skills.stage.candidateEmpty': 'No candidates yet. Describe a repeatable procedure or correct the same issue three times in one private chat.',
+      'settings.skills.stage.draftsEmpty': 'No drafts yet. Write your own, ask {companion}, or draft from a candidate.',
       'settings.skills.stage.adoptEmpty': 'No skills are ready to adopt. See In use for skills already applied.',
       'settings.skills.write.compose': 'Write a skill',
       'settings.skills.write.generate': 'Generate draft',
       'settings.skills.write.revision': 'Revise method',
       'settings.skills.write.redraft': 'Ask for a rewrite',
       'settings.skills.write.edit': 'Edit draft',
-      'settings.skills.write.scope': 'Private chat',
-      'settings.skills.write.choose': 'Choose a chat',
+      'settings.skills.write.scope': 'Applies in',
+      'settings.skills.write.choose': 'Choose a scope',
       'settings.skills.write.local': 'Save locally without a chat',
-      'settings.skills.write.bind': 'Choose a chat in the editor and check the draft before adoption.',
+      'settings.skills.write.bind': 'Choose where this skill applies when editing.',
       'settings.skills.write.localOnly': 'Local draft',
       'settings.skills.write.title': 'Skill name',
       'settings.skills.write.titleHint': 'For example, after work',
@@ -3191,7 +3474,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.methodHint': 'Start by asking how the day went and give them space.',
       'settings.skills.write.exceptions': 'When to step aside',
       'settings.skills.write.exceptionsHint': 'Just the itinerary, no questions',
-      'settings.skills.write.instruction': 'What should Lianxi learn?',
+      'settings.skills.write.instruction': 'What should {companion} learn?',
       'settings.skills.write.instructionHint': 'Help me unwind after work. Skip work questions if I only ask about travel.',
       'settings.skills.write.rewrite': 'Changes to make',
       'settings.skills.write.rewriteHint': 'Keep the exceptions and shorten the opening.',
@@ -3204,7 +3487,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.no': 'Step aside',
       'settings.skills.write.sampleHint': 'For example, I just got off work.',
       'settings.skills.write.goalHint': 'Acknowledge feelings without assigning tasks.',
-      'settings.skills.write.caseHelp': 'Adoption requires a model comparison with a positive and a negative case. Local checks only test matching.',
+      'settings.skills.write.caseHelp': 'Add both a positive and a negative test. Give each test 1–4 criteria separated by semicolons. All must pass.',
       'settings.skills.write.save': 'Save draft',
       'settings.skills.write.cancel': 'Cancel',
       'settings.skills.write.editHelp': 'Methods guide replies without granting permissions. Saving uses one skill action.',
@@ -3213,23 +3496,23 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.notConnected': 'Connect a model in Settings or write your own draft.',
       'settings.skills.write.test': 'Check locally',
       'settings.skills.write.compare': 'Compare replies',
-      'settings.skills.write.delegate': 'Let Lianxi decide',
+      'settings.skills.write.delegate': 'Let {companion} decide',
       'settings.skills.write.adopt': 'Adopt',
       'settings.skills.write.reuse': 'Use this verified comparison for one skill action without another model request. Any change blocks adoption.',
       'settings.skills.write.verdict': 'Current {prior} → Draft {next}',
       'settings.skills.write.inspect': 'Last passing check',
       'settings.skills.write.offers': 'This version was offered to {n} completed replies',
       'settings.skills.write.adapt': 'Use as a starting point',
-      'settings.skills.write.adaptHelp': 'Only the approved method is copied. Add trigger phrases for a separate draft.',
+      'settings.skills.write.adaptHelp': 'This creates a separate draft. Review its scope and exceptions and compare it before adoption.',
       'settings.skills.write.discard': 'Discard draft',
       'settings.skills.write.withdraw': 'Withdraw',
       'settings.skills.write.restore': 'Restore as draft',
       'settings.skills.write.owner': 'Written by me',
-      'settings.skills.write.lianxi': 'By Lianxi',
+      'settings.skills.write.lianxi': 'By {companion}',
       'settings.skills.write.history': 'Version history',
       'settings.skills.write.draft': 'Draft',
       'settings.skills.write.updated': 'Draft saved. The active version stays in place until adoption.',
-      'settings.skills.write.active': 'Active in the selected chat.',
+      'settings.skills.write.active': 'Active in the chosen scope.',
       'settings.skills.write.inactive': 'Withdrawn. History retained.',
       'settings.skills.write.dropped': 'Draft discarded.',
       'settings.skills.write.copied': 'Restored as a draft. Run checks again.',
@@ -3239,7 +3522,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.needsTest': 'Check before adopting. Editing invalidates older results.',
       'settings.skills.write.needsModel': 'This draft needs model comparison.',
       'settings.skills.write.conflict': 'A related method or model changed. Recheck the draft.',
-      'settings.skills.write.noGain': 'No clear improvement. Lianxi did not adopt automatically.',
+      'settings.skills.write.noGain': 'No clear improvement. {companion} did not adopt automatically.',
       'settings.skills.write.bad': 'Some cases failed. Edit and try again.',
       'settings.skills.write.localResult': 'Local matching',
       'settings.skills.write.modelResult': 'Blind comparison',
@@ -3250,7 +3533,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.invalid': 'Check the name, phrases, method and cases. Exclude private data, links, commands and tool actions.',
       'settings.skills.write.duplicate': 'This chat already has a skill with that name. Edit it or choose another name.',
       'settings.skills.write.unchanged': 'There are no changes to save.',
-      'settings.skills.write.unbound': 'Save locally now and choose a private chat later.',
+      'settings.skills.write.unbound': 'Choose a scope and compare this draft before adopting it.',
       'settings.skills.write.expired': 'The version changed. Your input is preserved. Check the latest version first.',
       'settings.skills.write.modelBudget': 'Insufficient daily or background budget. No further model calls were made.',
       'settings.skills.write.working': 'Working. Leaving or cancelling stops subsequent requests.',
@@ -3258,18 +3541,18 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.write.acceptScope': 'Only for the selected chat. Reversible. No files installed.',
       'settings.skills.write.confirmGenerate': 'Send the form, selected method and cases to the configured model. Up to one paid call. Only a draft is saved.',
       'settings.skills.write.confirmCompare': 'Compare both versions on identical cases, then grade anonymously. Up to three paid calls.',
-      'settings.skills.write.confirmDelegate': 'Up to three paid model calls and two skill actions. Let Lianxi adopt in this chat only if all checks pass and results improve.',
+      'settings.skills.write.confirmDelegate': 'Up to three metered model calls and two skill actions. Let {companion} adopt in the chosen scope only if all checks pass and quality improves.',
       'settings.skills.write.confirmDiscard': 'Discard unadopted changes and keep the active version.',
-      'settings.skills.write.confirmWithdraw': 'Stop using this version in this chat and retain its history.',
+      'settings.skills.write.confirmWithdraw': 'Withdraw this version and its unchanged global skill file. You can restore a draft from history.',
       'settings.skills.write.confirmRestore': 'Restore an older draft without replacing the current version.',
       'settings.skills.write.unsaved': 'Discard unsaved input?',
       'settings.skills.write.clear': 'Discard changes',
       'settings.skills.write.shape': 'Complete all fields. Use up to six phrases of 2–32 characters. Cases must be unique.',
-      'settings.skills.write.needBoth': 'Add an example for both applying and stepping aside.',
+      'settings.skills.write.needBoth': 'Include a positive and a negative case, each with 1–4 criteria.',
       'settings.skills.write.peer': 'Conflicts with another active method',
       'settings.skills.write.actionFailed': 'Could not save. Check the latest state and try again.',
-      'settings.skills.auto': 'Let Lianxi adopt rules',
-      'settings.skills.autoHint': 'Apply eligible new candidates automatically. Turning this off pauses automatically adopted rules. Manually enabled rules stay in use.',
+      'settings.skills.auto': 'Let {companion} adopt rules',
+      'settings.skills.autoHint': 'Only new suggestions qualify. Turning this off pauses automatically adopted skills and keeps manual ones active.',
       'settings.skills.limit': 'Shared daily limit',
       'settings.skills.cost': 'Collection, drafting, comparison and adoption share this limit. Set it to zero to pause. Viewing, rejecting and withdrawing are free.',
       'settings.skills.usage': 'Used {used} of {limit} today · {left} left',
@@ -3277,23 +3560,56 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.meterError': 'The budget or audit could not be verified. Progress is paused.',
       'settings.skills.applied': 'Active in the original private chat',
       'settings.skills.dormant': 'Not in use',
-      'settings.skills.automatic': 'Adopted by Lianxi',
+      'settings.skills.automatic': 'Adopted by {companion}',
       'settings.skills.manual': 'Exported locally by you',
       'settings.skills.exported': 'Exported',
       'settings.skills.autoPending': 'Eligible for automatic review',
       'settings.skills.manualPending': 'Manual review',
-      'settings.skills.relearn': 'New eligible corrections in this chat · {n} / 3. Lianxi can then draft again and must pass a fresh comparison.',
+      'settings.skills.relearn': 'New eligible corrections in this chat · {n} / 3. {companion} can then draft again and must pass a fresh comparison.',
       'settings.skills.replacedBy': 'Superseded by version {n}',
-      'settings.skills.withdrawAuto': 'Disable this rule. Auto-adoption did not install or export a file.',
+      'settings.skills.withdrawAuto': 'Stop using the automatically adopted rule and remove its unchanged global file.',
       'settings.skills.confirmFile': 'Export SKILL.md locally without installing or activating it.',
       'settings.skills.rejectHint': 'Rejecting excludes these corrections from adoption.',
-      'settings.confirm.skillAutoAdoptEnabled.title': 'Let Lianxi draft and adopt rules?',
-      'settings.confirm.skillAutoAdoptEnabled.body': 'Only checked rules will guide the original chat. No code is installed. Existing manual candidates still require approval. Pause or withdraw at any time.',
+      'settings.confirm.skillAutoAdoptEnabled.title': 'Let {companion} draft and adopt rules?',
+      'settings.confirm.skillAutoAdoptEnabled.body': 'After verification, {companion} can adopt new rules as DSH user skills. Other projects and agents can see the methods. No scripts or chat transcripts are installed. Pause or withdraw at any time.',
       'settings.skills.raw': 'View SKILL.md source',
       'settings.skills.readable': 'Show formatted draft',
       'settings.skills.pass': 'Pass',
       'settings.skills.miss': 'Fail',
-      'settings.skills.scope': 'Describe how Lianxi should respond or approach a task. Adopt and withdraw skills in the selected private chat.',
+      'settings.skills.global': 'Global',
+      'settings.skills.more': 'More actions',
+      'settings.skills.quotaShort': 'Today {used} / {limit}',
+      'studio.manage': 'Manage',
+      'settings.skills.host': '{n} DSH user skills installed. Available on demand in projects and agents with skill support.',
+      'settings.skills.hostConflict': '{n} skill files are missing or changed. Check DSH skills. External changes were left intact.',
+      'settings.skills.reason.skill-conflict': 'Name conflict or external edit. Nothing was overwritten.',
+      'settings.skills.reason.skill-storage': 'Could not write to DSH skills. Adoption did not complete.',
+      'settings.skills.appliedGlobal': 'Active globally',
+      'settings.skills.activateGlobal': 'Adopt globally',
+      'settings.skills.activateGlobalTitle': 'Adopt this global skill?',
+      'settings.skills.activateGlobalHint': 'Publish the method and its limits for other projects and agents. Chat records and evidence are excluded.',
+      'settings.skills.write.global': 'Global · DSH user',
+      'settings.skills.write.share': 'Copy as global draft',
+      'settings.skills.write.globalHint': 'Adoption writes a DSH user skill across projects. Keep private details out.',
+      'settings.skills.write.globalAccept': 'Install as a DSH user skill with a name, triggers, method and exceptions. Source material and tests are excluded.',
+      'settings.skills.write.prepare': 'Draft',
+      'settings.skills.write.dismiss': 'Dismiss',
+      'settings.skills.write.confirmDismiss': 'Remove this suggestion and suppress it in this chat for 24 hours.',
+      'settings.skills.write.dismissed': 'Suggestion dismissed.',
+      'settings.skills.write.once': 'One observation',
+      'settings.skills.write.review': 'Needs review',
+      'settings.skills.write.durable': 'Reusable workflow',
+      'settings.skills.write.discovery': 'New suggestion',
+      'settings.skills.write.improvement': 'Suggested improvement',
+      'settings.skills.write.support': '{windows} turns · {steps} steps · Evidence score {score}/100',
+      'settings.skills.write.why': 'Why this was suggested',
+      'settings.skills.write.directive': 'Long-term instruction',
+      'settings.skills.write.correction': 'Method corrected',
+      'settings.skills.write.success': 'Method endorsed',
+      'settings.skills.write.recovery': 'Recovered using another approach',
+      'settings.skills.write.procedure': 'Repeatable steps',
+      'settings.skills.write.sourceMissing': 'The supporting evidence is no longer available. Use has stopped.',
+      'settings.skills.scope': 'New skills default to global. Only verified methods are shared. Chat text and evidence stay in their source chat.',
       'settings.skills.disabled': 'Enable self evolution, review and the audit log to proceed. You can still inspect, reject or withdraw items while paused.',
       'settings.skills.refresh': 'Usage and drafts',
       'settings.skills.empty': 'No eligible corrections yet.',
@@ -3335,8 +3651,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.saved': 'Skill updated.',
       'settings.skills.enable': 'Enable {feature}',
       'settings.skills.off': 'Learning paused',
-      'settings.skills.offHelp': 'Enable evolution, review and auditing to learn from new corrections.',
-      'settings.skills.learning': 'How to guide Lianxi',
+      'settings.skills.offHelp': 'Enable evolution, review and auditing to learn from corrections and recurring workflows.',
+      'settings.skills.learning': 'How to guide {companion}',
       'settings.skills.examples': 'Point out a problem in the previous reply in the same private chat. Three verified corrections of the same kind can lead to a candidate. Examples in Chinese follow.',
       'settings.skills.progressEmpty': 'No corrections are being collected.',
       'settings.skills.pendingEmpty': 'No skills currently need your review.',
@@ -3375,7 +3691,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.recheckTitle': 'Compare with the latest related rules?',
       'settings.skills.recheckHint': 'Runs local cases again using one skill action and no model requests.',
       'settings.skills.ready': 'Learning has not started. Browse the examples below.',
-      'settings.skills.pausedMode': 'The engine is paused or work mode is on. Learning will resume in companion mode.',
+      'settings.skills.pausedMode': 'Automatic review is paused. Global skills remain available during work mode.',
       'settings.skills.links': 'Related rules',
       'settings.skills.keep': 'Keep',
       'settings.skills.defer': 'Defer',
@@ -3391,9 +3707,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.skills.activateHint': 'Apply this rule only to replies in its original private chat. No file will be exported.',
       'settings.skills.activeByOwner': 'Enabled by you',
       'settings.skills.exportOnly': 'Not enabled',
-      'settings.skills.withdrawRule': 'Stop using this rule in its original private chat.',
+      'settings.skills.withdrawRule': 'Stop using this rule and withdraw its associated global skill.',
       'settings.skills.allowModel': 'Allow model review',
-      'settings.skills.modelHint': 'Automatic reviews use method terms after consent and require room for 4 daily and muse calls. Drafting and comparisons ask separately. Only calls made count. Provider fees may apply.',
+      'settings.skills.modelHint': 'Automatic review uses authorized method terms, steps and outcomes. It can cost up to four calls. Manual drafting and comparisons require confirmation.',
       'settings.skills.modelTitle': 'Model review',
       'settings.skills.model.pending': 'Queued',
       'settings.skills.model.running': 'Running',
@@ -3461,8 +3777,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.peek': 'Preview',
       'studio.recentNote': 'Latest essay',
       'studio.recentArt': 'Latest artwork',
-      'studio.startNote': 'No essays yet. Open the notebook to ask Lianxi to write one.',
-      'studio.startArt': 'No artwork yet. Ask Lianxi to paint in a private chat.',
+      'studio.startNote': 'No essays yet. Open the notebook to ask {companion} to write one.',
+      'studio.startArt': 'No artwork yet. Ask {companion} to paint in a private chat.',
       'studio.notes': 'Notes',
       'studio.draw': 'Studio',
       'studio.gallery': 'Artwork',
@@ -3475,17 +3791,17 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.oldRecord': 'Original record',
       'studio.deleteFile': 'Delete this earlier file?',
       'studio.oldDraft': 'Earlier draft',
-      'studio.author': 'Lianxi',
-      'studio.byline': 'By Lianxi',
-      'studio.authorIdea': 'Idea by Lianxi',
+      'studio.author': '{companion}',
+      'studio.byline': 'By {companion}',
+      'studio.authorIdea': 'Idea by {companion}',
       'studio.inspiration': 'Inspiration',
-      'studio.galleryTitle': 'Artwork by Lianxi',
-      'studio.drawTitle': 'Lianxi Studio',
-      'studio.drawIntro': 'Ask Lianxi to paint in a private chat. With an image service ready she can also paint on her own. Finished pieces go to the gallery. Ask for a draft to save just the idea.',
+      'studio.galleryTitle': 'Artwork by {companion}',
+      'studio.drawTitle': '{companion} Studio',
+      'studio.drawIntro': 'Ask {companion} to paint in a private chat. With an image service ready she can also paint on her own. Finished pieces go to the gallery. Ask for a draft to save just the idea.',
       'studio.galleryIntro': 'Her finished pieces, painted locally or through an image service.',
       'studio.noDrafts': 'No saved art drafts yet.',
       'studio.noFiles': 'No earlier files.',
-      'studio.draftInfo': 'This is Lianxi’s original draft. Its text is read-only.',
+      'studio.draftInfo': 'This is {companion}’s original draft. Its text is read-only.',
       'studio.oldDraftInfo': 'This earlier draft is kept for reference.',
       'studio.service': 'Image service',
       'studio.drawingModel': 'Model',
@@ -3496,7 +3812,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.checked': 'I checked, draw again',
       'studio.read-only': 'This entry is read-only.',
       'studio.already-drawn': 'This drawing is complete. Look for it in the gallery.',
-      'studio.not-artist': 'This entry is not one of Lianxi’s creations.',
+      'studio.not-artist': 'This entry is not one of {companion}’s creations.',
       'studio.draft-changed': 'The draft has changed. Review it again before approving.',
       'studio.close': 'Close',
       'studio.loading': 'Loading…',
@@ -3507,21 +3823,21 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.save': 'Save',
       'studio.edit': 'Edit',
       'studio.remove': 'Delete',
-      'studio.essayTitle': 'Lianxi’s journal',
+      'studio.essayTitle': '{companion}’s journal',
       'studio.essayIntro': 'She chooses a subject and writes in her own voice. Read, star or pin her entries.',
-      'studio.compose': 'Ask Lianxi to write',
-      'studio.composeTitle': 'Ask Lianxi to write now?',
+      'studio.compose': 'Ask {companion} to write',
+      'studio.composeTitle': 'Ask {companion} to write now?',
       'studio.composeBody': 'The connected model may retry once if the output is cut short. Each request uses the daily and reflection budgets and may incur a charge. Only the creative prompt, time of day and mood are shared. Chats and previous entries stay private.',
       'studio.composeYes': 'Ask her to write',
-      'studio.composing': 'Lianxi is writing…',
-      'studio.essayDisabled': 'Turn on the engine and let Lianxi write notes and art drafts.',
+      'studio.composing': '{companion} is writing…',
+      'studio.essayDisabled': 'Turn on the engine and let {companion} write notes and art drafts.',
       'studio.essayRest': 'She is resting or working. Ask her when she is free.',
       'studio.essayModel': 'Connect a chat model in Settings first.',
       'studio.essayBusy': 'She is busy. Try again later.',
       'studio.essayBudget': 'The daily or reflection budget is spent.',
       'studio.essayFailed': 'She could not finish this entry. Nothing was added.',
       'studio.essayUnknown': 'The result is unconfirmed. Refresh before trying again to avoid a duplicate charge.',
-      'studio.essayOriginal': 'This original entry by Lianxi is read-only.',
+      'studio.essayOriginal': 'This original entry by {companion} is read-only.',
       'studio.pin': 'Pin',
       'studio.unpin': 'Unpin',
       'studio.pinned': 'Pinned',
@@ -3531,15 +3847,20 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.onlyStars': 'Starred only',
       'studio.search': 'Search',
       'studio.searchNotes': 'Search titles or text',
-      'studio.searchArt': 'Search artwork',
+      'studio.searchArt': 'Search title or description',
       'studio.empty': 'No matching items.',
-      'studio.more': 'Show more',
+      'studio.prevPage': 'Previous',
+      'studio.nextPage': 'Next',
+      'studio.resetSearch': 'Clear filters',
+      'studio.page': 'Page {page} of {pages}',
+      'studio.results': '{n} matches',
       'studio.allBooks': 'All books',
       'studio.allKinds': 'All types',
+      'studio.filterNotes': 'Filter by type, book or stars',
       'studio.note': 'Note',
       'studio.draft': 'Art draft',
       'studio.sourceOwner': 'Me',
-      'studio.sourceLianxi': 'Lianxi',
+      'studio.sourceLianxi': '{companion}',
       'studio.sourceLegacy': 'Older entry',
       'studio.untitled': 'Untitled',
       'studio.book': 'Book',
@@ -3573,9 +3894,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.landscape': 'Landscape',
       'studio.review': 'Draw now',
       'studio.directJob': 'Direct drawing',
-      'studio.fallbackArt': 'Lianxi painted a local version and saved it in the gallery.',
+      'studio.fallbackArt': '{companion} painted a local version and saved it in the gallery.',
       'studio.fee': 'The draft below will be sent to {target} for one image. Charges may apply.',
-      'studio.approvalInfo': 'This draft stays on this device until you submit it to the service above. Charges may apply.',
+      'studio.approvalInfo': 'Draw now sends this draft to the service above. Charges may apply.',
       'studio.disclaimer': 'The provider may still charge after cancellation.',
       'studio.cancelJob': 'Cancel drawing',
       'studio.cancelTitle': 'Cancel this drawing?',
@@ -3589,10 +3910,11 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.retry': 'Retry',
       'studio.working': 'Submitting…',
       'studio.latest': 'Last drawing',
-      'studio.running': 'Drawing…',
+      'studio.running': 'Drawing',
+      'studio.waiting': 'Drawing… The service can take up to 5 minutes. Do not resubmit.',
       'studio.succeeded': 'Finished. The image is in your artwork.',
       'studio.cancelled': 'Drawing cancelled.',
-      'studio.failed': 'Drawing failed.',
+      'studio.failed': 'The external image service failed.',
       'studio.unknown': 'Status uncertain. Check progress before trying again to avoid duplicate charges.',
       'studio.network': 'Connection interrupted. Please try again.',
       'studio.invalid': 'Check your entry and try again.',
@@ -3610,11 +3932,12 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.config-changed': 'Drawing settings changed. Check the service and model before drawing again.',
       'studio.error': 'Could not complete the action. Please try again.',
       'status.tools.title': 'Tools',
-      'status.tools.image': 'Drawing',
+      'status.tools.image': 'Image service',
+      'status.tools.localDrawing': 'Local brushes',
       'status.tools.search': 'Search',
-      'status.tools.imageReady': 'Ready',
+      'status.tools.imageReady': 'Configured',
       'status.tools.imageOff': 'Switched off',
-      'status.tools.imageMissing': 'Not set up, so it will not draw',
+      'status.tools.imageMissing': 'Setup incomplete',
       'status.tools.searchTavily': 'Tavily',
       'status.tools.searchFree': 'Free (Bing / 360)',
 
@@ -3648,18 +3971,61 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind} (days)',
 
       'settings.image.title': 'Journal and drawing',
+      'image.issue.auth': 'The drawing key was rejected. Check it and save it again.',
+      'image.issue.access': 'Drawing access denied. Check the account, region and model permissions.',
+      'image.issue.quota': 'Check the image service balance and quota.',
+      'image.issue.rate_limit': 'The image service is rate limiting requests. Wait before retrying.',
+      'image.issue.policy': 'Content was rejected. Check the service’s content rules.',
+      'image.issue.endpoint': 'Check the drawing protocol and endpoint, including its version path.',
+      'image.issue.model': 'Check the model ID and its image generation support for this protocol.',
+      'image.issue.size': 'Check the image size or choose a model that supports it.',
+      'image.issue.invalid_request': 'The request was rejected. Check the protocol, model and image size.',
+      'image.issue.network': 'Cannot reach the image service. Check the host network and endpoint.',
+      'image.issue.timeout': 'The image service timed out. Check the service history first.',
+      'image.issue.upstream': 'Check the image service status and job history.',
+      'image.issue.bad_response': 'Unexpected response format. Check the protocol and model.',
+      'image.issue.download': 'Download failed. Look for the original at the provider before paying for another request.',
+      'image.issue.storage': 'Local save failed. Check disk space and folder permissions. Review charges before resubmitting.',
+      'status.tools.imageRegistered': 'Registered',
+      'status.tools.imageMissingTool': 'Not registered',
+      'status.tools.imageWork': 'Chat calls paused in work mode',
+      'settings.image.engine': 'The engine is off. Enable it under Feature switches.',
+      'settings.image.off': 'External drawing is off. You can still configure it.',
+      'settings.image.work': 'External drawing in chat is paused. Leave work mode before sending a new request.',
+      'settings.image.needEndpoint': 'Enter the image service endpoint.',
+      'settings.image.needKey': 'Save a separate drawing key. The chat key is not used for artwork.',
+      'settings.image.needModel': 'Select or enter an image generation model ID.',
+      'settings.image.unregistered': 'DSH did not register lianxi_paint. Check that this host loaded the panel and tool service.',
+      'settings.image.registered': 'DSH registered lianxi_paint. The current chat must allow tool calls.',
+      'settings.image.configured': 'Drawing settings are present. This host does not report tool registration.',
+      'settings.image.localMissing': 'Local drawing is on, but DSH has not registered lianxi_draw.',
+      'settings.image.legacy': 'No configuration revision is available. Update the panel and host before changing the drawing connection.',
+      'settings.image.unsaved': 'Not saved. Current setting is “{value}”.',
+      'settings.image.invalidEndpoint': 'Use an HTTP or HTTPS endpoint without credentials, query parameters or fragments.',
+      'settings.image.saveFailed': 'Drawing settings were not confirmed. Reload and verify them.',
+      'settings.image.keyFailed': 'Drawing key not confirmed. Check the endpoint and permissions.',
+      'settings.image.latest': 'Drawing status',
+      'settings.image.help': 'Drawing checklist',
+      'settings.image.toolHelp': 'In a DSH private chat, check tool support in the active preset and chat model. lianxi_paint may run inside run_code. Group chats cannot draw.',
+      'settings.image.costHelp': 'Check your drawing key and balance with the provider. Listing models does not test drawing. Verify the protocol and supported sizes before entering an ID.',
+      'settings.image.resultHelp': 'Test images may cost money. The service has up to 5 minutes. The host or gateway may stop sooner. Check the studio and provider bill before retrying. The local brush can handle some failures when enabled.',
+      'settings.image.openaiHelp': 'Use the service base, e.g. https://…/v1, or the full /images/generations URL.',
+      'settings.image.dashHelp': 'Wanx uses asynchronous text2image. Leave blank for DashScope or use the regional root, /api/v1 or a full URL ending in /image-synthesis. Avoid the chat endpoint /compatible-mode/v1.',
+      'settings.image.dashPlaceholder': 'Blank uses dashscope.aliyuncs.com',
+      'settings.image.useV1': 'Models were found only under /v1. Selecting one also saves the /v1 endpoint. Manual entry leaves the address unchanged.',
+      'settings.image.listed': 'Found {n} models. Verify image support for the selected model.',
       'settings.image.enabled': 'Enable an external image service',
-      'settings.image.hint': 'With a URL, model and key, Lianxi can draw in private chats and while idle. Image descriptions go directly to the service without per-image confirmation. Charges may apply.',
-      'settings.image.local': 'Let Lianxi paint locally',
+      'settings.image.hint': 'With a URL, model and key, {companion} can draw in private chats and while idle. Image descriptions go directly to the service without per-image confirmation. Charges may apply.',
+      'settings.image.local': 'Let {companion} paint locally',
       'settings.image.localHint': 'She can make art on this device without an external image service. The results appear in her gallery.',
       'settings.image.protocol': 'API protocol',
-      'settings.image.creative': 'Let Lianxi write notes and art drafts',
+      'settings.image.creative': 'Let {companion} write notes and art drafts',
       'settings.image.creativeHint': 'She may write down her own thoughts and art ideas in private chats.',
       'settings.image.autoEssay': 'Write journal entries while idle',
       'settings.image.autoEssayHint': 'Uses the connected chat model. Automatic attempts count by day in the configured time zone, even on failure or interruption. Manual writing is separate.',
       'settings.image.essayLimit': 'Automatic entries per day',
       'settings.image.essayBudget': 'Set 0 for unlimited attempts. Each request still uses the daily and reflection budgets. Truncated output can retry once.',
-      'settings.confirm.autoEssayEnabled.title': 'Let Lianxi use the model to write while idle?',
+      'settings.confirm.autoEssayEnabled.title': 'Let {companion} use the model to write while idle?',
       'settings.confirm.autoEssayEnabled.body': 'Provider fees may apply. Only time of day and mood are used. Chats, memories and earlier entries stay private. Turning off reflection or note writing pauses this feature.',
       'settings.image.provider': 'Service',
       'settings.image.protocol.openai': 'OpenAI-compatible (sync)',
@@ -3808,7 +4174,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.confirm.accept': 'I understand',
       'settings.confirm.cancel': 'Cancel',
       'settings.confirm.skillModelReviewEnabled.title': 'Allow skill reviews with the connected model?',
-      'settings.confirm.skillModelReviewEnabled.body': 'Automatic reviews use only authorized method terms from the original chat. Drafting and comparisons require separate confirmation. Fees may apply. Other chats, archives, notes, art drafts and tool records stay out. Turning this off stops reviews and discards pending excerpts.',
+      'settings.confirm.skillModelReviewEnabled.body': 'Send only authorized method terms, action types, outcomes and synthetic tests. Automatic review uses up to four metered calls. Chat transcripts, files and tool arguments are excluded. Turning this off cancels pending reviews.',
       'settings.confirm.selfEvolutionEnabled.title': 'Turn on self evolution?',
       'settings.confirm.selfEvolutionEnabled.body': 'Collect clear corrections and suggest changes. Settings changes require manual approval. No code is modified. Authorized auto-adoption will resume.',
       'settings.confirm.reviewEnabled.title': 'Turn off review & ruling?',
@@ -3899,21 +4265,56 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-shell .lx-self-setup button{min-height:44px;padding:9px 14px;border-radius:13px;border:0;font-size:14px;font-weight:600;background:var(--lx-soft);color:var(--lx-accent);cursor:pointer}
 .lx-self-setup button:disabled{opacity:.52}
 .lx-shell .lx-self-setup header button{display:grid;place-items:center;background:transparent;color:var(--lx-ink);margin-inline-start:auto;min-width:44px;padding:0}
-.lx-self-fields{display:grid;gap:14px;padding:16px 20px;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:15px}
+.lx-self-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px 20px;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:15px}
 .lx-self-fields span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600}
-.lx-self-fields small{color:var(--lx-muted);font-size:12px;font-weight:400}
-.lx-self-fields textarea{display:block;width:100%;margin-top:5px;field-sizing:content;resize:vertical;min-height:66px;max-height:12rem;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
-.lx-image-models{display:grid;gap:9px}
+.lx-self-field-head,.lx-self-presets{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:600}
+.lx-self-field-head small{margin-inline-end:auto}
+.lx-shell .lx-self-fields :is(.lx-self-field-head,.lx-self-presets) button{min-width:44px;font-size:13px;padding:6px 12px}
+.lx-self-presets button{flex:1}
+.lx-self-setup h3{min-width:0;overflow-wrap:anywhere}
+.lx-self-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:4px;gap:3px;background:var(--lx-soft);border-radius:15px}
+.lx-shell .lx-self-tabs button{font-size:13px;padding:4px 2px;background:none;border-radius:11px;color:var(--lx-muted);overflow-wrap:anywhere}
+.lx-shell .lx-self-tabs button[aria-pressed=true]{background:var(--lx-card);color:var(--lx-accent);box-shadow:var(--lx-shadow)}
+.lx-self-fields .lx-self-tabs small{display:block;font-size:11px}
+.lx-self-field-item{margin-top:-6px}
+.lx-self-field-item textarea{min-height:92px}
+.lx-self-setup .lx-self-field-item .lx-sub{margin-top:6px}
+@media(max-width:432px){.lx-self-tabs:lang(en){grid-template-columns:repeat(2,minmax(0,1fr))}}
+.lx-self-setup header img{flex:none}
+.lx-self-fields small,.lx-self-intro p+p{color:var(--lx-muted);font-size:13px;font-weight:400}
+.lx-self-fields textarea,.lx-self-fields input[type=text]{display:block;width:100%;min-height:44px;margin-top:5px;font:16px/1.5 var(--lx-sans);border-radius:11px;border:1px solid var(--lx-line);padding:8px 10px;background:var(--lx-bg);color:var(--lx-ink)}
+.lx-self-fields textarea{field-sizing:content;resize:vertical;min-height:66px;max-height:12rem}
+.lx-self-intro p{font-size:15px}
+.lx-self-intro p+p{margin-top:-9px}
+.lx-shell .lx-self-intro button:first-of-type{color:var(--lx-white);background:var(--lx-accent)}
+.lx-image-models,.lx-image-check{display:grid;gap:9px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.lx-image-check{padding:11px 13px;border-radius:12px;background:var(--lx-soft);font-size:14px;line-height:1.55}
+.lx-page [data-lianxi-group=image]>.lx-row :is(.lx-select,.lx-text){max-width:32em;flex:1}
+@container lx (max-width:440px){
+  .lx-page [data-lianxi-group=image]>.lx-row:is([data-lianxi-row=text],[data-lianxi-row=select]){display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+  .lx-page [data-lianxi-group=image]>.lx-row :is(.lx-select,.lx-text){width:100%}
+}
+.lx-image-check summary{display:flex;align-items:center;gap:6px;color:var(--lx-accent);min-height:44px;cursor:pointer;list-style:none}
+.lx-image-check details[open] summary .lx-glyph{transform:rotate(90deg)}
+.lx-image-check details p+p{margin-top:6px}
+.lx-image-check [data-lianxi-image-issue]{color:var(--lx-danger)}
+@media(prefers-reduced-motion:no-preference){
+  .lx-image-check summary,.lx-image-check summary .lx-glyph{transition:transform .15s}
+  .lx-image-check summary:active{transform:scale(.98)}
+  .lx-image-check p{animation:lxStatusReveal .16s ease-out}
+}
 .lx-image-models .lx-model-picker-row>.lx-select{min-width:0}
 .lx-shell .lx-image-models .lx-light-act{min-height:44px;padding-inline:12px;font-size:14px;border-radius:11px}
 .lx-image-models .lx-notice,.lx-image-models .lx-sub{margin:0}
 .lx-self-fields textarea:focus-visible,.lx-self-setup button:focus-visible{outline:2px solid var(--lx-accent);outline-offset:1px}
 .lx-self-setup footer{gap:10px;flex-wrap:wrap;border-top:1px solid var(--lx-line);padding-block:12px}
 .lx-self-setup footer p{flex-basis:100%;color:var(--lx-danger)}
-.lx-shell .lx-self-setup footer button:last-child{flex:1;background:var(--lx-accent);color:var(--lx-card)}
+.lx-shell .lx-self-setup footer button:last-child{flex:1}
+.lx-shell .lx-self-setup footer button[data-lianxi-self-action=save]{background:var(--lx-accent);color:var(--lx-white)}
+.lx-shell .lx-self-setup footer button[data-lianxi-self-action=skip]{background:transparent;color:var(--lx-muted)}
 @media (max-width:420px){.lx-self-setup header,.lx-self-fields,.lx-self-setup footer{padding-inline:14px}.lx-shell .lx-self-setup footer button{padding-inline:10px}}
 @media(prefers-reduced-motion:no-preference){
-  .lx-self-setup[open],.lx-self-shade,.lx-self-fields label,.lx-self-setup footer p{animation:lxStatusReveal .18s ease}
+  .lx-self-setup[open],.lx-self-shade,.lx-self-fields,.lx-self-field-item,.lx-self-setup footer p{animation:lxStatusReveal .18s ease}
   .lx-self-setup button{transition:transform .14s,opacity .14s}
   .lx-self-setup button:active:not(:disabled){transform:scale(.975)}
 }
@@ -3937,8 +4338,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-shell-top,.lx-page-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .lx-shell-top{display:grid;grid-template-columns:1fr auto 1fr;max-width:1280px;padding:23px var(--lx-gutter) 22px;margin:0 auto;position:relative;z-index:2}
 .lx-shell .lx-page-head{display:none}
-.lx-signature{display:inline-flex;align-items:center;gap:10px;line-height:1;color:var(--lx-accent);width:max-content}
-.lx-signature h1{font:700 24px/1.05 var(--lx-serif);letter-spacing:.14em;color:var(--lx-ink);margin:0}
+.lx-signature{display:inline-flex;align-items:center;gap:10px;line-height:1;color:var(--lx-accent);min-width:0}
+.lx-signature>div{min-width:0}
+.lx-signature h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 24px/1.05 var(--lx-serif);letter-spacing:.14em;color:var(--lx-ink);margin:0}
 .lx-signature small{display:block;font:600 9px/1.2 var(--lx-sans);margin-top:5px;color:var(--lx-accent);letter-spacing:.3em}
 .lx-signature img{box-shadow:0 0 0 2px var(--lx-card),0 0 0 3px var(--lx-line)}
 .lx-motif-c{fill:var(--lx-gold)}
@@ -3948,6 +4350,9 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-shell .lx-shell-nav-item{transition:transform .15s,opacity .15s;min-height:44px;border-radius:24px;padding:7px 15px;font-size:14px;font-weight:550;color:var(--lx-muted)}
 .lx-shell .lx-shell-nav-item:active{transform:scale(.97)}
 .lx-shell-nav-item:hover,.lx-deck-btn:hover{color:var(--lx-accent);background:var(--lx-soft)}
+.lx-shell .lx-shell-extra .lx-icon-button{width:44px;height:44px}
+.lx-shell .lx-shell-extra .lx-icon-button,.lx-shell .lx-deck-btn,.lx-portrait .lx-mini-btn{transition:transform .15s,opacity .15s}
+.lx-shell .lx-shell-extra .lx-icon-button:active,.lx-shell .lx-deck-btn:active{transform:scale(.96)}
 .lx-shell .lx-shell-nav-item[aria-current=page]{background:linear-gradient(115deg,var(--lx-accent-hi),var(--lx-leaf));color:var(--lx-white);box-shadow:0 3px 9px color-mix(in srgb,var(--lx-accent-hi) 22%, transparent)}
 .lx-shell-extra{justify-self:end;display:flex;align-items:center;gap:18px}
 .lx-conn{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--lx-muted)}
@@ -4000,7 +4405,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-portrait .lx-live-art{cursor:grab}
 .lx-portrait .lx-live-art:active{cursor:grabbing}
 .lx-portrait .lx-live-art:disabled{cursor:default}
-.lx-face-hud .lx-encore{display:inline-flex;align-items:center;gap:6px;border-radius:18px;pointer-events:auto;min-height:34px;margin-inline-start:auto;background:var(--lx-glass);color:var(--lx-accent);font:600 12px/1 var(--lx-sans);padding:7px 12px;border:1px solid var(--lx-haze);box-shadow:var(--lx-shadow);backdrop-filter:blur(12px)}
+.lx-face-hud .lx-encore{display:inline-flex;align-items:center;gap:6px;border-radius:18px;pointer-events:auto;min-height:44px;margin-inline-start:auto;background:var(--lx-glass);color:var(--lx-accent);font:600 12px/1 var(--lx-sans);padding:7px 12px;border:1px solid var(--lx-haze);box-shadow:var(--lx-shadow);backdrop-filter:blur(12px)}
 .lx-encore:hover,.lx-encore:focus-visible{color:var(--lx-ink);background:var(--lx-card)}
 .lx-portrait .lx-touch-glow{left:auto;right:5%;top:auto;bottom:22%;transform:none;animation:lxFeedback 1.75s ease both;display:flex;align-items:center;gap:6px;box-shadow:var(--lx-shadow);padding:7px 12px;min-height:30px;font:600 12px var(--lx-sans);border-radius:18px;pointer-events:none}
 @keyframes lxFeedback{0%{opacity:0;transform:translateY(5px)}14%,79%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-12px)}}
@@ -4346,15 +4751,14 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-skill-examples dl>div{border-top:1px solid var(--lx-line);padding-top:7px}
 .lx-skill-examples dt,.lx-skill-copy b,.lx-skill-checks b{display:block;color:var(--lx-muted);font-size:12px;font-weight:500}
 .lx-skill-examples dd{margin:1px 0 0}
-.lx-skill-groups{display:grid;gap:6px;grid-template-columns:repeat(4,minmax(0,1fr))}
-.lx-page .lx-skill-groups button{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:8px;border:0;border-radius:12px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px}
-.lx-page .lx-skill-groups button[aria-pressed=true]{color:var(--lx-accent);background:var(--lx-accent-soft);box-shadow:inset 0 0 0 1.5px currentColor;font-weight:600}
-.lx-skill-groups b{font-variant-numeric:tabular-nums}
-.lx-skill-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block:10px}
-.lx-page .lx-skill-stages button{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;min-height:58px;min-width:0;background:var(--lx-surface);color:var(--lx-muted);border:1px solid var(--lx-line);border-radius:12px;padding:7px 3px;font:500 13px/1.3 var(--lx-sans);overflow-wrap:anywhere}
-.lx-skill-stages b{font-size:17px;color:var(--lx-ink);font-variant-numeric:tabular-nums}
-.lx-page .lx-skill-stages button[aria-pressed=true]{background:var(--lx-accent-soft);color:var(--lx-accent);border-color:currentColor}
-.lx-skill-stages button[aria-pressed=true] b{color:inherit}
+.lx-skill-groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;background:var(--lx-soft);border-radius:14px;padding:4px}
+.lx-page .lx-skill-groups button{display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;gap:1px;line-height:1.35;padding:6px 0;border:0;border-radius:12px;background:transparent;color:var(--lx-ink);font-size:13px}
+.lx-page .lx-skill-groups button[aria-pressed=true]{color:var(--lx-accent);background:var(--lx-surface);box-shadow:var(--lx-shadow);font-weight:600}
+.lx-skill-groups b{font-size:16px;font-variant-numeric:tabular-nums}
+.lx-skill-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.lx-page .lx-skill-stages button{display:flex;align-items:center;justify-content:center;flex-direction:row-reverse;flex-wrap:wrap;min-width:0;min-height:44px;gap:4px;padding:4px;color:var(--lx-muted);font-size:13px;background:transparent;border:none;border-radius:0;border-bottom:2px solid transparent}
+.lx-page .lx-skill-stages button[aria-pressed=true]{color:var(--lx-accent);border-bottom-color:currentColor;font-weight:600}
+.lx-skill-stages b{font-size:13px;font-variant-numeric:tabular-nums}
 .lx-skill-pages{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;text-align:center;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .lx-skill-pages .lx-light-act{padding:8px 10px;font-size:14px;border-radius:12px}
 .lx-skill-pages button:disabled{opacity:.55}
@@ -4409,7 +4813,28 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-skill-checks p,.lx-skill-copy{white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-skill-checks li+li{border-top:1px solid var(--lx-line)}
 .lx-skill-checks span{font-size:12px;font-weight:600;color:var(--lx-ink)}
-@container lx (max-width:500px){.lx-skill-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.lx-skill-options .lx-quota-short{float:right;font-weight:500;color:var(--lx-muted);font-variant-numeric:tabular-nums}
+.lx-actions-main,.lx-page .lx-actions-extra{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.lx-actions-main>button,.lx-actions-main>a{flex:1 1 auto}
+.lx-page .lx-actions-more{display:contents}
+.lx-page .lx-actions-more>summary{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;box-sizing:border-box;border:1px solid var(--lx-line);border-radius:12px;color:var(--lx-muted);font-size:13px;cursor:pointer;list-style:none}
+.lx-actions-more>summary::-webkit-details-marker{display:none}
+.lx-page .lx-actions-more[open]>summary{color:var(--lx-accent);background:var(--lx-accent-soft)}
+.lx-page .lx-actions-extra{flex-basis:100%;padding:8px 0;border-top:1px solid var(--lx-line)}
+.lx-actions-extra>button{flex:1 1 auto}
+.lx-page .lx-skill-item .lx-actions-extra button[data-lianxi-write=discard],.lx-page .lx-skill-item button[data-lianxi-write=withdraw]{color:var(--lx-danger)}
+.lx-page .lx-dialog[data-intent=accept]{border-top-color:var(--lx-accent)}
+.lx-page .lx-dialog[data-intent=accept] .lx-primary{min-width:76px;color:var(--lx-surface)}
+@container lx (max-width:330px){
+  .lx-page .lx-skill-groups button{font-size:12px}
+  .lx-page .lx-skill-panel .lx-skill-stages button{font-size:12px;padding-inline:0}
+  .lx-page .lx-actions-main>*{font-size:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .lx-actions-more[open] .lx-actions-extra{animation:lx-skill-enter .16s ease-out}
+  .lx-actions-main :is(summary,button,a){transition:transform .15s,opacity .15s}
+  .lx-actions-main :is(summary,button:not(:disabled),a):active{transform:scale(.97)}
+}
 @media(prefers-reduced-motion:no-preference){
   .lx-skill-item,.lx-skill-meter,.lx-skill-panel [role=status],.lx-skill-panel details[open]>:not(summary),.lx-skill-examples,
   .lx-method-editor,.lx-method-case,.lx-method-start,.lx-skill-stages{animation:lx-skill-enter .18s ease-out}
@@ -4459,13 +4884,33 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-profile-about,.lx-profile-source,.lx-profile-note{padding:12px;border-radius:13px;background:var(--lx-soft);font-size:13px}
 .lx-profile-about .lx-profile-line>:first-child{margin-inline-end:0}
 .lx-profile-about .lx-profile-line strong{margin-inline-end:auto}
+.lx-profile-media{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px}
+.lx-page .lx-profiles .lx-profile-head>[data-lianxi-profile-action=editSelf]{background:var(--lx-card);border:1px solid var(--lx-line)}
+.lx-page .lx-profiles .lx-profile-head>.lx-icon-button{height:44px;width:44px}
+.lx-profile-pairs .lx-profile-media{margin-top:6px}
+.lx-profile-media small{flex:1;min-width:min(100%,175px)}
+.lx-page .lx-profile-media .lx-light-act{background:var(--lx-card);border:1px solid var(--lx-line)}
 .lx-profile-pairs{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0;min-width:0}
 .lx-profile-pairs>div{display:grid;gap:3px;grid-template-columns:minmax(0,1fr)}
 .lx-profile-pairs dt{color:var(--lx-muted);font-size:13px;font-weight:550}
 .lx-profile-pairs dd{margin:0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
-.lx-profile-event{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px;border-radius:14px;border:1px solid var(--lx-line);background:var(--lx-surface)}
-.lx-profile-event>.lx-profile-meta{justify-content:space-between}
-.lx-profile-event .lx-profile-pairs>div:first-child dd{font-weight:600;font-size:15px}
+.lx-profile-event,.lx-profile-pages{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.lx-profile-event{padding:0 12px;border-radius:13px;border:1px solid var(--lx-line);background:var(--lx-surface)}
+.lx-profile-event :is(.lx-profile-pairs,.lx-profile-text){padding-bottom:12px}
+.lx-profile-pages>.lx-profile-line:empty{display:none}
+.lx-profile-pager{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;color:var(--lx-muted);font-size:13px;font-variant-numeric:tabular-nums}
+.lx-profile-pager span{flex:1;text-align:center;overflow-wrap:anywhere}
+.lx-page .lx-record-toggle{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;min-width:0;padding:7px 0;text-align:start;color:var(--lx-ink);border:0;background:none;white-space:normal}
+.lx-record-toggle>span{min-width:0;display:grid;flex:1;gap:2px}
+.lx-record-toggle strong{font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.lx-record-toggle small{font-size:12px;color:var(--lx-muted);font-variant-numeric:tabular-nums}
+.lx-record-toggle .lx-glyph{flex:none;color:var(--lx-accent)}
+.lx-record-toggle[aria-expanded=true] .lx-glyph{transform:rotate(90deg)}
+.lx-profile-entry-row[data-paged=true]{padding-top:4px}
+@media(prefers-reduced-motion:no-preference){
+  .lx-record-toggle .lx-glyph{transition:transform .16s ease}
+  .lx-profile-event .lx-profile-text,.lx-profile-pager{animation:lxFadeIn .18s ease-out}
+}
 .lx-profile-event .lx-profile-pairs>div:last-child{border-inline-start:3px solid var(--lx-accent);padding-inline-start:10px}
 .lx-profile-event .lx-profile-pairs>div:last-child dt{color:var(--lx-accent)}
 @container profiles (min-width:430px){.lx-profile-pairs>div{grid-template-columns:minmax(80px,22%) minmax(0,1fr);gap:10px}}
@@ -4508,6 +4953,8 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 }
 .lx-vault-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .lx-vault-entry{padding:12px;border-radius:14px;background:var(--lx-surface);border:1px solid var(--lx-line);display:grid;gap:9px}
+.lx-vault-entry[data-recent=true]{padding:2px 12px;grid-template-columns:minmax(0,1fr)}
+.lx-vault-entry[data-recent=true]>.lx-vault-actions{padding-bottom:10px}
 .lx-vault-content{margin:0;font-size:14px;line-height:1.65;color:var(--lx-ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .lx-vault-meta{font-size:12px;color:var(--lx-muted)}
 .lx-vault-meta time{margin-inline-start:auto;font-variant-numeric:tabular-nums}
@@ -4521,7 +4968,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-memory-counts{display:grid;gap:6px}
 .lx-memory-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));gap:6px}
 .lx-page .lx-memory-option{display:flex;gap:5px;align-items:center;justify-content:space-between;text-align:start;min-height:44px;padding:7px 10px;border:0;border-radius:11px;background:var(--lx-soft);color:var(--lx-ink);font-size:13px;overflow-wrap:anywhere}
-.lx-memory-option b{font-size:15px;color:var(--lx-accent);font-variant-numeric:tabular-nums}
+.lx-memory-option b{white-space:nowrap;font-size:15px;color:var(--lx-accent);font-variant-numeric:tabular-nums}
 
 /* 输入 */
 .lx-input,.lx-text,.lx-select{border:1px solid var(--lx-line);background:var(--lx-bg);color:var(--lx-ink);border-radius:5px;padding:5px 9px;font:inherit;font-size:12px;outline:none;transition:border-color .15s}
@@ -4659,6 +5106,24 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-studio textarea{resize:vertical;min-height:132px;line-height:1.8}
 .lx-studio textarea:focus-visible{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-studio-search input{flex:1 1 98px}
+.lx-page .lx-studio:not([data-lianxi-studio=closed]) .lx-studio-nav button{flex-direction:row;min-height:44px;gap:5px;padding:7px 3px}
+.lx-studio:not([data-lianxi-studio=closed]) .lx-studio-nav span{flex-direction:row;align-items:center}
+.lx-studio-search [aria-expanded=true]{background:var(--lx-accent-soft);color:var(--lx-accent)}
+.lx-studio-brief{line-height:1.5;font-size:13px;color:var(--lx-muted);margin:0}
+.lx-studio form.lx-studio-search input{min-width:0}
+@media(prefers-reduced-motion:no-preference){
+  .lx-studio-search[data-filters]{animation:lx-skill-enter .16s ease-out}
+}
+@container studio (max-width:350px){
+  .lx-studio:not([data-lianxi-studio=closed]) .lx-studio-nav .lx-glyph{display:none}
+  .lx-studio:not([data-lianxi-studio=closed]) .lx-studio-nav button{font-size:13px}
+  .lx-studio form.lx-studio-search{gap:6px}
+  .lx-studio form.lx-studio-search button{flex:0 0 44px}
+}
+.lx-studio-results,.lx-studio-pager{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;min-width:0;font-size:13px;color:var(--lx-muted);font-variant-numeric:tabular-nums}
+.lx-studio-pager{justify-content:center;padding-top:8px;border-top:1px solid var(--lx-line)}
+.lx-studio-pager span{flex:1;text-align:center;min-width:44px}
+.lx-studio .lx-studio-pager button{padding-inline:10px}
 .lx-studio form.lx-studio-search{margin:0}
 .lx-studio-search select{flex:1 1 110px;text-overflow:ellipsis}
 .lx-studio-list{display:grid;gap:9px;list-style:none;padding:0;margin:0}
@@ -4777,7 +5242,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
 .lx-gallery .lx-gallery-picture .lx-icon-button{position:absolute;left:9px;background:var(--lx-glass);border:0;color:var(--lx-ink)}
 .lx-gallery .lx-gallery-picture .lx-icon-button:last-child{left:auto;right:9px}
-.lx-thumbs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,1fr);gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
+.lx-thumbs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(44px,60px);gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;padding:4px;margin:-4px}
 .lx-thumbs button{padding:0;border:0;overflow:hidden;display:block;aspect-ratio:4/5;border-radius:9px;background:var(--lx-soft);scroll-snap-align:center}
 .lx-gallery-choices button{min-height:44px}
 .lx-thumbs img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 15%}
@@ -4786,6 +5251,49 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-thumbs [aria-pressed=true]{outline:2px solid var(--lx-accent);outline-offset:2px}
 .lx-gallery-choices>*{flex:1;font-size:13px!important;padding-inline:5px}
 .lx-gallery-choices .lx-light-act[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--lx-accent-hi)}
+.lx-gallery-sheet:has(.lx-gallery-tabs){--lx-film-height:min(54dvh,max(130px,94dvh - 430px));gap:9px}
+.lx-gallery-sheet:has(.lx-custom-bar){--lx-film-height:min(38dvh,max(130px,94dvh - 530px))}
+.lx-gallery button{min-height:44px;min-width:44px}
+.lx-gallery .lx-gallery-picture .lx-scene-full[data-scene^="cp_"]{width:100%;max-width:none;height:var(--lx-film-height);aspect-ratio:auto;cursor:default}
+.lx-gallery .lx-custom-media{object-fit:contain}
+.lx-portrait .lx-picture-layer[data-pic^="cp_"],.lx-page [data-cameo^="cp_"] .lx-cameo-picture{top:0;height:100%;aspect-ratio:auto;transform:none}
+.lx-custom-media{object-fit:cover}
+.lx-scene-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lx-scene-title>:last-child:not(strong){max-width:54%;flex:none}
+.lx-gallery-tabs{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.lx-gallery-filter{display:flex;gap:3px;padding:3px;border-radius:13px;background:var(--lx-soft)}
+.lx-gallery-tabs .lx-gallery-filter button{border:0;color:var(--lx-muted)}
+.lx-gallery-tabs .lx-gallery-filter button[aria-pressed=true]{color:var(--lx-accent);background:var(--lx-card);box-shadow:var(--lx-shadow)}
+.lx-gallery-tabs button,.lx-custom-slots button{flex:auto;padding:4px 7px;border-radius:10px;border:1px solid var(--lx-line);background:var(--lx-soft);color:var(--lx-ink);font-size:13px;font-weight:600}
+.lx-gallery-tabs [data-lianxi-custom-import]{padding-inline:11px;color:var(--lx-white);background:var(--lx-accent);border:0}
+.lx-custom-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:9px 12px;border-radius:13px;background:var(--lx-soft)}
+.lx-custom-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}
+.lx-custom-slots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));width:100%;gap:5px}
+.lx-custom-slots button{background:var(--lx-card);font-size:12px;font-weight:500;padding:4px}
+.lx-custom-slots button[aria-pressed=true]{background:var(--lx-accent);color:var(--lx-white);border-color:var(--lx-accent)}
+.lx-custom-row .lx-light-act{background:none;padding:7px;font-size:13px}
+.lx-custom-row .lx-danger-act{margin-inline-start:auto}
+@media(max-width:520px){
+  .lx-gallery-sheet:has(.lx-custom-bar){--lx-film-height:min(34dvh,max(128px,94dvh - 558px));padding:12px 14px}
+  .lx-custom-slots{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .lx-gallery-tabs button{padding-inline:3px;font-size:12px}
+  .lx-gallery-sheet>.lx-sub{font-size:11px}
+}
+@media(max-width:360px){.lx-gallery-tabs svg,.lx-gallery-filter span{display:none}}
+@media(max-height:700px){
+  .lx-gallery-choices{position:sticky;bottom:0;z-index:2;background:var(--lx-card);padding-block:6px;margin-block:-6px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .lx-gallery[open],.lx-custom-bar,.lx-gallery .lx-portrait-breath,.lx-gallery .lx-notice,.lx-self-blank-box,.lx-custom-media{animation:lxFadeIn .18s ease-out}
+  .lx-shell .lx-gallery button,.lx-portrait .lx-glass-button{transition:transform .14s,opacity .14s}
+  .lx-gallery button:active:not(:disabled),.lx-portrait .lx-glass-button:active{transform:scale(.97)}
+}
+.lx-thumb-badge{position:absolute;right:3px;bottom:3px;padding:1px 4px;border-radius:5px;background:var(--lx-scrim);color:var(--lx-card);font-size:10px;line-height:1.2}
+.lx-thumbs button{position:relative}
+.lx-thumb-video-ph{display:grid;place-items:center;width:100%;height:100%;background:linear-gradient(135deg,var(--lx-accent-soft),var(--lx-sky));color:var(--lx-accent);font-size:11px;font-weight:600}
+.lx-self-blank-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:var(--lx-soft);border:1px dashed var(--lx-line);margin-top:8px}
+.lx-self-blank-meta{display:grid;gap:4px;flex:1;min-width:min(100%,210px)}
+.lx-shell .lx-danger-act{color:var(--lx-danger)}
 .lx-experience-summary{padding:var(--lx-padding);background:linear-gradient(120deg,var(--lx-surface) 20%,var(--lx-sheen));isolation:isolate;overflow:hidden}
 .lx-experience-summary p{margin:0;overflow-wrap:anywhere}
 .lx-experience-title-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
@@ -4981,11 +5489,38 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-preferences .lx-preferences-result{min-height:44px;text-align:start;overflow-wrap:anywhere}
 .lx-preferences .lx-preferences-intro-mark{width:46px;height:46px;border-radius:15px}
 .lx-pref-layout{display:grid;align-items:start;gap:clamp(16px,2cqi,26px)}
-.lx-pref-menu,.lx-pref-editor{min-width:0;overflow-wrap:anywhere}
+.lx-pref-menu,.lx-pref-editor,.lx-guide-page{min-width:0;overflow-wrap:anywhere}
+.lx-pref-layout>.lx-pref-editor[hidden]{display:none}
+.lx-guide-page>header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}
+.lx-guide-page h3{font-size:17px;font-weight:650;color:var(--lx-ink);margin:0}
+.lx-guide-page .lx-guide-links{background:var(--lx-card);border:1px solid var(--lx-line);border-radius:18px;box-shadow:var(--lx-shadow)}
+.lx-shell button.lx-guide-back{min-height:44px;min-width:44px;padding:6px;display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--lx-accent);border-radius:12px;font-size:14px;font-weight:600}
+.lx-shell-main>.lx-guide-back{margin-bottom:8px}
+.lx-guide-page:focus{outline:none}
+.lx-pref-menu [data-lianxi-settings-restricted]{padding:10px 12px;border-radius:12px;background:var(--lx-card)}
+.lx-pref-menu [data-lianxi-guide][aria-expanded=true]{background:var(--lx-accent-soft)}
+.lx-guide-links button:disabled{opacity:.65}
+.lx-shell button[data-lianxi-guide]{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:8px 10px;background:transparent;color:var(--lx-accent);font-size:14px;font-weight:600;border:0;border-radius:12px}
+.lx-shell button[data-lianxi-guide]>.lx-glyph:last-child{margin-inline-start:auto}
+.lx-guide-links{display:grid;grid-template-columns:minmax(0,1fr)}
+.lx-shell .lx-guide-links button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;text-align:start;background:var(--lx-card);color:var(--lx-accent);border:0;border-radius:0;padding:11px;min-height:44px}
+.lx-guide-links button:first-child{border-radius:15px 15px 0 0}
+.lx-guide-links button:last-child{border-radius:0 0 15px 15px}
+.lx-shell .lx-guide-links button+button{border-top:1px solid var(--lx-line)}
+.lx-shell .lx-guide-links span{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;color:var(--lx-ink);font-size:14px;overflow-wrap:anywhere}
+.lx-guide-links small{font-weight:400;color:var(--lx-muted);font-size:13px;line-height:1.5}
+@media(hover:hover){.lx-shell :is(.lx-guide-links button,button[data-lianxi-guide]):hover{background:var(--lx-soft)}}
+@media(prefers-reduced-motion:no-preference){
+  .lx-guide-links,.lx-guide-page>header,.lx-shell-main>.lx-guide-back{animation:lxFadeIn .17s ease-out}
+  .lx-guide-links button,.lx-shell .lx-guide-back,.lx-pref-editor :is(.lx-light-act,.lx-primary,.lx-icon-button){transition:transform .14s,opacity .14s}
+  .lx-guide-links button:active:not(:disabled),.lx-shell .lx-guide-back:active,.lx-pref-editor :is(.lx-light-act,.lx-primary):active:not(:disabled){transform:scale(.98)}
+}
 .lx-pref-editor:focus{outline:none}
 .lx-pref-editor [hidden],.lx-pref-links[hidden]{display:none!important}
 .lx-pref-editor>.lx-notice{margin:0 0 12px}
 .lx-pref-detail-bar{display:none}
+.lx-pref-detail-bar[data-guide-detail=true]{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px}
+.lx-page .lx-pref-detail-bar[data-guide-detail=true] button{width:auto;min-width:44px;color:var(--lx-accent);font-weight:600;gap:4px;font-size:14px}
 .lx-pref-quick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:6px}
 .lx-page .lx-pref-tile,.lx-page .lx-pref-link,.lx-page .lx-pref-category-title,.lx-pref-detail-bar button{
   appearance:none;border:0;background:transparent;color:var(--lx-ink);text-align:start;
@@ -5021,6 +5556,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 }
 @container lx (min-width:760px){
   .lx-pref-layout{grid-template-columns:clamp(252px,29cqi,322px) minmax(0,1fr)}
+  .lx-shell .lx-guide-page .lx-guide-links button{padding:17px 18px;gap:14px}
+  .lx-pref-detail-bar[data-guide-detail=true] .lx-pref-jump{display:none}
+  .lx-shell .lx-guide-page .lx-guide-links span{font-size:16px}
+  .lx-guide-page .lx-guide-links small{font-size:14px}
   .lx-pref-menu{position:sticky;top:12px;max-height:calc(100dvh - 42px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:3px 6px 12px 3px;margin:-3px -6px 0 -3px}
   .lx-pref-quick{gap:8px;grid-template-columns:1fr}
   .lx-page .lx-pref-tile{grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:12px 14px;border-radius:16px}
@@ -5052,6 +5591,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 @container lx (max-width:759.99px){
   .lx-preferences .lx-preferences-intro-copy,.lx-preferences[data-editing=true] .lx-preferences-intro,.lx-preferences[data-editing=true] .lx-pref-menu,.lx-preferences[data-editing=false] .lx-pref-editor{display:none}
   .lx-preferences .lx-preferences-search-wrap{max-width:none}
+  .lx-page .lx-pref-link{min-height:48px;padding-block:7px}
+  .lx-page .lx-pref-tile{grid-template-columns:auto minmax(0,1fr) auto;padding:12px;gap:8px}
+  .lx-pref-tile .lx-pref-symbol{width:30px;height:30px;border-radius:10px}
+  .lx-pref-tile .lx-pref-name{grid-area:1/2;font-size:15px}
+  .lx-pref-tile>.lx-glyph{grid-area:1/3}
+  .lx-pref-tile .lx-pref-value{margin:0}
+  .lx-pref-menu button[data-lianxi-guide]{background:var(--lx-card);border:1px solid var(--lx-line);padding-inline:14px}
+  .lx-shell .lx-guide-page .lx-guide-links button{padding:10px}
+  .lx-shell .lx-self-setup .lx-guide-links button{padding:9px 4px}
   .lx-pref-detail-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}
   .lx-pref-detail-bar button{width:auto;min-width:44px;color:var(--lx-accent);border-radius:12px;gap:4px;padding:4px 6px;font-weight:600}
   .lx-page .lx-pref-editor :is(input:not([type=checkbox]),select,textarea){min-height:44px;font-size:16px;max-width:100%}
@@ -5059,7 +5607,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 }
 @container lx (max-width:340px){
   .lx-pref-quick{gap:8px}
-  .lx-page .lx-pref-tile{padding:12px}
+  .lx-page .lx-pref-tile{padding:10px;gap:5px}
+  .lx-pref-tile>.lx-glyph{display:none}
   .lx-pref-tile .lx-pref-name{font-size:15px}
   .lx-pref-value{font-size:12px}
 }
@@ -5109,6 +5658,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 .lx-pref-editor .lx-model-note{font-size:13px;line-height:1.6}
 @media (pointer:coarse){
   .lx-page .lx-pref-editor :is(.lx-input,.lx-text,.lx-select,textarea){min-height:44px;font-size:16px}
+  .lx-page .lx-pref-editor .lx-button{min-height:44px;min-width:44px}
 }
 @media(prefers-reduced-motion:no-preference){
   .lx-pref-editor details[open]>:not(summary){animation:lxStatusReveal .18s ease-out}
@@ -5329,17 +5879,63 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 宿主导航在面板载入前就可以显示。小头像内嵌，离线和子路径安装都不请求外部图片。
     const AVATAR_URL = 'data:image/webp;base64,UklGRtoLAABXRUJQVlA4IM4LAADwJwCdASpgAGAAPnkukUekoqGhObudsJAPCWwAp0bxyZSVLQ2Ygytv30ibdHnefST/ft9Y9Cvpaf8haHe9T8f+L3mb44vj0ck4P7dY++SzACdt2hEBkrSemewL+nfSB0HPXnsEq5J4kgFlM9l7ZX07YSyiXBU2cZbTaH/xfK9A3jlJ7CLuVLyDWsL/cCANy56JoV9vAioxyXkjcxkvxII1+0xGL5Jmk6IAnH4KhVP69bTcgIw0bJZ311ndC2z1AROiyVWKa2iKeEj9tDp0sgv7m80y7NU/x1EzSumz2fCUBVBMYwjSM4QndOpRi0GT1+pU+2GbsjfR2RYCthsWwS/R3F2NMYIhNE2Q2i2pOb1YcxXL9js66ZeXOCs7d8F8KD4/3nBmlB808a9kRjTC6McvWX1AiElxQz+ZYlwBmv0fyNEqHNBF6JMcAP70FW3vtvycH29HPgRxMe4SnmC10Wxa4W7Ejc2NYPACnR/58nWwh/HtayZW5bK3id9LYzKf+QGTLY8uJlfcVzLh1+yq56IiekDaNDADhScipsxYc/AP4oLlovR1ls2V7i3Mg+juPlHw+l99EPFzTf+xkAuktNYZrOhWHEphOXO65JOCg1iJ3Ac4/S/v10qqB60N3O+OM5uPzPr1On1ojN0o1pZcNnjkPyBUwevlE4nSpT9j3f1C1TorqsG8qR9X29PHLvOc9/zDAhIwOQq2QoPw+csx8xMJxm8fSRPuZinq8jHoTfs7uSLygZijSNiUXyeuK7jCGQN7vyIG3uaMtvrsyhox30J+UnxUh+U9+ZaA/TyR49ezxqBysMiLNtpwew0Y5sHzJeORwaS9DzOYm+9i/dINwe1jYLmxtX4B/6oUDyDTLcjP0efWLSmefvDUTZbDg6G7XE8qwHjUPuq0FF/Ow80p7cRb3DeGY7rX8H+KiNiV1AJYg55q/cmoFlQB6Bpx5FqAxX40i748N8vgEEqItOdnN/1ZD0T7ojYaDVVP7AICBrE9mKBuPpusWCDgLJ7uUeWf1C1VuPaOtFELoHkhrLkgcjsbMk5705c/AwqQB0S8CCZvLJsBifr2v5EnquKVxZ8yzEUxmQfCmH+DHA2d5akVX5WhGyWVwjBr16SfTq3eX+Lx+BqhszFBlI8gX+SW2ARdqo0qupEON3Ln7EBexLLYdH/ly16RwY8kTGCCJ2o5wqaREkK9K62YEhtRefA1dsEnqSsE3fMJ3VbgguatYGwe7Pl5h/qfXp/K8Spn2C6eSlWfkNo5IMUaSYEs2+Tydl2EKaGSWQYCElvv8z+lUuwJUWFLsGFGHQhKpKtRBi34TUW5TiyQjNrsa0dEPyzL6S24ce7Jlcdtoy3nuQdOtYbeYWmFBNhBb4D2Qzv/z38PAmeTk7DEAYJulVtp9sGd5hkC9jI+H1PpTecDbuYH1FOGCdJ7zxDMz+PCMwGxl/GgcIXcMpi0RnrG6rNWcaz7sjCNI0tPZNLFxAFXtqduEqFLq05a/GXc8BODm1ZeiBXxnNoxwF+Eb0A0fwC/ojsX/4tSVJtDmBwFPpoEWg1lX4IGzmF3vqWT96yAYTx0axuERLPRoNGZN7BQKMrJAntWW0AlLMN9TqKnykcH391fEk/btnNj+vUPyOR/kLB2aAqfZ1v7xP7ScMfZfcpJ31aeAIQksNPysM9+Z05krQs2b2ErLh0kC6CqrRnohK4LxPW1irGv12z1xDKABt3XXyhiMElnk3NpPmThUXZ0Y3+IFP474XCOpnlaR7P0pPsZGsd8OLwewN64PERqvWjVzLmbjzf940XEPxioZA44ty3ZDYyScjSXZbhKwp23ahbeWvceF2K5idhT8tDqK/m55AL2fxV4xvwPaIBX4oHs6BzUgHi7z25nxv09IbQfur1Yp/QvUdfz925YJVGWLe0V6PwpMZkG0TKMXZ1oEaV63oYYv6UR+Zk/56oI+7PqEV2NGXNl9b0JiZO7VTJ8yxCYw4s2Pkgo+eGW2abPXeeSyNRg0azhCJGITKz24dBlIqjKuIWiZqYkGqTudPNN5s3bk49wLP+NHBgwsFrIeicfMGi499Blq6daMwxoFkCKGNQ9aplJxJe4d7uX70YOwChm6YjFUWQv0UKvB5C/OxvprMUYA2M0312japGa5YeHy8UEm49yY0VcXDzH8sFw4Gjr6nQCzSWu1g7Dgw/bbz5j6WhD4kxhsAMLsnjyaa5J4i2c/ugxQSD0UGXMJrzU/l+j1NoussRnDrA3cwA5tMcsbJPiLyRjuFKLOn5qDHDd4bFhS+CCTP5NHweNk9LVYFjccQsWCX15b+iI2HWboUox6B07ozJIv9z7wecduUzZHJbJT0rOy5TnAMfjisw7aVWH3GVcwrNLHsz2/PYRWZEiG6mbA0faGTYrBQ1FYAsyRfGhTrWzikdWw+RYPJDKLY3TFfx2YnR0AzvQP/tIKjT6AHW0RWuv81JUBju1Sw0BQqWVhTC/Lp41b0fNxUnVwtSouSWZBhQ8WQStHkonzx00LPr7jaxQ2/SJwGaz145zlKArTKWeQp7zJ6BbOIc0rnbnqqWEnWvJ7J0YwyBXdZPlTJi3tQGtyR97KkiE0thfm2uPVPYRJVA1Gz0HA2ptuLc7iB+Mjtk7FvvsZkVCb+xhlvOAIg7n/W5SGq+cDDxSUWBm/lrnnDWpaOe96I1hQgrIDLqNr7oo1AKR7yo8uNi4JulCxrb0ipAwK+aC8J+838PdQrRe5Orw+qPfuAd0at/kfP9WQ8EmRUmVqFnDYo+Mpq/C0ZqdR/WFOruB/pU86IPGoTUJMtvqycheuSBfmuniwUvpXMQsdBEK5tDAW9m1MGotOhxVA7kIZ7zvYC4/l3r/f+ATNl4dyysQmLu7M1xtNuQ+ekFTAqVqHiBsSv9L4PIfDPr1Ynd7avqTbqsKj0vql3+AJbeSank6wCaB00xExBtwVzCorStGAWL0r97XwB4QX8R6FDxMeiUfLOz8+ylt/rZHpyWYg+PRG41uBo/HZ9vk3VIptKrwms3+0g+wqhruN+YWPqbr1XP7PYKPa7WaM8/zoA31w9roHxLu9jX8XBgJIneVxXBrWfZ7zsdYolO5lr09vAiITw+0ce6EX7UfefYdeFy2Ht73GM2/5LZ7EneuieooTPcaWYJQr2v43dKlhNN87cQ9uYwIRssfydv30JbpYYr/XC4+75yFelooeW9GgJw+cQMRPvn404KSziZEUUQqT6glpuFvr/tVsFRj7tKw5OjQp52G9Zlx0LcUU71J8Rni85lnliOglg4usdmUUI139JZyAGwXSEohZbCJXAHGejtZ4hBZDeb3UxtSgRiTXOEYa83fDuB4XTjy5GzX2IiNMVBBvwZMBkVJ2I1LzKyvFatn0ske717auJc+rFVJH17qjz0Pn/GUIT2Vdzt3n+mb2X3JCFB/ZdrRv6dys4LP1og/6NkzkmHEMJmkU8YMX9glAdU66vWIRZEXyIncDW4870BAYcau3g+5eyl2GJeW0BW7OJ1i3zHyL7r4Qnxf2WPxumfSfgdlBItAwmmEyvFPcWvE3v3YG57w2UyuN/5zJLkj2eMFBQjMqVAwwQLCCd5rRLpZujgZLwmqLkzthg8UoqFP0QOBoA4279XItxZcx9CgcR46bbjp5XWMMxm5Z0Ys8RJOPeS7MpTHzo7GOvmAnhp2HcmvGSw6Y9n1+bmZhucRoVGp3Nxyqq67xKA6o305JLE/3kx7YukAh/e23r09r2EqHruBgJf2ObhgAk1jIAtPU3RXjH2FjQvo0+i/nyuwAHj6OEV4bmBiXlRv8psyRq9aJLZ8o1Ocni048I6e5gUqO/dzkACULCICPGw0pxuFiyYrayqT3gnMckEup7dAA+5B/Nf9bVOzBM8D4sxD/CqSdOS3YvpUagnonHw7uDTfwfTd9u+9SZpqQVWnRe+pQxZcOrq8RD3IOb+hJmK7HplXtdT52cceFSNqNmSVGEk60fcGqVEaSW3pOiS3AmdDvF9tDxZl78DJuqhLyDm4X9dfSiRUonKZew+3iicAAAAA'
-    function LianxiAvatar({ size = 18 } = {}) {
+    function companionNameFrom(status) {
+      const raw = status?.config?.companionName
+      return typeof raw === 'string' && raw.trim() ? raw.trim() : '鲢汐'
+    }
+    // 只在界面词条的占位符里填入名字，作品、引文、文件名和手写档案保持原文。
+    function namedText(translate) {
+      return (key, args) => {
+        if (!zh[key]?.includes('{companion}') && !en[key]?.includes('{companion}')) return translate(key, args)
+        const name = companionNameFrom(statusHub.latest())
+        return translate(key, { companion: name === '鲢汐' ? translate('profiles.identity') : name, ...args })
+      }
+    }
+    function customMediaUrl(id, poster = false) {
+      return API_BASE + '/custom-portraits/media?id=' + encodeURIComponent(id) + (poster ? '&poster=1' : '')
+    }
+    function ownerPortraits(status) {
+      if (status?.studio!==true || window.__LIANXI_PREVIEW__) return null
+      const data = status.customPortraits
+      return Number.isSafeInteger(data?.revision) && Array.isArray(data.items) ? data : null
+    }
+    function customAvatarFrom(status) {
+      const cp = ownerPortraits(status)
+      if (!cp?.avatarId || !Array.isArray(cp.items)) return ''
+      const item = cp.items.find(i => i?.id === cp.avatarId)
+      if (!item) return ''
+      return customMediaUrl(item.id, item.kind === 'video')
+    }
+    function useBrandIdentity() {
+      const [id, setId] = useState(() => {
+        const s = statusHub.latest?.()
+        return { name: companionNameFrom(s), avatar: customAvatarFrom(s), customPortraits: ownerPortraits(s) }
+      })
+      useEffect(() => statusHub.subscribe(s => {
+        const nextName = companionNameFrom(s)
+        const nextAvatar = customAvatarFrom(s)
+        const nextCp = ownerPortraits(s)
+        setId(prev => prev.name === nextName && prev.avatar === nextAvatar && prev.customPortraits === nextCp
+          ? prev : { name: nextName, avatar: nextAvatar, customPortraits: nextCp })
+      }, () => {}), [])
+      return id
+    }
+    function LianxiAvatar({ size = 18, src = '' } = {}) {
+      const [broken, setBroken] = useState(false)
+      useEffect(() => { setBroken(false) }, [src])
+      const liveSrc = !broken && src ? src : AVATAR_URL
       return h('img', {
-        src: AVATAR_URL, width: size, height: size, alt: '', 'aria-hidden': 'true', draggable: false,
+        src: liveSrc, width: size, height: size, alt: '', 'aria-hidden': 'true', draggable: false,
+        onError: src ? () => setBroken(true) : undefined,
         style: { display: 'block', flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' },
       })
     }
 
     function Brand({ title }) {
+      const { name, avatar } = useBrandIdentity()
       return h('div', { className: 'lx-signature' },
-        h(LianxiAvatar, { size: 42 }),
-        h('div', null, h('h1', null, '鲢汐'), h('small', null, title || 'LIANXI')))
+        h(LianxiAvatar, { size: 42, src: avatar }),
+        h('div', null, h('h1', { title:name }, name), (title || name === '鲢汐') && h('small', null, title || 'LIANXI')))
     }
 
     function Blossom({ className = '' }) {
@@ -5414,7 +6010,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
 
       return h('div', { className: 'lx-pixel-face' },
-        h('canvas', { ref: canvasRef, className: 'lx-face-canvas', 'aria-label': '鲢汐的点阵形象',
+        h('canvas', { ref: canvasRef, className: 'lx-face-canvas', 'aria-label': companionNameFrom(status) + '的点阵形象',
           role: 'button', tabIndex: disabled ? -1 : 0, 'aria-disabled': disabled, 'aria-keyshortcuts': '1 2 3',
           onKeyDown: keyFace, onClick: pokeFace }),
         h('canvas', { ref: waveRef, className: 'lx-wave-canvas', width: 220, height: 16, 'aria-hidden': 'true' }))
@@ -5643,22 +6239,151 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return reduced
     }
 
-    function PortraitGallery({ t, current, chosen, choose, close, opener, motion, toggleMotion }) {
+    function dismissDialog(node,done) {
+      if (!node?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return done()
+      if (node.inert) return
+      node.inert = true
+      const exit=node.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.98)'}],{duration:130,easing:'ease-in',fill:'forwards'})
+      exit.onfinish=()=>{if (node.isConnected) done()}
+    }
+
+    const CUSTOM_SLOTS = ['awake', 'happy', 'listening', 'working', 'drowsy', 'asleep']
+    function statusSlotFor(status, theme, activity) {
+      if (status?.clock?.asleep || activity === 'asleep') return 'asleep'
+      if (activity === 'working') return 'working'
+      if (activity === 'listening') return 'listening'
+      if (activity === 'drowsy' || activity === 'rest') return 'drowsy'
+      if (theme === 'joy' || theme === 'warm') return 'happy'
+      return 'awake'
+    }
+    function resolveCustomPortrait(data, status, theme, activity, choice) {
+      if (!data || choice === 'pixel') return null
+      const slot = statusSlotFor(status, theme, activity)
+      const id = slot === 'asleep' ? data.slotMap?.asleep :
+        data.activeId || (choice === 'auto' && data.slotMap?.[slot])
+      return data.items.find(item => item.id === id)
+    }
+
+    async function videoPoster(src, signal) {
+      const video = document.createElement('video')
+      video.muted = video.playsInline = true
+      video.preload = 'auto'
+      const abort = () => video.removeAttribute('src')
+      signal.addEventListener('abort',abort,{once:true})
+      try {
+        await new Promise((resolve,reject) => {
+          const timer = setTimeout(() => reject(new Error('decode')), 12000)
+          video.onloadeddata = () => { clearTimeout(timer);resolve() }
+          video.onerror = video.onabort = () => { clearTimeout(timer);reject(new Error('decode')) }
+          video.src = src
+        })
+        signal.throwIfAborted()
+        const { videoWidth:w, videoHeight:h } = video
+        if (!w || !h) throw new Error('decode')
+        const scale = Math.min(1,720/Math.max(w,h))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1,Math.round(w*scale))
+        canvas.height = Math.max(1,Math.round(h*scale))
+        canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+        const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.85))
+        if (!blob) throw new Error('decode')
+        return blob
+      } finally {
+        signal.removeEventListener('abort',abort)
+        abort()
+        video.load()
+      }
+    }
+
+    async function checkImport(file,signal) {
+      const video = /^video\/(mp4|webm)$/u.test(file.type) || (!file.type && /\.(mp4|webm)$/iu.test(file.name))
+      if (!video && !/^image\/(png|jpeg|webp)$/u.test(file.type) && (file.type || !/\.(png|jpe?g|webp)$/iu.test(file.name))) {
+        throw new Error('unsupported-media')
+      }
+      if (file.size > (video ? 24 : 10)*1024*1024) throw new Error('too-large')
+      const url = URL.createObjectURL(file)
+      try {
+        if (video) return await videoPoster(url,signal)
+        const image = document.createElement('img')
+        image.src = url
+        await image.decode()
+        if (!image.naturalWidth || !image.naturalHeight) throw new Error('decode')
+      } finally { URL.revokeObjectURL(url) }
+    }
+
+    function CustomPortraitSurface({ item, control, motion, active, activity, onLoad, onError, onClipFailure }) {
+      const videoRef = useRef(null)
+      const systemStill = useSystemStill()
+      const video = item.kind === 'video'
+      const canPlay = video && active && motion && !systemStill && activity !== 'offline' && activity !== 'paused'
+      useEffect(() => {
+        const node = videoRef.current
+        if (!node || !canPlay) return
+        let disposed = false
+        const retry = () => {
+          if (disposed || document.hidden) return
+          if (node.error) node.load()
+          node.play().catch(() => {
+            if (!disposed && !document.hidden) onClipFailure?.(true)
+          })
+        }
+        const visibility = () => document.hidden ? node.pause() : retry()
+        control.current = { id:item.id, retry }
+        document.addEventListener('visibilitychange',visibility)
+        retry()
+        return () => {
+          disposed = true
+          document.removeEventListener('visibilitychange',visibility)
+          if (control.current?.retry === retry) control.current = null
+          node.pause()
+        }
+      },[item.id,canPlay])
+      const media = { className:'lx-portrait-img lx-custom-media', draggable:false }
+      return h('span',{className:'lx-portrait-breath'},
+        video && (canPlay || !item.hasPoster)
+          ? h('video',{...media,ref:videoRef,src:customMediaUrl(item.id),poster:item.hasPoster ? customMediaUrl(item.id,true) : undefined,
+              muted:true,loop:true,playsInline:true,disablePictureInPicture:true,'aria-label':item.name,
+              onLoadedData:onLoad,onPlaying:()=>onClipFailure?.(false),
+              onError:()=>canPlay ? onClipFailure?.(true) : onError?.()})
+          : h('img',{...media,src:customMediaUrl(item.id,video),alt:item.name,onLoad,onError}))
+    }
+
+    function PortraitGallery({ t, current, chosen, choose, close, opener, initialTab, motion, toggleMotion, customPortraits, owner }) {
       const modal = useRef(null)
-      const [selected, setSelected] = useState(current)
+      const fileInput = useRef(null)
+      const customItems = Array.isArray(customPortraits?.items) ? customPortraits.items : []
+      const [tab, setTab] = useState(initialTab)
+      const [requested, setSelected] = useState(current)
       const [preview, setPreview] = useState(null)
       const [unavailable, setUnavailable] = useState(false)
       const [motionFailed, setMotionFailed] = useState(false)
       const [clipFailed, setClipFailed] = useState(false)
+      const [customBusy, setCustomBusy] = useState(false)
+      const [customError, setCustomError] = useState('')
+      const [confirmDelete, setConfirmDelete] = useState(null)
+      const [retry, setRetry] = useState(0)
       const systemStill = useSystemStill()
-      const allowPreview = motion && !systemStill && !unavailable && !motionFailed
+      const customById = new Map(customItems.map(i => [i.id, i]))
+      const visibleIds = tab === 'builtin'
+        ? PORTRAITS
+        : tab === 'custom'
+          ? customItems.map(i => i.id)
+          : [...customItems.map(i => i.id), ...PORTRAITS]
+      const selected = visibleIds.includes(requested) ? requested : visibleIds[0]
+      const selectedCustom = customById.get(selected)
+      const broken = selectedCustom && (unavailable || (motion && !systemStill && clipFailed))
+      const isBuiltin = PORTRAITS.includes(selected)
+      const allowPreview = isBuiltin && motion && !systemStill && !unavailable && !motionFailed
       const previewHint = unavailable ? 'portrait.unavailable' : systemStill ? 'portrait.systemStill'
         : !motion ? 'portrait.noMotion' : motionFailed ? 'portrait.previewUnavailable' : 'portrait.audition'
       const actor = useRef(null)
-      const select = next => { setPreview(null); setSelected(next) }
-      const move = add => select(id => PORTRAITS[(PORTRAITS.indexOf(id)+add+PORTRAITS.length)%PORTRAITS.length])
-      const name = id => t('portrait.scene.'+id)
-      const caption = kind => t(kind === 'special' || kind === 'ambient' ? 'portrait.play.'+selected : 'hud.act.'+kind)
+      const select = next => { setPreview(null); setConfirmDelete(null); setCustomError(''); setSelected(next) }
+      const move = add => {
+        if (!visibleIds.length || request.current) return
+        select(visibleIds[(visibleIds.indexOf(selected)+add+visibleIds.length)%visibleIds.length])
+      }
+      const name = id => customById.has(id) ? customById.get(id).name : t('portrait.scene.'+id)
+      const caption = kind => t(kind === 'special' || kind === 'ambient' ? 'portrait.play.'+(isBuiltin ? selected : '01') : 'hud.act.'+kind)
       const tryAction = hit => {
         // 画廊预览与真实互动隔离，不请求 /interact，允许连续试播动作。
         if (!allowPreview) return
@@ -5694,65 +6419,232 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const view = row.getBoundingClientRect(), box = thumb.getBoundingClientRect()
         if (box.left < view.left + 3 || box.right > view.right - 3) row.scrollLeft += (box.left + box.right - view.left - view.right)/2
         if (row.contains(document.activeElement)) thumb.focus({ preventScroll: true })
-      }, [selected])
+      }, [selected, tab])
+      const request = useRef(null)
+      const dismiss = () => {
+        request.current?.abort()
+        request.current = null
+        dismissDialog(modal.current,close)
+      }
+      const authorized = useRef(false)
+      const access = statusHub.accessEpoch()
+      useEffect(() => {
+        if (!owner) return
+        authorized.current = true
+        const cancel = () => {
+          authorized.current = false
+          request.current?.abort()
+          request.current = null
+        }
+        const off = statusHub.subscribe(s => {
+          if (!s?.studio || access !== statusHub.accessEpoch()) { cancel();close() }
+        },()=>{})
+        return () => { off();cancel() }
+      },[owner,access])
+      // 串行写入，以返回的版本继续上传封面。冲突时只重读一次，不自动重发写入。
+      async function runCustomAction(action,after) {
+        if (request.current || !customPortraits || !authorized.current || access!==statusHub.accessEpoch() || !ownerPortraits(statusHub.latest())) return
+        const controller = request.current = new AbortController()
+        const {signal} = controller
+        const live = () => request.current===controller && access===statusHub.accessEpoch()
+        const timer = setTimeout(()=>controller.abort(),45000)
+        const revision = customPortraits.revision
+        let failure = 'failed'
+        async function send(data,blob) {
+          signal.throwIfAborted()
+          const path = blob ? '/upload?'+new URLSearchParams(data) : ''
+          const response = await fetch(API_BASE+'/custom-portraits'+path,{
+            method:data?'POST':'GET',signal,credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',
+            ...(data && {headers:{'content-type':blob ? blob.type || 'application/octet-stream' : 'application/json'},
+              body:blob || JSON.stringify(data)}),
+          })
+          if (!live()) return
+          if (response.status===401 || response.status===403) return statusHub.revoke()
+          const result = await response.json()
+          if (!live()) return
+          if (!response.ok || result?.ok!==true) {
+            if (data && result?.reason==='stale') {
+              await send()
+              throw new Error('stale')
+            }
+            throw new Error(result?.reason)
+          }
+          if (!statusHub.updatePortraits(result)) throw new Error('stale')
+          return result
+        }
+        setCustomBusy(action.file?'upload':'write')
+        setCustomError('')
+        try {
+          if (action.file) {
+            const {file} = action
+            failure = 'decode'
+            const cover = await checkImport(file,signal)
+            failure = 'failed'
+            const name = [...file.name.replace(/\.[^.]+$/u,'').trim()].slice(0,32).join('')
+            const result = await send({revision,...(name && {name})},file)
+            if (!live()) return
+            const id = result.item.id
+            setTab('custom')
+            select(id)
+            if (cover) {
+              failure = 'poster'
+              await send({role:'poster',id,revision:result.revision},cover)
+            }
+          } else if (action.action==='poster') {
+            failure = 'poster'
+            const cover = await videoPoster(customMediaUrl(action.id),signal)
+            await send({id:action.id,role:'poster',revision},cover)
+          } else {
+            const result = await send({...action,revision})
+            if (live() && result) after?.(result)
+          }
+        } catch (error) {
+          if (live()) {
+            const code = ['stale','too-large','unsupported-media','limit'].includes(error.message) ? error.message : failure
+            setCustomError(t('portrait.custom.err.'+code))
+          }
+        } finally {
+          clearTimeout(timer)
+          if (live()) { request.current=null;setCustomBusy(false) }
+        }
+      }
+      function handleUpload(event) {
+        const file=event.target.files?.[0]
+        event.target.value=''
+        if (file) void runCustomAction({file})
+      }
+      function apply(id) {
+        if (customBusy || request.current) return
+        const custom = customById.has(id)
+        const commit = () => dismissDialog(modal.current,()=>choose(custom ? 'auto' : id))
+        if (custom || customPortraits?.activeId) void runCustomAction({action:'select',id:custom ? id : null},commit)
+        else commit()
+      }
       const activity = { '03':'listening','07':'working','08':'drowsy','09':'rest' }[selected] || 'awake'
+      const posIndex = visibleIds.indexOf(selected)
       return h('dialog', { className: 'lx-gallery', ref: modal, 'aria-label': t('portrait.gallery'),
-        onCancel: (e) => { e.preventDefault(); close() },
-        onClick: (e) => { if (e.target === e.currentTarget) close() },
+        onCancel: (e) => { e.preventDefault(); dismiss() },
+        onClick: (e) => { if (e.target === e.currentTarget) dismiss() },
         onKeyDown: (e) => {
+          if (customBusy && e.key!=='Escape') return
           if (e.key === 'Home' || e.key === 'End') {
             e.preventDefault()
-            select(e.key === 'Home' ? PORTRAITS[0] : PORTRAITS[PORTRAITS.length-1])
+            if (visibleIds.length) select(e.key === 'Home' ? visibleIds[0] : visibleIds[visibleIds.length-1])
           }
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault()
             move(e.key === 'ArrowRight' ? 1 : -1)
           }
-          if (e.key === 'Escape') { e.preventDefault(); close() }
+          if (e.key === 'Escape') { e.preventDefault(); dismiss() }
         },
       },
         h('div', { className: 'lx-gallery-sheet' },
           h('div', { className: 'lx-gallery-head' },
             h('strong', null, h(Glyph, { name: 'gallery' }), t('portrait.gallery')),
-            h('span', { 'aria-live': 'polite' }, (PORTRAITS.indexOf(selected) + 1) + ' / ' + PORTRAITS.length),
+            h('span', { 'aria-live': 'polite' }, visibleIds.length ? ((posIndex >= 0 ? posIndex : 0) + 1) + ' / ' + visibleIds.length : '0 / 0'),
             h('button', { type: 'button', className: 'lx-motion', 'aria-pressed': motion && !systemStill, disabled:systemStill, onClick: toggleMotion },
               h(Glyph, { name: 'spark', size: 14 }), ' ', t('presence.motion')),
-            h('button', { type: 'button', className: 'lx-icon-button', onClick: close, 'aria-label': t('portrait.close') },
+            h('button', { type: 'button', className: 'lx-icon-button', onClick: dismiss, 'aria-label': t('portrait.close') },
               h(Glyph, { name: 'close' }))),
-          h('div', { className: 'lx-gallery-picture' },
-            h('button', { type:'button', className:'lx-scene-full', 'data-scene':selected, disabled:!allowPreview, 'aria-label':name(selected)+' · '+t('portrait.hint'), ...input },
-              h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
-                onLoad:()=>setUnavailable(false), onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
-            [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button',
+          owner && customPortraits && h('div', { className: 'lx-gallery-tabs' },
+            h('div',{className:'lx-gallery-filter',role:'group','aria-label':t('portrait.gallery')},
+            [['all','portrait.custom.all'],['builtin','portrait.custom.builtin'],['custom','portrait.custom.mine']].map(([k,labelKey]) =>
+              h('button', { key: k, type: 'button', 'aria-pressed': tab === k, 'data-lianxi-gallery-tab': k, disabled:!!customBusy,
+                onClick: () => {
+                  setTab(k)
+                  select(selected)
+                } }, t(labelKey), k==='custom' && customItems.length>0 && h('span',null,' '+customItems.length)))),
+            h('button', { type: 'button', disabled: !!customBusy,
+              'data-lianxi-custom-import': true, onClick: () => fileInput.current?.click() },
+              h(Glyph, { name: 'gallery', size: 14 }), ' ', t(customBusy==='upload' ? 'portrait.custom.importing' : 'portrait.custom.import')),
+            h('input', { ref: fileInput, type: 'file', hidden: true, 'data-lianxi-custom-file': true,
+              accept: 'image/png,image/jpeg,image/webp,video/mp4,video/webm', onChange: handleUpload })),
+          owner && h('p', { className: 'lx-sub', style: { margin: 0 } },
+            t(customPortraits ? 'portrait.custom.importHint' : 'portrait.custom.err.unavailable')),
+          customError && h('p', { className: 'lx-notice', role: 'alert', 'data-lianxi-notice': 'error', style: { margin: 0 } }, customError),
+          visibleIds.length === 0 ? h('p', { className: 'lx-notice' }, t('portrait.custom.empty')) : h('div', { className: 'lx-gallery-picture' },
+            h(isBuiltin?'button':'div', { className:'lx-scene-full', 'data-scene':selected,
+              ...(isBuiltin && {type:'button',disabled:!allowPreview,'aria-label':name(selected)+' · '+t('portrait.hint'),...input}) },
+              selectedCustom
+                ? h(CustomPortraitSurface, { key:selected+retry, item:selectedCustom, control:actor, motion, activity, active:true,
+                    onLoad: () => setUnavailable(false), onError: () => setUnavailable(true), onClipFailure: setClipFailed })
+                : h(ActorSurface, { key:selected, id:selected, t, control:actor, motion, activity, asleep:false, active:true,
+                    onLoad:()=>setUnavailable(false), onError:()=>setUnavailable(true), onMotionError:()=>setMotionFailed(true), onClipFailure:setClipFailed })),
+            visibleIds.length>1 && [-1, 1].map((n) => h('button', { type: 'button', key: n, className: 'lx-icon-button', disabled:!!customBusy,
               onClick: () => move(n), 'aria-label': t(n < 0 ? 'portrait.prev' : 'portrait.next') },
               h(Glyph, { name: n < 0 ? 'left' : 'chevron' })))),
-          h('div', { className:'lx-scene-title' },
-            h('strong', null, selected + ' · ' + name(selected)),
-            clipFailed && motion && !systemStill && !motionFailed ? h('button', { type:'button', className:'lx-clip-retry',
+          visibleIds.length > 0 && h('div', { className:'lx-scene-title' },
+            h('strong', null, selectedCustom ? (selectedCustom.name + ' · ' + t(selectedCustom.kind === 'video' ? 'portrait.custom.videoTag' : 'portrait.custom.imageTag')) : (selected + ' · ' + name(selected))),
+            broken ? h('button',{type:'button',className:'lx-clip-retry','data-lianxi-retry':selected,
+              onClick:()=>{if (actor.current?.id===selected) actor.current.retry();else setRetry(n=>n+1)}},
+              t(clipFailed?'portrait.custom.failed':'portrait.custom.imageFailed')+' · '+t('portrait.custom.retry'))
+              : selectedCustom && selectedCustom.kind==='video' && !selectedCustom.hasPoster && owner
+                ? h('button',{type:'button',className:'lx-clip-retry',disabled:!!customBusy,
+                    onClick:()=>runCustomAction({action:'poster',id:selected})},t('portrait.custom.retryPoster'))
+              : selectedCustom ? h('span',{role:'status'},[
+                  customPortraits.activeId===selected && t('portrait.custom.activeNow'),
+                  customPortraits.avatarId===selected && t('portrait.custom.avatarNow'),
+                  selectedCustom.kind==='video' && (systemStill || !motion) && t(systemStill?'portrait.systemStill':'portrait.noMotion'),
+                ].filter(Boolean).join(' · '))
+              : clipFailed && motion && !systemStill && !motionFailed ? h('button', { type:'button', className:'lx-clip-retry',
               onClick:()=>{ setClipFailed(false); actor.current?.retry() } }, t('portrait.retryClip'))
-              : h('span', { role:'status' }, t(previewHint))),
-          h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
+              : isBuiltin && h('span', { role:'status' }, t(previewHint))),
+          isBuiltin && h('div', { className:'lx-preview-row', role:'group', 'aria-label':t('portrait.audition') },
             ['pat','poke','feed','special'].map(kind=>h('button', { key:kind, type:'button', 'data-preview-action':kind,
               'data-playing':preview?.kind===kind || (kind==='special' && preview?.kind==='ambient'), disabled:!allowPreview,
               onClick:()=>tryAction({ kind }) },
               h(Glyph,{ name:kind==='special'?'spark':kind, size:16 }), caption(kind)))),
+          selectedCustom && owner && h('div', { className: 'lx-custom-bar', 'data-lianxi-custom-controls': selectedCustom.id },
+            h('div', { className: 'lx-custom-row' },
+              h('strong', { style: { fontSize: '12px' } }, t('portrait.custom.bindTitle')),
+              h('div', { className: 'lx-custom-slots' },
+                CUSTOM_SLOTS.map(slot => {
+                  const bound = customPortraits?.slotMap?.[slot] === selectedCustom.id
+                  return h('button', { key: slot, type: 'button', 'aria-pressed': bound, disabled: !!customBusy || !!broken && !bound,
+                    'data-lianxi-bind-slot': slot,
+                    onClick: () => runCustomAction({ action:'bind',slot,id:bound?null:selected },()=>{if (!bound)choose('auto',true)}) },
+                    t('portrait.custom.slot.' + slot))
+                }))),
+            h('div', { className: 'lx-custom-row' },
+              selectedCustom.hasPoster && h('button', { type: 'button', className: 'lx-light-act', disabled: !!customBusy || !!broken && customPortraits.avatarId!==selected,
+                'data-lianxi-custom-avatar': true,
+                onClick: () => runCustomAction({ action: 'avatar', id: customPortraits?.avatarId === selectedCustom.id ? null : selectedCustom.id }) },
+                t(customPortraits.avatarId===selected ? 'portrait.custom.clearAvatar' : selectedCustom.kind==='video'?'portrait.custom.posterAvatar':'portrait.custom.setAvatar')),
+              confirmDelete!==selected
+                ? h('button', { type: 'button', className: 'lx-light-act lx-danger-act', disabled: !!customBusy, 'data-lianxi-custom-delete': true,
+                    onClick: () => setConfirmDelete(selected) }, t('portrait.custom.delete'))
+                : h('span', { className: 'lx-custom-row' },
+                    h('small', null, t('portrait.custom.deleteConfirm')),
+                    h('button', { type: 'button', className: 'lx-light-act', disabled: !!customBusy, onClick: () => setConfirmDelete(null) }, t('profiles.cancel')),
+                    h('button', { type: 'button', className: 'lx-primary', disabled: !!customBusy, 'data-lianxi-custom-delete-confirm': true,
+                      onClick: () => runCustomAction({ action: 'delete', id: selectedCustom.id, confirmed: true }, () => {
+                        select(null)
+                      }) }, t('portrait.custom.delete'))))),
           h('div', { className: 'lx-thumbs' },
-            PORTRAITS.map((id) => h('button', { type:'button', key:id, onClick:()=>select(id), title:name(id),
-              'data-art': id, 'aria-label': name(id), 'aria-pressed': id === selected },
-              h('img', { src: portraitUrl(id), alt: '', draggable: false })))),
-          h('div', { className: 'lx-gallery-choices' },
-            h('button', { type: 'button', className: 'lx-light-act', 'aria-pressed': chosen === 'auto',
-              onClick: () => choose('auto') }, h(Glyph, { name: 'spark', size: 16 }), t('portrait.auto')),
-            h('button', { type: 'button', className: 'lx-primary', disabled:unavailable, onClick: () => choose(selected) },
-              h(Glyph, { name: 'check', size: 16 }), t('portrait.use')))))
+            visibleIds.map((id) => {
+              const ci = customById.get(id)
+              return h('button', { type:'button', key:id, disabled:!!customBusy, onClick:()=>select(id), title:name(id),
+                'data-art': id, 'aria-label': name(id), 'aria-pressed': id === selected },
+                ci
+                  ? (ci.hasPoster
+                      ? h('img', { src: customMediaUrl(ci.id, ci.kind === 'video'), alt: '', draggable: false })
+                      : h('span', { className: 'lx-thumb-video-ph' }, t('portrait.custom.videoTag')))
+                  : h('img', { src: portraitUrl(id), alt: '', draggable: false }),
+                ci && h('span', { className: 'lx-thumb-badge' }, t(ci.kind === 'video' ? 'portrait.custom.videoTag' : 'portrait.custom.imageTag')))
+            })),
+          selected && h('div', { className: 'lx-gallery-choices' },
+            h('button', { type:'button',className:'lx-light-act','data-lianxi-use-portrait':'auto',
+              'aria-pressed':chosen==='auto' && !customPortraits?.activeId, disabled:!!customBusy,
+              onClick:()=>apply('auto') },h(Glyph,{name:'spark',size:16}),t(customItems.length?'portrait.custom.auto':'portrait.auto')),
+            h('button', { type:'button',className:'lx-primary','data-lianxi-use-portrait':selected,
+              disabled:!!customBusy || unavailable || !!broken || !selected,onClick:()=>apply(selected) },
+              h(Glyph,{name:'check',size:16}),t(selectedCustom?'portrait.custom.pin':'portrait.use')))))
     }
 
-
-    // 固定形象只写入本机。正式互动只提交动作和事件 ID。
-    function FacePanel({ status, portrait, activity, t }) {
+    // 内置场景偏好只存本机，自定义形象以服务端选择为准。
+    function FacePanel({ status, portrait, activity, t, gallery, setGallery }) {
       const { top, theme, feeling } = portrait
       const [choice, setChoice] = useState(() => getPreference(PORTRAIT_KEY))
-      const [gallery, setGallery] = useState(false)
       const galleryButton = useRef(null)
       const [motion, setMotion] = useState(() => getPreference('lianxi.motion') !== 'still')
       const toggleMotion = () => {
@@ -5768,13 +6660,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [sleeping, setSleeping] = useState(false)
       const clock = status.clock || {}
       const asleep = clock.asleep === true
+      const customPortraits = ownerPortraits(status)
       const chosen = PORTRAITS.includes(choice) || choice === 'pixel' ? choice : 'auto'
+      const activeCustom = resolveCustomPortrait(customPortraits, status, theme, activity, chosen)
       const actor = useRef(null)
       const held = useRef(null)
       // 一次互动始终在点击时的人物上演完，不能因为情绪回执突然换成另一张图。
-      const hold = !asleep && (pending || flash) && held.current
-      // 固定场景只决定醒时画面。睡眠暂用原生闭眼片，醒来保持本机原有选择。
-      const current = asleep ? '09' : PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
+      const hold = !asleep && (pending || flash) && PORTRAITS.includes(held.current) && held.current
+      // 固定场景只决定醒时画面。睡眠暂用原生闭眼片（或绑定的入睡动画），醒来保持本机原有选择。
+      const current = activeCustom ? activeCustom.id : asleep ? '09' : PORTRAITS.includes(chosen) ? chosen : hold || portraitFor(status, theme, activity)
       const pixel = chosen === 'pixel'
       const face = useRef(null)
       const timer = useRef(null)
@@ -5792,9 +6686,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       useEffect(() => {
         if (disabled) { interactionVersion.current++; clearFlash() }
       }, [disabled])
-      const choose = (value) => {
+      const choose = (value,keepOpen=false) => {
         interactionVersion.current++
-        clearFlash(); setFailed(null); setChoice(value); setGallery(false)
+        clearFlash(); setFailed(null); setChoice(value)
+        if (!keepOpen) setGallery(null)
         savePreference(PORTRAIT_KEY, value)
       }
       const tell = (message) => {
@@ -5815,7 +6710,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (!alive.current || version !== interactionVersion.current) return
           if (result?.ok) {
             face.current?.interact(kind, side)
-            if (actor.current?.id === current) actor.current.play({ kind, side, x:hit?.x, y:hit?.y })
+            if (actor.current?.id === current) actor.current.play?.({ kind, side, x:hit?.x, y:hit?.y })
             setFlash({ kind, id })
             timer.current = setTimeout(() => setFlash(null), 2600)
           } else {
@@ -5868,9 +6763,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('button', {
               type: 'button', className: 'lx-live-art', 'aria-label': asleep ? t('portrait.sleeping') : t('portrait.hint'),
               title: asleep ? t('portrait.sleeping') : t('portrait.hint'), 'aria-keyshortcuts':'1 2 3 4',
-              disabled: off || pending || sleeping, ...input,
-            }, h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling,
-              onError:setFailed, onClipFailure:setClipFailed })),
+              disabled: off || pending || sleeping,
+              ...(activeCustom ? { onClick: () => { if (!disabled) touch('pat', 1) } } : input),
+            }, activeCustom
+              ? h('span', { className: 'lx-scenes', 'aria-hidden': 'true' },
+                  h('span', { className: 'lx-picture-layer', 'data-pic': activeCustom.id, 'data-front': true, 'data-loaded': true },
+                    h(CustomPortraitSurface, { key:activeCustom.id, item: activeCustom, control:actor, activity, motion, active: !gallery,
+                      onLoad: () => setFailed(null), onError: () => setFailed(activeCustom.id),
+                      onClipFailure: failed => setClipFailed(failed ? activeCustom.id : null) })))
+              : h(PortraitLayers, { id: current, t, asleep, activity, motion, active:!gallery, control:actor, feeling,
+                  onError:setFailed, onClipFailure:setClipFailed })),
           !pixel && !gallery && !off && motion && !systemStill && clipFailed===current &&
             h('button',{type:'button',className:'lx-clip-retry','data-lianxi-retry':current,
               onClick:()=>{ if(actor.current?.id===current)actor.current.retry() }},t('portrait.retryClip')),
@@ -5880,7 +6782,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h('button', { type: 'button', 'aria-pressed': pixel, title: t(pixel ? 'portrait.art' : 'portrait.pixel'),
                 'aria-label': t(pixel ? 'portrait.art' : 'portrait.pixel'), className: 'lx-glass-button', onClick: toggleMode },
                 h(Glyph, { name: pixel ? 'lotus' : 'pixel', size: 17 })),
-              h('button', { type: 'button', className: 'lx-glass-button', onClick: () => setGallery(true),
+              h('button', { type: 'button', className: 'lx-glass-button', onClick: () => setGallery({tab:'all',opener:galleryButton}),
                 ref: galleryButton, 'data-lianxi-gallery': true, title: t('portrait.gallery'), 'aria-label': t('portrait.gallery') },
                 h(Glyph, { name: 'gallery', size: 17 })))),
           h('div', { className: 'lx-face-hud' },
@@ -5888,14 +6790,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h(Blossom),
               h('strong', { className: 'lx-face-caption', title: caption }, name)),
             status.emotion?.moodText && h('span', { className: 'lx-face-mood-pill' }, status.emotion.moodText),
-            !pixel && h('button', { type:'button', className:'lx-encore', disabled:off || pending || sleeping,
+            !pixel && !activeCustom && h('button', { type:'button', className:'lx-encore', disabled:off || pending || sleeping,
               'data-lianxi-encore': current, title:t('portrait.scene.'+current),
               onClick:()=>reactHere({kind:'special',side:1}) },
               h(Glyph,{ name:'spark',size:15 }), t('portrait.play.'+(asleep ? '09' : current)))),
           flash && h('span', { key:flash.id, className:'lx-touch-glow', role:'status' },
             h(Glyph, { name: flash.kind === 'pat' ? 'heart' : flash.kind === 'feed' ? 'feed' : 'spark', size: 15 }),
             t(flash.kind==='special' ? 'portrait.play.'+(asleep ? '09' : current) : 'portrait.'+flash.kind+'Ack')),
-          h('span', { role: 'status', className: 'lx-touch-hint' }, notice || (!pixel && failed===current && t('portrait.unavailable')))),
+          h('span', { role: 'status', className: 'lx-touch-hint' }, notice || (!pixel && failed===current && t(activeCustom?'portrait.custom.imageFailed':'portrait.unavailable')))),
         h('div', { className: 'lx-face-actions' },
           ['pat', 'poke', 'feed'].map((kind) => h('button', {
             type: 'button', key: kind, className: 'lx-mini-btn', 'data-lianxi-interact': kind,
@@ -5906,7 +6808,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             'data-lianxi-sleep': true },
             h('i', null, h(Glyph, { name: asleep ? 'sun' : 'moon', size: 21 })),
             h('span', null, asleep ? t('hud.QuickWake') : t('hud.QuickSleep')))),
-        gallery && h(PortraitGallery, { t, current, chosen, choose, motion, toggleMotion, opener:galleryButton, close: () => setGallery(false) }))
+        gallery && h(PortraitGallery, { t, current, chosen, choose, motion, toggleMotion, opener:gallery.opener, initialTab:gallery.tab,
+          customPortraits, owner: status.studio === true && !window.__LIANXI_PREVIEW__, close: () => setGallery(null) }))
     }
 
     /** 能量、困意、脑疲劳、心境。心境为双向量，零值落在圆环中点。 */
@@ -6006,14 +6909,33 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         preview ? t('portrait.demo') : t('head.' + conn))
     }
 
+    function GuideLinks({t,go}) {
+      const topics=[
+        ['profile','heart','guide.profile'],['model','spark','prefs.model'],['budget','gauge','prefs.budget'],
+        ['image','shield','guide.image'],['studio','book','studio.launch'],['skills','nodes','overview.skills'],
+      ]
+      const status=statusHub.latest()
+      const access=statusHub.accessEpoch()
+      return h('div',{className:'lx-guide-links'},topics.map(([id,icon,title])=>{
+        const unavailable=(id==='profile' || id==='studio') && status?.studio!==true
+        const hint=unavailable?'unavailable':id==='model' && !status?.model?.connected?'modelSetup':id+'Help'
+        return h('button',{key:id,type:'button','data-lianxi-guide-to':id,disabled:unavailable,
+          onClick:()=>{if (!unavailable && access===statusHub.accessEpoch()) go(id)}},
+          h(Glyph,{name:icon}),h('span',null,h('strong',null,t(title)),h('small',null,t('guide.'+hint))),
+          !unavailable && h(Glyph,{name:'chevron',size:15}))
+      }))
+    }
+
     function LianxiShell({ t }) {
       const [view, setView] = useState('status')
+      const [destination, setDestination] = useState(null)
       const [leaveTarget,setLeaveTarget] = useState(null)
       const studioDirty = useRef(false)
       const [conn, setConn] = useState('loading')
+      const [, setName] = useState(null)
       const [night, setNight] = useState(() => getPreference('lianxi.theme') === 'night')
       const shell = useRef(null)
-      useEffect(() => statusHub.subscribe(() => setConn('online'), () => setConn('offline')), [])
+      useEffect(() => statusHub.subscribe(s => { setConn('online');setName(companionNameFrom(s)) }, () => setConn('offline')), [])
       const pages = [
         { id: 'status', icon: 'heart', body: StatusBody },
         { id: 'work', icon: 'tool', body: WorkBody },
@@ -6021,9 +6943,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         { id: 'settings', icon: 'sliders', body: SettingsBody },
       ]
       const current = pages.find((v) => v.id === view) || pages[0]
-      function go(id) {
+      function guideTo(target) {
+        if (target==='profile') return window.dispatchEvent(new CustomEvent('lianxi:edit-self-profile'))
+        go(target==='studio'?'status':target==='skills'?'skills':'settings',target)
+      }
+      const fromGuide=destination==='studio'||destination==='skills'
+      function navigate(id) {
+        if (view==='status' && studioDirty.current) setLeaveTarget(id)
+        else go(id)
+      }
+      function go(id,target=null) {
+        setDestination(id==='guide'?'guide':target)
         setLeaveTarget(null)
-        setView(id)
+        setView(id==='guide'?'settings':id)
         shell.current?.scrollIntoView?.({ block:'start' })
       }
       return h('div', { className: 'lx-shell', 'data-night': night, 'data-lianxi-view':view, ref: shell },
@@ -6032,11 +6964,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('nav', { className: 'lx-shell-nav', 'aria-label': t('overview.nav') },
             pages.map((v) => h('button', { key: v.id, type: 'button', className: 'lx-shell-nav-item',
               'data-view': v.id, 'aria-current': view === v.id ? 'page' : undefined,
-              onClick: () => {
-                if (view === v.id) return
-                if (view === 'status' && studioDirty.current) setLeaveTarget(v.id)
-                else go(v.id)
-              } }, h(Glyph, { name: v.icon, size: 17 }), t('overview.' + v.id)))),
+              onClick: () => { if (view!==v.id) navigate(v.id) } }, h(Glyph, { name: v.icon, size: 17 }), t('overview.' + v.id)))),
           h('div', { className: 'lx-shell-extra' },
             h(Connection, { conn, t }),
             h('button', { type: 'button', className: 'lx-icon-button', 'aria-label': t('overview.night'),
@@ -6044,10 +6972,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 savePreference('lianxi.theme', night ? 'day' : 'night')
                 setNight(!night)
               } }, h(Glyph, { name: night ? 'sun' : 'moon' })))),
-        h('main', { className: 'lx-shell-main' }, h(current.body, {
-          key: view, t, studioDirty, skillsOnly:view==='skills', onSkills:()=>go('skills'),
-        })),
-        h(SelfSetup,{t,shell}),
+        h('main', { className: 'lx-shell-main' },
+          fromGuide && h('button',{type:'button',className:'lx-guide-back','data-lianxi-guide-return':true,
+            onClick:()=>navigate('guide')},h(Glyph,{name:'left',size:17}),t('guide.return')),
+          h(current.body, {key:view,t,studioDirty,destination,guideTo,skillsOnly:view==='skills',onSkills:()=>go('skills')})),
+        h(SelfSetup,{t,shell,guideTo}),
         leaveTarget && h(ConfirmDialog, {
           title:t('studio.leaveTitle'), body:t('studio.leaveBody'),
           cancelLabel:t('studio.stay'), confirmLabel:t('studio.leave'),
@@ -6057,7 +6986,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     // 工作页的插画和设置页的小头像共享人物动作，轻触只预览，不代发正式互动。
     function Cameo({ t, id, activity, feeling, small = false }) {
+      const { customPortraits } = useBrandIdentity()
       if (activity==='asleep') id='09'
+      const customItem = resolveCustomPortrait(customPortraits, { clock: { asleep: activity === 'asleep' } }, '', activity, 'auto')
       const systemStill = useSystemStill()
       const actor = useRef(null)
       const [hover, setHover] = useState(false)
@@ -6066,13 +6997,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const still = systemStill || getPreference('lianxi.motion') === 'still'
       const offline = activity === 'offline' || activity === 'paused'
       const action = activity === 'asleep' ? 'ambient' : small ? 'poke' : 'special'
-      const title = t(small ? 'portrait.pokeAck' : 'portrait.play.'+id)
+      const title = customItem ? customItem.name : t(small ? 'portrait.pokeAck' : 'portrait.play.'+id)
       useEffect(() => () => clearTimeout(timer.current),[])
       useEffect(() => {
-        if (effect) actor.current?.play({kind:action, side:1})
+        if (effect && !customItem) actor.current?.play({kind:action, side:1})
       },[effect])
       return h('button', { type:'button', className:small ? 'lx-preferences-intro-mark' : 'lx-work-art',
-          'data-cameo':id, 'aria-label':title+' · '+t('portrait.audition'), disabled:offline || still, title,
+          'data-cameo':customItem ? customItem.id : id, 'aria-label':title+' · '+t('portrait.audition'), disabled:offline || still, title,
           onPointerEnter:()=>setHover(true),
           onPointerLeave:()=>setHover(false),
           onClick:()=>{
@@ -6082,8 +7013,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             timer.current=setTimeout(()=>setEffect(null),2300)
           } },
         h('span', {className:'lx-cameo-picture'},
-          h(ActorSurface, {key:id, id, t, control:actor, activity, asleep:activity==='asleep', feeling,
-            motion:!still && (!small || hover || !!effect), active:true })))
+          customItem
+            ? h(CustomPortraitSurface, { key: customItem.id, item: customItem, control:actor, activity,
+                motion: !still && (!small || hover || !!effect), active: true })
+            : h(ActorSurface, {key:id, id, t, control:actor, activity, asleep:activity==='asleep', feeling,
+                motion:!still && (!small || hover || !!effect), active:true })))
     }
 
 
@@ -6395,6 +7329,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       let accessEpoch = 0
       const owner = status => status?.studio === true || !!status?.memoryTiers
       return {
+        latest: () => last,
+        updatePortraits(data) {
+          const prev = ownerPortraits(last)
+          if (!prev || !Number.isSafeInteger(data.revision) || !Array.isArray(data.items) || data.revision < prev.revision) return false
+          if (data.revision > prev.revision) {
+            last = { ...last, customPortraits:data }
+            for (const item of [...listeners]) item.onStatus(last,'custom-portraits')
+          }
+          return true
+        },
         quoteEpoch: () => quoteEpoch,
         accessEpoch: () => accessEpoch,
         revoke() {
@@ -6408,13 +7352,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             item.onError(lastError)
           }
         },
-        subscribe(onStatus, onError) {
-          const listener = { onStatus, onError }
+        subscribe(onStatus, onError, passive=false) {
+          const listener = { onStatus, onError, passive }
           listeners.add(listener)
           if (last !== null) onStatus(last)
           // 缓存和断线可以同时存在，新订阅者也应保留离线提示并停用互动。
           if (lastError !== null) onError(lastError)
-          if (connection === null) {
+          if (!passive && connection === null) {
             connection = subscribeStatus(
               (status,reason) => {
                 if (last !== null && owner(last) !== owner(status)) accessEpoch++
@@ -6423,6 +7367,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                     status?.config?.engineEnabled !== last?.config?.engineEnabled ||
                     status?.config?.imageEnabled !== last?.config?.imageEnabled ||
                     status?.config?.imageProtocol !== last?.config?.imageProtocol) quoteEpoch++
+                if (ownerPortraits(status)?.revision < ownerPortraits(last)?.revision) {
+                  status = { ...status, customPortraits:last.customPortraits }
+                }
                 last = status
                 lastError = null
                 for (const item of [...listeners]) item.onStatus(status,reason)
@@ -6435,7 +7382,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           return () => {
             listeners.delete(listener)
-            if (listeners.size === 0 && connection !== null) {
+            if (connection !== null && ![...listeners].some(item=>!item.passive)) {
               connection.close()
               accessEpoch++
               connection = null
@@ -6670,7 +7617,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const PROFILE_KINDS = ['user','project','self','event']
-    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error'])
+    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled','insufficient-evidence'])
     const profileTab = state => state === 'ignored' || state === 'archived' ? 'history' : state
     const profileText = value => typeof value === 'string' && !!value.trim()
     const profileOrigins = ['user','reflection','owner','edited']
@@ -6678,7 +7625,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     async function profileCall(params, body, signal) {
       const response = await fetch(API_BASE + '/profiles' + (params ? '?' + new URLSearchParams(params) : ''), {
         method:body ? 'POST' : 'GET', signal, cache:'no-store', credentials:'same-origin', mode:'same-origin', redirect:'error',
-        ...(body ? {headers:{'content-type':'application/json'},body:JSON.stringify(body)} : {}),
+        headers:{'x-lianxi-profile-pages':'1',...(body && {'content-type':'application/json'})},
+        body:body ? JSON.stringify(body) : undefined,
       })
       if (response.status === 401 || response.status === 403) return {reason:'forbidden'}
       if (!params && !body && response.status===404) return {reason:'unsupported'}
@@ -6688,11 +7636,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return {reason:PROFILE_ERRORS.has(data?.reason) ? data.reason : 'storage-error'}
     }
 
-    // 主区域和侧栏可能同时挂载。只有看得见的一个面板承接本次建档。
+    // 主区域和侧栏可能同时挂载。只有看得见的一个面板承接本次建档（首次只作告知，不强制填写）。
     let setupOwner=null, setupShown=false
     const setupFields=['身份','形象','性格','偏好','习惯']
-    function SelfSetup({t,shell}) {
-      const tr=key=>t('selfSetup.'+key)
+    const editable=setupFields.slice(1)
+    function SelfSetup({t,shell,guideTo}) {
+      const tr=(key,args)=>t('selfSetup.'+key,args)
       const [view,setView]=useState(null)
       const owner=useRef(false), current=useRef(null), modal=useRef(null)
       const native=typeof HTMLDialogElement!=='undefined' && typeof HTMLDialogElement.prototype.showModal==='function'
@@ -6710,7 +7659,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         entry.screen={...screen,entry}
         setView(entry.screen)
       }
-      async function request(entry,fields) {
+      async function request(entry,fields,nextName) {
         if (!live(entry) || entry.request) return
         const writing=Array.isArray(fields)
         const controller=entry.request=new AbortController()
@@ -6719,7 +7668,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         let result
         try {
           const target={scope:'local',kind:'self'}
-          result=await profileCall(writing?null:target,writing?{...target,action:'setup',version:entry.screen.version,fields}:null,controller.signal)
+          const body=writing ? {...target,action:'setup',version:entry.screen.version,fields,
+            ...(nextName!==undefined && {companionName:nextName})} : null
+          result=await profileCall(writing?null:target,body,controller.signal)
         } catch { result={reason:'storage-error'} }
         finally { clearTimeout(timer);entry.request=null }
         if (!live(entry)) return
@@ -6729,15 +7680,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const {setup,version}=result
         if (result.ok && result.scope==='local' && result.kind==='self' && profileText(version) && typeof setup?.pending==='boolean') {
           if (!setup.pending && (writing || !entry.manual)) {
-            close()
+            dismissDialog(modal.current,close)
             if (writing) window.dispatchEvent?.(new CustomEvent('lianxi:self-profile-saved'))
             return
           }
           const rows=setup.fields
+          const validRow=(field,r)=>r && typeof r.value==='string' && (field==='身份' ? profileText(r.value) : true)
           if (!writing && Array.isArray(rows) && rows.length===setupFields.length &&
-              setupFields.every(field=>profileText(rows.find(r=>r?.field===field)?.value))) {
+              setupFields.every(field=>validRow(field,rows.find(r=>r?.field===field)))) {
             const initial=Object.fromEntries(rows.map(r=>[r.field,r.value]))
-            return show(entry,{version,initial,values:initial})
+            const initialName=typeof result.companionName==='string' && result.companionName.trim()
+              ? result.companionName.trim() : companionNameFrom(statusHub.latest?.())
+            const defaults=Array.isArray(setup.defaults) && editable.every(field=>
+              setup.defaults.some(r=>r?.field===field && profileText(r.value)))
+              ? Object.fromEntries(setup.defaults.map(r=>[r.field,r.value])) : null
+            const editing=entry.manual || !!entry.screen?.editing
+            return show(entry,{version,initial,values:initial,defaults,initialName,nameValue:initialName,editing})
           }
         }
         const code=PROFILE_ERRORS.has(result.reason)?result.reason:'storage-error'
@@ -6778,7 +7736,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const active=()=>live(entry) && entry.screen===view && !entry.request
       const dismiss=()=>{
         if (!live(entry) || entry.screen!==view || (view.version && entry.request)) return
-        if (entry.manual || !view.version || (view.error && view.error!=='unsafe' && view.error!=='invalid-input')) close()
+        if (view.guide) return show(entry,{...view,guide:false})
+        if (view.fromGuide) return show(entry,{...view,guide:true,fromGuide:false,editing:false,
+          values:view.initial,nameValue:view.initialName,error:view.error==='stale'?'stale':null})
+        if (entry.manual || !view.version || (view.error && view.error!=='unsafe' && view.error!=='invalid-input')) dismissDialog(modal.current,close)
         else if (!entry.request) void request(entry,[])
       }
       useEffect(()=>{
@@ -6793,71 +7754,160 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         document.addEventListener('keydown',escape)
         return ()=>document.removeEventListener('keydown',escape)
       },[view])
+      useEffect(()=>{
+        if (view?.guide) modal.current?.querySelector('[data-lianxi-guide-to]')?.focus({preventScroll:true})
+        else if (view?.guide===false && !view.editing) modal.current?.querySelector('[data-lianxi-guide]')?.focus({preventScroll:true})
+      },[view?.guide])
       if (!live(entry)) return null
-      const {values,initial,busy,error}=view
-      const editable=setupFields.slice(1)
+      const {values,initial,defaults,busy,error,initialName,nameValue,editing}=view
+      const name=values ? nameValue.normalize('NFKC').trim().replace(/ +/gu,' ') : null
+      const nameInvalid=values && nameValue!=='' && ([...name].length>24 ||
+        !/^[\p{L}\p{N}][\p{L}\p{N} ·._-]*$/u.test(name) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(nameValue))
+      const nameChanged=values && (name || '鲢汐')!==initialName
       const count=field=>[...values[field]].length
-      const invalid=field=>!values[field].trim() || count(field)>240 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(values[field])
-      const changed=values && editable.some(field=>values[field]!==initial[field])
-      const useDefault=!entry.manual && !changed
+      const invalid=field=>count(field)>240 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(values[field])
       const stale=error==='stale'
+      const patch=change=>{if(active())show(entry,{...view,...change,error:stale?error:null})}
+      const selected=view.selected || editable[0]
+      const changes=values && editable.filter(field=>values[field].trim()!==initial[field])
+      const canSave=editing && !busy && !stale && !nameInvalid && !editable.some(invalid) && (nameChanged || changes.length>0)
       const submit=()=>{
-        if (!active() || !values || stale || (!changed && !useDefault) || editable.some(invalid)) return
-        void request(entry,useDefault?[]:editable.map(field=>({field,value:values[field].trim()})))
+        if(active() && canSave) void request(entry,changes.map(field=>({field,value:values[field].trim()})),nameChanged?name:undefined)
       }
-      const title=tr(entry.manual?'edit':'title')
+      const preset=source=>{
+        if(!active() || stale)return
+        const rows=editable.map(field=>({field,value:source ? source[field] : ''}))
+        // 已有自定义内容时先展示草稿，只有主动保存才覆盖。
+        if(!editing && defaults && editable.every(field=>initial[field]===defaults[field]))return void request(entry,rows)
+        patch({editing:true,values:{...values,...Object.fromEntries(rows.map(r=>[r.field,r.value]))}})
+      }
+      const button=(action,label,onClick,disabled=busy)=>h('button',{type:'button',
+        'data-lianxi-self-action':action,disabled:!!disabled,onClick},label)
+      function openTopic(target) {
+        if (!active()) return
+        if (target==='profile') return patch({editing:true,guide:false,fromGuide:true})
+        close()
+        guideTo(target)
+      }
+      const title=view.guide?t('guide.start'):tr(editing || entry.manual?'edit':'title',{name:initialName || companionNameFrom(statusHub.latest())})
       const content=h(native?'dialog':'div',{ref:modal,role:'dialog','aria-modal':true,'aria-label':title,
         className:'lx-self-setup','data-lianxi-dialog':'self-setup',onCancel:e=>{e.preventDefault();dismiss()}},
         h('form',{onSubmit:e=>{e.preventDefault();submit()}},
-          h('header',null,h(LianxiAvatar,{size:52}),h('div',null,h('h3',null,title),!entry.manual && h('p',null,tr('hint'))),
+          h('header',null,h(LianxiAvatar,{size:46,src:customAvatarFrom(statusHub.latest())}),h('h3',null,title),
             h('button',{type:'button','data-lianxi-self-action':'close','aria-label':t('profiles.close'),
               disabled:!!busy && !!view.version,onClick:dismiss},h(Glyph,{name:'close'}))),
-          values ? h('div',{className:'lx-self-fields'},
-            h('div',null,h('span',null,tr('fixed')),h('p',null,values['身份'])),
-            editable.map(field=>h('label',{key:field},
-              h('span',null,tr(field),h('small',null,count(field)+' / 240')),
-              h('textarea',{rows:field==='形象'?3:2,maxLength:480,value:values[field],disabled:!!busy,'aria-invalid':invalid(field),
-                autoComplete:'off','data-lianxi-self-field':field,'aria-label':tr(field),onChange:e=>{
-                  if (active()) show(entry,{...view,values:{...values,[field]:e.target.value},error:stale?error:null})
-                }}))))
-            : busy && h('p',{className:'lx-self-fields',role:'status'},t('profiles.loading')),
-          h('footer',null,
-            error ? h('p',{role:'alert'},stale?tr('stale'):t('profiles.err.'+error))
+          !values ? busy && h('p',{className:'lx-self-fields',role:'status'},t('profiles.loading'))
+            : view.guide ? h('div',{className:'lx-self-fields',key:'guide'},h(GuideLinks,{t,go:openTopic}))
+            : !editing ? h('div',{className:'lx-self-fields lx-self-intro'},
+              h('p',null,tr('hint')),h('p',null,tr('later')),
+              button('leaveBlank',tr('leaveBlank'),()=>preset(null),busy || stale),
+              button('customize',tr('customize'),()=>patch({editing:true})),
+              h('button',{type:'button','data-lianxi-guide':'setup',disabled:!!busy,onClick:()=>patch({guide:true})},
+                h(Glyph,{name:'book',size:16}),t('guide.start'),h(Glyph,{name:'chevron',size:15})))
+            : h('div',{className:'lx-self-fields',key:'edit'},
+              h('label',null,
+                h('span',null,tr('name'),h('small',null,[...nameValue].length+' / 24')),
+                h('input',{type:'text',maxLength:48,value:nameValue,disabled:!!busy,'aria-invalid':!!nameInvalid,
+                  autoComplete:'off',placeholder:tr('nameHint'),'data-lianxi-self-name':true,'aria-label':tr('name'),
+                  onChange:e=>patch({nameValue:e.target.value})})),
+              !nameChanged && h('p',{className:'lx-sub'},initial['身份']),
+              h('p',null,tr('optional')),
+              h('div',{className:'lx-self-presets'},
+                button('clearAll',tr('clearAll'),()=>preset(null),busy || stale || editable.every(field=>!values[field])),
+                defaults && button('restoreAll',tr('restoreAll'),()=>preset(defaults),busy || stale || editable.every(field=>values[field]===defaults[field]))),
+              h('div',{className:'lx-self-tabs',role:'group','aria-label':tr('edit')},
+                editable.map(field=>h('button',{type:'button',key:field,'aria-pressed':selected===field,
+                  'data-lianxi-self-tab':field,disabled:!!busy,onClick:()=>patch({selected:field})},
+                  tr(field),!values[field].trim() && h('small',null,tr('empty'))))),
+              editable.map(field=>{
+                const blank=!values[field].trim()
+                const restore=initial[field] || defaults?.[field]
+                const update=value=>patch({values:{...values,[field]:value}})
+                const fieldId='lx-self-field-'+field
+                return h('div',{key:field,hidden:selected!==field,className:'lx-self-field-item'},
+                  h('div',{className:'lx-self-field-head'},
+                    h('label',{htmlFor:fieldId},tr(field)),h('small',null,count(field)+' / 240'),
+                    (!blank || restore) && h('button',{type:'button',disabled:!!busy,
+                      [blank?'data-lianxi-self-restore':'data-lianxi-self-clear']:field,
+                      onClick:()=>update(blank?restore:'')},tr(blank?'restoreField':'leaveField'))),
+                  h('textarea',{id:fieldId,rows:3,maxLength:480,value:values[field],disabled:!!busy,'aria-invalid':invalid(field),
+                    placeholder:tr('blankHint.'+field),autoComplete:'off','data-lianxi-self-field':field,
+                    'aria-label':tr(field),onChange:e=>update(e.target.value)}),
+                  field==='形象' && ownerPortraits(statusHub.latest()) && h('p',{className:'lx-sub'},tr('mediaHint')))
+              })),
+          view.guide ? h('footer',null,button('back',t('guide.back'),dismiss)) : h('footer',null,
+            error ? h('p',{role:'alert'},stale?tr('stale'):error==='invalid-input' && nameChanged ? tr('nameInvalid') : t('profiles.err.'+error))
+              : nameInvalid ? h('p',{role:'alert'},tr('nameInvalid'))
               : values && editable.some(invalid) && h('p',{role:'alert'},tr('invalid')),
-            h('button',{type:'button','data-lianxi-self-action':entry.manual?'cancel':'skip',disabled:!!busy && !!view.version,onClick:dismiss},
-              entry.manual?t('profiles.cancel'):tr('skip')),
-            stale || !values
-              ? h('button',{type:'button','data-lianxi-self-action':'reload',disabled:!!busy,
-                  onClick:()=>{if(active())void request(entry)}},t('profiles.retry'))
-              : h('button',{type:'button','data-lianxi-self-action':useDefault?'default':'save',
-                  disabled:!!busy || (!changed && !useDefault) || editable.some(invalid),onClick:submit},tr(useDefault?'default':'save')))))
+            entry.manual || editing ? button('cancel',t('profiles.cancel'),dismiss,busy && view.version)
+              : button('skip',tr('skip'),dismiss,busy && view.version),
+            stale || !values ? button('reload',t('profiles.retry'),()=>{if(active())void request(entry)})
+              : editing ? button('save',tr('save'),submit,!canSave)
+              : defaults && button('default',tr('default'),()=>preset(defaults)))))
       return native ? content : h('div',{className:'lx-self-shade',role:'presentation'},content)
     }
 
-    function validProfile(data, scope, kind) {
+    const PROFILE_PAGE_SIZE = 6
+    function validProfile(data, scope, kind, browse) {
       if (data.scope!==scope || data.kind!==kind || !profileText(data.version) || !Array.isArray(data.items)) return false
+      const id=browse?.id
+      const validPage=(meta,rows)=>meta && Number.isSafeInteger(meta.total) && meta.total>=0 &&
+        meta.pages===Math.max(1,Math.ceil(meta.total/PROFILE_PAGE_SIZE)) &&
+        meta.page===Math.min(browse ? browse.page : 1,meta.pages) &&
+        rows.length===Math.min(PROFILE_PAGE_SIZE,meta.total-(meta.page-1)*PROFILE_PAGE_SIZE) &&
+        new Set(rows.map(row=>row?.id)).size===rows.length && (!id || (data.version===browse.version && rows.some(row=>row?.id===id)))
       if (kind==='event') {
-        const origin=row=>profileText(row?.id) && Number.isSafeInteger(row.at)
-        return data.items.every(row=>origin(row) && (row.origin==='lianxi' || (scope!=='local' && row.origin==='user')) &&
-          [row.subject,row.expectation,row.outcome,row.next].every(profileText)) &&
-          Array.isArray(data.legacy) && data.legacy.every(row=>scope==='local' && origin(row) && profileText(row.text))
+        if (!browse || data.earlier!==browse.earlier || !validPage(data.pagination,data.items) || data.legacy!==undefined) return false
+        return data.items.every(row=>{
+          if (!profileText(row?.id) || !Number.isSafeInteger(row.at)) return false
+          if (row.origin==='legacy') return scope==='local' && (browse.earlier || !!browse.q) &&
+            row.subject===undefined && (row.id===id ? profileText(row.text) : row.text===undefined)
+          if (browse.earlier || row.text!==undefined || !profileText(row.subject) || (row.origin!=='lianxi' && (scope==='local' || row.origin!=='user'))) return false
+          return [row.expectation,row.outcome,row.next].every(value=>row.id===id ? profileText(value) : value===undefined)
+        })
       }
       if (kind==='self' && data.portrait!==undefined && (!Array.isArray(data.portrait) ||
           !data.portrait.every(p=>profileText(p?.field) && profileText(p.value)))) return false
-      return data.items.every(row => profileText(row?.id) && profileText(row.field) &&
-          profileText(row.value) && (kind === 'project' ? profileText(row.project) : row.project === null) &&
+      const validProject=project=>kind==='project' ? profileText(project) : project===null
+      if (data.history || browse) {
+        const old=data.items.filter(row=>profileTab(row?.state)==='history')
+        const meta=data.history
+        if (!validPage(meta,old) || meta.project!==(browse ? browse.project : '') ||
+            (meta.project && old.some(row=>row.project!==meta.project)) || !Array.isArray(meta.counts) ||
+            !meta.counts.every(item=>validProject(item?.project) && Number.isSafeInteger(item.count) && item.count>0)) return false
+      }
+      return data.items.every(row => profileText(row?.id) && profileText(row.field) && validProject(row.project) &&
+          (data.history && profileTab(row.state)==='history' && row.id!==id ? row.value===undefined : profileText(row.value)) &&
           ['pending','active','ignored','archived'].includes(row.state) && profileOrigins.includes(row.origin)) &&
         Array.isArray(data.methods) && data.methods.every(m => profileText(m?.category) && profileText(m.method))
     }
 
+    // 详情只占一个展开位。收起、输入新查询或换页时，立即从当前视图移走正文。
+    function closeProfileDetail(data) {
+      if (data?.kind!=='event' && !data?.history) return data
+      const items=data.items.map(row=>{
+        if (data.kind==='event') {
+          const {id,origin,at,subject}=row
+          return {id,origin,at,subject}
+        }
+        if (profileTab(row.state)!=='history') return row
+        const {value,...summary}=row
+        return summary
+      })
+      return {...data,items}
+    }
+
     // 仅限当前所有者主动打开。更换范围即清空上一个私聊的列表、原件、确认和未保存内容。
-    function ProfileBook({t,active,launch,dismiss}) {
+    function ProfileBook({t,active,launch,dismiss,openGallery}) {
+      const mediaOpener=useRef(null)
       const [book,setBook] = useState(null)
       const live = useRef(null)
       const pending = useRef(null)
       const mounted = useRef(false)
       const reveal = useRef(null)
-      const tr = (name,values) => t('profiles.'+name,values)
+      const whoRaw = book?.data?.companionName || companionNameFrom(statusHub.latest?.())
+      const whoLabel = whoRaw === '鲢汐' ? t('profiles.identity') : whoRaw
+      const tr = (name,values) => t('profiles.'+name,{name:whoLabel,...values})
       const date = at => Number.isFinite(at) ? new Date(at).toLocaleDateString(t('status.experience.locale')) : null
       const show = next => { live.current=next; setBook(next) }
       const patch = fields => { if (live.current) show({...live.current,...fields}) }
@@ -6880,16 +7930,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         else patch({busy:null,source:null,confirm:null,error:reason,notice:null})
       }
 
-      async function run(next, body, scopes=false) {
+      async function run(next, body, scopes=false, open) {
         if (!mounted.current || live.current?.busy==='write' || (body && next.kind==='event')) return
         cancel()
         const controller = new AbortController()
         pending.current = controller
-        const busy = !body ? 'read' : body.action==='source' ? 'source' : 'write'
+        const paged=!body && (next.kind==='event' || (next.tab==='history' && (!next.data || !!next.data.history)))
+        const keep=paged && next.data && !scopes
+        const busy = !body ? keep?'page':'read' : body.action==='source' ? 'source' : 'write'
         const manage = body && ['cite','pin'].includes(body.action) ? next.manage : null
-        show({...next,busy,manage,error:null,notice:null,source:null,confirm:null,...(!body && {data:null,earlier:false})})
+        show({...next,busy,manage,error:null,notice:null,source:null,confirm:null,
+          ...(!body && {data:keep ? closeProfileDetail(next.data) : null,opened:null})})
         const current = () => pending.current===controller && mounted.current
-        const timer = setTimeout(()=>controller.abort(),12000)
+        const timer = setTimeout(()=>{ if (current()) { cancel(); fail('timeout') } },12000)
         try {
           if (scopes) {
             const result = await profileCall(null,null,controller.signal)
@@ -6902,7 +7955,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             patch({scopes:result.scopes,scope})
           }
           const {scope,kind} = live.current
-          const result = await profileCall(body ? null : {scope,kind},body,controller.signal)
+          const read=paged ? {action:'browse',scope,kind,page:next.page,q:next.query,
+            ...(kind==='event'?{earlier:next.earlier}:{project:next.project}),
+            ...(open && {id:open,version:next.data.version})} : null
+          const result = await profileCall(body || read ? null : {scope,kind},body || read,controller.signal)
           if (!current()) return
           if (!result.ok) {
             if (kind==='event' && ['invalid-input','unsupported'].includes(result.reason)) return fail('eventUnavailable')
@@ -6921,15 +7977,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             if (!profileText(source?.text) || !['user','reflection'].includes(source.origin)) return fail('not-found')
             return patch({busy:null,source:{id:body.id,origin:source.origin,at:source.at,text:source.text}})
           }
-          if (!validProfile(result,scope,kind)) return fail('storage-error')
-          const updates={busy:null,data:result}
+          if (!validProfile(result,scope,kind,read)) return changed('storage-error')
+          const updates={busy:null,data:result,opened:open}
+          if (read) updates.page=(kind==='event'?result.pagination:result.history).page
           if (busy==='write') {
             const moved={add:'active',edit:'active',accept:'active',restore:'active',archive:'history',ignore:'history'}
             Object.assign(updates,{draft:null,notice:'saved'})
-            if (moved[body.action]) Object.assign(updates,{tab:moved[body.action],query:'',project:body.project ?? next.project})
+            if (moved[body.action]) Object.assign(updates,{tab:moved[body.action],query:'',search:'',page:1,project:body.project ?? next.project})
           } else if (live.current.draft) updates.notice='review'
-          if (next.project && !result.items.some(row=>row.project===next.project) && !body?.project) updates.project=''
+          if (next.project && !result.items.some(row=>row.project===next.project) &&
+              !result.history?.counts.some(row=>row.project===next.project) && !body?.project) updates.project=''
           patch(updates)
+          if (busy==='write' && result.history && live.current.tab==='history' &&
+              (live.current.project || live.current.query || live.current.page>1)) run(live.current)
         } catch {
           if (current()) fail('storage-error')
         } finally {
@@ -6938,7 +7998,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       }
 
-      const opening = (kind,scope,scopes) => run({scope,scopes,kind,tab:'active',query:'',project:''},null,!scopes)
+      const opening = (kind,scope,scopes) => run({scope,scopes,kind,tab:'active',query:'',project:'',page:1,search:'',earlier:false},null,!scopes)
       const shelf=useRef(null)
       useEffect(()=>{
         mounted.current=active
@@ -7033,7 +8093,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         select({draft:row ? {id:row.id,field:row.field,value:row.value,project:row.project}
           : {field:'',value:'',project:projects ? project : null}})
       }
-      const projectsInView = data && projects ? [...new Set(data.items.map(row=>row.project))] : []
+      const projectsInView = data && projects ? [...new Set([...data.items,...(data.history?data.history.counts:[])].map(row=>row.project))] : []
       function editor() {
         const prior = draft.id && data?.items.find(row=>row.id===draft.id && row.state==='active')
         const gone = !!(draft.id && data && !prior)
@@ -7071,8 +8131,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const compact=local && isActive && !row.hasSource
         const manage=state!=='pending' && button('manage',()=>select({manage:managed?null:id}),
           {caption:managed?'fold':'manage',icon:'sliders',expanded:managed})
-        return h('li',{key:id,className:'lx-profile-entry-row','data-lianxi-profile-item':id,'data-lianxi-profile-state':state},
-          h('div',{className:'lx-profile-line'},
+        const paged=tab==='history' && !!data.history
+        const attrs={key:id,className:'lx-profile-entry-row','data-paged':paged,'data-lianxi-profile-item':id,'data-lianxi-profile-state':state}
+        const toggle=paged && disclosure(row,row.field,[tr(state),date(row.updatedAt)].filter(Boolean).join(' · '))
+        if (paged && book.opened!==id) return h('li',attrs,toggle)
+        return h('li',attrs,toggle || h('div',{className:'lx-profile-line'},
             h('strong',{dir:'auto'},row.field),
             Number.isFinite(row.updatedAt) && h('time',null,date(row.updatedAt))),
           h('p',{className:'lx-profile-text',dir:'auto'},row.value),
@@ -7080,7 +8143,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('b',null,tr('origin.'+row.origin)),
             row.pinned && h('b',null,tr('pinned')),
             privateEntry && row.cite && !row.needsReview && h('b',null,tr('citable')),
-            !isActive && h('span',null,tr(state)),
+            !isActive && !paged && h('span',null,tr(state)),
             compact && manage),
           linked && h('div',{ref:reveal,className:'lx-profile-source','data-lianxi-profile-original':true},
             h('strong',null,[tr('origin.'+source.origin),date(source.at)].filter(Boolean).join(' · ')),
@@ -7112,55 +8175,116 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             ['data-lianxi-profile-'+attr]:k,disabled:writing,onClick:()=>{ if (live.current===book && k!==value) choose(k) }},
             h('span',null,tr(k)),amount && h('small',null,String(amount(k))))))
       }
-      function pairs(rows) {
+      function pairs(rows,media) {
         return h('dl',{className:'lx-profile-pairs'},rows.map(({field,value},i)=>h('div',{key:i},
-          h('dt',{dir:'auto'},field),h('dd',{dir:'auto'},value))))
+          h('dt',{dir:'auto'},field),h('dd',{dir:'auto'},value,field==='形象' && media))))
+      }
+      function browse(fields,open) {
+        if (live.current!==book || writing) return
+        run({...book,...fields},null,false,open)
+      }
+      const resetPage={query:'',search:'',page:1,opened:null}
+      function pageControls(meta) {
+        const hint=tr(events ? book.earlier?'searchEarlier':'searchEvents' : 'searchHistory')
+        const search=value=>browse({query:value.trim(),search:value,page:1})
+        const link=(action,page,disabled)=>h('button',{type:'button',className:'lx-light-act',
+          disabled:!!busy || disabled,'data-lianxi-profile-action':action+'-page',onClick:()=>browse({page})},t('vault.'+action))
+        return h('div',{className:'lx-profile-pages'},
+          h('form',{className:'lx-profile-search',role:'search','data-lianxi-profile-page-form':true,
+            onSubmit:event=>{event.preventDefault();search(book.search)}},
+            h('input',{type:'search',value:book.search,placeholder:hint,'aria-label':hint,maxLength:100,
+              autoComplete:'off',spellCheck:false,disabled:writing,'data-lianxi-profile-input':'search',
+              onChange:e=>{
+                const value=e.target.value
+                if (!value && query) search('')
+                else select({search:value,opened:null,data:closeProfileDetail(data)})
+              }}),
+            h('button',{type:'submit',className:'lx-primary',disabled:writing},t('vault.search'))),
+          h('div',{className:'lx-profile-line'},
+            local && events && button('earlier',()=>browse({...resetPage,earlier:!book.earlier}),
+              {caption:book.earlier?'backEvents':'earlier',expanded:book.earlier}),
+            query && h('button',{type:'button',className:'lx-light-act',disabled:writing,onClick:()=>search('')},t('vault.reset'))),
+          meta.total>0 && h('nav',{className:'lx-profile-pager','aria-label':hint},
+            meta.pages>1 && link('prev',meta.page-1,meta.page===1),
+            h('span',{role:'status'},tr('pageInfo',meta)),
+            meta.pages>1 && link('next',meta.page+1,meta.page===meta.pages)))
+      }
+      function disclosure(row,title,meta) {
+        const open=book.opened===row.id
+        return h('button',{type:'button',className:'lx-record-toggle',disabled:writing,'aria-expanded':open,
+          'data-lianxi-profile-expand':row.id,onClick:()=>{
+            if (open) select({opened:null,data:closeProfileDetail(data)})
+            else browse({},row.id)
+          }},
+          h('span',null,h('strong',{dir:'auto'},title),h('small',null,meta)),
+          h(Glyph,{name:'chevron',size:16}))
       }
       function reflectionList() {
-        const {items,legacy}=data
+        const {items,pagination}=data
         return h('div',{className:'lx-profile-list'},
-          !items.length && h('p',{className:'lx-profile-note'},tr('eventEmpty')),
-          items.map(row=>h('article',{key:row.id,className:'lx-profile-event','data-lianxi-profile-event':row.id},
-            h('div',{className:'lx-profile-meta'},
-              h('b',null,tr('eventOrigin.'+row.origin)),h('time',null,date(row.at))),
-            pairs([{field:tr('eventSubject'),value:row.subject},{field:tr('expectation'),value:row.expectation},
-              {field:tr('outcome'),value:row.outcome},{field:tr('eventNext'),value:row.next}]))),
-          legacy.length>0 && button('earlier',()=>select({earlier:!book.earlier}),{expanded:!!book.earlier}),
-          book.earlier && h('div',{className:'lx-profile-list','data-lianxi-profile-legacy':true},
-            h('p',{className:'lx-sub'},tr('earlierHelp')),
-            legacy.map(row=>h('article',{key:row.id,className:'lx-profile-entry-row'},
-              h('time',null,date(row.at)),h('p',{className:'lx-profile-text',dir:'auto'},row.text)))))
+          pageControls(pagination),
+          book.earlier && h('p',{className:'lx-sub'},tr('earlierHelp')),
+          !busy && !items.length && h('p',{className:'lx-profile-note'},tr(query?'noMatch':book.earlier?'noEarlier':'eventEmpty')),
+          items.map((row,i)=>{
+            const old=row.origin==='legacy'
+            const title=old ? tr('earlierEntry',{n:(pagination.page-1)*PROFILE_PAGE_SIZE+i+1}) : row.subject
+            const info=old ? date(row.at) : tr('eventOrigin.'+row.origin)+' · '+date(row.at)
+            return h('article',{key:row.id,className:'lx-profile-event','data-lianxi-profile-event':row.id},
+              disclosure(row,title,info),
+              book.opened===row.id && (old
+                ? h('p',{className:'lx-profile-text',dir:'auto','data-lianxi-profile-legacy':true},row.text)
+                : pairs([{field:tr('expectation'),value:row.expectation},{field:tr('outcome'),value:row.outcome},
+                  {field:tr('eventNext'),value:row.next}])))
+          }))
       }
       function listings() {
         const rows = data.items.filter(row=>!project || row.project===project)
+        const history = tab==='history' && data.history
         const needle=query.trim().toLocaleLowerCase()
         const groups=new Map()
         for (const row of rows) {
-          if (profileTab(row.state)!==tab || (needle && !(name(row)+' '+row.value).toLocaleLowerCase().includes(needle))) continue
+          if (profileTab(row.state)!==tab || (!history && needle && !(name(row)+' '+row.value).toLocaleLowerCase().includes(needle))) continue
           if (!groups.has(row.project)) groups.set(row.project,[])
           groups.get(row.project).push(row)
+        }
+        const count=key=>key==='history' && data.history
+          ? data.history.counts.reduce((n,item)=>n+(!project || project===item.project ? item.count : 0),0)
+          : rows.filter(row=>profileTab(row.state)===key).length
+        function filter(fields) {
+          const next={...resetPage,...fields}
+          if ((next.tab ?? tab)==='history' && data.history) browse(next)
+          else select({...next,data:closeProfileDetail(data)})
         }
         return h('div',{className:'lx-profile-list'},
           projects && projectsInView.length>0 && h('label',{className:'lx-profile-field'},tr('projects'),
             h('select',{value:project,disabled:writing,'data-lianxi-profile-project':true,
-              onChange:e=>select({project:e.target.value,query:''})},
+              onChange:e=>filter({project:e.target.value})},
               h('option',{value:''},tr('all')),
               projectsInView.map(n=>h('option',{key:n,value:n},n)))),
-          tabs(['active','pending','history'],tab,'tab',key=>select({tab:key,query:''}),'status',
-            key=>rows.filter(row=>profileTab(row.state)===key).length),
-          h('div',{className:'lx-profile-search'},
+          tabs(['active','pending','history'],tab,'tab',key=>filter({tab:key}),'status',count),
+          history ? pageControls(history) : h('div',{className:'lx-profile-search'},
             h('input',{type:'search',value:query,placeholder:tr('search'),'aria-label':tr('search'),autoComplete:'off',
               spellCheck:false,maxLength:120,disabled:writing,'data-lianxi-profile-input':'search',
               onChange:e=>select({query:e.target.value})}),
             button('add',()=>start(),{primary:true,icon:'feather'})),
           tab!=='active' && h('p',{className:'lx-sub'},tr(tab+'Help')),
-          !groups.size && h('p',{className:'lx-profile-note','data-lianxi-profile-empty':true},
+          !busy && !groups.size && h('p',{className:'lx-profile-note','data-lianxi-profile-empty':true},
             tr(needle ? 'noMatch' : tab==='pending' ? 'noPending' : tab==='history' ? 'noHistory' : 'empty')),
           Array.from(groups,([group,items])=>h('div',{key:group,className:'lx-profile-group'},
             projects && h('h4',{dir:'auto'},group), h('ul',{className:'lx-profile-list'},items.map(entry)))))
       }
       function confirmation() {
         const {action,body,old,proposed}=confirm
+        if (action==='self-write') {
+          const who=data?.companionName || companionNameFrom(statusHub.latest?.())
+          return h(ConfirmDialog,{title:tr('selfWriteTitle',{name:who}),
+            body:tr('selfWriteHelp'),
+            confirmLabel:tr('selfWriteConfirm'),cancelLabel:tr('cancel'),
+            onCancel:()=>{ if (live.current===book) patch({confirm:null}) },
+            onConfirm:()=>{
+              if (live.current===book && data?.version===body.version && confirm===live.current.confirm) run(book,body)
+            }})
+        }
         return h(ConfirmDialog,{title:tr(action+'Title'),
           body:h('span',{className:'lx-profile-confirm'},
             h('strong',{dir:'auto'},label(selected)+' · '+name(proposed)),
@@ -7185,20 +8309,60 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             onChange:e=>{ if (live.current===book) opening(kind,e.target.value,scopes) }},
             scopes.map(s=>h('option',{key:s.id,value:s.id},label(s))))),
         selected && !self && h('p',{className:'lx-sub'},tr(events?(local?'eventLocal':'eventHelp'):local?'localHelp':'scopeHelp')),
-        selected && self && h('div',{className:'lx-profile-about'},
-          h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38}),
-            h('strong',null,tr('identity')),h('span',{className:'lx-sub'},tr('system'))),
-          h('p',{className:'lx-sub'},tr('selfHelp')),
-          data?.portrait?.length>0 && h('div',{className:'lx-profile-group','data-lianxi-profile-portrait':true},
-            h('div',{className:'lx-profile-head'},h('h4',null,tr('portrait')),
-              button('editSelf',()=>window.dispatchEvent(new CustomEvent('lianxi:edit-self-profile')),
-                {icon:'feather',disabled:!!busy || !!draft || !!confirm})),
-            pairs(data.portrait)),
-          !local && data && h('strong',null,tr('methods')),
-          !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
-          !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
-            h('b',null,m.category==='authored'?m.title:t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
-            h('p',null,m.method)))),
+        selected && self && (()=>{
+          const who=whoLabel
+          const blankList=Array.isArray(data?.setup?.blankFields) ? data.setup.blankFields : []
+          const readyList=Array.isArray(data?.setup?.readyFields)
+            ? data.setup.readyFields.filter(f=>blankList.includes(f))
+            : (data?.setup?.canSelfWrite ? blankList.filter(f=>f!=='形象') : [])
+          const waitingList=Array.isArray(data?.setup?.waitingFields)
+            ? data.setup.waitingFields.filter(f=>blankList.includes(f))
+            : blankList.filter(f=>!readyList.includes(f))
+          const waitingGrowable=waitingList.filter(f=>f!=='形象')
+          const appearanceBlank=blankList.includes('形象')
+          const media=openGallery && h('div',{className:'lx-profile-media'},
+            h('button',{type:'button',className:'lx-light-act',ref:mediaOpener,'aria-haspopup':'dialog',
+              'data-lianxi-profile-action':'importPortrait',disabled:!!busy || !!confirm,
+              onClick:()=>{if (live.current===book && ownerPortraits(statusHub.latest())) openGallery({tab:'custom',opener:mediaOpener})}},
+              h(Glyph,{name:'gallery',size:16}),tr('importPortrait')),
+            h('small',{className:'lx-sub'},tr('mediaHint')))
+          const growth=data?.setup?.growth
+          const counts=[['turns','selfTurns'],['codeCount','selfCoding'],['paintCount','selfPainting']]
+            .filter(([key])=>Number.isSafeInteger(growth?.[key]) && growth[key]>=0)
+            .map(([key,label])=>tr(label,{n:growth[key]}))
+          const labels=fields=>fields.map(field=>t('selfSetup.'+field)).join(' / ')
+          return h('div',{className:'lx-profile-about'},
+            h('div',{className:'lx-profile-line'},h(LianxiAvatar,{size:38,src:customAvatarFrom(statusHub.latest?.())}),
+              h('strong',null,who),h('span',{className:'lx-sub'},tr('system'))),
+            h('p',{className:'lx-sub'},tr('selfHelp')),
+            data?.portrait?.length>0 && h('div',{className:'lx-profile-group','data-lianxi-profile-portrait':true},
+              h('div',{className:'lx-profile-head'},h('h4',null,tr('portrait',{name:who})),
+                button('editSelf',()=>window.dispatchEvent(new CustomEvent('lianxi:edit-self-profile')),
+                  {icon:'feather',disabled:!!busy || !!draft || !!confirm})),
+              pairs(data.portrait,media),
+              !data.portrait.some(row=>row.field==='形象') && media,
+              counts.length>0 && h('p',{className:'lx-sub','data-lianxi-self-growth':true},
+                tr('selfGrowth')+' · '+counts.join(' · ')),
+              blankList.length>0 && h('div',{className:'lx-self-blank-box','data-lianxi-self-blanks':blankList.join(',')},
+                h('div',{className:'lx-self-blank-meta'},
+                  readyList.length>0 && h('span',{className:'lx-sub','data-lianxi-self-ready':readyList.join(',')},
+                    tr('selfBlankReady',{name:who,fields:labels(readyList)})),
+                  waitingGrowable.length>0 && h('span',{className:'lx-sub','data-lianxi-self-waiting':waitingGrowable.join(',')},
+                    tr('selfBlankWaiting',{name:who,fields:labels(waitingGrowable)})),
+                  !readyList.length && !waitingGrowable.length && !appearanceBlank &&
+                    h('span',{className:'lx-sub'},tr('selfBlankNote',{name:who,fields:labels(blankList)})),
+                  appearanceBlank && h('span',{className:'lx-sub'},tr('selfBlankAppearance',{name:who}))),
+                (readyList.length>0 || waitingGrowable.length>0) && h('button',{type:'button',className:'lx-primary',
+                  disabled:!!busy || !!draft || !!confirm || readyList.length===0,
+                  'data-lianxi-profile-action':'self-write',
+                  onClick:()=>select({confirm:{action:'self-write',body:{action:'self-write',scope:'local',kind:'self',version:data.version,confirmed:true}}})},
+                  h(Glyph,{name:'spark',size:15}),' ',tr(readyList.length>0?'selfWrite':'selfWriteWaiting',{name:who})))),
+            !local && data && h('strong',null,tr('methods')),
+            !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
+            !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
+              h('b',null,m.category==='authored'?m.title:t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
+              h('p',null,m.method))))
+        })(),
         busy && h('p',{className:'lx-sub',role:'status'},tr(writing?'saving':'loading')),
         book.error && h('p',{className:'lx-profile-note',role:'alert','data-lianxi-profile-error':book.error},
           tr(book.error==='eventUnavailable'?'eventUnavailable':'err.'+book.error)),
@@ -7224,8 +8388,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const writeReq = useRef(null)
       const results = useRef(null)
       const input = useRef(null)
-      const limit = 25
       const layers = mode === 'tiers'
+      const recent = layers && key === 'recent'
+      const limit = recent ? PROFILE_PAGE_SIZE : 25
       const hot = layers && key === 'hot'
       const waiting = hot && !query
       const scope = hot ? t('vault.hot') : !layers && key === 'all' ? t('vault.mode.affairs') : t('status.' + mode + '.' + key)
@@ -7238,8 +8403,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         detailReq.current = null
         setDetail(null)
       }
-      function discard() {
+      function cancelRead() {
+        if (reqRef.current && reqRef.current !== writeReq.current) {
+          reqRef.current.abort()
+          reqRef.current = null
+          setBusy(false)
+        }
         closeDetail()
+      }
+      function discard() {
+        cancelRead()
         setItems([])
         setTotal(0)
         setConfirm(null)
@@ -7249,6 +8422,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       function denied() {
         discard()
         setDraftQ('')
+        if (query || offset) setFilter({...filter,query:'',offset:0})
         setError('denied')
       }
 
@@ -7263,13 +8437,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setTotal(0)
         closeDetail()
         try {
-          const params = new URLSearchParams({ view:mode, q:query, limit, offset })
-          if (layers) {
-            params.set('tier',key)
-            params.set('preview','1')
-          } else params.set('state',key)
-          const res = await fetch(API_BASE + '/memory-vault?' + params, {
-            method:'GET', signal:controller.signal, cache:'no-store', mode:'same-origin', redirect:'error',
+          const params = { view:mode, [layers ? 'tier' : 'state']:key, limit, offset }
+          const path = query ? '' : '?' + new URLSearchParams({ ...params, ...(layers && { preview:'1' }) })
+          const res = await fetch(API_BASE + '/memory-vault' + path, {
+            method:query ? 'POST' : 'GET', signal:controller.signal, cache:'no-store',
+            credentials:'same-origin', mode:'same-origin', redirect:'error',
+            ...(query && { headers:{'content-type':'application/json'}, body:JSON.stringify({action:'search',...params,q:query}) }),
           })
           const data = await res.json().catch(() => null)
           if (reqRef.current !== controller) return
@@ -7280,6 +8453,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
           if (!res.ok || !data?.ok || data.view !== mode || (layers ? data.tier : data.state) !== key ||
               !Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < data.items.length ||
+              data.items.length > limit || new Set(data.items.map(item=>item?.id)).size !== data.items.length ||
               !data.items.every(item => typeof item?.id === 'string' && item.id && (layers
                 ? (hot ? VAULT_TIERS.includes(item.tier) && item.tier !== 'archive' : item.tier === key)
                   && typeof item.preview === 'string' && (typeof item.content === 'string' ||
@@ -7309,7 +8483,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setBusy(false)
           return
         }
-        load()
+        if (error!=='denied') load()
         return () => {
           reqRef.current?.abort()
           reqRef.current = null
@@ -7320,21 +8494,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       // 其它页面撤回时，先收起全文和旧摘要。只提示刷新，不自动重查。
       useEffect(() => {
-        if (!visible || waiting) return
+        if (!visible) return
         let previous
         return statusHub.subscribe((status,reason) => {
           const counts = status?.memoryTiers
           const removed = counts && previous && VAULT_TIERS.some(k => counts[k] < previous[k])
           previous = counts
+          if (!counts) return discard()
           if (!removed && reason !== 'memory') return
           discard()
           if (writeReq.current && writeReq.current === reqRef.current) return
-          reqRef.current?.abort()
-          reqRef.current = null
-          setBusy(false)
           setNotice(tr('changed'))
         },discard)
-      }, [visible,waiting])
+      }, [visible])
 
       function choose(nextMode,nextKey) {
         discard()
@@ -7425,10 +8597,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       }
 
+      const changeSearch = value => {
+        if (writeReq.current) return
+        cancelRead()
+        setDraftQ(value)
+        if (!value && query) choose(mode,key)
+      }
       const submitSearch = event => {
         event.preventDefault()
         const q = draftQ.trim()
-        if (busy || (hot && !q)) return
+        if (writeReq.current || (hot && !q)) return
         discard()
         setFilter({...filter,query:q,offset:0})
       }
@@ -7466,7 +8644,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('input', {
               ref:input, type:'search', value:draftQ, maxLength:100, autoComplete:'off', spellCheck:false,
               placeholder:searchText, 'aria-label':searchText, 'data-lianxi-vault-search':true,
-              onChange:e => setDraftQ(e.target.value),
+              disabled:!!writeReq.current, onChange:e => changeSearch(e.target.value),
             }),
             h('button', { type:'submit', className:'lx-primary', disabled:busy || (hot && !draftQ.trim()) }, tr('search')),
             query && h('button',{ type:'button', className:'lx-light-act', disabled:busy,
@@ -7474,11 +8652,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           busy && h('p',{className:'lx-sub',role:'status'},tr('loading')),
           error && h('p',{className:'lx-notice',role:'alert','data-lianxi-vault-error':error},tr('err.'+error)),
           notice && h('p',{className:'lx-notice',role:'status'},notice),
-          !busy && !waiting && !error && !notice && !items.length && h('p',{className:'lx-sub',role:'status','data-lianxi-vault-empty':true},
+          !busy && !waiting && !error && !notice && draftQ.trim()===query && !items.length && h('p',{className:'lx-sub',role:'status','data-lianxi-vault-empty':true},
             tr(query ? 'noMatch' : 'empty')),
-          items.length > 0 && h('p',{className:'lx-sub',role:'status'},
-            tr('pageInfo',{start:offset+1,end:offset+items.length,total}))),
-        items.length > 0 && h('ul', { className: 'lx-vault-list', 'data-lianxi-vault-list': true }, items.map((item) => {
+          items.length > 0 && draftQ.trim()===query && (recent && total>limit
+            ? h('nav',{className:'lx-profile-pager','aria-label':scope},
+              h('button',{type:'button',className:'lx-light-act',disabled:busy || !offset,
+                'data-lianxi-vault-action':'prev',onClick:()=>page(offset-limit)},tr('prev')),
+              h('span',{role:'status'},t('profiles.pageInfo',{page:offset/limit+1,pages:Math.ceil(total/limit),total})),
+              h('button',{type:'button',className:'lx-light-act',disabled:busy || offset+limit>=total,
+                'data-lianxi-vault-action':'next',onClick:()=>page(offset+limit)},tr('next')))
+            : h('p',{className:'lx-sub',role:'status'},tr('pageInfo',{start:offset+1,end:offset+items.length,total})))),
+        items.length > 0 && draftQ.trim()===query && h('ul', { className: 'lx-vault-list', 'data-lianxi-vault-list': true }, items.map((item) => {
           if (mode === 'affairs') {
             return h('li', { key: item.id, className: 'lx-vault-entry', 'data-lianxi-vault-item': item.id },
               h('p', { className: 'lx-vault-content', dir:'auto' }, item.content),
@@ -7511,13 +8695,25 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             : item.recordType === 'speech' && ['user','self'].includes(item.origin) ? item.origin : 'unknown'
           const old = item.validity === 'superseded' || item.validity === 'invalid'
           const reason = item.archiveDecision?.reason
-          return h('li', { key:item.id, className:'lx-vault-entry', 'data-lianxi-vault-item':item.id },
-            h('div', {className:'lx-vault-meta'},
+          const attrs={key:item.id,className:'lx-vault-entry','data-lianxi-vault-item':item.id,'data-recent':recent}
+          let toggle
+          if (recent) {
+            const short=Array.from(item.preview.replace(/\s+/gu,' ').trim()).slice(0,32).join('')
+            toggle=h('button',{type:'button',className:'lx-record-toggle',disabled:busy,'aria-expanded':!!current,
+              'data-lianxi-vault-action':'expand',onClick:()=>expand(item)},
+              h('span',null,h('strong',{dir:'auto'},current ? tr('origin.'+source) :
+                short+(long || short.length<item.preview.length?'…':'')),
+                h('small',null,!current && tr('origin.'+source)+' · ',!current && item.protected && tr('protectedBadge')+' · ',
+                  old && tr(item.validity)+' · ',date(item.createdAt))),
+              h(Glyph,{name:'chevron',size:16}))
+            if (!current) return h('li',attrs,toggle)
+          }
+          return h('li',attrs,toggle || h('div', {className:'lx-vault-meta'},
               h('span',{className:'lx-vault-pill'},t('status.tiers.' + item.tier)),
               h('span',{className:'lx-vault-pill'},tr('origin.' + source)),
               old && h('strong',{className:'lx-vault-pill','data-old':item.validity},tr(item.validity)),
               date(item.createdAt)),
-            h('p', {className:'lx-vault-content',dir:'auto'},
+            (!recent || current?.content!==undefined) && h('p', {className:'lx-vault-content',dir:'auto'},
               current?.content !== undefined ? current.content : item.preview + (long ? '…' : '')),
             current?.pending && h('p',{className:'lx-sub',role:'status'},tr('loading')),
             current?.error && h('p',{className:'lx-notice',role:'alert'},tr('err.failed')),
@@ -7526,8 +8722,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               item.protected && h('span',{className:'lx-vault-pill'},tr('protectedBadge')),
               reason && tr('reason.'+reason) !== 'vault.reason.' + reason && h('span',null,tr('reason.'+reason)),
               isArchive && date(item.archivedAt,'archivedAt')),
-            h('div', { className: 'lx-vault-actions' },
-              long && h('button', { type:'button', className:'lx-light-act', disabled:busy, 'aria-expanded':!!current,
+            (!recent || current?.content!==undefined) && h('div', { className: 'lx-vault-actions' },
+              !recent && long && h('button', { type:'button', className:'lx-light-act', disabled:busy, 'aria-expanded':!!current,
                 'data-lianxi-vault-action':'expand', onClick:() => expand(item) },tr(current ? 'collapse' : 'expand')),
               !isArchive && h('button', {
                 type: 'button', className: 'lx-light-act', disabled: busy,
@@ -7558,7 +8754,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 }),
               }, t('vault.removeArchive'))))
         })),
-        total > limit && h('div', { className:'lx-vault-actions' },
+        !recent && total > limit && draftQ.trim()===query && h('div', { className:'lx-vault-actions' },
           h('button', { type:'button', className:'lx-light-act', disabled:busy || offset === 0,
             'data-lianxi-vault-action':'prev', onClick:() => page(Math.max(0,offset - limit)) }, tr('prev')),
           h('span', {className:'lx-sub'},tr('pageInfo',{start:offset+1,end:offset+items.length,total})),
@@ -7581,6 +8777,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       'read-only','already-drawn','not-artist','draft-changed','privacy',
       'budget','not-connected','bad_response','duplicate'])
     const studioError = reason => studioReasons.has(reason) ? reason : 'error'
+    // 上游原文、地址和请求内容不能成为错误提示。
+    const imageIssues = new Set(['auth','access','quota','rate_limit','policy','endpoint','model','size','invalid_request',
+      'network','timeout','upstream','bad_response','download','storage'])
+    function imageIssue(t,issue) {
+      return imageIssues.has(issue) ? t('image.issue.'+issue) : null
+    }
+    function imageToolState(config,tool) {
+      if (config?.engineEnabled===false || !tool?.enabled) return 'imageOff'
+      if (!tool.configured) return 'imageMissing'
+      if (config?.workModeEnabled) return 'imageWork'
+      if (tool.registered===false) return 'imageMissingTool'
+      return tool.registered===true?'imageRegistered':'imageReady'
+    }
     const noteFields = ['book','title','text']
     const paperSizes = { '1024x1024':'square', '1024x1536':'portrait', '1536x1024':'landscape' }
     const studioCollections = { notes:'notes', draw:'drafts', gallery:'paintings', materials:'materials' }
@@ -7615,18 +8824,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       } catch { return { reason:'network' } }
     }
 
-    // 预览只读目录中的短摘与已签名画作。不从状态帧、置顶顺序或导入素材推测。
+    // 服务端只交付最近一篇署名随笔和一幅作品。旧资料与普通手记不进入预览。
     async function studioPreview(signal) {
-      const [notes,art]=await Promise.all([
-        studioCall('notes.list',{kind:'note'},signal),studioCall('paintings.list',{},signal),
-      ])
-      if ([notes,art].some(result=>result.reason==='forbidden')) return {reason:'forbidden'}
-      if (!Array.isArray(notes.items) || !Array.isArray(art.items)) return {reason:'error'}
-      const latest=items=>items.sort((a,b)=>b.at-a.at || Number(b.id.slice(1))-Number(a.id.slice(1)))[0]
-      const note=latest(notes.items.filter(p=>p?.source==='lianxi' && p.kind==='note' && /^n[1-9]\d{0,15}$/.test(p.id) &&
-        Number.isSafeInteger(p.at) && typeof p.title==='string' && typeof p.preview==='string'))
-      const painting=latest(art.items.filter(p=>imagePath(p,false) && Number.isSafeInteger(p.at)))
+      const result=await studioCall('preview',{},signal)
+      if (!result.ok) return result
+      const {note,painting}=result
+      if (note!==null && !(note?.source==='lianxi' && note.kind==='note' && /^n[1-9]\d{0,15}$/.test(note.id) &&
+          Number.isSafeInteger(note.at) && typeof note.title==='string' && typeof note.preview==='string')) return {reason:'error'}
+      if (painting!==null && !(imagePath(painting,false) && Number.isSafeInteger(painting.at))) return {reason:'error'}
       return {ok:true,note,painting}
+    }
+
+    function actionRow(label,main,more) {
+      return h('div',{className:'lx-actions-main'},...main,
+        more.some(Boolean) && h('details',{className:'lx-actions-more'},
+          h('summary',null,label),
+          h('div',{className:'lx-actions-extra'},...more)))
     }
 
     function StudioPreview({t,pair,open,browse,blocked}) {
@@ -7703,13 +8916,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const notes = tab === 'notes', draw = tab === 'draw', legacy = tab === 'materials'
       const art = tab === 'gallery' || legacy
       const [query,setQuery] = useState(filter.q || '')
-      const [limit,setLimit] = useState(12)
+      const [showFilters,toggleFilters]=useState(!!(filter.kind || filter.book || filter.favorite))
+      const filtered=!!(filter.q || filter.kind || filter.favorite || filter.book)
       const tr = key => t('studio.' + key)
       const disabled = !!view.busy && view.busy !== 'paint.status'
       function search(changes) {
-        const next = { ...filter, q:query.trim(), ...changes }
+        const next = { ...filter, q:query.trim(), ...changes, page:1 }
         for (const key of Object.keys(next)) if (!next[key]) delete next[key]
-        setLimit(12)
         reload(next)
       }
       const select = (field, label, choices) => h('select', {
@@ -7736,17 +8949,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             disabled, 'data-lianxi-studio-field':'q', onChange:e => setQuery(e.target.value) }),
           h('button', { type:'submit', disabled, className:'lx-studio-btn', 'aria-label':tr('search'),
             'data-lianxi-studio-action':'search' }, h(Glyph, { name:'search', size:16 }), h('span',null,tr('search'))),
+          notes && h('button',{type:'button',disabled,className:'lx-icon-button','aria-label':tr('filterNotes'),
+            title:tr('filterNotes'),'data-lianxi-studio-action':'filterNotes','aria-expanded':showFilters,
+            onClick:()=>toggleFilters(v=>!v)},h(Glyph,{name:'sliders',size:17})),
           !notes && h('button',{type:'button',disabled,className:'lx-icon-button','aria-label':tr('refresh'),
             title:tr('refresh'),'data-lianxi-studio-action':'refresh',onClick:refresh},
             h('svg',{width:17,height:17,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,
               strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:'M20 12a8 8 0 1 1-2.3-5.7L20 9m0-6v6h-6'})))),
-        (notes || tab === 'gallery' && data.total > 0) && h('div', { className:'lx-studio-search' },
+        (notes && showFilters || tab === 'gallery' && data.total > 0) && h('div', { className:'lx-studio-search','data-filters':true },
           notes && select('kind','allKinds',['note','draft']),
           notes && data.books?.length > 0 && select('book','allBooks',data.books),
           button('onlyStars', () => search({ favorite:!filter.favorite }), { pressed:!!filter.favorite })),
+        filtered && h('div',{className:'lx-studio-results'},
+          h('span',{role:'status'},t('studio.results',{n:data.count})),
+          button('resetSearch',()=>{setQuery('');reload({page:1})})),
         data.items.length === 0
           ? h('p', {className:'lx-studio-paper',role:'status'},empty)
-          : h('ul', { className:'lx-studio-list', 'data-art':art }, data.items.slice(0,limit).map(item =>
+          : h('ul', { className:'lx-studio-list', 'data-art':art }, data.items.map(item =>
             h('li', { key:item.id }, h('button', { type:'button', className:'lx-studio-entry', disabled,
                 'data-lianxi-studio-id':item.id, onClick:() => open(item.id) },
               caption(item),
@@ -7756,7 +8975,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                 !legacy && item.favorite && h('em', { 'aria-label':tr('starred') }, h(Glyph,{name:'spark',size:14})),
                 !legacy && h('span',null,draw ? sizeText(item.size,t) : tr(item.medium)),
                 h('time',null,studioDate(item.at,t))))))),
-        data.items.length > limit && button('more', () => setLimit(n => n + 12)),
+        data.pages>1 && h('nav',{className:'lx-studio-pager','aria-label':tr(tab)},
+          button('prevPage',()=>reload({...filter,page:data.page-1}),{disabled:data.page<=1}),
+          h('span',{role:'status'},t('studio.page',{page:data.page,pages:data.pages})),
+          button('nextPage',()=>reload({...filter,page:data.page+1}),{disabled:data.page>=data.pages})),
         notes && max && h('p', { className:'lx-sub' }, t('studio.quota', {
           n:data.total, limit:max.pieces, used:data.totalChars, max:max.totalChars,
         })))
@@ -7781,7 +9003,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
     function ArtistHeading({ t, title, subtitle, item }) {
       return h('div', {className:'lx-artist-heading'},
-        h(LianxiAvatar,{size:40}),
+        h(LianxiAvatar,{size:40,src:customAvatarFrom(statusHub.latest())}),
         h('div',null,h('h4',{dir:'auto'},title),
           item ? h('div', {className:'lx-studio-meta'},
             h('span',null,subtitle), item.medium && h('b',null,t('studio.' + item.medium)),
@@ -7792,11 +9014,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tr = key => t('studio.' + key)
       const running = job?.state === 'running'
       const elsewhere = draft && job && job.draftId !== draft.id
-      const status = job?.state === 'failed' ? studioError(job.reason || 'failed') : job?.state
+      const issue = imageIssue(t,job?.issue)
+      const status = job?.state === 'failed' && !issue ? studioError(job.reason || 'failed') : job?.state
       const fallback = ['failed','unknown'].includes(job?.state) && /^p[1-9]\d{0,15}$/u.test(job.fallbackPaintingId)
       const ready = meta?.ready === true && meta.enabled === true && meta.configToken && meta.target && meta.model && meta.protocol
       const long = draft && draft.text.length > (meta.protocol === 'dashscope' ? 800 : 4000)
-      const canDraw = ready && !long && !running && draft && ['pending','failed','cancelled','unknown'].includes(draft.state)
+      const canDraw = ready && !long && !running && draft && (elsewhere || job?.state!=='succeeded') &&
+        ['pending','failed','cancelled','unknown'].includes(draft.state)
       const row = (key,value) => value && h('div',null,h('dt',null,tr(key)),h('dd',{dir:'auto'},value))
       return h('div', { className:'lx-studio-body' },
         draft ? h('article',{className:'lx-studio-body','data-lianxi-studio-draft':draft.id},
@@ -7815,8 +9039,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         job && !elsewhere && busy !== 'paint.start' && h('div', { className:'lx-studio-body', 'data-lianxi-studio-job':job.state },
           h('div', { className:'lx-studio-meta' }, tr('latest'), !job.draftId && h('b',null,tr('directJob'))),
           h('p', { className:'lx-studio-feedback', role:['failed','unknown'].includes(job.state) ? 'alert' : 'status' },
-            job.state === 'unknown' && ['timeout','image-unavailable'].includes(job.reason) && tr(job.reason) + ' ',
-            tr(status)),
+            job.state === 'unknown' && !issue && ['timeout','image-unavailable'].includes(job.reason) && tr(job.reason) + ' ',
+            tr(running ? 'waiting' : status)),
+          issue && h('p',{className:'lx-sub lx-studio-alert','data-lianxi-image-issue':job.issue},issue),
           job.state === 'succeeded' && job.reason && h('p', { className:'lx-sub lx-studio-alert' },
             tr(job.reason === 'storage' ? 'ephemeral' : studioError(job.reason))),
           fallback && h('p',{className:'lx-sub',role:'status'},tr('fallbackArt')),
@@ -7962,14 +9187,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       function browse(next, query = {}, feedback = {}) {
         stop()
         setConfirm(null)
-        setView({ tab:next, filter:query })
-        run(studioCollections[next] + '.list', query, result => {
+        const selection={page:1,...query}
+        setView({ tab:next, filter:selection })
+        run(studioCollections[next] + '.list', selection, result => {
           if (!Array.isArray(result.items)) return patch({ error:'error' })
           if (next === 'draw') rememberJob(result)
           // 旧宿主可能仍把导入图混在画册里。不能靠标题、编号或提示词推断作者。
           const items = next === 'gallery' ? result.items.filter(artistWork)
             : next === 'materials' ? result.items.filter(oldMaterial) : result.items
-          patch({ data:{ ...result,items }, ...feedback })
+          const filter=Number.isSafeInteger(result.page) ? {...selection,page:result.page} : selection
+          patch({data:{...result,items},filter,...feedback})
         })
       }
       // 只刷新正在查看的目录。阅读、审批和编辑均不被推送打断。
@@ -8136,7 +9363,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       function review() {
         const ready=()=>currentView.current===view && !decision.current && !request.current &&
-          !busy && draw && artistDraft(item) && canApprove() && job?.state!=='running'
+          !busy && draw && artistDraft(item) && canApprove() && job?.state!=='running' &&
+          !(job?.draftId===item.id && job.state==='succeeded')
         if (!ready()) return
         // 「立即绘制」只消费当前详情页的一次点击。稿件与凭据始终由引擎核验。
         const submit=()=>{
@@ -8146,7 +9374,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             confirmed:true,configToken:data.configToken})
         }
         const uncertain=state=>state==='unknown' || state==='cancelled'
-        if (!uncertain(item.state) && !(uncertain(job?.state) && job.draftId===item.id)) return submit()
+        const checkBill=receipt=>receipt?.draftId===item.id && (uncertain(receipt.state) ||
+          (receipt.state==='failed' && (receipt.issue==='storage' || receipt.reason==='storage')))
+        if (!uncertain(item.state) && !checkBill(job) && !checkBill(data.latest)) return submit()
         const details = [tr('retryRisk'),item.title,t('studio.fee',{target:data.target}),
           tr('drawingModel') + ' · ' + data.model + ' (' + data.protocol + ')',
           sizeText(item.size,t),'',item.text].join('\n')
@@ -8168,14 +9398,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const foreground = blocked && busy!=='preview' && !busy.endsWith('.list') && !busy.endsWith('.get')
       const file = item && (legacy || gallery) ? imagePath(item,legacy) : null
       const readOnlyDraft = item?.kind === 'draft'
-      const management = item && !draw && actions(
-        notes && !readOnlyDraft && item.source!=='lianxi' && button('edit',() => edit(item),{tone:'primary'}),
-        notes && button(item.pinned ? 'unpin' : 'pin',() => mark('pinned'),{pressed:!!item.pinned}),
+      const management = item && !draw && actionRow(tr('manage'),[
         !legacy && button(item.favorite ? 'unstar' : 'star',() => mark('favorite'),{pressed:!!item.favorite}),
         file && h('a',{className:'lx-studio-link',href:file+'&download=1',download:true,
           'data-lianxi-studio-action':'download',referrerPolicy:'no-referrer'},tr('download')),
         notes && !readOnlyDraft && button('export',exportNote),
-        button('remove',remove,{tone:'danger'}))
+      ],[
+        notes && !readOnlyDraft && item.source!=='lianxi' && button('edit',() => edit(item),{tone:'primary'}),
+        notes && button(item.pinned ? 'unpin' : 'pin',() => mark('pinned'),{pressed:!!item.pinned}),
+        button('remove',remove,{tone:'danger'}),
+      ])
       return h('section', { ref:surface, className:'lx-section lx-studio', 'data-lianxi-studio':tab || 'closed' },
         h('h3', { className:'lx-section-title' }, h(Glyph, { name:'feather' }), tr('title'),
           (tab || view.preview || launchPreview) && h('button', { type:'button', className:'lx-icon-button', 'aria-label':tr('close'),
@@ -8210,12 +9442,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           inspect:id => open(id,'gallery'),
         }),
         gallery && !item && h(ArtistHeading,{t,title:tr('galleryTitle'),subtitle:tr('galleryIntro')}),
-        notes && !item && !view.editing && h(ArtistHeading,{t,title:tr('essayTitle'),subtitle:tr(essayBlock || 'essayIntro')}),
+        notes && !item && !view.editing && (data?.total>0
+          ? essayBlock && h('p',{className:'lx-studio-brief'},tr(essayBlock))
+          : h(ArtistHeading,{t,title:tr('essayTitle'),subtitle:tr(essayBlock || 'essayIntro')})),
         legacy && h('p',{className:'lx-sub'},tr('materialsInfo')),
         tab && !item && !view.editing && (notes || !data || (!data.total && !filter.q)) && actions(
           notes && button('compose',compose,{tone:'primary',disabled:!!essayBlock}),
           button('refresh',back)),
-        !item && !view.editing && data && h(StudioCatalog,{key:tab,view,t,button,reload:next => browse(tab,next),open,refresh:back}),
+        !item && !view.editing && data && h(StudioCatalog,{key:tab,view,t,button,reload:next => {
+          surface.current?.scrollIntoView?.({block:'start'})
+          browse(tab,next)
+        },open,refresh:back}),
         notes && draft && view.editing && h(NoteEditor,{ draft, change:next => {
           dismiss()
           setDraft(next)
@@ -8251,12 +9488,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }))
     }
 
-    function StatusBody({ t, studioDirty }) {
+    function StatusBody({ t, studioDirty, destination }) {
       const [frame, setFrame] = useState(null)
       const snapshot = frame?.snapshot ?? null
       const [error, setError] = useState(null)
       const [subTab, setSubTab] = useState('vitals')
       const [quick,setQuick] = useState(null)
+      const [gallery,setGallery] = useState(null)
+      useEffect(()=>{if(destination==='studio') setQuick('studio')},[destination])
 
       useEffect(() => statusHub.subscribe(
         (status) => {
@@ -8321,6 +9560,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const notebook = snapshot.notebook || null
       const paintings = snapshot.paintings || null
       const tools = snapshot.tools || null
+      const imageState = imageToolState(snapshot.config,tools?.image)
+      const localTool = snapshot.config?.engineEnabled!==false && snapshot.config?.localDrawingEnabled
+      const localMissing = localTool && tools?.image?.localRegistered===false
+      const lastImageIssue = snapshot.studio===true && imageIssue(t,tools?.image?.lastIssue)
       const embed = snapshot.embed || null
       const studio = snapshot.studio === true && !window.__LIANXI_PREVIEW__
       const audit = studio && snapshot.opsHealth?.audit
@@ -8341,7 +9584,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           t('status.audit.warning', { record: Number.isSafeInteger(audit.firstBadId) ? t('status.audit.record', { id:audit.firstBadId }) : '' })),
         h('div', { className: 'lx-dashboard' },
           h('div', { className: 'lx-story' },
-            h(FacePanel, { status: snapshot, portrait: frame.portrait, activity, t }),
+            h(FacePanel, { status: snapshot, portrait: frame.portrait, activity, t, gallery, setGallery }),
             studio && !error && !quick && subTab!=='vault' && h('div',{className:'lx-creation-launches'},
               h('button',{className:'lx-creation-launch',type:'button','data-lianxi-creation-launch':true,
                 onClick:()=>setQuick('studio')},h(Glyph,{name:'gallery',size:17}),t('studio.launch'),h('span',null,t('studio.peek'))),
@@ -8367,7 +9610,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h(Studio,{t,snapshot,visible:(quick==='studio' || subTab==='vault') && !error,studioDirty,
               launchPreview:quick==='studio',dismissPreview:()=>setQuick(null)}),
             h(ProfileBook,{t,active:(quick==='profiles' || subTab==='vault') && !!snapshot.memoryTiers && !error && window.__LIANXI_PREVIEW__!==true,
-              launch:quick==='profiles',dismiss:()=>setQuick(null)}),
+              launch:quick==='profiles',dismiss:()=>setQuick(null),openGallery:ownerPortraits(snapshot) && setGallery}),
             // ─── 子界面 01：体征·心情（四圆环仪表 + 情绪刻度 + 身体时钟 + 内循环） ───
             h('div', { className: 'lx-deck-pane', 'data-lianxi-pane': 'vitals', hidden: subTab !== 'vitals' },
               h(VitalRings, { clock, emotion, t }),
@@ -8735,8 +9978,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   h('p', { className: 'lx-sub' }, t('status.tools.title')),
                   h('div', { className: 'lx-stat-line' },
                     h('span', { className: 'lx-stat-label' }, t('status.tools.image')),
-                    h('span', { className: 'lx-stat-value', 'data-lianxi-tool-image': tools.image && tools.image.configured ? 'ready' : 'off' },
-                      !tools.image ? '—' : !tools.image.enabled ? t('status.tools.imageOff') : tools.image.configured ? t('status.tools.imageReady') : t('status.tools.imageMissing'))),
+                    h('span', { className:'lx-stat-value', 'data-lianxi-tool-image':['imageReady','imageRegistered'].includes(imageState)?'ready':'off' },
+                      tools.image ? t('status.tools.'+imageState) : '—')),
+                  lastImageIssue && h('p',{className:'lx-sub','data-lianxi-image-issue':tools.image.lastIssue},lastImageIssue),
+                  typeof snapshot.config?.localDrawingEnabled==='boolean' && h('div',{className:'lx-stat-line'},
+                    h('span',{className:'lx-stat-label'},t('status.tools.localDrawing')),
+                    h('span',{className:'lx-stat-value','data-lianxi-tool-local':localTool && !localMissing?'on':'off'},
+                      t(localMissing?'status.tools.imageMissingTool':localTool?'status.retention.on':'status.retention.off'))),
                   h('div', { className: 'lx-stat-line' },
                     h('span', { className: 'lx-stat-label' }, t('status.tools.search')),
                     h('span', { className: 'lx-stat-value', 'data-lianxi-tool-search': tools.search && tools.search.configured ? 'ready' : 'free' },
@@ -10256,6 +11504,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             } })))
     }
 
+    const displayScope=(scope,tr,wt)=>scope==='global'?wt('global'):scope==='local'?wt('localOnly'):
+      tr('private',{scope:scope.slice(0,6).toUpperCase()})
     const methodRef=row=>({scope:row.scope,id:row.id,revision:row.revision})
     const methodWords=s=>s.split(/[、，,；;\n]/u).map(x=>x.trim()).filter(Boolean)
 
@@ -10263,7 +11513,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const {row,mode}=editor
       const ai=mode==='generate'
       const source=row?.draft?.value ?? row?.active?.value ?? editor.seed?.value
-      const [scope,select]=useState(row?.scope ?? editor.seed?.scope ?? (authored.scopes.length?'':'local'))
+      const [scope,select]=useState(row?.scope ?? editor.seed?.scope ?? (authored.global?'global':authored.scopes.length?'':'local'))
       const [fields,change]=useState(()=>source?{title:source.title,triggers:source.triggers.join('、'),
         method:source.method,exceptions:source.exceptions.join('、'),cases:source.cases,instruction:''}:
         {title:'',triggers:'',method:'',exceptions:'',cases:[],instruction:''})
@@ -10300,14 +11550,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         ai && unavailable ? h('div',{className:'lx-method-help',role:'status'},wt(unavailable),
           !model && h('button',{className:'lx-primary',type:'button',disabled:busy||locked,
             'data-lianxi-write':'authorize',onClick:authorize},tr('allowModel'))) : h('div',{className:'lx-method-fields'},
-          row && (scope!=='local' && row.scope!=='local' || ai) ? h('p',{className:'lx-sub'},row.scope==='local'?wt('localOnly'):tr('private',{scope:row.scope.slice(0,6).toUpperCase()})) :
+          row && (scope!=='local' && row.scope!=='local' || ai) ? h('p',{className:'lx-sub'},displayScope(row.scope,tr,wt)) :
             h('label',{className:'lx-method-field'},h('span',null,wt('scope')),
               h('select',{value:scope,disabled:busy,'data-lianxi-write-field':'scope',onChange:e=>{select(e.target.value);warn(null)}},
-                h('option',{value:'',disabled:true},wt('choose')),
+                authored.global ? h('option',{value:'global'},wt('global')) : h('option',{value:'',disabled:true},wt('choose')),
                 authored.scopes.map(s=>h('option',{key:s.id,value:s.id},s.channel+' · '+s.label+' · '+
                   new Date(s.lastAt).toLocaleString(undefined,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))),
                 h('option',{value:'local'},wt('local')))),
           scope==='local' && h('p',{className:'lx-sub'},wt('unbound')),
+          scope==='global' && h('p',{className:'lx-sub'},wt('globalHint')),
           editor.seed && h('p',{className:'lx-sub'},wt('adaptHelp')),
           ai ? h('div',{className:'lx-method-fields'},
             source && h('p',{className:'lx-method-preview'},source.method),
@@ -10345,7 +11596,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const ref=methodRef(row)
       const tests=draft?.value.cases
       const paired=tests?.some(c=>c.apply) && tests.some(c=>!c.apply)
-      const canModel=paired && model && ready && row.validScope
+      const canModel=paired && model && ready && row.validScope && !row.withdrawn
       const act=(action,primary=false,disabled=locked,extra={})=>h('button',{type:'button',className:primary?'lx-primary':'lx-light-act',
         disabled:busy||disabled,'data-lianxi-write':action,onClick:()=>submit({action,...ref,...extra})},wt(action))
       const edit=(op,label)=>h('button',{type:'button',disabled:locked||busy,className:'lx-light-act','data-lianxi-write':label,
@@ -10372,11 +11623,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('summary',null,wt(r.mode==='model'?'modelResult':'localResult')+' · '+wt('score',{before:r.currentScore,after:r.draftScore,n:r.checks.length})),
           r.checks.map((c,i)=>h('p',{key:i,'data-pass':c.draft},
             h('b',null,wt('verdict',{prior:wt(c.current?'matched':'failed'),next:wt(c.draft?'matched':'failed')})),
-            c.input ? wt(c.apply?'yes':'no')+' · '+c.input : wt('peer'))))
+            c.input ? wt(c.apply?'yes':'no')+' · '+c.input : wt('peer'),
+            c.marks?.map((mark,j)=>h('span',{key:j,className:'lx-sub'},h('br'),mark.check+' · '+
+              wt('verdict',{prior:wt(mark.current?'matched':'failed'),next:wt(mark.draft?'matched':'failed')}))))))
       }
       return h('li',{className:'lx-skill-item lx-method-item','data-lianxi-write-item':row.id},
         h('div',{className:'lx-skill-head'},h('strong',null,doc?.value.title ?? row.lastTitle),
-          h('span',{className:'lx-skill-scope'},scope==='local'?wt('localOnly'):tr('private',{scope:scope.slice(0,6).toUpperCase()}))),
+          h('span',{className:'lx-skill-scope'},displayScope(scope,tr,wt))),
         !archived && h('p',{className:'lx-sub'},wt(doc.by)+' · '+(reviewing?wt('draft'):wt('edition',{n:active.version})),
           !reviewing && ' · '+tr(active.adoptedBy==='engine'?'automatic':'activeByOwner')),
         reviewing && active && diff(active.value,doc.value),
@@ -10390,6 +11643,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         reviewing && result && checks(result),
         reviewing && h('div',{className:'lx-method-notes'},
           !row.validScope && h('p',null,wt('bind')),
+          row.withdrawn && h('p',null,wt('sourceMissing')),
           row.needsRetest ? h('p',null,wt('conflict')) :
             !result ? h('p',null,wt('needsTest')) :
             !result.passed ? h('p',null,wt('bad')) :
@@ -10400,21 +11654,28 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         archived && h('label',{className:'lx-method-field'},h('span',null,wt('selectVersion')),
           h('select',{value:edition,disabled:busy||!!draft,'data-lianxi-write-field':'version',onChange:e=>setEdition(Number(e.target.value))},
             Array.from({length:row.version},(_,n)=>row.version-n).map(n=>h('option',{key:n,value:n},wt('edition',{n}))))),
-        h('div',{className:'lx-evolution-actions'},
-          archived && act('restore',false,locked||!!draft,{version:edition}),
-          !archived && (reviewing || !draft) && edit('save',reviewing?'edit':'revision'),
-          !archived && (reviewing || !draft) && edit('generate','redraft'),
-          reviewing && (!result || row.needsRetest) && act('test',false),
-          reviewing && canModel && act('compare',!row.canAdopt),
+        actionRow(tr('more'),[
+          archived && act('restore',true,locked||!!draft,{version:edition}),
+          !archived && (reviewing || !draft) && !row.suggestion && edit('save',reviewing?'edit':'revision'),
+          reviewing && !canModel && (!result || row.needsRetest) && act('test',true),
+          reviewing && canModel && !row.canAdopt && act('compare',true),
+          reviewing && row.canAdopt && act('adopt',true),
+          !reviewing && active && (!archived || !row.enabled) && act('withdraw',false,false),
+        ],[
+          !archived && (reviewing || !draft) && !row.suggestion && edit('generate','redraft'),
+          reviewing && canModel && (!result || row.needsRetest) && act('test',false),
+          reviewing && canModel && row.canAdopt && act('compare',false),
           reviewing && canModel && automatic && (result?.mode!=='model' || (result.improved && row.canAdopt)) && act('delegate'),
           reviewing && act('discard',false,false),
-          reviewing && row.canAdopt && act('adopt',true),
           group==='active' && act('download',false,false),
-          !reviewing && active && (!archived || !row.enabled) && act('withdraw',false,false)))
+          group==='active' && scope!=='global' && !draft && h('button',{type:'button',className:'lx-light-act',
+            disabled:locked||busy,'data-lianxi-write':'share',onClick:()=>start('save',null,{scope:'global',
+              value:{...active.value,cases:[]}})},wt('share')),
+        ]))
     }
 
     const SKILL_TYPES = ['concise-reply','answer-first','listen-first','one-step','verify-first','confirm-scope']
-    const SKILL_MESSAGES = new Set(['unchanged','not-connected','budget','busy','incomplete','cancelled','withdrawn','privacy','bad-response',
+    const SKILL_MESSAGES = new Set(['skill-conflict','skill-storage','unchanged','not-connected','budget','busy','incomplete','cancelled','withdrawn','privacy','bad-response',
       'regression','unmet','expired','changed','unavailable','timeout','paused','superseded','related-changed','review-required',
       'limit','inactive','model','stale','integrity','forbidden','unsupported'])
     const skillGroup = row => ['candidate','drafted','evaluated'].includes(row.state) ? 'pending'
@@ -10439,7 +11700,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const streamRevision=useRef(null)
       const pageStart=useRef(null)
       const [updated,setUpdated]=useState(0)
-      const tr=(name,args)=>t('settings.skills.'+name,args)
+      const translateSkill=namedText(t)
+      const tr=(name,args)=>translateSkill('settings.skills.'+name,args)
       const wt=(name,args)=>tr('write.'+name,args)
       const authored=standalone && Array.isArray(review?.authored?.scopes) && Array.isArray(review.authored.items) && review.authored
       const reason=code=>tr('reason.'+(SKILL_MESSAGES.has(code) ? code : 'unknown'))
@@ -10468,11 +11730,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         setFailure(null)
       }
       function submit(payload) {
-        if (payload.action==='save' || payload.action==='test') return send(payload,'author',1)
+        if (payload.action==='save' || payload.action==='test' || payload.action==='prepare') return send(payload,'author',1)
         const explanations={generate:'confirmGenerate',compare:'confirmCompare',delegate:'confirmDelegate',
-          adopt:'acceptScope',discard:'confirmDiscard',withdraw:'confirmWithdraw',restore:'confirmRestore',download:'confirmDownload'}
+          adopt:payload.scope==='global'?'globalAccept':'acceptScope',dismiss:'confirmDismiss',discard:'confirmDiscard',withdraw:'confirmWithdraw',restore:'confirmRestore',download:'confirmDownload'}
         intent.current=payload
-        const scope=payload.scope==='local'?wt('localOnly'):tr('private',{scope:payload.scope.slice(0,6).toUpperCase()})
+        const scope=displayScope(payload.scope,tr,wt)
         const sameResult=payload.action==='delegate' && authored.items.find(r=>r.id===payload.id)?.result?.improved
         setConfirm({payload,writing:true,scope,hint:sameResult?'reuse':explanations[payload.action]})
       }
@@ -10579,7 +11841,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             const changed=data.state.authored?.items.find(item=>item.id===data.focus)
             setEditor(null)
             setView(changed?.draft?'pending':changed?.enabled?'active':changed?'history':null)
-            const feedback={save:'updated',generate:'updated',test:'tested',compare:'tested',delegate:changed?.draft?'tested':'active',
+            const feedback={save:'updated',generate:'updated',prepare:'updated',dismiss:'dismissed',test:'tested',compare:'tested',delegate:changed?.draft?'tested':'active',
               withdraw:'inactive',adopt:'active',restore:'copied',discard:'dropped'}
             setNotice(wt(feedback[body.action]))
             editorStart.current?.scrollIntoView?.({block:'nearest'})
@@ -10615,7 +11877,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       function topic(row) {
         return h('div',{className:'lx-skill-head'},
           h('strong',null,tr(row.category)),
-          row.scope && h('span',{className:'lx-skill-scope'},tr('private',{scope:row.scope})))
+          row.scope && h('span',{className:'lx-skill-scope'},row.audience==='global'?wt('global'):tr('private',{scope:row.scope})))
       }
       function progress(row) {
         const at=stamped(row.lastAt)
@@ -10703,11 +11965,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             const payload={action,id,revision}
             if (!hint) return send(payload)
             intent.current=payload
-            setConfirm({payload,hint,category,scope:row.scope})
+            setConfirm({payload,hint:action==='activate' && row.audience==='global'?'activateGlobalHint':hint,
+              category,scope:row.audience==='global'?wt('global'):row.scope})
           }
           const primary=action==='activate' || (action==='approve' && !row.canActivate)
+          const label=action==='activate' && row.audience==='global'?'activateGlobal':action
           return h('button',{type:'button',className:primary?'lx-primary':'lx-light-act',
-            disabled,'data-lianxi-skill-action':action,onClick:choose},tr(hint==='recheckHint'?'recheck':action))
+            disabled,'data-lianxi-skill-action':action,onClick:choose},tr(hint==='recheckHint'?'recheck':label))
         }
         return h('li',{key:id,className:'lx-skill-item','data-lianxi-skill-state':state},
           topic(row),
@@ -10719,7 +11983,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             Number.isSafeInteger(row.evidenceCount) && h('span',null,tr('count',{n:row.evidenceCount}))),
           approved && h('p',{className:'lx-sub','data-lianxi-adopted':byLianxi?'auto':'owner'},
             tr(byLianxi ? 'automatic' : exported ? 'manual' : 'activeByOwner'),
-            typeof row.active==='boolean' && ' · '+tr(row.active?'applied':exported?'exportOnly':'dormant')),
+            typeof row.active==='boolean' && ' · '+tr(row.active?(row.audience==='global'?'appliedGlobal':'applied'):exported?'exportOnly':'dormant')),
           skillGroup(row)==='pending' && h('p',{className:'lx-sub'},
             row.canRelearn && automatic && model && Number.isInteger(row.relearnCount)
               ? tr('relearn',{n:row.relearnCount}) : tr(row.autoEligible && automatic?'autoPending':'manualPending')),
@@ -10740,7 +12004,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           exported && row.slug && h('code',null,'skill-drafts/'+row.slug+'/SKILL.md'),
           h('div',{className:'lx-evolution-actions'},
             references.length===1 && h('button',{type:'button',className:'lx-light-act','data-lianxi-write':'adapt',disabled:locked||busy,
-              onClick:()=>startEditor('save',null,{scope:references[0].id,
+              onClick:()=>startEditor('save',null,{scope:row.audience==='global'?'global':references[0].id,
                 value:{title:tr(row.category),method:row.method,triggers:[],exceptions:[],cases:[]}})},wt('adapt')),
             skillGroup(row)==='pending' && button('reject','rejectHint'),
             state==='candidate' && button('draft',null,blocked),
@@ -10759,7 +12023,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (name==='progress' && !Array.isArray(review.progress) && review.enabled) continue
           const items=name==='progress' ? (review.enabled ? review.progress : []) : review.items.filter(row=>skillGroup(row)===name)
           if (authored && name!=='progress' && !(review.pagination?.page>1)) {
-            const writing=authored.items.filter(r=>name==='pending'?r.draft:name==='active'?r.enabled:r.version>0)
+            const writing=authored.items.filter(r=>name==='pending'?r.draft || r.suggestion:name==='active'?r.enabled:r.version>0)
             items.unshift(...writing.map(row=>({written:row})))
           }
           groups.push({name,items})
@@ -10771,7 +12035,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         for (const row of groups.find(group=>group.name==='pending').items) {
           const ready=row.written ? row.written.canAdopt && !row.written.needsRetest
             : row.state==='evaluated' && row.canActivate && !row.blocker && checked(row)
-          stages[ready?'adopt':row.state==='candidate'?'candidate':'drafts'].push(row)
+          stages[ready?'adopt':row.state==='candidate' || row.written?.suggestion?'candidate':'drafts'].push(row)
         }
       }
       const stage=standalone && Object.hasOwn(stages,view) ? view : null
@@ -10807,10 +12071,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           label:tr('limit'),value:config.skillDailyLimit,min:0,max:300,disabled:busy||pending,
           onCommit:skillDailyLimit=>apply({skillDailyLimit}),
         }),
-        h('p',{className:'lx-sub'},tr('cost')))
+        h('p',{className:'lx-sub'},tr('cost')),
+        review?.host && h('p',{className:'lx-sub'},tr('host',{n:review.host.count})))
       const locked=paused || exhausted || pending
       function card(entry) {
         if (!entry.written) return item(entry)
+        const {suggestion,id}=entry.written
+        if (suggestion && current.name==='pending') {
+          const ref=methodRef(entry.written)
+          return h('li',{key:id,className:'lx-skill-item','data-lianxi-suggestion':id},
+            h('div',{className:'lx-skill-head'},h('strong',null,suggestion.title),h('span',{className:'lx-skill-scope'},wt(suggestion.level))),
+            h('p',{className:'lx-sub'},wt(suggestion.updating?'improvement':'discovery')+' · '+wt('global')),
+            h('p',{className:'lx-skill-copy'},suggestion.method),
+            h('details',null,h('summary',null,wt('why')),
+              h('p',{className:'lx-sub'},wt('support',{windows:suggestion.windows,steps:suggestion.steps,score:Math.round(suggestion.confidence*100)})),
+              h('p',null,suggestion.signals.map(key=>wt(key)).join(' · '))),
+            h('div',{className:'lx-evolution-actions'},
+              h('button',{type:'button',className:'lx-light-act',disabled:busy,'data-lianxi-write':'dismiss',
+                onClick:()=>submit({action:'dismiss',...ref})},wt('dismiss')),
+              h('button',{type:'button',className:'lx-primary',disabled:busy||locked,'data-lianxi-write':'prepare',
+                onClick:()=>submit({action:'prepare',...ref})},wt('prepare'))))
+        }
         return h(WrittenSkill,{key:entry.written.id+'-'+entry.written.revision,row:entry.written,group:current.name,wt,tr,
           model,ready:authored.modelReady,automatic,locked,busy,start:startEditor,submit})
       }
@@ -10820,6 +12101,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           !editor && h('button',{type:'button',className:'lx-light-act',disabled:pending||busy,
             'data-lianxi-skill-action':'refresh',onClick:()=>send(null,'refresh')},tr(standalone?'refreshNow':'refresh'))),
         !editor && h('p',{className:'lx-sub'},tr('scope')),
+        !editor && review?.host?.conflicts>0 && h('p',{className:'lx-notice',role:'alert'},tr('hostConflict',{n:review.host.conflicts})),
         standalone && review?.enabled && !authored && !paused && !editor &&
           h('p',{className:'lx-notice',role:'status'},tr('olderHost')),
         authored && enabled && !editor && h('div',{className:'lx-method-pair lx-method-start'},
@@ -10835,9 +12117,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           ].map(([key,label])=>config[key]===false && h('button',{type:'button',key,className:'lx-primary',
             disabled:busy||pending,'data-lianxi-skill-enable':key,onClick:()=>toggle(key,true)},
             tr('enable',{feature:t('settings.'+label)}))))) : h('p',{className:'lx-sub'},tr('disabled'))),
-        standalone && !editor && h('details',{className:'lx-skill-options'},h('summary',null,tr('options')),controls),
+        standalone && !editor && h('details',{className:'lx-skill-options'},h('summary',null,tr('options'),
+          quota && !review.quotaError && h('span',{className:'lx-quota-short'},tr('quotaShort',quota))),controls,
+          quota && !review.quotaError && h('p',{className:'lx-skill-meter'},tr('usage',{...quota,left:quota.remaining}))),
         enabled && suspended && h('p',{className:'lx-notice',role:'status'},tr('pausedMode')),
-        quota && !review.quotaError && h('p',{className:'lx-skill-meter',ref:editorStart},
+        (!standalone || editor) && quota && !review.quotaError && h('p',{className:'lx-skill-meter',ref:editorStart},
           tr('usage',{used:quota.used,limit:quota.limit,left:quota.remaining})),
         enabled && (review?.quotaError || exhausted) && h('p',{className:'lx-notice',role:'status'},
           tr(review?.quotaError?'meterError':'exhausted')),
@@ -10854,7 +12138,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           groups.map(group=>h('button',{type:'button',key:group.name,'data-lianxi-skill-view':group.name,
             'aria-pressed':group===current,onClick:()=>setView(group.name)},tr(group.name),
             h('b',null,String(group.name==='progress' && review.progressPagination ? review.progressPagination.total : group.items.length))))),
-        standalone && current && h('div',{className:'lx-skill-stages',role:'group','aria-label':tr('stage')},
+        standalone && current?.name==='pending' && h('div',{className:'lx-skill-stages',role:'group','aria-label':tr('stage')},
           Object.keys(stages).map(name=>h('button',{type:'button',key:name,'data-lianxi-skill-stage':name,
             'aria-pressed':stage===name,onClick:()=>setView(stage===name?'pending':name)},
             h('b',null,String(stages[name].length)),tr('stage.'+name)))),
@@ -10871,18 +12155,20 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         confirm?.clear && h(ConfirmDialog,{title:wt('cancel'),body:wt('unsaved'),confirmLabel:wt('clear'),
           cancelLabel:t('settings.confirm.cancel'),onCancel:dismiss,onConfirm:()=>cancelEditor(false)}),
         confirm?.writing && h(ConfirmDialog,{title:wt(confirm.payload.action),body:confirm.scope+' · '+wt(confirm.hint),
+          positive:!['discard','withdraw','dismiss'].includes(confirm.payload.action),
           cancelLabel:t('settings.confirm.cancel'),confirmLabel:wt(confirm.payload.action),onCancel:dismiss,onConfirm:()=>{
             if (intent.current===confirm.payload) send({...confirm.payload,confirmed:true},'author',1)
           }}),
-        confirm && !confirm.clear && !confirm.writing && h(ConfirmDialog,{title:tr(confirm.hint==='recheckHint'?'recheckTitle':confirm.payload.action+'Title'),
+        confirm && !confirm.clear && !confirm.writing && h(ConfirmDialog,{title:tr(confirm.hint==='recheckHint'?'recheckTitle':confirm.hint==='activateGlobalHint'?'activateGlobalTitle':confirm.payload.action+'Title'),
+          positive:!['rollback','reject'].includes(confirm.payload.action),
           body:[tr(confirm.category),confirm.scope,tr(confirm.hint)].filter(Boolean).join(' · '),
-          cancelLabel:t('settings.confirm.cancel'),confirmLabel:tr(confirm.hint==='recheckHint'?'recheck':confirm.payload.action),
+          cancelLabel:t('settings.confirm.cancel'),confirmLabel:tr(confirm.hint==='recheckHint'?'recheck':confirm.hint==='activateGlobalHint'?'activateGlobal':confirm.payload.action),
           onCancel:dismiss,onConfirm:()=>{
             if (intent.current===confirm.payload) send({...confirm.payload,confirmed:true})
           }}))
     }
 
-    function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel }) {
+    function ConfirmDialog({ title, body, confirmLabel, cancelLabel, onConfirm, onCancel, positive=false }) {
       // 在宿主窄栏或滚动后的长页中也要让确认框留在视口内，焦点由浏览器限制在弹窗中。
       const native = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function'
       const modal = useRef(null)
@@ -10909,6 +12195,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           'aria-modal': 'true',
           'aria-label': title,
           'data-lianxi-dialog': 'confirm',
+          'data-intent':positive?'accept':'warning',
         },
           h('h4', { className: 'lx-dialog-title' }, title),
           h('p', { className: 'lx-dialog-body' }, body),
@@ -10921,7 +12208,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             }, cancelLabel),
             h('button', {
               type: 'button',
-              className: 'lx-button-danger',
+              className: positive?'lx-primary':'lx-button-danger',
               'data-lianxi-confirm': 'accept',
               onClick: onConfirm,
             }, confirmLabel),
@@ -10930,12 +12217,54 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return native ? content : h('div', { className:'lx-dialog-backdrop', role:'presentation' }, content)
     }
 
-    function ImageModelRow({ config, t, active, configured, disabled, revision, latest, apply, onStale }) {
+    function ImageCheck({t,config,secret,revision,editing}) {
+      const tr=key=>t('settings.image.'+key)
+      const status=statusHub.latest()
+      const tool=status?.studio===true && status.configRevision===revision ? status.tools?.image : null
+      const issue=imageIssue(t,tool?.lastIssue)
+      let state='configured'
+      if (!Number.isSafeInteger(revision)) state='legacy'
+      else if (editing) state='unsaved'
+      else if (config.engineEnabled===false) state='engine'
+      else if (config.imageEnabled===false) state='off'
+      else if (tool?.lastIssue==='endpoint' && !tool.configured) state='endpoint'
+      else if (config.imageProtocol!=='dashscope' && !config.imageApiEndpoint) state='needEndpoint'
+      else if (secret?.mismatch) state='mismatch'
+      else if (!secret?.configured) state='needKey'
+      else if (!config.imageModel?.trim()) state='needModel'
+      else if (config.workModeEnabled) state='work'
+      else if (tool?.registered===false) state='unregistered'
+      else if (tool?.registered===true) state='registered'
+      return h('div',{className:'lx-image-check','data-lianxi-image-state':state},
+        state!=='endpoint' && h('p',{className:'lx-sub',role:'status'},state==='mismatch'?t('settings.secret.mismatch'):
+          state==='unsaved'?t('settings.image.unsaved',{value:config.imageApiEndpoint ||
+            (config.imageProtocol==='dashscope'?'dashscope.aliyuncs.com':t('prefs.unknown'))}):tr(state)),
+        config.engineEnabled && config.localDrawingEnabled && tool?.localRegistered===false &&
+          h('p',{className:'lx-sub'},tr('localMissing')),
+        issue && h('p',{className:'lx-sub','data-lianxi-image-issue':tool.lastIssue},tr('latest')+' · '+issue),
+        h('details',null,h('summary',null,h(Glyph,{name:'chevron',size:15}),tr('help')),
+          ['toolHelp','costHelp','resultHelp'].map(key=>h('p',{key,className:'lx-sub'},tr(key)))))
+    }
+
+    // 仅使用当前配置的同源路径。目录回执不能指定地址，手填也不改地址。
+    function versionedImageEndpoint(endpoint) {
+      if (typeof endpoint!=='string' || !/^https?:\/\/[^\s\\?#]+$/iu.test(endpoint)) return null
+      let url
+      try { url=new URL(endpoint) } catch { return null }
+      if (url.username || url.password) return null
+      const base=url.pathname.replace(/\/+$/u,'').replace(/\/images\/generations$/u,'')
+      if (/\/v\d+$/iu.test(base)) return null
+      url.pathname=base+'/v1'
+      return url.href
+    }
+
+    function ImageModelRow({ config, t, active, configured, disabled, revision, latest, saveImage, onStale }) {
+      const [editing,setEditing]=useState(false)
       const [loading,setLoading]=useState(false)
       const [result,setResult]=useState(null)
       const catalog=useRef(null)
       const ready=Number.isSafeInteger(revision) && configured && (config.imageProtocol==='dashscope' || !!config.imageApiEndpoint)
-      const idle=active && ready && !disabled
+      const idle=active && ready && !disabled && !editing
       function clear() {
         catalog.current?.abort()
         catalog.current=null
@@ -10960,33 +12289,37 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const ids=!request.signal.aborted && response.ok && response.configRevision===revision && Array.isArray(response.models)
           ? response.models.map(m=>m?.id).filter(id=>typeof id==='string' && id && id.length<=100) : []
         const code=request.signal.aborted?'timeout':response.errorCode
-        const message=code==='auth' || code==='timeout' || code==='rate_limit' || code==='missing_credential'
-          ? t('settings.model.error.'+code) : t('settings.image.listError')
-        setResult({request,ids,message})
+        const message=code==='missing_credential'?t('settings.image.needKey'):
+          imageIssue(t,code==='budget'?'quota':code) || t('settings.image.listError')
+        const useV1=response.useV1===true && config.imageProtocol==='openai'
+        const endpoint=useV1 && versionedImageEndpoint(config.imageApiEndpoint)
+        setResult({request,ids:useV1 && !endpoint?[]:ids,endpoint,message})
       }
-      function save(id) {
-        if (disabled || latest.current!==revision || id===config.imageModel) return
+      function save(id,endpoint) {
+        if (disabled || latest.current!==revision || (!endpoint && id===config.imageModel)) return
         clear()
         setResult(null)
         setLoading(false)
-        return apply({imageModel:id},false,revision)
+        return saveImage({imageModel:id,...(endpoint && {imageApiEndpoint:endpoint})})
       }
       const ids=idle && result?.request===catalog.current ? result.ids : []
       return h('div',{className:'lx-model-panel lx-image-models'},
         h('div',{className:'lx-headers-head lx-model-picker-row'},
           h('select',{className:'lx-select',value:'',disabled:!ids.length,'aria-label':t('settings.model.pick'),
             'data-lianxi-image-model-picker':true,onChange:e=>{
-              if (result?.request===catalog.current && ids.includes(e.target.value)) save(e.target.value)
+              if (result?.request===catalog.current && ids.includes(e.target.value)) save(e.target.value,result.endpoint)
             }},
             h('option',{value:'',disabled:true},t('settings.model.pick')),
             ids.map(id=>h('option',{key:id,value:id},id))),
           h('button',{type:'button',className:'lx-light-act',disabled:!idle||loading,'aria-busy':loading,
             'data-lianxi-image-models':true,onClick:fetchList},t(loading?'settings.model.fetchingModels':'settings.model.fetchModels'))),
         h(TextRow,{label:t('settings.image.model'),value:config.imageModel,placeholder:t('settings.model.namePlaceholder'),
-          disabled,onEditing:changed=>{if (changed) { clear();setResult(null);setLoading(false) }},onCommit:save}),
+          disabled,onEditing:changed=>{setEditing(changed);if (changed) { clear();setResult(null);setLoading(false) }},onCommit:save}),
+        editing && h('p',{className:'lx-sub',role:'status'},t('settings.image.unsaved',{value:config.imageModel || t('prefs.unknown')})),
+        ids.length>0 && result.endpoint && h('p',{className:'lx-sub',role:'status'},t('settings.image.useV1')),
         result && idle && !ids.length
-          ? h('p',{className:'lx-notice',role:'alert'},result.message)
-          : h('p',{className:'lx-sub',role:'status'},ids.length ? t('settings.model.fetchedCount',{n:ids.length})
+          ? h('p',{className:'lx-notice',role:'alert','data-lianxi-notice':'error'},result.message)
+          : !editing && h('p',{className:'lx-sub',role:'status'},ids.length ? t('settings.image.listed',{n:ids.length})
             : t(ready?'settings.image.catalog':'settings.image.noCatalog')))
     }
 
@@ -11069,7 +12402,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           // 保存成功：把新的「已配置 + 掩码」交回上层，徽标立刻跟着变（不用刷新）
           if (typeof onSaved === 'function' && answer.secret !== undefined) onSaved(name,answer.secret,answer.configRevision)
         } else {
-          setResult({ kind: 'error', text: answer.message || answer.reason || 'unknown' })
+          setResult({ kind: 'error', text: name==='image'?t('settings.image.keyFailed'):answer.message || answer.reason || 'unknown' })
         }
       }
 
@@ -11967,7 +13300,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return name === 'image' ? JSON.stringify([address,config?.imageProtocol]) : address
     }
 
-    function SettingsBody({ t, skillsOnly=false, onSkills }) {
+    function SettingsBody({ t, skillsOnly=false, onSkills, destination, guideTo }) {
       const [config, setConfig] = useState(null)
       const [secret, setSecret] = useState(null)
       const [secrets, setSecrets] = useState({})
@@ -11975,8 +13308,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const [notice, setNotice] = useState(null)
       const [pending, setPending] = useState(false)
       const [confirming, setConfirming] = useState(null)
-      const [selection, setSelection] = useState(null)
-      const [collapsed, setCollapsed] = useState({})
+      const [selection, setSelection] = useState(()=>['model','budget','image'].includes(destination)?destination:null)
+      const [collapsed, setCollapsed] = useState({gov:true})
+      const [guide, setGuide] = useState(destination==='guide'?'open':selection?'detail':null)
       const [dayUsage,setDayUsage] = useState(null)
       const dailyUsed=Number.isSafeInteger(dayUsage?.used) && dayUsage.used>=0 ? dayUsage.used : null
       const [portrait, setPortrait] = useState({ theme: 'calm', feeling: 0 })
@@ -12024,6 +13358,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           setSecret(result.secret === undefined ? null : result.secret)
           setSecrets(result.secrets === undefined || result.secrets === null ? {} : result.secrets)
           if (!result.secret) {
+            setGuide(null)
             setSelection(id => ['features','emotion','windows'].includes(id) ? id : null)
             setConfirming(null)
           } else {
@@ -12069,6 +13404,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             setSecrets({})
             setConfirming(null)
             setSelection(null)
+            setGuide(null)
             setSettingsSearch('')
             setConfig(status?.config === undefined ? null : status.config)
           }
@@ -12159,7 +13495,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (services.some(name => boundKeys.current[name] !== savedTarget(result.config,name))) load()
           if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })
         } else if (!inline) {
-          setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
+          const imageField=['imageApiEndpoint','imageProtocol','imageModel'].some(key=>Object.hasOwn(patch,key))
+          const error=result.reason==='invalid-values' && Object.hasOwn(patch,'imageApiEndpoint')?'invalidEndpoint':'saveFailed'
+          setNotice({kind:'error',text:imageField?t('settings.image.'+error):result.message || result.reason || 'unknown'})
         }
         return result.ok === true
       }, [t,load])
@@ -12198,6 +13536,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       },[load])
       const targetPending = pending || (Number.isSafeInteger(checkedRevision) && checkedRevision !== configRevisionRef.current)
+      const imageSaving=useRef(false)
+      const imageLocked=targetPending || !Number.isSafeInteger(checkedRevision)
+      const saveImage=async patch=>{
+        if (imageLocked || imageSaving.current || configRevisionRef.current!==checkedRevision ||
+            lastOwner.current===false || lastOwner.current==='denied') return
+        imageSaving.current=true
+        try { return await apply(patch,false,checkedRevision) }
+        finally { imageSaving.current=false }
+      }
       const editTarget = name => editing => setEditingTargets(previous =>
         !!previous[name] === editing ? previous : { ...previous,[name]:editing })
       const keyFor = name => !editingTargets[name] && boundKeys.current[name] === savedTarget(config,name)
@@ -12252,26 +13599,26 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const showPresets=owner && Number.isSafeInteger(checkedRevision) && config.llmLimits?.sleep!==undefined
       const SETTINGS_SEARCH_ITEMS = [
         { id: 'features', pane: 'core', title: t('settings.features.title'), hints: 'switch common engine muse proactive speak sleep feel evolution parameter suggestions state self-check recall 开关 常用 引擎 内循环 主动说话 睡眠 情绪 自主 持续进化 参数建议 按需感知状态 对话中引用记忆' },
-        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
+        { id: 'emotion', pane: 'core', title: t('settings.emotion.title'), hints: 'name companion 名称 名字 称呼 perspective 换位 倾听 emotion mood personality live vivid sensitivity judge jealousy 情绪 脾气 心情 吃醋 占有欲 鲜明 灵敏度 潜台词 反话 实时注入' },
         { id: 'windows', pane: 'core', title: t('settings.windows.title'), hints: 'quiet hours speak time window bedtime proactive contact timezone 安静时段 安静 免打扰 时段 发言 睡眠 整理 主动联系 跨午夜 时区' },
         { id: 'budget', pane: 'core', title: t('settings.budget.title'), hints: 'limit budget daily quota willpower sleep cache hit tokens 预算 每日调用上限 额度 意志力 睡眠 缓存 命中率',
           advanced: 'daily allocation bucket share 分桶 份额 每日额度分配' },
         ...(showPresets?[{id:'presets',pane:'core',title:t('prefs.presets'),hints:'usage presets reduce cost quiet limits 调用次数 场景预设 节省 少打扰 费用'}]:[]),
         { id: 'model', pane: 'ai', title: t('settings.model.title'), hints: 'model provider endpoint api key channel 模型 服务商 接口渠道 密钥 连接 测试调用',
           advanced: 'advanced headers token temperature timeout 高级参数 请求头 温度 超时 最大输出 单次输出上限' },
-        ...(showAux?[{id:'aux',pane:'ai',title:t('prefs.aux'),hints:'auxiliary model routing DSH 分工 第二模型 双模型 辅助渠道 判读 睡眠 后台 限额'}]:[]),
-        { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
         { id: 'image', pane: 'ai', title: t('settings.image.title'), hints: 'image drawing picture provider protocol dashscope wanx key notebook draft 画图 图片 图像 协议 百炼 通义 密钥 本子 画稿 画室 本地画笔' },
         { id: 'search', pane: 'ai', title: t('settings.search.title'), hints: 'web search provider key 搜索 网络 密钥' },
-        { id:'diagnostics',pane:'gov',title:t('prefs.diagnostics'),hints:'diagnostics timeout receipt delivery fallback quiet 运行诊断 为什么没说话 主动联系 判读 截断 超时 冷却 送达 回执' },
+        ...(showAux?[{id:'aux',pane:'ai',title:t('prefs.aux'),hints:'auxiliary model routing DSH 分工 第二模型 双模型 辅助渠道 判读 睡眠 后台 限额'}]:[]),
+        { id: 'embed', pane: 'ai', title: t('settings.embed.title'), hints: 'embedding vector local cloud 1024 bge dimensions floor key 语义 嵌入 向量 本地 云端 维度 门槛 密钥' },
+        { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'write gate 写闸 写入 闸门 review audit encryption governance approval 审批 审计 加密 治理' },
         { id: 'evolution', pane: 'gov', title: t('settings.evolution.title'), hints: 'reply settings review approval rollback 回复参数 审批 提案 建议 回退 摘录' },
         { id: 'skill-evolution', pane: 'gov', title: t('settings.skills.title'), hints: 'skill draft 技能 进化 限额 整理 草案 回测 采纳 撤回' },
-        { id: 'governance', pane: 'gov', title: t('settings.governance.title'), hints: 'write gate 写闸 写入 闸门 review audit encryption governance approval 审批 审计 加密 治理' },
         ...(typeof config.archiveEnabled==='boolean' ? [{ id:'archive', pane:'gov', title:t('settings.archive.title'),
           hints:'archive memories history recall 冷档 记忆沉淀 归档 翻档 久未确认 待办' }] : []),
         { id:'portable',pane:'gov',title:t('prefs.portable'),hints:'export keepsake transfer download offline restore html json 导出 下载 迁移 留念 换机 档案 随笔 画作' },
         { id: 'backup', pane: 'gov', title: t('settings.backup.title'), hints: 'backup snapshot rolling slots interval storage disk 备份 滚动 槽位 间隔 快照 存储 磁盘' },
         { id: 'retention', pane: 'gov', title: t('settings.retention.title'), hints: 'memory maintenance retention cleanup keep days 记忆清理 记忆维护 维护 清理 保留 天数' },
+        { id:'diagnostics',pane:'gov',title:t('prefs.diagnostics'),hints:'diagnostics timeout receipt delivery fallback quiet 运行诊断 为什么没说话 主动联系 判读 截断 超时 冷却 送达 回执' },
       ].filter(item => owner || (item.pane === 'core' && item.id !== 'budget'))
       const current = SETTINGS_SEARCH_ITEMS.find(item => item.id === selection)
         || SETTINGS_SEARCH_ITEMS.find(item => item.id === (owner ? 'model' : 'features'))
@@ -12301,7 +13648,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           target.focus({ preventScroll:true })
           const bar = target.querySelector('.lx-pref-detail-bar')
           if (!bar) {
-            if (quickIds.includes(target.dataset.lianxiSettingLink)) {
+            if (quickIds.includes(target.dataset.lianxiSettingLink) || target.hasAttribute('data-lianxi-guide-page') || target.hasAttribute('data-lianxi-guide')) {
               const home = target.closest('.lx-shell') || settingsRoot.current
               return home.scrollIntoView({ block:'start' })
             }
@@ -12313,8 +13660,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           }
         })
       }
-      const goToSetting = item => {
+      const canGuide=owner && !!guideTo && !window.__LIANXI_PREVIEW__
+      const showGuide=canGuide && guide==='open'
+      const fromGuide=canGuide && guide==='detail'
+      const goToSetting = (item,guided=false) => {
         if (item.id === 'skill-evolution' && onSkills) return onSkills()
+        setGuide(guided?'detail':null)
         setSettingsSearch('')
         setSelection(item.id)
         setNotice(null)
@@ -12322,9 +13673,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const expand = searchNeedle && item.advanced?.includes(searchNeedle)
         focusSetting('[data-lianxi-editor="' + item.id + '"]', expand && item.id)
       }
+      const toggleGuide = () => {
+        setGuide(showGuide?null:'open')
+        setSettingsSearch('')
+        setSelection(null)
+        focusSetting(showGuide?'[data-lianxi-guide=settings]':'[data-lianxi-guide-page]')
+      }
       const back = () => {
         setSelection(null)
-        focusSetting('[data-lianxi-setting-link="' + current.id + '"]')
+        if (fromGuide) setGuide('open')
+        focusSetting('[data-lianxi-'+(fromGuide?'guide-to':'setting-link')+'="'+current.id+'"]')
       }
       const allowance = config.dailyLimit
       const budgetLabel = !Number.isSafeInteger(allowance) ? t('prefs.unknown') : allowance === 0 ? t('prefs.unlimited')
@@ -12335,7 +13693,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         : config.chatModel || t('prefs.unknown')
       const link = (item, quick = false) => h('button', {
         key:item.id, type:'button', className:quick ? 'lx-pref-tile' : 'lx-pref-link',
-        'data-lianxi-setting-link':item.id, 'aria-current':current.id === item.id ? 'page' : undefined,
+        'data-lianxi-setting-link':item.id, 'aria-current':!showGuide && current.id === item.id ? 'page' : undefined,
         onClick:() => goToSetting(item),
       }, h('span',{className:'lx-pref-symbol'},prefIcon(icons[item.id],quick ? 21 : 17)),
         h('span',{className:'lx-pref-name'},name(item)), prefIcon('chevron',16),
@@ -12347,8 +13705,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         quickIds.map(id=>link(SETTINGS_SEARCH_ITEMS.find(item=>item.id===id),true)))
       const menu = h('nav',{className:'lx-pref-menu','aria-label':prefCopy.shortcuts},
         quickLinks,
+        canGuide && h('button',{type:'button','data-lianxi-guide':'settings','aria-expanded':showGuide,
+          onClick:toggleGuide},prefIcon('book',17),t('guide.start'),prefIcon('chevron',16)),
+        !owner && h('p',{className:'lx-sub',role:'status','data-lianxi-settings-restricted':true},t('guide.restricted')),
         categories.map(id => {
-          const entries = SETTINGS_SEARCH_ITEMS.filter(item => item.pane===id && !quickIds.includes(item.id))
+          const entries = SETTINGS_SEARCH_ITEMS.filter(item => item.pane===id && !quickIds.includes(item.id) &&
+            !(onSkills && item.id==='skill-evolution'))
           return h('div',{className:'lx-pref-category',key:id},
             h('button',{type:'button',className:'lx-pref-category-title','data-lianxi-subtab':id,
               'aria-expanded':!collapsed[id],onClick:()=>setCollapsed(old=>({...old,[id]:!old[id]}))},
@@ -12356,7 +13718,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('div',{className:'lx-pref-links',hidden:!!collapsed[id]},entries.map(item=>link(item))))
         }))
 
-      return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-editing': !!selection, 'data-lianxi-mood': moodTheme },
+      return h('div', { ref: settingsRoot, className: 'lx-page lx-preferences', 'data-lianxi-settings': 'ready', 'data-editing': !!selection || showGuide, 'data-lianxi-mood': moodTheme },
         h(PageHead, { t, part: 'settings', conn: 'online' }),
         confirmation,
 
@@ -12384,14 +13746,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         ),
         h('div',{className:'lx-pref-layout'},
           menu,
+          showGuide && h('section',{className:'lx-guide-page',tabIndex:-1,'data-lianxi-guide-page':true},
+            h('header',null,h('button',{type:'button',className:'lx-guide-back','data-lianxi-guide-back':true,onClick:toggleGuide},
+              prefIcon('left',17),t('prefs.back')),h('h3',null,t('guide.start'))),
+            h(GuideLinks,{t,go:target=>{
+              const setting=SETTINGS_SEARCH_ITEMS.find(item=>item.id===target)
+              if (setting) goToSetting(setting,true)
+              else guideTo(target)
+            }})),
           h('div',{className:'lx-pref-editor',tabIndex:-1,'data-lianxi-editor':current.id,
-            role:'region','aria-label':name(current)},
-          h('div',{className:'lx-pref-detail-bar'},
+            role:'region',hidden:showGuide,'aria-label':name(current)},
+          h('div',{className:'lx-pref-detail-bar','data-guide-detail':fromGuide},
             h('button',{type:'button',className:'lx-pref-back','data-lianxi-settings-back':true,onClick:back},
-              prefIcon('left',17),t('prefs.back')),
+              prefIcon('left',17),t(fromGuide?'guide.return':'prefs.back')),
             owner && quickIds.includes(current.id) && h('button',{type:'button',className:'lx-pref-jump',
               'data-lianxi-settings-jump':current.id==='model'?'budget':'model',
-              onClick:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id!==current.id && quickIds.includes(item.id)))},
+              onClick:()=>goToSetting(SETTINGS_SEARCH_ITEMS.find(item=>item.id!==current.id && quickIds.includes(item.id)),fromGuide)},
               t('prefs.'+(current.id==='model'?'budget':'model')),prefIcon('chevron',16))),
 
         h('p', {
@@ -12458,7 +13828,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onChange: (next) => toggle('selfEvolutionEnabled', next),
             }),
-            owner && openSkills,
           ),
 
           // 情绪与脾气表现
@@ -12466,6 +13835,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             h('div',{className:'lx-pref-emotion'},
               h(Cameo, { t, small:true, id:'03', feeling:portrait.feeling, activity:config.engineEnabled === false ? 'paused' : moodTheme === 'asleep' ? 'asleep' : 'awake' }),
               h('h3', { className: 'lx-section-title' }, t('settings.emotion.title'))),
+            owner && h(TextRow, {
+              label: t('settings.emotion.name'),
+              value: config.companionName ?? '鲢汐',
+              placeholder: t('settings.emotion.namePlaceholder'),
+              disabled: pending,
+              onCommit: (next) => apply({ companionName: next ? next.trim() : '' }),
+            }),
             h(SwitchRow, {
               label: t('settings.emotion.liveMood'),
               hint: t('settings.emotion.liveMood.hint'),
@@ -12661,7 +14037,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             }),
           ),
 
-          // 画图：API 没配好就默认不画（内嵌画图密钥，不再拆去独立标签页重叠）
+          // 外部绘图与本地画笔分别按各自的开关和可用条件显示。
           h('section', { className: 'lx-section', 'data-lianxi-group': 'image', hidden: current.id !== 'image' },
             h('h3', { className: 'lx-section-title' }, t('settings.image.title')),
             h(SwitchRow, {
@@ -12671,6 +14047,25 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onChange: (next) => toggle('imageEnabled', next),
             }),
+            h(ImageCheck,{t,config,secret:keyFor('image'),revision:checkedRevision,editing:!!editingTargets.image}),
+            typeof config.imageProtocol === 'string' ? h(SelectRow, {
+              label:t('settings.image.protocol'),value:config.imageProtocol,disabled:imageLocked || !!editingTargets.image,
+              options:['openai','dashscope'].map(value=>({value,label:t('settings.image.protocol.'+value)})),
+              onCommit:next=>saveImage({imageProtocol:next}),
+            }) : h(SelectRow, {
+              label:t('settings.image.provider'),value:config.imageProvider,options:['openai','custom'],
+              disabled:pending,onCommit:next=>apply({imageProvider:next}),
+            }),
+            h(TextRow, {
+              label:t('settings.image.endpoint'),value:config.imageApiEndpoint,disabled:imageLocked,
+              placeholder:t(config.imageProtocol==='dashscope'?'settings.image.dashPlaceholder':'settings.image.endpointPlaceholder'),
+              onEditing:editTarget('image'),onCommit:next=>saveImage({imageApiEndpoint:next}),
+            }),
+            h('p',{className:'lx-sub'},t(config.imageProtocol==='dashscope'?'settings.image.dashHelp':'settings.image.openaiHelp')),
+            h(SecretBlock,{...secretProps('image'),label:t('settings.image.key')}),
+            h(ImageModelRow,{t,config,saveImage,onStale,active:current.id==='image',
+              configured:keyFor('image')?.configured===true,disabled:imageLocked || !!editingTargets.image,
+              revision:checkedRevision,latest:configRevisionRef}),
             typeof config.localDrawingEnabled === 'boolean' && h(SwitchRow, {
               label: t('settings.image.local'),
               hint: t('settings.image.localHint'),
@@ -12696,38 +14091,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h(NumberRow, { label:t('settings.image.essayLimit'), value:config.autoEssayDailyLimit,
                 min:0,max:999,disabled:pending,onCommit:autoEssayDailyLimit=>apply({autoEssayDailyLimit}) }),
               h('p',{className:'lx-sub'},t('settings.image.essayBudget'))),
-            h(SelectRow, {
-              label: t('settings.image.provider'),
-              value: config.imageProvider,
-              options: ['openai', 'custom'],
-              disabled: pending,
-              onCommit: (next) => apply({ imageProvider: next }),
-            }),
-            typeof config.imageProtocol === 'string' && h(SelectRow, {
-              label: t('settings.image.protocol'),
-              value: config.imageProtocol,
-              options: [
-                { value: 'openai', label: t('settings.image.protocol.openai') },
-                { value: 'dashscope', label: t('settings.image.protocol.dashscope') },
-              ],
-              disabled: pending,
-              onCommit: (next) => apply({ imageProtocol: next }),
-            }),
-            h(TextRow, {
-              label: t('settings.image.endpoint'),
-              value: config.imageApiEndpoint,
-              placeholder: t('settings.image.endpointPlaceholder'),
-              disabled: pending,
-              onEditing: editTarget('image'),
-              onCommit: (next) => apply({ imageApiEndpoint: next }),
-            }),
-            h(ImageModelRow, { t,config,apply,onStale,active:current.id==='image',
-              configured:keyFor('image')?.configured===true,disabled:targetPending || !!editingTargets.image,
-              revision:checkedRevision,latest:configRevisionRef }),
-            h(SecretBlock, {
-              ...secretProps('image'),
-              label: t('settings.image.key'),
-            }),
           ),
 
           // 搜索：没配密钥就降级免费（内嵌搜索密钥，避免误把密钥填进 API 地址框）
@@ -12872,7 +14235,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     return {
       inject: ['slots', 'sidebarRightTabs', 'locale'],
       apply(ctx) {
-        const t = ctx.locale.bind(NS)
+        const t = namedText(ctx.locale.bind(NS))
 
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'lianxi-panel: dictionaries')
         ctx.effect(() => injectStyles(), 'lianxi-panel: styles')
@@ -12904,12 +14267,12 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         // key 是 tab 定义的 id，extension 与 builtin 各占一个格位。
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
           { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#status', locale: NS },
-          props => h('div', {className:'lx-rail'}, h(LianxiShell, props)),
+          props => h('div', {className:'lx-rail'}, h(LianxiShell, { ...props, t: namedText(props.t) })),
         )), 'lianxi-panel: 状态页正文')
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
           { name: 'sidebar.right.pane.tab', key: PACKAGE_ID + '#settings', locale: NS },
-          props => h('div', {className:'lx-rail'}, h(SettingsBody, props)),
+          props => h('div', {className:'lx-rail'}, h(SettingsBody, { ...props, t: namedText(props.t) })),
         )), 'lianxi-panel: 设置页正文')
 
         ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register(
@@ -12917,10 +14280,27 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         )), 'lianxi-panel: 逐轮记忆')
 
         const id = PACKAGE_ID + '#nav-status'
-        ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
-          { name: 'sidebar.panellist', id, order: 41, label: () => t('type.status.label') },
-          LianxiAvatar,
-        )), 'lianxi-panel: 左侧导航')
+        ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => {
+          // 宿主缓存列表标签，只在名字变动时更新本插件的注册项。头像跟随同一条状态流。
+          let currentName=companionNameFrom(statusHub.latest())
+          const register=()=>ctx.slots.register({name:'sidebar.panellist',id,order:41,
+            label:()=>t('type.status.label')},NavigationIcon)
+          let release=register()
+          function NavigationIcon({size}) {
+            const [avatar,setAvatar]=useState(()=>customAvatarFrom(statusHub.latest()))
+            useEffect(()=>statusHub.subscribe(status=>{
+              setAvatar(customAvatarFrom(status))
+              const next=companionNameFrom(status)
+              if (next!==currentName) {
+                currentName=next
+                release()
+                release=register()
+              }
+            },()=>{},true),[])
+            return h(LianxiAvatar,{size,src:avatar})
+          }
+          return ()=>release()
+        }), 'lianxi-panel: 左侧导航')
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
           { name: 'main', key: id },
           () => h('div', { className: 'lx-main', 'data-lianxi-main': id }, h(LianxiShell, { t })),

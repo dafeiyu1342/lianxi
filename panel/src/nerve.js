@@ -10,6 +10,7 @@ import { groupSessionFallback } from './onebot.js'
 import { humanInput, legacyMediaReceipt, recalledMedia } from './media.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDeliveryObserver, handoff, canHandoff, hostContext } from './nerve-delivery.js'
+import { toolKind, toolReceipt } from './work-note.js'
 
 export function createNerve({ ctx, brain, route, section = null, workNote = null, log = null, handoffTimeoutMs = 5000 }) {
   // 每轮仅保留当前真人输入的原件编号。即使预取缓存过期，也不借用后一轮的证据。
@@ -80,18 +81,19 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const input = inputFor(id,msg)
     return input && !delivered.has(JSON.stringify([id,input.eventId ?? msg.id]))
   }
-  function hasWaitingHuman() {
+  function hasWaitingHuman(windowId) {
     // 一分钟后只信仍在队列或正在预检的原件。旧宿主漏发终态不能永久封笔。
     const cutoff = performance.now() - 60e3
     const agents = ctx.agents?.list?.() ?? []
     for (const [key,item] of waiting) {
+      if (windowId!==undefined && item.id!==windowId) continue
       if (item.at >= cutoff || (item.claim !== undefined && active.get(item.id)?.number === item.claim &&
           agents.some(a => sessionId(a) === item.id && !a.disposed && a.status === 'running'))) return true
       waiting.delete(key)
     }
     return agents.some(agent => {
       const id = sessionId(agent)
-      if (!id || agent.disposed || !agent.inbox) return false
+      if (!id || (windowId!==undefined && id!==windowId) || agent.disposed || !agent.inbox) return false
       const fresh = msg => freshHuman(id,msg)
       return agent.inbox.nextTurn?.some(fresh) || agent.inbox.nextStep?.some(fresh)
     })
@@ -168,7 +170,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         })
       }
     }
-    if (interrupt && enabled()) brain.interruptEssay?.()
+    if (interrupt && enabled()) {
+      brain.interruptEssay?.()
+      brain.interruptSpeak?.({source:windowId})
+    }
   }
   // 新宿主退回或重启后可能只剩收件记录。缺少当时的许可时不能用新连接发送旧原话。
   function inboxKnown(windowId,msg,session) {
@@ -415,7 +420,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     turn.final = null
     turn.excludeId = result?.memoryId
     // 道晚安先记下整句再睡。整理在后台运行，不让模型等待整夜的任务。
-    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) && route.detectBedtime?.(text)) {
+    if (!(route.groupSession?.(windowId) ?? groupSessionFallback(windowId)) &&
+        (brain.detectBedtime ? brain.detectBedtime(text) : route.detectBedtime?.(text))) {
       void Promise.resolve(brain.goToSleep?.()).catch(() => log?.warn?.('[nerve] 入睡整理失败'))
     }
     if (!section) return
@@ -511,7 +517,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     if (!windowId) return
     try {
       const type = event?.type
-      if (type === 'assistant/message' || type === 'turn/end') {
+      if (type === 'assistant/message' || type === 'turn/end' || type === 'tool/call' || type === 'tool/result') {
         const turn = active.get(windowId)
         const owner = turn?.owner?.deref()
         const session = subject?.session ?? subject
@@ -599,7 +605,24 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
           if (!turn.framed && !intermediate) finishInput(windowId)
         }
       } else if (turn.received && !turn.mediaOnly && (type === 'tool/call' || type === 'tool/result')) {
-        workNote?.onEvent(event, windowId)
+        // 按原回合配对，只保留类别。重用编号会令归属不明确，整轮都不再采信这个编号。
+        if (turn.lifetime.signal.aborted || turn.revoked || turn.reading) return
+        if (type === 'tool/call') {
+          const { name, callId } = event.data
+          if (typeof callId !== 'string' || !callId.trim() || callId.length > 256) return
+          const calls = turn.toolCalls ??= new Map()
+          if (calls.has(callId)) { calls.set(callId, null); return }
+          if (calls.size >= 256 || typeof name !== 'string' || !name.trim()) return
+          calls.set(callId, toolKind(name, event.data.arguments))
+          workNote?.onEvent(event, windowId)
+        } else {
+          const receipt = toolReceipt(event.data)
+          const kind = receipt && turn.toolCalls?.get(receipt.id)
+          if (!kind) return
+          turn.toolCalls.set(receipt.id, null)
+          workNote?.onEvent(event, windowId)
+          brain.noteToolOutcome?.(windowId, { kind, ok:receipt.ok }, turn.lifetime.signal)
+        }
       }
     } catch { log?.warn?.('[nerve] 会话事件处理失败') }
   }

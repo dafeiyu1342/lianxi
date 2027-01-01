@@ -235,7 +235,7 @@ for(const late of [false,true]) test('成员首帧撤销已读或在途的同版
   assert.ok(f.calls.every(c=>c.method==='GET'))
 })
 
-async function modelPanel(t,patch={}) {
+async function modelPanel(t,patch={},versioned=true) {
   const f=fixture(t)
   const config={engineEnabled:true,modelEnabled:true,chatChannel:'custom',chatApiEndpoint:'https://alpha.invalid/v1',
     chatModel:'alpha',chatHeaders:{'X-Demo':'OLD_HEADER'},chatDiscoveredModels:[{id:'alpha-only'}],
@@ -244,9 +244,10 @@ async function modelPanel(t,patch={}) {
   const secret={configured:true,masked:'OLD_MASK'}
   const owner=(configRevision,fields=config)=>({ok:true,config:fields,configRevision,secret,secrets:{image:secret,embed:secret,search:secret}})
   f.settings()
-  f.calls[0].answer(owner(1))
+  const initial=versioned?1:undefined
+  f.calls[0].answer(owner(initial))
   await flush()
-  f.push({studio:true,configRevision:1,config:{modelEnabled:true,dailyLimit:30}})
+  f.push({studio:true,configRevision:initial,config:{modelEnabled:true,dailyLimit:30}})
   f.settings()
   const nodes=n=>n&&typeof n==='object'?[n,...n.children.flatMap(nodes)]:[]
   const get=(id,value=true,root=f.tree())=>nodes(root).find(n=>n.props?.['data-lianxi-'+id]===value)?.props
@@ -298,6 +299,130 @@ test('绘图模型目录显式拉取，选择后只保存模型名，失败时�
   const manual=f.calls.at(-1)
   assert.deepEqual(manual.body,{patch:{imageModel:'own-id'},configRevision:2})
   manual.answer({ok:true,configRevision:3,config:{...f.config,imageModel:'own-id'}})
+  await flush()
+})
+
+test('只有手动选择目录中的型号时才按原路径补 /v1，当前同名型号也可修复地址',async t=>{
+  const f=await modelPanel(t,{imageModel:'picked',imageApiEndpoint:'https://images.invalid/a/gateway/images/generations/'})
+  f.get('setting-link','image').onClick();f.tree()
+  const read=f.get('image-models').onClick()
+  f.calls.at(-1).answer({ok:true,configRevision:1,useV1:true,models:[{id:'picked'}]})
+  await read
+  assert.match(f.settings(),/settings.image.useV1/)
+  assert.equal(f.calls.filter(c=>c.body?.patch).length,0)
+  const choose=f.get('image-model-picker').onChange
+  choose({target:{value:'picked'}})
+  choose({target:{value:'picked'}})
+  const call=f.calls.at(-1)
+  assert.deepEqual(call.body,{patch:{imageModel:'picked',imageApiEndpoint:'https://images.invalid/a/gateway/v1'},configRevision:1})
+  assert.equal(f.calls.filter(c=>c.body?.patch).length,1)
+  call.answer({ok:true,configRevision:2,config:{...f.config,...call.body.patch}})
+  await flush()
+  assert.equal(f.get('image-model-picker').disabled,true)
+})
+
+test('手填模型不改地址；未保存的配置不冒充已生效，不回显上游报错',async t=>{
+  const f=await modelPanel(t,{imageModel:'existing'})
+  f.get('setting-link','image').onClick();f.tree()
+  const read=f.get('image-models').onClick()
+  f.calls.at(-1).answer({ok:true,configRevision:1,useV1:true,models:[{id:'entry'}]})
+  await read
+  f.field('image.model').onChange({target:{value:'typed'}})
+  f.field('image.model').onBlur()
+  const call=f.calls.at(-1)
+  assert.deepEqual(call.body,{patch:{imageModel:'typed'},configRevision:1})
+  call.answer({ok:false,reason:'config-save-failed',message:'RAW_PROVIDER'})
+  await flush()
+  assert.doesNotMatch(f.settings(),/RAW_PROVIDER/)
+  assert.match(f.settings(),/settings.image.unsaved/)
+  assert.equal(f.field('image.model').value,'typed')
+  assert.equal(f.get('image-models').disabled,true)
+  f.field('image.model').onChange({target:{value:'existing'}})
+  f.tree()
+  assert.equal(f.get('image-models').disabled,false)
+})
+
+test('绘图目录区分余额和网络，不将协议错误或服务端原文当作安全诊断',async t=>{
+  const f=await modelPanel(t,{imageEnabled:true,imageModel:'ink'})
+  f.get('setting-link','image').onClick()
+  for(const code of ['budget','network','auth','rate_limit','missing_credential','bad_response','RAW']){
+    const read=f.get('image-models').onClick()
+    f.calls.at(-1).answer({ok:false,configRevision:1,errorCode:code,message:'RAW_PRIVATE'})
+    await read
+    const html=f.settings()
+    assert.doesNotMatch(html,/RAW_PRIVATE|\.RAW/)
+    assert.ok(html.includes(code==='RAW'?'settings.image.listError':code==='missing_credential'?'settings.image.needKey':
+      'image.issue.'+(code==='budget'?'quota':code)),code)
+  }
+})
+
+test('仅主人的当前状态可提供绘图工具诊断，老宿主无版号时明确提示更新',async t=>{
+  const f=await modelPanel(t,{imageEnabled:true,imageModel:'ink',localDrawingEnabled:true})
+  f.get('setting-link','image').onClick()
+  const state=(image,patch={})=>{
+    f.push({studio:true,configRevision:1,config:{...f.config,...patch},tools:{image}})
+    return f.settings()
+  }
+  const tool={enabled:true,configured:true,registered:false,localRegistered:false,lastIssue:'quota'}
+  assert.match(state(tool),/settings.image.unregistered/)
+  assert.match(f.settings(),/settings.image.localMissing/)
+  assert.match(f.settings(),/image.issue.quota/)
+  assert.match(state({...tool,registered:true},{workModeEnabled:true}),/settings.image.work/)
+  assert.match(state({...tool,registered:true},{engineEnabled:false}),/settings.image.engine/)
+  assert.doesNotMatch(state({...tool,lastIssue:'RAW_PRIVATE'}),/RAW_PRIVATE/)
+  React.unmountAll()
+  const old=await modelPanel(t,{imageModel:'legacy'},false)
+  old.get('setting-link','image').onClick()
+  assert.ok(old.field('image.model').disabled)
+  assert.match(old.settings(),/settings.image.legacy/)
+  assert.equal(old.calls.filter(c=>c.body?.patch).length,0)
+})
+
+test('通义显示异步地址和缺省地址，未就绪也能看到协议原因；旧协议配置保留旧标签',async t=>{
+  const f=await modelPanel(t,{imageEnabled:true,imageApiEndpoint:'',imageProtocol:'dashscope',imageModel:'ink'})
+  f.get('setting-link','image').onClick()
+  f.push({studio:true,configRevision:1,config:{imageEnabled:true},tools:{image:{configured:false,registered:false,lastIssue:'endpoint'}}})
+  assert.match(f.settings(),/image.issue.endpoint/)
+  assert.match(f.settings(),/settings.image.dashHelp/)
+  assert.equal(f.field('image.endpoint').placeholder,'settings.image.dashPlaceholder')
+  assert.equal(f.get('image-models').disabled,false)
+  assert.equal(f.field('image.provider'),undefined)
+  const read=f.get('image-models').onClick()
+  f.calls.at(-1).answer({ok:true,configRevision:1,useV1:true,models:[{id:'illustration'}]})
+  await read
+  f.get('image-model-picker').onChange({target:{value:'illustration'}})
+  const write=f.calls.at(-1)
+  assert.deepEqual(write.body,{patch:{imageModel:'illustration'},configRevision:1})
+  write.answer({ok:true,config:{...f.config,imageModel:'illustration'},configRevision:2})
+  await flush()
+  React.unmountAll()
+  const old=await modelPanel(t,{imageProvider:'custom',imageProtocol:undefined,imageModel:'stored'},false)
+  old.get('setting-link','image').onClick()
+  assert.equal(old.field('image.provider').value,'custom')
+  assert.equal(old.field('image.protocol'),undefined)
+  assert.equal(old.field('image.model').value,'stored')
+})
+
+test('地址、协议编辑携带修订号，旧响应不得沿用旧目录或标记为保存成功',async t=>{
+  const f=await modelPanel(t,{imageEnabled:true,imageModel:'existing'})
+  f.get('setting-link','image').onClick()
+  f.field('image.endpoint').onChange({target:{value:'https://new.invalid/v1'}})
+  const draft=f.field('image.endpoint')
+  draft.onKeyDown({key:'Enter'})
+  draft.onBlur()
+  const write=f.calls.at(-1)
+  assert.deepEqual(write.body,{patch:{imageApiEndpoint:'https://new.invalid/v1'},configRevision:1})
+  assert.equal(f.calls.filter(c=>c.body?.patch).length,1)
+  write.answer({ok:false,reason:'config-save-failed',message:'RAW_CALLBACK'})
+  await flush()
+  assert.match(f.settings(),/settings.image.unsaved/)
+  assert.doesNotMatch(f.settings(),/RAW_CALLBACK/)
+  assert.ok(f.get('image-models').disabled)
+  f.field('image.endpoint').onChange({target:{value:f.config.imageApiEndpoint}})
+  f.field('image.protocol').onChange({target:{value:'dashscope'}})
+  const protocol=f.calls.at(-1)
+  assert.deepEqual(protocol.body,{patch:{imageProtocol:'dashscope'},configRevision:1})
+  protocol.answer({ok:true,configRevision:2,config:{...f.config,imageProtocol:'dashscope'}})
   await flush()
 })
 

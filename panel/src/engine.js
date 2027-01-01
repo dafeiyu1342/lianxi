@@ -12,13 +12,21 @@
 // 加载失败时引擎保持 null，面板照常渲染，
 // 只是每块都显示「引擎未加载」，不会把整个面板打成白屏。
 
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { randomInt } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createCustomPortraits } from './custom-portrait.js'
 
 /** 引擎入口文件的相对路径。 */
 const ENGINE_ENTRY = 'src/index.js'
+// 与 DSH 的用户级技能目录保持一致。只接受宿主环境，前端和模型均不能指定文件路径。
+export function userSkillRoot(home=process.env.DSH_HOME) {
+  const base=home?.trim() ? home : join(homedir(),'.dsh')
+  const expanded=base==='~' ? homedir() : /^~[\\/]/u.test(base) ? join(homedir(),base.slice(2)) : base
+  return resolve(expanded,'skills')
+}
 const protocols = () => import('../engine/src/core/providers.js')
 
 /** 本面板包的目录（src/ 的上一层）。 */
@@ -30,6 +38,7 @@ const MODEL_SETTINGS = ['modelEnabled', 'chatApiEndpoint', 'chatModel', 'chatCha
 const AUX_KEYS = ['auxHostProvider','auxModel','auxMaxTokens','auxJudgeEnabled','auxSleepEnabled','auxJudgeLimit','auxSleepLimit']
 const AUDIT_FIELDS = [
   ...AUX_KEYS,
+  'companionName',
   'engineEnabled', 'museEnabled', 'speakEnabled', 'sleepEnabled', 'feelEnabled', 'liveMoodEnabled',
   'emotionExpression', 'emotionSensitivity', 'modelJudgeEnabled', 'parallelJudgeEnabled', 'perspectiveHintEnabled', 'stateInjectEnabled',
   'selfEvolutionEnabled', 'skillDailyLimit', 'skillAutoAdoptEnabled', 'skillModelReviewEnabled', 'autoEssayEnabled', 'autoEssayDailyLimit', 'quietStart', 'quietEnd', 'speakStart', 'speakEnd', 'deepTidyHour',
@@ -487,8 +496,9 @@ export class EngineHost {
    * @param {any} [options.hostLlm] - 宿主 DSH 的 ctx.llm（可选，用于宿主渠道桥接与模型列表发现）。
    * @param {Function} [options.fetchFn] - 自定义 fetch（可选，测试可注入）。
    */
-  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000, hostLlm = null, fetchFn = null } = {}) {
+  constructor({ engineRoot = defaultEngineRoot(), dataRoot, tickMs = 1000, hostLlm = null, fetchFn = null, hostSkillRoot } = {}) {
     this.engineRoot = engineRoot
+    this.hostSkillRoot = hostSkillRoot
     this.dataRoot = dataRoot
     this.tickMs = tickMs
     this.hostLlm = hostLlm
@@ -534,6 +544,7 @@ export class EngineHost {
       }
       const bootOpts = {
         ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
+        ...(this.hostSkillRoot ? { hostSkillRoot:this.hostSkillRoot } : {}),
         chatFetch: this.chatFetch.bind(this),
         hostLlm: this.hostLlm,
         ...(this.fetchFn ? { embedFetch:this.fetchFn } : {}),
@@ -556,6 +567,10 @@ export class EngineHost {
         if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(new URL(configUrl))) throw error
         this.configModule = null
       }
+      const names = join(this.engineRoot, 'src/core/companion-name.js')
+      this.companionNames = existsSync(names) ? await import(pathToFileURL(names).href) : null
+      const resolvedRoot = this.dataRoot || this.configModule?.defaultDataRoot?.()
+      this.customPortraits = resolvedRoot ? createCustomPortraits({ dataRoot: resolvedRoot }) : null
 
       // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
       try {
@@ -615,9 +630,11 @@ export class EngineHost {
     // 否则帧会随记忆增长、每次变化都推一大坨。老引擎没有 view() 就退回 status()。
     const status = typeof this.brain.view === 'function' ? this.brain.view({countsOnly:true}) : this.brain.status()
     const view=publicStatus(status)
+    if (this.companionNames && view.config) view.config.companionName = this.companionNames.companionNameOf(status.config)
     if (view.paintings && typeof this.brain.studio?.drawing==='boolean') view.paintings.drawing=this.brain.studio.drawing
     return { ...view, configRevision:this.configRevision, studio:!!this.brain.studio,
       selfProfileSetup:this.brain.profiles?.setupPending?.(),
+      customPortraits:this.customPortraits?.summary() ?? null,
       auxUsage:this.brain.llm?.auxUsage?.(), skillRevision:this.brain.skillEvolution?.sequence }
   }
 
@@ -642,6 +659,10 @@ export class EngineHost {
       if (apiKey !== undefined && (actor !== 'owner' || typeof apiKey !== 'string')) throw new Error('config')
       if (!['owner', 'authenticated'].includes(actor) || !patch || typeof patch !== 'object' ||
           Array.isArray(patch) || Object.hasOwn(patch, 'privateSessionGroups')) throw new Error('config')
+      if (Object.hasOwn(patch, 'companionName')) {
+        if (actor !== 'owner' || !this.companionNames?.validCompanionName(patch.companionName)) throw new Error('config')
+        patch = { ...patch, companionName: this.companionNames.normalizeCompanionName(patch.companionName) }
+      }
       const { config: live, store, model } = this.brain
       if (!Object.isExtensible(live) || !store || store.isOpen === false ||
           Object.values(Object.getOwnPropertyDescriptors(live)).some(d => !d.configurable || !d.writable)) throw new Error('config')
@@ -666,12 +687,18 @@ export class EngineHost {
         if ((patch.auxJudgeEnabled===true || patch.auxSleepEnabled===true) &&
             !this.brain.auxAvailable({...live,...patch})) throw new Error('invalid-aux')
       }
-      let committed = false, keyChanged = false, releaseModel, resetContinuity
+      let committed = false, keyChanged = false, releaseModel, releasePaint, resetContinuity
       commit(patch, root, (current, next, publish) => {
         // 不能嵌入另一个可随时回滚的事务，文件替换无法跟随外层事务撤销。
         store.exec('BEGIN IMMEDIATE')
         let changed = false
         try {
+          // 先用原名核对档案版本，再一起提交。配置回执仍是审计末条，供重启恢复核验。
+          if (options.applySelf) {
+            if (actor !== 'owner' || !Object.hasOwn(patch, 'companionName') ||
+                this.companionNames.companionNameOf(current) !== this.companionNames.companionNameOf(live)) throw new Error('config')
+            options.applySelf()
+          }
           const receipt = auditConfig(this.brain, actor, patch, current, next)
           resetContinuity=['engineEnabled','stateInjectEnabled','feelEnabled','liveMoodEnabled','workModeEnabled',
             'auditEnabled','quietStart','quietEnd','timezone'].some(k=>original[k]!==next[k])
@@ -680,8 +707,11 @@ export class EngineHost {
           if (Object.hasOwn(patch, 'encryptionEnabled') || original.encryptionEnabled !== next.encryptionEnabled) {
             this.brain.syncSecretEncryption?.(next.encryptionEnabled === true)
           }
-          if (['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageModel','imageApiEndpoint','workModeEnabled']
-            .some(key=>next[key]!==original[key])) this.brain.studio?.invalidateQuotes?.()
+          // 已确认的手动画稿沿用提交时的型号。关闭服务或变更目的地须立即停止旧请求。
+          const revokeService=['engineEnabled','imageEnabled','imageProvider','imageProtocol','imageApiEndpoint']
+            .some(key=>next[key]!==original[key])
+          if (revokeService || next.imageModel!==original.imageModel || next.workModeEnabled!==original.workModeEnabled)
+            releasePaint=this.brain.studio?.invalidateQuotes?.({keepManual:!revokeService,defer:true})
           if (actor === 'owner') this.brain.bindPendingSecrets?.(next,patch)
           if (apiKey?.trim() && next.chatChannel !== 'host') {
             savingKey = true
@@ -704,6 +734,7 @@ export class EngineHost {
         }
       }, this.configModule?.DEFAULT_CONFIG ?? live)
       if (!committed) throw new Error('config')
+      releasePaint?.()
       if (typeof releaseModel === 'function') releaseModel()
       for (const kind of ['Judge','Sleep']) {
         const key='aux'+kind
@@ -717,10 +748,13 @@ export class EngineHost {
           this.brain.interruptAux?.('sleep',false,{requestOnly:true})
         }
       }
-      if (live.engineEnabled===false || ['embedMode','embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k])) {
-        this.brain.interruptEmbedding?.()
+      if ((original.engineEnabled && !live.engineEnabled) || original.embedMode!==live.embedMode ||
+          (live.embedMode==='local' && original.embedLocalModel!==live.embedLocalModel) ||
+          (live.embedMode==='cloud' && ['embedApiEndpoint','embedModel','embedDimensions'].some(k=>original[k]!==live[k]))) {
+        this.brain.interruptEmbedding?.({resumeLocal:original.embedMode!=='local' && live.embedMode==='local'})
       }
       if ((releaseModel && !live.auxJudgeEnabled) || original.workModeEnabled!==live.workModeEnabled ||
+          original.companionName!==live.companionName ||
           ['engineEnabled','feelEnabled','modelJudgeEnabled'].some(k=>original[k] && !live[k])) {
         this.brain.interruptJudge?.()
       }
@@ -728,6 +762,10 @@ export class EngineHost {
       else if (original.sleepEnabled && !live.sleepEnabled) this.brain.interruptSleep?.({alarmOnly:true})
       if (!live.engineEnabled || !live.speakEnabled || live.workModeEnabled) {
         this.brain.interruptSpeak?.({revoked:typeof this.brain.revokeSpeak==='function'})
+      }
+      if (['engineEnabled','workModeEnabled','auditEnabled','museEnabled','companionName','creativeNotesEnabled',
+        'localDrawingEnabled','imageEnabled',...MODEL_SETTINGS].some(k=>original[k]!==live[k])) {
+        this.brain.profiles?.interruptSelfWrite?.()
       }
       if (!live.engineEnabled || !live.creativeNotesEnabled || live.workModeEnabled ||
           MODEL_SETTINGS.some(k=>Object.hasOwn(patch,k))) this.brain.interruptEssay?.()
@@ -742,6 +780,8 @@ export class EngineHost {
       } else if (resetContinuity) {
         this.brain.revokeContinuity?.()
       }
+      if (['engineEnabled','museEnabled','localDrawingEnabled'].some(k=>original[k] && !live[k]) ||
+          (!original.workModeEnabled && live.workModeEnabled)) this.brain.interruptDrawing?.()
       if (['creativeNotesEnabled','localDrawingEnabled','imageEnabled','workModeEnabled','timezone']
         .some(k=>original[k]!==live[k])) this.brain.revokeCreationReferences?.()
       if (live.engineEnabled === false || live.stateInjectEnabled === false) this.brain.turnMemory?.clear()
@@ -825,7 +865,9 @@ export class EngineHost {
     if (!result.ok) return result
     const models=result.models.filter(({id})=>id.length<=100 && id.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(id))
       .map(({id})=>({id}))
-    return models.length ? {ok:true,models} : {ok:false,errorCode:'bad_response'}
+    if (!models.length) return {ok:false,errorCode:'bad_response'}
+    // 只有目录 GET 可以探测 /v1。选择型号时由所有者一起保存路径，不对付费 POST 试错。
+    return result.endpoint===endpoint+'/v1' ? {ok:true,models,useV1:true} : {ok:true,models}
   }
 
   // 模型探测和真实调用使用相同协议。只有自定义渠道才需要读取自定义凭据。

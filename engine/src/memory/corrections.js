@@ -9,17 +9,17 @@ const MEET = /见面|碰头|会合|集合|相约|约好|开会|赴约|(?:馆|站
 const SHORT_DATE = /^(?:是|改成|应该是)?([0-9一二三四五六七八九十两]{1,3})月([0-9一二三四五六七八九十两]{1,3})[日号][。!.！]*$/u
 const RECENT = 30 * 60_000
 
+export function dateNumber(value) {
+  if (/^\d{1,2}$/u.test(value)) return Number(value)
+  const digit = ch => '零一二三四五六七八九'.indexOf(ch === '两' ? '二' : ch)
+  if (value.length === 1 && value !== '十') return digit(value)
+  const match = /^([一二三]?)十([一二三四五六七八九]?)$/u.exec(value)
+  return match ? (match[1] ? digit(match[1]) : 1) * 10 + (match[2] ? digit(match[2]) : 0) : 0
+}
 function validDate(text) {
   const parts = SHORT_DATE.exec(text)
   if (!parts) return false
-  const number = value => {
-    if (/^\d{1,2}$/u.test(value)) return Number(value)
-    const digit = ch => '零一二三四五六七八九'.indexOf(ch === '两' ? '二' : ch)
-    if (value.length === 1 && value !== '十') return digit(value)
-    const match = /^([一二三]?)十([一二三四五六七八九]?)$/u.exec(value)
-    return match ? (match[1] ? digit(match[1]) : 1) * 10 + (match[2] ? digit(match[2]) : 0) : 0
-  }
-  const month = number(parts[1]), day = number(parts[2])
+  const month = dateNumber(parts[1]), day = dateNumber(parts[2])
   return day >= 1 && day <= [0,31,29,31,30,31,30,31,31,30,31,30,31][month]
 }
 const ALIASES = {

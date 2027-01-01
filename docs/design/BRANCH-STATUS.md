@@ -2,7 +2,9 @@
 
 ## 如何选版本
 
-当前预览包版本为 [1.5.0-preview.9](PREVIEW-1.5.0-9.md)。可从 [preview.8 合并提交](https://github.com/dafeiyu1342/lianxi/tree/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742) 或 [preview.7 合并提交](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14) 取回。此前的固定标签为 [v1.5.0-preview.6](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.6)。最初的[提速候选](https://github.com/dafeiyu1342/lianxi/commit/0101eebb66a758bc50dfd72c28dc6bdc02678cba)未包含后续的审查修复。回退可选 [v1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/tree/v1.5.0-preview.5)。仓库市场索引新增固定提交的 preview.9，保留 1.3.0 与 1.2.0。安装时核对包内 `package.json`，不用分支名推断版本。
+当前预览版 [1.6.0-preview.2](PREVIEW-1.6.0-2.md) 基于 [1.6.0-preview.1 的固定提交](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)，沿用数据库格式 9。市场索引固定到 [`df0eedba` 的插件目录](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)，不随分支移动。
+
+上一版 [1.6.0-preview.1](PREVIEW-1.6.0-1.md)，基于 [1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84)。旧版保留原提交。较早版本可从 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9)、[1.5.0-preview.8](https://github.com/dafeiyu1342/lianxi/tree/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742)、[1.5.0-preview.7](https://github.com/dafeiyu1342/lianxi/tree/8520bcc05a9f1c12381b78de1a0e610d081c5c14) 与下方标签取得。
 
 下表为 preview.6 期间的恢复核对，按固定标签列出可复现的源码。每次验证都由对应历史版本创建临时数据，再由候选代码读回。覆盖早期单体快照、新版整份与增量快照、正常停机，以及支持事件回执的版本在最后一份快照之后的提交。
 
@@ -95,4 +97,4 @@
 
 所有列出分支的本地与远端提交一致。原有 11 个功能分支和一个整合分支均可从主线追溯。没有删除分支、工作区或备份。若日后清理，须先重新检查工作区和远端状态，并由所有者逐项确认。
 
-当前预览版（`1.5.0-preview.9`）的数据库格式为 9。白名单共 77 个字段，包含 13 个主模型字段、7 个辅助模型字段、4 个预算字段、38 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场索引继续指向已发布版本。
+发布 `1.5.0-preview.9` 时，数据库格式为 9。白名单共 77 个字段，包含 13 个主模型字段、7 个辅助模型字段、4 个预算字段、38 个其他所有者字段和 15 个常规字段。归档文档里保留各版本当时的数字。市场中的旧版仍使用原固定提交。

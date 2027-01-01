@@ -11,14 +11,16 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { searchWeb, TIMEOUT_MS as WEB_TIMEOUT } from './web.js'
 import { IMAGE_BYTES, IMAGE_MIME, decodeBase64, imageFormat } from './painting-image.js'
-import { PaintError, bounded, paintJson, paintRefused, resultUrl, downloadPainting } from './painting-network.js'
+import { PaintError, bounded, paintJson, paintRefused, paintIssue, paintRejection, resultUrl, downloadPainting } from './painting-network.js'
 
 const IMAGE_ENDPOINT_SUFFIX = '/images/generations'
 export const DASHSCOPE_BASE = 'https://dashscope.aliyuncs.com'
 export const IMAGE_PROTOCOLS = ['openai', 'dashscope']
 
-/** 默认超时（毫秒）：画图慢一些，搜索快一些。API 挂住不回时放弃，不拖住调用方。 */
-export const TIMEOUT_MS = { paint: 60e3, search: WEB_TIMEOUT.search, dashscopeTotal: 120e3, dashscopeStep: 15e3 }
+// 提交、查询和取图共用总时限。单次查询和下载另有限时，不能借轮询续期。
+const PAINT_MS=5*60_000
+export const TIMEOUT_MS = { paint: PAINT_MS, search: WEB_TIMEOUT.search, dashscopeTotal: PAINT_MS,
+  dashscopeStep: 60_000, imageDownload: 90_000 }
 
 /** 协议名规整：不认识的按 openai（旧配置没有这个字段）。 */
 export function normalizeProtocol(p) {
@@ -26,7 +28,8 @@ export function normalizeProtocol(p) {
 }
 
 const delay = (ms, max) => Number.isFinite(ms) && ms>0 ? Math.min(ms,max) : max
-const badImage = noFallback => new PaintError('画图服务未返回有效图片','image-unavailable',noFallback)
+const badImage = (noFallback,issue='bad_response') => new PaintError('画图服务未返回有效图片','image-unavailable',noFallback,issue)
+const unsuccessful = code => code!=null && ![0,200,'0','200','success','OK'].includes(code)
 const submitPath = '/api/v1/services/aigc/text2image/image-synthesis'
 
 function sizeOf(size, dash) {
@@ -45,6 +48,10 @@ export function imageServiceBase(raw,protocol) {
   const url=URL.parse(address)
   if (!url || url.username || url.password) return null
   const root=url.pathname.replace(/\/+$/u,'')
+  // 目录、聊天和另一套生成接口不是绘图根地址，不能在它们后面再拼付费路径。
+  if (/\/(?:v\d+\/models|chat\/completions|responses)$/iu.test(root) ||
+      /\/api\/v1\/services\/aigc\/(?:multimodal-generation|image-generation)\/generation$/iu.test(root) ||
+      (dash ? root.endsWith('/compatible-mode/v1') || root.endsWith(IMAGE_ENDPOINT_SUFFIX) : root.endsWith(submitPath))) return null
   const suffix=dash ? submitPath : IMAGE_ENDPOINT_SUFFIX
   const base=root.endsWith(suffix) ? root.slice(0,-suffix.length) : dash ? root.replace(/\/api\/v1$/u,'') : root
   return url.origin+base
@@ -53,7 +60,7 @@ export function imageServiceBase(raw,protocol) {
 async function resultImage(value, cfg, opts, signal) {
   const url=resultUrl(value,cfg.apiKey)
   if (!cfg.dash && !opts.download) return {url:url.href}
-  const result=await bounded(signal,WEB_TIMEOUT.image,sub=>downloadPainting(url,cfg.apiKey,opts,sub))
+  const result=await bounded(signal,TIMEOUT_MS.imageDownload,sub=>downloadPainting(url,cfg.apiKey,opts,sub))
   signal.throwIfAborted()
   if (result) return result
   // 仅公网已核验且下载暂时不可用时才保留链接。格式伪造、超限、取消、私网等均直接拒绝。
@@ -63,23 +70,25 @@ async function resultImage(value, cfg, opts, signal) {
 // 上游已受理。查询或取图中断不代表绘制失败，重提之前必须先核对计费记录。
 function uncertain(error) {
   if (error instanceof PaintError && error.code!=='failed') throw error
-  throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown',error?.noFallback)
+  throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown',error?.noFallback,error?.issue)
 }
 
 async function paintOpenAI(cfg,prompt,opts,signal) {
-  const data=await paintJson(opts.fetchFn || fetch,cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
+  const data=await cfg.request(cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
     method:'POST',
     headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
     body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
   },signal,'画图 API 返回',Math.ceil(IMAGE_BYTES/3)*4+128*1024)
-  if (data.code!=null && ![0,200,'0','200','success','OK'].includes(data.code)) {
-    throw badImage(paintRefused(data) || [401,403,'401','403'].includes(data.code))
+  if (data.error) throw paintRejection('画图服务返回异常',data)
+  if (unsuccessful(data.code)) {
+    const status=Number(data.code)
+    throw badImage(paintRefused(data) || [401,403,451].includes(status),paintIssue(data))
   }
   const items=data.data ?? data.images
   const item=Array.isArray(items) && items[0]
-  if (item?.error) throw new PaintError('画图服务返回异常','failed',paintRefused(item))
-  if (!item || typeof item!=='object' || item.code || paintRefused(item)) {
-    throw badImage(paintRefused(data) || paintRefused(data.output) || paintRefused(item))
+  if (item?.error) throw paintRejection('画图服务返回异常',item)
+  if (!item || typeof item!=='object' || unsuccessful(item.code) || paintRefused(item)) {
+    throw badImage(paintRefused(data) || paintRefused(data.output) || paintRefused(item),paintIssue(item) || paintIssue(data.output))
   }
   const raw=item.b64_json ?? item.b64 ?? item.base64 ?? (typeof item.url==='string' && item.url.startsWith('data:') ? item.url : null)
   if (raw!=null) {
@@ -94,18 +103,33 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
   return resultImage(item.url,cfg,opts,signal).catch(uncertain)
 }
 
-function taskStatus(output) {
-  const status=output.task_status
-  if (status==='FAILED') throw new PaintError('通义万相任务 FAILED','failed',paintRefused(output))
+function taskStatus(data,id) {
+  const {output}=data
+  if (id && output?.task_id!=null && output.task_id!==id) {
+    throw new PaintError('通义万相任务信息无效','unknown',paintRefused(data),paintIssue(data))
+  }
+  const status=output?.task_status
+  // 有些服务同时返回顶层错误码和任务终态，取消和明确拒绝不能变成允许补画的普通失败。
   if (status==='CANCELED' || status==='CANCELLED') throw new PaintError('通义万相任务 CANCELED','cancelled')
+  if (status==='FAILED') {
+    const reason=paintRefused(data) || !paintIssue(output) ? data : output
+    throw paintRejection('通义万相任务 FAILED',reason)
+  }
+  if (data.error || unsuccessful(data.code) || output?.error) {
+    const error=paintRejection(id?'通义万相查询失败':'通义万相提交失败',output?.error && !paintRefused(data) ? output : data)
+    if (id) uncertain(error)
+    throw error
+  }
+  if (!id && status==null) return
   if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN','unknown')
   return status
 }
 
 async function paintDashscope(cfg,prompt,opts,signal) {
-  const {fetchFn=fetch}=opts
-  const step=(url,init,label)=>bounded(signal,delay(opts.stepTimeoutMs,TIMEOUT_MS.dashscopeStep),
-    sub=>paintJson(fetchFn,url,init,sub,label))
+  const step=(url,init,label)=>{
+    const limit=init.method==='POST' ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.dashscopeStep
+    return bounded(signal,delay(opts.stepTimeoutMs,limit),sub=>cfg.request(url,init,sub,label))
+  }
   const auth={authorization:'Bearer '+cfg.apiKey}
   const submit=cfg.baseUrl+submitPath
   const data=await step(submit,{
@@ -113,27 +137,35 @@ async function paintDashscope(cfg,prompt,opts,signal) {
     body:JSON.stringify({model:cfg.model,input:{prompt},parameters:{size:cfg.size,n:1}}),
   },'通义万相提交失败')
   const id=data.output?.task_id
-  if (data.code || data.output?.error) throw new PaintError('通义万相提交失败','failed',paintRefused(data)||paintRefused(data.output))
-  if (data.output?.task_status!=null) taskStatus(data.output)
+  taskStatus(data)
   if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id','unknown')
   const poll=new URL(submit)
   poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
   const pause=opts.pollMs===0 ? 1 : delay(opts.pollMs ?? 2000,30_000)
+  const sleep=()=>opts.sleep ? opts.sleep(pause,signal) : wait(pause,undefined,{signal})
+  let retried=false
   for (let i=0;i<300;i++) {
     signal.throwIfAborted()
-    const body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败').catch(uncertain)
-    const output=body.output
-    if (body.code || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效','unknown',paintRefused(body))
-    const status=taskStatus(output)
+    let body
+    try {
+      body=await step(poll.href,{method:'GET',headers:auth},'通义万相查询失败')
+    } catch (error) {
+      // 已有任务号才允许补查一次。和原轮询共用截止时间，不重投绘制。
+      if (!error.retryPoll || retried) uncertain(error)
+      retried=true
+      await sleep()
+      continue
+    }
+    const status=taskStatus(body,id)
     if (status==='SUCCEEDED') {
-      const first=Array.isArray(output.results) && output.results.find(item=>item && !item.code && !item.error &&
+      const output=body.output
+      const first=Array.isArray(output.results) && output.results.find(item=>item && !unsuccessful(item.code) && !item.error && !paintRefused(item) &&
         typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
       if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable',
         Array.isArray(output.results) && output.results.some(paintRefused))
       return resultImage(first.url,cfg,opts,signal).catch(uncertain)
     }
-    if (opts.sleep) await opts.sleep(pause,signal)
-    else await wait(pause,undefined,{signal})
+    await sleep()
   }
   throw new PaintError('通义万相等太久了','timeout')
 }
@@ -143,14 +175,17 @@ export async function paint(cfg,prompt,opts={}) {
   const dash=normalizeProtocol(cfg?.protocol)==='dashscope'
   const baseUrl=imageServiceBase(cfg?.baseUrl ?? '',cfg?.protocol)
   if (![cfg?.model,cfg?.apiKey].every(v=>typeof v==='string' && v.trim()) || (!baseUrl && !cfg.baseUrl)) return null
+  const progress={}
+  const request=(url,init,signal,label,limit)=>paintJson(opts.fetchFn ?? fetch,url,init,signal,label,limit,progress)
   function report(error) {
-    try { opts.onError?.(error.message,error.code,error.noFallback) } catch { /* 诊断失败不能触发重投 */ }
+    if (error.code==='timeout' && progress.pendingRefusal) error=new PaintError(error.message,'timeout',true,progress.pendingRefusal)
+    try { opts.onError?.(error.message,error.code,error.noFallback,error.issue) } catch { /* 诊断失败不能触发重投 */ }
   }
   try {
-    if (!baseUrl) throw new PaintError('画图服务地址无效','failed',true)
+    if (!baseUrl) throw new PaintError('画图服务地址无效','failed',true,'endpoint')
     if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') ||
         !prompt.isWellFormed()) throw new PaintError('画图提示词无效','failed',true)
-    const options={...cfg,baseUrl,dash,size:sizeOf(opts.size ?? cfg.size,dash)}
+    const options={...cfg,baseUrl,dash,request,size:sizeOf(opts.size ?? cfg.size,dash)}
     const limit=dash ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.paint
     const text=prompt.slice(0,dash?800:4000).replace(/[\ud800-\udbff]$/u,'')
     const result=await bounded(opts.signal,delay(opts.timeoutMs,limit),signal=>

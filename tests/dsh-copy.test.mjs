@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -140,6 +140,21 @@ test('原版试装先核对真实 DSH 和运行时，校验不会安装或改动
     assert.equal(check.status,0,check.stderr)
     assert.ok(check.stdout.includes(pkg.version))
     assert.ok(check.stdout.includes(process.version))
+    const {source}=workspace(t)
+    mkdirSync(source)
+    for (const command of ['bash','dirname','realpath','env']) {
+      const found=spawnSync('bash',['-c','type -P '+command],{encoding:'utf8'})
+      assert.equal(found.status,0)
+      symlinkSync(found.stdout.trim(),join(source,command))
+    }
+    symlinkSync(process.execPath,join(source,'node'))
+    const panel=join(source,'panel.tgz')
+    writeFileSync(panel,'not an installer')
+    const trial=spawnSync('bash',[join(root,'integrations/dsh/preview.sh'),'--stock','--check',panel,installed],
+      {encoding:'utf8',env:{...process.env,PATH:source}})
+    assert.equal(trial.status,127)
+    assert.match(trial.stderr,/pnpm.*PATH/)
+    assert.doesNotMatch(trial.stdout,/本次预览目录/)
   }
   assert.deepEqual([loop,compact].map(name=>hash(entry(installed,name))),before)
 })

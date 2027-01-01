@@ -282,7 +282,7 @@ test('画室只列鲢汐确认来源的画稿。本子的画稿可置顶、标�
   assert.deepEqual(f.requestsFor('notes.update').map(row=>row.body.patch),[{pinned:true},{favorite:true}])
   assert.equal(f.notebook.read(original.id).text,original.text)
   await f.tab('draw')
-  assert.deepEqual(f.requests.at(-1).body,{action:'drafts.list'})
+  assert.deepEqual(f.requests.at(-1).body,{action:'drafts.list',page:1})
   assert.ok(f.find('studio-id',original.id))
   assert.equal(f.find('studio-id','n2'),undefined)
   await f.tab('notes'); await f.select(original.id)
@@ -646,6 +646,19 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   assert.equal(f.find('studio-id',draft.id),undefined)
 })
 
+for (const locale of ['zh','en']) test('画室只在当前任务提示等待时限，重开后的画稿仍显示短状态 '+locale, async t=>{
+  const f=fixture(t,{locale})
+  const draft=f.jot('云朵')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
+  await f.use('review')
+  await f.use('close'); await f.tab('draw')
+  assert.match(text(f.find('studio-job','running')),locale==='zh'?/5 分钟.*请勿重复提交/:/5 minutes.*Do not resubmit/)
+  const card=text(f.find('studio-id',draft.id))
+  assert.match(card,locale==='zh'?/绘制中/:/Drawing/)
+  assert.doesNotMatch(card,/5 分钟|5 minutes/)
+  assert.equal(f.requestsFor('paint.start').length,1)
+})
+
 test('提交后失去响应只查进度，收起时停轮询，完成后不能因重新打开而再绘', async t => {
   const f = fixture(t)
   const draft=f.jot('云朵')
@@ -776,7 +789,7 @@ test('无所有者配置元数据时仅保留普通设置，不加载模型和�
 })
 
 test('英文界面与画图协议、私聊记事开关可用，禁止访问时收回当前内容', async t => {
-  const f = fixture(t,{locale:'en'})
+  const f = fixture(t,{locale:'en',configReply:(req,config)=>Response.json({ok:true,config,secret:{configured:false},configRevision:1})})
   for (const key of Object.keys(f.dict.zh).filter(key => key.startsWith('studio.'))) {
     assert.ok(f.dict.en[key],key)
   }
@@ -1033,6 +1046,41 @@ test('结果未知的重试核对一次风险，取消不发；旧确认不能�
   assert.equal(f.paints.length,1)
 })
 
+test('外部绘图可能已完成而本地存储失败，重新提交前核对费用，取消不重发',async t=>{
+  const f=fixture(t)
+  const draft=f.jot()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  await f.use('review')
+  f.paints[0].options.onError('', 'storage')
+  f.paints[0].resolve(null)
+  await settle();await f.tick()
+  assert.ok(f.find('studio-job','failed') || f.find('studio-job','unknown'))
+  await f.use('review')
+  assert.equal(f.paints.length,1)
+  assert.match(text(f.find('dialog','confirm')),/重复计费/)
+  await f.confirm(false)
+  assert.equal(f.requestsFor('paint.start').length,1)
+})
+
+test('画室只展示受控失败分类，不回显服务原文，不把上一幅画的建议留给下一幅',async t=>{
+  const f=fixture(t)
+  await f.page('vault')
+  let issue='quota'
+  f.intercept(req=>req.body.action==='drafts.list'&&{ok:true,total:0,items:[],latest:{
+    requestId:'art-receipt',state:'failed',reason:'failed',issue,message:'RAW_PROVIDER',
+  }})
+  await f.tab('draw')
+  for(const [kind,detail] of [['quota',/余额/],['access',/权限/],['auth',/密钥/],['policy',/内容/],['size',/尺寸/],['download',/下载/]]){
+    issue=kind
+    await f.use('refresh')
+    assert.match(text(f.find('studio-job','failed')),detail)
+    assert.doesNotMatch(f.read(),/RAW_PROVIDER/)
+  }
+  issue='RAW_ISSUE'
+  await f.use('refresh')
+  assert.doesNotMatch(f.read(),/RAW_ISSUE|RAW_PROVIDER/)
+})
+
 test('私聊直接出图无需先有画稿，画室可跟进并查看作品，刷新不重发',async t=>{
   const f=fixture(t)
   const done=f.paintDirect()
@@ -1149,7 +1197,7 @@ test('检索断线后保留原查询和刷新入口，不触发付费操作',asy
   assert.match(f.read(),/连接中断/)
   f.intercept(null)
   await f.use('refresh')
-  assert.deepEqual(f.requests.at(-1).body,{action:'paintings.list',q:'月光'})
+  assert.deepEqual(f.requests.at(-1).body,{action:'paintings.list',q:'月光',page:1})
   assert.ok(f.find('studio-id',id))
   assert.equal(f.paints.length,0)
 })
@@ -1166,4 +1214,97 @@ test('同编号但指向另一份画稿的回执不能接管本次批准或显�
   assert.equal(f.action('inspect'),undefined)
   assert.equal(f.requestsFor('paint.start').length,1)
   assert.equal(f.requestsFor('paintings.get').length,0)
+})
+
+test('本子默认只接收一页，翻页不会累积；详情返回保留页码，全文搜索重置到首屏',async t=>{
+  const f=fixture(t)
+  for(let i=1;i<=15;i++) f.jot('我记下了第'+i+'次潮汐。'+'云'.repeat(84)+(i===1?'湾底的旧灯':'落日'),undefined,'note')
+  await f.page('vault')
+  await f.tab('notes')
+  assert.equal(f.requestsFor('notes.list')[0].body.page,1)
+  const shown=()=>f.nodes().filter(n=>n.props['data-lianxi-studio-id']).map(n=>n.props['data-lianxi-studio-id'])
+  assert.deepEqual(shown(),['n15','n14','n13','n12','n11','n10'])
+  assert.ok(f.action('prevPage').props.disabled)
+  await f.use('nextPage')
+  assert.deepEqual(shown(),['n9','n8','n7','n6','n5','n4'])
+  await f.select('n7')
+  await f.use('back')
+  assert.equal(f.requestsFor('notes.list').at(-1).body.page,2)
+  assert.equal(shown()[0],'n9')
+  await f.change('q','湾底的旧灯')
+  f.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault:noop})
+  await f.flush()
+  assert.equal(f.requestsFor('notes.list').at(-1).body.page,1)
+  assert.deepEqual(shown(),['n1'])
+  assert.doesNotMatch(f.read(),/湾底的旧灯/)
+  await f.use('resetSearch')
+  assert.equal(shown()[0],'n15')
+  await f.use('nextPage');await f.use('nextPage')
+  assert.deepEqual(shown(),['n3','n2','n1'])
+  assert.equal(f.action('nextPage').props.disabled,true)
+  await f.use('prevPage')
+  assert.equal(shown()[0],'n9')
+})
+
+test('画册只加载本页八张，跨页按画意搜索，手稿与旧资料分开',async t=>{
+  const f=fixture(t)
+  for(let i=1;i<=11;i++) {
+    assert.ok(f.local('月影 '+i,i===1?'蓝色桥洞':'明月映在江心。').ok)
+    f.jot(i===2?'画稿中的银杏叶':'落叶 '+i)
+  }
+  await f.page('vault');await f.tab('gallery')
+  const shown=()=>f.nodes().filter(n=>n.props['data-lianxi-studio-id']).map(n=>n.props['data-lianxi-studio-id'])
+  assert.equal(shown().length,8)
+  await f.use('nextPage')
+  assert.deepEqual(shown(),['p3','p2','p1'])
+  await f.use('prevPage')
+  const search=async q=>{
+    await f.change('q',q)
+    f.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault:noop})
+    await f.flush()
+  }
+  await search('蓝色桥洞')
+  assert.deepEqual(shown(),['p1'])
+  await f.tab('draw')
+  assert.equal(shown().length,6)
+  await search('银杏叶')
+  assert.deepEqual(shown(),['n2'])
+  assert.equal(f.paints.length,0)
+  assert.ok(f.requests.every(r=>!r.url.includes('银杏')&&!r.url.includes('蓝色')))
+})
+
+test('预览只返回最新的两份原创摘要，置顶、手记、画稿和导入资料不能挤掉新作品',t=>{
+  const f=fixture(t)
+  const first=f.jot('我在读一本很长的小说。',undefined,'note')
+  const recent=f.jot('我在码头画了一条船。'+'风'.repeat(100)+'正文末行',undefined,'note')
+  assert.ok(f.submit({action:'notes.update',id:first.id,expectedVersion:first.version,patch:{pinned:true}}).ok)
+  f.jot('画稿原文不会加入随笔预览')
+  f.notebook.write('后来的主人手记')
+  assert.ok(f.local('旧月','旧画').ok)
+  assert.ok(f.local('新月','远处的船灯').ok)
+  assert.ok(f.paintings.add({prompt:'导入素材',b64:samplePng,imported:true,requestId:'fixture-import-only'}))
+  const result=f.submit({action:'preview'})
+  assert.equal(result.note.id,recent.id)
+  assert.equal(result.painting.title,'新月')
+  assert.equal(result.note.preview.length,80)
+  assert.doesNotMatch(JSON.stringify(result),/主人手记|画稿原文|导入素材|正文末行|旧月|"text"|"b64"|"prompt"|"description"/)
+  assert.equal(f.submit({action:'preview',q:'额外参数'}).reason,'invalid')
+  assert.equal(f.paints.length,0)
+})
+
+test('目录分页拒绝非法页，末页删空后夹到最后的有效页面',t=>{
+  const f=fixture(t)
+  for(const page of [null,'1',-1,0,1.1,NaN,2**54,true]) {
+    for(const action of ['notes.list','paintings.list','materials.list','drafts.list']) {
+      assert.equal(f.submit({action,page}).reason,'invalid')
+    }
+  }
+  for(let i=0;i<7;i++)f.jot('第'+i+'幅素描')
+  assert.equal(f.submit({action:'notes.list'}).items.length,7)
+  const result=f.submit({action:'notes.list',page:200})
+  assert.deepEqual([result.count,result.page,result.pages,result.items.length],[7,2,2,1])
+  const [last]=result.items
+  assert.ok(f.submit({action:'notes.remove',id:last.id,expectedVersion:last.version}).ok)
+  const after=f.submit({action:'notes.list',page:2})
+  assert.deepEqual([after.page,after.pages,after.items.length],[1,1,6])
 })

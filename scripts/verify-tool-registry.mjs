@@ -75,7 +75,9 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
     const seq = agent.session.seq
     if (name) {
       const code = 'inspect(await tools.' + name + '(' + JSON.stringify(args) + '))'
-      toolPlans.set(agent.id, [ptc && !nativeCall ? {name:'run_code',args:{code,description:'Verify synthetic panel tool call'}} : {name,args}])
+      const outer={code,description:'Verify synthetic panel tool call'}
+      if (name==='lianxi_paint') outer.timeoutMs=390000
+      toolPlans.set(agent.id, [ptc && !nativeCall ? {name:'run_code',args:outer} : {name,args}])
     }
     agent.followup({id:'case-'+offset,role:'user',source:{kind:'user'},content:[{type:'text',text:'Synthetic tool check'}]})
     await agent.whenIdle()
@@ -95,7 +97,10 @@ export async function verifyTools({ctx,cordis,makeFixture,dataRoot,calls,toolPla
         assert.match(sdk,/query: string/u)
         assert.match(sdk,/limit\?: 1 \| 2 \| 3 \| 4 \| 5/u)
       }
-      if (expected.includes('lianxi_paint')) assert.match(sdk,/prompt: string/u)
+      if (expected.includes('lianxi_paint')) {
+        assert.match(sdk,/prompt: string/u)
+        assert.match(sdk,/run_code.{0,80}timeoutMs.{0,12}390000/u)
+      }
     } else {
       assert.deepEqual(names,expected)
       if (expected.includes('lianxi_paint')) {

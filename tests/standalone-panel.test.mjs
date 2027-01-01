@@ -332,6 +332,22 @@ test('独立包入口：无兄弟目录时自动定位内嵌引擎，用临时�
         },
       }
 
+      // 登记中断后，宿主只能回收已经登记过的资源。原目录应能直接重载。
+      const interruptedCatalog = { ...ctx, on(type, fn) {
+        if (type === 'llm/models-updated') throw Error('catalog interrupted')
+        return ctx.on(type, fn)
+      } }
+      await assert.rejects(mod.apply(interruptedCatalog, config), /catalog interrupted/)
+      for (const release of cleanups.splice(0).reverse()) await release()
+      assert.equal(listeners['llm/adapters-updated'].length, 0)
+      const interrupted = { ...ctx, webServer: { register(route) {
+        if (route.path === mod.API_BASE + '/studio') throw Error('registration interrupted')
+        return ctx.webServer.register(route)
+      } } }
+      await assert.rejects(mod.apply(interrupted, config), /registration interrupted/)
+      for (const release of cleanups.splice(0).reverse()) await release()
+      assert.equal(routes.size, 0)
+      assert.equal(sections.length, 0)
       try {
         await mod.apply(ctx, config)
         assert.deepEqual(warnings, [], '独立包加载内嵌引擎不应产生告警: ' + warnings.join('; '))

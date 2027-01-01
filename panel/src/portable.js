@@ -12,7 +12,8 @@ const listedTime=at=>new Date(at).toISOString().slice(0,19).replace('T',' ')+' U
 const profileLabel=row=>[names[row.kind],row.project,row.field,row.value].filter(s=>s!==null).join(' · ')
 const escape=text=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
-function keepsake(records) {
+function keepsake(records, companionName = '鲢汐') {
+  const who = escape(String(companionName || '鲢汐').trim() || '鲢汐')
   const cards=records.map(row=>{
     if (row.type==='profile') {
       const name=row.kind==='project' ? row.project : names[row.kind]
@@ -21,18 +22,18 @@ function keepsake(records) {
     const date=printDate(row.at)+' UTC'
     if (row.type==='note') return '<article><small>'+escape(row.book)+' · '+date+'</small><h2>'+escape(row.title)+
       '</h2><p>'+escape(row.text)+'</p></article>'
-    return '<figure><img alt="鲢汐的画作" src="data:image/png;base64,'+row.png+'"><figcaption>画作 · '+date+'</figcaption></figure>'
+    return '<figure><img alt="'+who+'的画作" src="data:image/png;base64,'+row.png+'"><figcaption>画作 · '+date+'</figcaption></figure>'
   })
   return Buffer.from('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'+
-    '<title>鲢汐 · 私人留念</title><style>'+
+    '<title>'+who+' · 私人留念</title><style>'+
     '*{box-sizing:border-box}body{margin:auto;padding:clamp(20px,6vw,64px);max-width:840px;color:#15213a;background:white;font:17px/1.85 system-ui;overflow-wrap:anywhere}'+
     'header,article,figure{margin:0 0 2em;padding-bottom:1.5em;border-bottom:1px solid #d9e3f2}header{border-color:#4066a5}'+
     'h1,h2{font-family:serif;line-height:1.35;margin:.25em 0}h1{font-size:clamp(32px,8vw,56px);letter-spacing:.06em}'+
     'small,figcaption{color:#31598d;font-size:14px}p{white-space:pre-wrap;margin:.6em 0 0}img{display:block;max-width:100%;height:auto;margin:auto auto .7em}'+
     'figure{break-inside:avoid}h2{break-after:avoid}@media screen and (prefers-reduced-motion:no-preference){body{animation:appear .24s ease-out}@keyframes appear{from{opacity:0;transform:translateY(4px)}}}'+
-    '</style><body><header><small>LIANXI · 私人留念</small><h1>鲢汐</h1>珍藏 '+cards.length+' 件</header>'+
+    '</style><body><header><small>LIANXI · 私人留念</small><h1>'+who+'</h1>珍藏 '+cards.length+' 件</header>'+
     '<main>'+cards.join('')+'</main></body></html>')
 }
 
@@ -127,7 +128,7 @@ export function portableAction(engine,owner,sendJson) {
         if (keys.some(key=>!current.entries.has(key))) return fail(409,'stale')
       }
       if (listing) return sendJson(res,200,{ok:true,items,excluded:total-items.length})
-      const file=body.format==='transfer' ? encodeTransfer(records) : keepsake(records)
+      const file=body.format==='transfer' ? encodeTransfer(records) : keepsake(records, brain.companionName?.() || brain.config?.companionName)
       if (file.length>MAX_TRANSFER_BYTES) return fail(413,'too-large')
       const [name,mime]=formats[body.format]
       res.writeHead(200,{'content-type':mime+'; charset=utf-8','content-length':file.length,

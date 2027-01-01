@@ -9,6 +9,7 @@ import { crc32 } from 'node:zlib'
 import { paint } from '../src/core/tools.js'
 import { IMAGE_BYTES } from '../src/core/painting-image.js'
 import { downloadPainting } from '../src/core/painting-network.js'
+import { setImmediate as flush } from 'node:timers/promises'
 import { publicLookup } from '../src/core/_fake-web.js'
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -33,7 +34,7 @@ const task=(task_status='PENDING',extra={})=>json({output:{task_id:'example_1',t
 async function draw(fetchFn,opts={},cfg=service) {
   const errors=[]
   const result=await paint(cfg,'合成场景',{fetchFn,lookup:publicLookup,
-    onError:(message,code)=>errors.push({message,code}),...opts})
+    onError:(message,code,noFallback,issue)=>errors.push({message,code,noFallback,issue}),...opts})
   return {result,errors}
 }
 function denied({result,errors},code) {
@@ -42,6 +43,148 @@ function denied({result,errors},code) {
   if (code) assert.equal(errors[0].code,code)
   assert.doesNotMatch(JSON.stringify(errors),/credential|example\.test|synthetic-private|<html>|Bearer|[?&]signature=/i)
 }
+
+test('同步出图可等近五分钟，仍只提交一次。到时停止，迟到结果不再入册',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const late of [false,true]) {
+    const gate=Promise.withResolvers()
+    let signal,posts=0
+    const pending=draw(async(_,init)=>{signal=init.signal;posts++;return gate.promise})
+    await flush()
+    t.mock.timers.tick(299999)
+    await flush()
+    assert.equal(signal.aborted,false)
+    if (late) t.mock.timers.tick(1)
+    gate.resolve(json({data:[{b64_json:png}]}))
+    const response=await pending
+    if (late) denied(response,'timeout')
+    else assert.equal(response.result.b64,png)
+    assert.equal(posts,1)
+  }
+})
+
+test('万相的长排队、慢查询和原图下载共用五分钟，不重置总时限',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const late of [false,true]) {
+    const requests=[],gates=Array.from({length:3},()=>Promise.withResolvers())
+    const pause=Promise.withResolvers()
+    const pending=draw(async(url,init)=>{
+      requests.push({url,method:init.method,signal:init.signal})
+      if (requests.length===1) return gates[0].promise
+      if (requests.length===2) return task('RUNNING')
+      return gates[requests.length-2].promise
+    },{sleep:()=>pause.promise},dash)
+    await flush()
+    t.mock.timers.tick(70000)
+    assert.equal(requests[0].signal.aborted,false)
+    gates[0].resolve(task())
+    await flush()
+    t.mock.timers.tick(119000)
+    pause.resolve()
+    await flush()
+    t.mock.timers.tick(50000)
+    assert.equal(requests[2].signal.aborted,false)
+    gates[1].resolve(task('SUCCEEDED',{results:[{url:cdn}]}))
+    await flush()
+    t.mock.timers.tick(60999)
+    assert.equal(requests[3].signal.aborted,false)
+    if(late) t.mock.timers.tick(1)
+    gates[2].resolve(pngResponse())
+    const response=await pending
+    if(late) denied(response,'timeout')
+    else assert.equal(response.result.b64,png)
+    assert.deepEqual(requests.map(r=>r.method),['POST','GET','GET','GET'])
+    assert.equal(requests[1].url,requests[2].url)
+  }
+})
+
+test('延长绘图时限不妨碍中途取消和调用者给定的短时限',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  const pending=draw(never,{signal:controller.signal})
+  t.mock.timers.tick(180000)
+  controller.abort()
+  denied(await pending,'cancelled')
+  const short=draw(never,{timeoutMs:22})
+  t.mock.timers.tick(22)
+  denied(await short,'timeout')
+})
+
+test('拒绝状态已返回但正文卡住时不补画，其他并发请求仍可独立处理',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const status of [400,403,422]) {
+    const stalled=()=>new Response(new ReadableStream({start(c){
+      c.enqueue(new TextEncoder().encode('synthetic-private'))
+    }}),{status})
+    const http=draw(stalled)
+    const submit=draw(stalled,{},dash)
+    const poll=draw(async(_,init)=>init.method==='POST'?task():stalled(),{},dash)
+    const noResponse=draw(never)
+    await flush()
+    t.mock.timers.tick(60000)
+    await flush()
+    t.mock.timers.tick(240000)
+    for (const reply of await Promise.all([http,submit,poll])) {
+      denied(reply,'timeout')
+      assert.equal(reply.errors[0].noFallback,true)
+      assert.equal(reply.errors[0].issue,status===403?'access':'invalid_request')
+    }
+    assert.equal((await noResponse).errors[0].noFallback,false)
+    const verified=await draw(()=>json({error:{code:'insufficient_quota'}},{status}))
+    assert.equal(verified.errors[0].issue,'quota')
+    assert.equal(verified.errors[0].noFallback,false)
+  }
+})
+
+test('网关、参数和额度的双层错误分类只信明确的错误字段，不泄漏原文',async()=>{
+  for (const [status,error,kind,issue,blocked] of [
+    [200,{type:'invalid_request_error',param:'size'},'failed','size',true],
+    [400,{type:'invalid_request_error',param:'size'},'failed','size',true],
+    [200,{type:'invalid_request_error',param:'prompt'},'failed','invalid_request',true],
+    [200,{type:'invalid_request_error',code:'insufficient_quota',param:'size'},'failed','quota',false],
+    [500,{code:'gateway_timeout'},'unknown','timeout',false],
+    [500,{code:504},'unknown','timeout',false],
+    [500,{code:401},'failed','auth',true],
+    [500,{code:504,message:'permission denied'},'failed','access',true],
+    [500,{code:'model_not_found'},'failed','model',false],
+    [500,{message:'job 504'},'failed','upstream',false],
+  ]) {
+    const response=await draw(()=>json({error,request_id:'synthetic-private'},{status}))
+    denied(response,kind)
+    assert.equal(response.errors[0].issue,issue)
+    assert.equal(response.errors[0].noFallback,blocked)
+  }
+})
+
+test('万相只采用匹配任务的终态，保留拒绝和额度分类',async()=>{
+  for (const [task_id,task_status,code,kind,issue,blocked] of [
+    ['unrelated','CANCELED','TaskCanceled','unknown',undefined,false],
+    ['example_1','CANCELLED','TaskCanceled','cancelled',undefined,false],
+    ['example_1','FAILED','DataInspectionFailed','failed','policy',true],
+    ['example_1','FAILED','InsufficientQuota','failed','quota',false],
+  ]) {
+    const calls=[]
+    const response=await draw((url,init)=>{
+      calls.push(init.method)
+      return init.method==='POST' ? task() : json({code:'TaskError',output:{task_id,task_status,code}})
+    },{},dash)
+    denied(response,kind)
+    assert.equal(response.errors[0].issue,issue)
+    assert.equal(response.errors[0].noFallback,blocked)
+    assert.deepEqual(calls,['POST','GET'])
+  }
+})
+
+test('兼容接口把网关错误嵌套在正常响应中时保留未知状态，明确拒绝优先',async()=>{
+  for (const code of [408,'502',504,'520',522,'524']) {
+    const response=await draw(()=>json({error:{code}}))
+    denied(response,'unknown')
+    assert.equal(response.errors[0].issue,[408,504,524].includes(+code)?'timeout':'upstream')
+    const rejected=await draw(()=>json({error:{code,message:'permission denied'}}))
+    denied(rejected,'failed')
+    assert.equal(rejected.errors[0].noFallback,true)
+  }
+})
 
 test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整，原地址不重复追加',async()=>{
   for (const [ext,b64] of Object.entries(samples)) {
@@ -59,6 +202,45 @@ test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整�
   }
   const {result}=await draw(async()=>json({images:[{base64:'data:image/png;base64,'+png}]}))
   assert.deepEqual(result,{b64:png,ext:'png'})
+})
+
+test('网关的显式成功码不会误杀真图片，拒绝与无效结果仍然优先',async()=>{
+  for (const code of ['0','200',200,'OK']) {
+    const {result}=await draw(async()=>json({code,data:[{code,b64_json:png}]}))
+    assert.deepEqual(result,{b64:png,ext:'png'})
+    denied(await draw(async()=>json({code,data:[{code,b64_json:png,error:'rejected'}]})))
+    denied(await draw(async()=>json({code,data:[{code,b64_json:'bad'}]})))
+  }
+  denied(await draw(async()=>json({code:'ERR',data:[{code:200,b64_json:png}]})))
+})
+
+test('万相任务查询遇短时网关错误仅再查一次原任务，绝不再发 POST',async()=>{
+  for (const status of [429,502,504]) {
+    const calls=[]
+    const {result}=await draw(async(url,init)=>{
+      calls.push([url,init.method])
+      if (calls.length===1) return task()
+      if (calls.length===2) return new Response(null,{status})
+      if (calls.length===3) return task('SUCCEEDED',{results:[{url:cdn,code:'0'}]})
+      return pngResponse()
+    },{sleep:async()=>{}},dash)
+    assert.deepEqual(calls.map(c=>c[1]),['POST','GET','GET','GET'])
+    assert.equal(calls[1][0],calls[2][0])
+    assert.equal(result?.b64,png)
+  }
+  for (const [status,body,expected] of [
+    [502,{},3],[500,{error:{code:'504'}},3],[500,{error:{code:'gateway_timeout',message:'permission denied'}},2],
+    [429,{code:'insufficient_quota'},2],[502,{code:'DataInspectionFailed'},2],[401,{},2],
+  ]) {
+    let calls=0
+    const failure=await draw(async(_,init)=>{
+      if (++calls===1) return task()
+      assert.equal(init.method,'GET')
+      return json(body,{status})
+    },{sleep:async()=>{}},dash)
+    denied(failure,'unknown')
+    assert.equal(calls,expected)
+  }
 })
 
 test('错误尺寸、空提示、错误协议地址和取消在提交前结束',async()=>{

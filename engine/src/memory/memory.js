@@ -13,7 +13,7 @@ import { currentFact, linkedCorrection } from './corrections.js'
 import { validSource } from './reply.js'
 import { randomUUID } from 'node:crypto'
 
-export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, retireContact, audit } = {}) {
+export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, onRestore, retireContact, withdrawContact, audit } = {}) {
   db.exec(SCHEMA_SQL)
   ensureArchiveSchema(db)
   // 同一问题在新的经历或撤回之后应重新检索。此计数只使内存缓存失效，不承担持久化语义。
@@ -230,8 +230,16 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
         return true
       })
     }
-    if (!get(id)) return false
-    detach(transaction(() => cold.invalidate(id)))
+    const original=get(id)
+    if (!original) return false
+    let afterCommit
+    const affected=transaction(() => {
+      const ids=cold.invalidate(id)
+      afterCommit=withdrawContact?.(original.session,id)
+      return ids
+    })
+    afterCommit?.()
+    detach(affected)
     return true
   }
 
@@ -350,7 +358,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       if (tier === 'hot' && !needle) return { ok:false, reason:'invalid-query' }
       const layers = tier === 'hot' ? [...heat.keys()] : TIER_MAP[tier]
       const cap = Number.isSafeInteger(limit) ? Math.max(1, Math.min(50, limit)) : 25
-      const skip = Number.isSafeInteger(offset) ? Math.max(0, Math.min(10000, offset)) : 0
+      const skip = Number.isSafeInteger(offset) ? Math.max(0, tier === 'recent' ? offset : Math.min(10000, offset)) : 0
       let total = 0
       const items = []
       for (const row of hotRows(layers)) {
@@ -381,21 +389,25 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       if (actor!=='owner' && actor!=='onebot') return {ok:false,reason:'invalid-input'}
       if (typeof id !== 'string' || !id.trim()) return {ok:false, reason:'not-found'}
       if (get(id)?.archived) return cold.withdrawArchived(id,actor)
-      let affected
+      let affected,afterCommit
       const result = transaction(() => {
         const m = get(id)
         if (!m || m.archived || (m.silenced && !wasSettled.get(id))) return {ok:false, reason:'not-found'}
         if (m.layer === 'anchor' || m.protected) return {ok:false, reason:'protected'}
         affected = cold.invalidate(id)
+        afterCommit=withdrawContact?.(m.session,id)
         audit?.record('memory_withdraw', {nodeId:id, payload:{layer:m.layer, actor}})
         return {ok:true, id}
       })
-      if (result.ok) detach(affected)
+      if (result.ok) { afterCommit?.(); detach(affected) }
       return result
     },
     restoreArchive(id) {
       const r = cold.restore(id)
-      if (r.ok) bump()
+      if (r.ok) {
+        bump()
+        onRestore?.(id)
+      }
       return r
     },
     sweepArchive() {

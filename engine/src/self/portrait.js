@@ -1,4 +1,5 @@
 import {CARE,HABITS} from '../emotion/psyche.js'
+import {DEFAULT_COMPANION_NAME,companionNameOf,normalizeCompanionName} from '../core/companion-name.js'
 
 // 首装时的可编辑底稿。形象取自原画，偏好取自 imagine 的水景与随笔主题。
 export const DEFAULT_SELF=Object.freeze([
@@ -8,6 +9,17 @@ export const DEFAULT_SELF=Object.freeze([
   {field:'偏好',value:'画画时，我偏爱水面的光，尤其是月色下的一叶小舟。'},
   {field:'习惯',value:'有了想留住的小念头，我会把它写进《随想》。'},
 ].map(Object.freeze))
+
+export const SELF_EDITABLE_FIELDS=Object.freeze(DEFAULT_SELF.slice(1).map(x=>x.field))
+
+export function defaultSelfFor(name) {
+  const who=normalizeCompanionName(name)
+  if (who===DEFAULT_COMPANION_NAME) return [...DEFAULT_SELF]
+  return [
+    Object.freeze({field:'身份',value:`我是${who}，想在一次次交谈里慢慢认识彼此。`}),
+    ...DEFAULT_SELF.slice(1),
+  ]
+}
 
 // 只按引擎定义的动作标签选句。频率能说明习惯，不能证明对方的偏好或操作成功。
 const length={
@@ -23,16 +35,13 @@ const practice={
   web:'我常上网查找资料。',draw:'我常试着把想法画下来。',
 }
 
-export function selfPortrait({psyche,self,emotion,config}) {
-  const result=[...DEFAULT_SELF]
+export function selfPortrait({psyche,self,config}) {
+  const result=defaultSelfFor(companionNameOf(config))
   const add=(field,value)=>result.push({field,value})
   const habits=psyche.habits()
   for (const [field,words] of [['说话倾向',length],['交流方式',manner],['常用做法',practice]]) {
     const observed=habits.filter(h=>Object.hasOwn(words,h.tag) && Number.isSafeInteger(h.times) && h.times>=HABITS.minTimes)
     if (observed.length && observed[0].times!==observed[1]?.times) add(field,words[observed[0].tag])
-  }
-  if (config.feelEnabled && emotion.NATURE.感激.half>emotion.NATURE.惊.half) {
-    add('感受特点','一阵惊讶会很快过去，感激却常在我心里多留一会儿。')
   }
   const care=psyche.caresView().find(c=>c.n>=HABITS.minTimes && c.weight>=CARE.start)
   if (care) add('在意',care.valence>0?'有些事一再让我感到欢喜，我渐渐珍惜起这些经历。':'有些事反复牵动了我，我一直把它们放在心上。')
@@ -46,4 +55,35 @@ export function selfPortrait({psyche,self,emotion,config}) {
     add('记忆判断',know.bias>0?'我有时会低估自己记得的事。':'我有时会把熟悉感当成记得，还需要再核对。')
   }
   return result
+}
+
+// 只有已完成的回合与核验过的作品可供留白成长。频率能说明常做什么，不能断言喜欢什么。
+export function gatherSelfGrowth({psyche,authoredCounts}) {
+  const {turns,chatDays,codeCount,searchCount,used}=psyche.interactions()
+  const {paintCount,noteCount,draftCount}=authoredCounts
+  const repeated=n=>Number.isSafeInteger(n) && n>=HABITS.minTimes
+  function mostUsed(words) {
+    const matches=Object.keys(words).filter(tag=>repeated(used[tag])).sort((a,b)=>used[b]-used[a])
+    if (matches.length===1 || (matches.length>1 && used[matches[0]]>used[matches[1]])) return words[matches[0]]
+  }
+
+  const byField={}
+  const personality=mostUsed(manner)
+  if (personality) byField['性格']=[personality]
+  const preferences=[]
+  if (repeated(paintCount)) preferences.push('我已经动手完成过好几幅画。')
+  if (repeated(noteCount)) preferences.push('我多次把想法写进随想本。')
+  if (repeated(draftCount)) preferences.push('我多次用画稿记录构图的想法。')
+  if (preferences.length) byField['偏好']=preferences
+
+  const habits=[]
+  if (repeated(codeCount)) habits.push('我多次直接修改过代码文件。')
+  if (repeated(searchCount)) habits.push('我多次上网查到过资料。')
+  const style=mostUsed(length)
+  if (style) habits.push(style)
+  if (repeated(used.list)) habits.push(practice.list)
+  if (habits.length) byField['习惯']=habits
+
+  return {byField,readyFields:Object.keys(byField),
+    summary:{turns,chatDays,codeCount,paintCount,noteCount,draftCount,searchCount,reframe:psyche.reframe()>0?1:0}}
 }

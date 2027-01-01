@@ -6,6 +6,8 @@
 | [留念与换机](../panel/docs/TRANSFER.md) | 主人选择、离线阅读、空机导入、冲突与回退 |
 | [场景预设](design/SCENE-PRESETS.md) | 调用次数、睡眠上限、暂停提醒与撤销 |
 | [原私聊作品摘要](design/CREATION-SUMMARY.md)与[久别衔接](design/RETURN-HINTS.md) | 支持的询问、原窗依据、发送前复核与保持静默的情况 |
+| [1.6.0-preview.2 验收](design/PREVIEW-1.6.0-2.md) | 新机安装、画室排查、主动联系和按主题查待办 |
+| [1.6.0-preview.1 验收](design/PREVIEW-1.6.0-1.md) | DSH 全局技能、形象与成长、新手指导和分段浏览 |
 | [1.5.0-preview.9 验收](design/PREVIEW-1.5.0-9.md) | 首次建档、事件反思、画室服务优先和本地补画、网页原窗展示 |
 | [1.5.0-preview.8 验收](design/PREVIEW-1.5.0-8.md) | 暂缓技能接替、同题回测、DSH 0.4.0-rc.2 和 0.4.1-alpha.1 |
 | [1.5.0-preview.7 验收](design/PREVIEW-1.5.0-7.md) | [后台分工](design/AUX-MODEL.md)、[图片收件](design/MEDIA-INPUT.md)、运行诊断与[分段整理](design/ALARM-SLICES.md) |

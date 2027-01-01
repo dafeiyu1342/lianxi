@@ -87,7 +87,10 @@ export function registerWebSearch(ctx, brain) {
         const res = await brain.search(query, { limit, signal })
         if (signal?.aborted || res?.aborted) return 'Unavailable'
         const formatted = formatSearchResults(res?.results, limit)
-        if (formatted) return formatted
+        if (formatted) {
+          if (res?.reached) claim.hit?.()
+          return formatted
+        }
         return res?.reached ? 'No relevant results found.' : 'Search unavailable.'
       } catch {
         return 'Search unavailable.'

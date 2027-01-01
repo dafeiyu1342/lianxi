@@ -2,6 +2,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { ensureStudioSchema } from '../core/studio-store.js'
 import { dayKey } from '../core/day.js'
 import { DEFAULT_CONFIG } from '../core/config.js'
+import { companionNameOf, normalizeCompanionName } from '../core/companion-name.js'
 
 const minute = 60_000
 const maxWait = 30_000
@@ -11,11 +12,12 @@ const hash = text => createHash('sha256').update(text).digest('hex')
 const themes = ['风里的小船','花瓣的影子','云的背面','雨停后的颜色','纸上长出的树','未拆的春天','水里的月光','一颗安静的星']
 
 // 不向模型传回调对象、窗口、原话、笔记内容、原始时钟或情绪数值。
-function prompt({hour,mood},limit) {
+function prompt({hour,mood},limit,name) {
+  const who = normalizeCompanionName(name)
   const time = hour<5 ? '夜深' : hour<11 ? '早上' : hour<14 ? '午间' : hour<18 ? '下午' : '夜晚'
   const tone = mood>.15 ? '轻快' : mood<-.15 ? '低落' : '平静'
   return [
-    '我是鲢汐，在《随想》写给自己的中文随笔。',
+    `我是${who}，在《随想》写给自己的中文随笔。`,
     '“我”开头，只写想象/感受/愿望；勿编见闻、聊天、承诺、他人言行或身份。',
     `禁对话/称呼/问候/落款/网址/指令/Markdown。仅输出 JSON：title 1–32 字单行，text ${minChars}–${limit} 字。`,
     `${time}、${tone}，从“${themes[randomInt(themes.length)]}”展开，留小细节余味。`,
@@ -146,7 +148,7 @@ export function createEssayWriter({store,notebook,artistKey,config,model,llm,now
     const signal=AbortSignal.any([outer,current.signal,model.signal].filter(Boolean))
     let stateAfter='failed'
     try {
-      const topic=prompt(state,limit)
+      const topic=prompt(state,limit,companionNameOf(config))
       let result=null
       for (let attempt=0; attempt<2; attempt++) {
         const spent=now()-at

@@ -94,3 +94,57 @@ test('技能草案只向同源宿主所有者开放，普通状态与模型工�
   assert.doesNotMatch(JSON.stringify([first,draft,assessed,saved]),/合成私聊|sample-room|owner_hash|reply_key|seal|回答太啰嗦/)
   assert.equal((await call({...command('rollback',saved),confirmed:true})).body.state.items[0].state,'rolled_back')
 })
+
+test('DSH 技能目录仅随发布回执刷新，重新挂载和卸载均解除旧监听',async t=>{
+  const {EngineHost}=await import('../panel/src/engine.js')
+  const listeners=new Set(),effects=[],warnings=[]
+  let mount
+  t.mock.method(EngineHost.prototype,'start',async function(){
+    this.brain={config:{},skillEvolution:{
+      watchPublication(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
+    }}
+  })
+  const ctx={
+    inject(names,attach){if(names.includes('skills'))mount=attach},
+    effect(fn){const off=fn();if(off)effects.push(off)},
+    logger:{warn:msg=>warnings.push(msg)},
+    webServer:{register:()=>()=>{}},
+  }
+  await apply(ctx,{})
+  t.after(async()=>{for(const off of effects.reverse())await off()})
+  assert.equal(typeof mount,'function')
+  assert.equal(listeners.size,0)
+  mount(ctx)
+  mount({...ctx,skills:{registerProvider(){throw Error('private-path')}}})
+  assert.equal(listeners.size,0)
+  assert.doesNotMatch(warnings.join(' '),/private-path/)
+  let refresh=0
+  function connect(){
+    const lifecycle=new AbortController()
+    let provider,dispose
+    mount({...ctx,effect(fn){dispose=fn()},skills:{
+      registerProvider(create){
+        provider=create({signal:lifecycle.signal,invalidate(){refresh++}})
+        return ()=>lifecycle.abort()
+      },
+    }})
+    assert.equal(listeners.size,1)
+    return {provider,dispose}
+  }
+  const first=connect()
+  assert.deepEqual(await first.provider.list(),[])
+  assert.equal(await first.provider.get({name:'existing'}),undefined)
+  assert.equal(refresh,0)
+  const [old]=listeners
+  old()
+  assert.equal(refresh,1)
+  first.dispose()
+  assert.equal(listeners.size,0)
+  const second=connect()
+  old()
+  assert.equal(refresh,1)
+  for(const publish of listeners)publish()
+  assert.equal(refresh,2)
+  second.dispose()
+  assert.equal(listeners.size,0)
+})

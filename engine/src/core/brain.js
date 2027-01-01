@@ -162,6 +162,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     now, config, audit, holds:id => outreach.holds(id),
     onRestore:id=>skills.sourcesChanged(new Set([id])),
     retireContact: (session, proof) => outreach.retireClosed(session, proof) ? outreach.reconcile : null,
+    withdrawContact: (session,id) => outreach.withdraw(session,id) ? ()=>{
+      speech.withdraw(id)
+      outreach.reconcile()
+    } : null,
     onDetach(ids) {
       turnMemory.forget(ids)
       skills.sourcesChanged(ids)
@@ -335,13 +339,24 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   const queuedInputs = new Set()
   const activeTurns = new Map()
+  let processingWindow = null
   const reader = createInputReader({
     store, config, now, model, judgeModel, llm, experience, memory, clock, bounded, activeTurns, queuedInputs,
   })
   const { interruptJudge, interruptParallelJudge, judgeInputPermit, recentTurns, rememberTurn } = reader
 
   // 学习/整理/嵌入/因果：之前只写了模块没接进大脑，这里全接上
-  const outreach = createOutreach({ store, config, experience, loop, now, affairStatus: memory.affairs.status,diagnostics })
+  const outreach = createOutreach({ store, config, experience, loop, now, affairStatus: memory.affairs.status,diagnostics,
+    requestStamp(requestId,windowId) {
+      const source=memory.getForSessions(requestId,[windowId])
+      if (!source || source.layer!=='contextual' || memoryMetadata(source).speaker!=='user' ||
+          !validSource(source,memory,[windowId])) return null
+      const item=memory.affairs.status(requestId)
+      if (item?.state==='done' || item?.state==='cancelled') return null
+      // 已移交的请求只保留原指纹。即使先结案再重开也不能复用旧稿。
+      return eventKey(windowId,JSON.stringify([requestId,source.createdAt,source.content,item?.lastMentionId]),'reminder')
+    },
+  })
   const sleep = createSleep({ memory, audit, config, tunnel, desire: loop.desire, emotion, holds: memory.held, now })
   // 双槽位并存：local（默认 1024 维）与 cloud（OpenAI 兼容 /embeddings）各持一份状态，按 embedMode 热切换。
   // 向量覆盖【全库】，召回才限制条数——这里只负责存/取，不设条数上限。
@@ -522,6 +537,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const speech = createProactiveContact({
     store, config, now, lifetime, experience, clock, model, llm, memory, cognition, diagnostics,
     outreach, self, willpower, bus, isTidying:()=>rest.tidying, lastWindow:()=>lastHumanWindow,
+    busy(windowId) {
+      const signal=activeTurns.get(windowId)?.turnSignal
+      if (processingWindow===windowId || (signal && !signal.aborted)) return true
+      for (const input of queuedInputs) if (input.windowId===windowId) return true
+      return essayInbox?.(windowId)
+    },
   })
   const { maybeSpeak, interruptSpeak, watchSpeakTargets, canSpeak, enqueueSpeak, speakIntent,
     beginSpeak, admitSpeak, canTransmitSpeak, acceptSpeak, reportSpeak, pendingSpeak, putDownSpeak } = speech
@@ -813,7 +834,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const rest = createRestCycle({
     store, config, now, lifetime, clock, experience, queuedInputs, sleep, auxiliary, model, llmCore:llm,
     memory, learn, audit, willpower, tunnel, profiles, self, psyche, emotion, neurochem, cause, consequence,
-    modelUse, settleOldMemories, pauseCreation() { interruptSpeak(); writer.interrupt() },
+    modelUse, settleOldMemories, pauseCreation() { interruptSpeak({resting:true}); writer.interrupt() },
   })
   const { interruptSleep, maybeSleep, maybeDeepTidy, sleepCycle, wakeUp, forceAsleep, goToSleep, reflectSelf } = rest
 
@@ -1105,7 +1126,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     }
     rest.onInput()
     queuedInputs.add(input)
-    interruptSpeak()
+    interruptSpeak({source:input.windowId})
     writer.interrupt()
     skills.interrupt(input.windowId)
     const result=serial.run(()=>{
@@ -1123,6 +1144,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const first=experience.seen(key)
     if (first) return duplicate(first)
     if (input.mediaOnly) return commitMedia(input,key)
+    processingWindow=windowId
     experience.setProcessing(true)
     bus.emit('experience:processing', { processing: true })
     try {
@@ -1141,6 +1163,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return receipt
     } finally {
       reader.finish()
+      processingWindow=null
       experience.setProcessing(false)
       bus.emit('experience:processing', { processing: false })
     }
@@ -1309,7 +1332,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     let declined = false
     let skillEligible=false,skillApplies=false
     let withdrawnReminders
-    let result, next, correction, personal
+    let result, next, correction, personal, reminderChange
     store.exec('SAVEPOINT receive_human')
     const finishCapture = deferCapture()
     try {
@@ -1317,10 +1340,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         // 工具记录和工作指令仅供原会话使用。工作期间普通的生活交流仍遵守私聊绑定。
         if (!workLocal && !groupSession(windowId)) {
           correction = previousFact(memory, windowId, payload, at, { sessions:visibleSessions(config,windowId), work })
+          if (!correction && !work && !input.media) {
+            reminderChange=outreach.revisionOf(windowId,payload,at,speech.handedRequest(windowId))
+          }
         }
         memoryId = memory.add({ layer: 'contextual', content: '[' + windowId + '] ' + payload,
           session: windowId, createdAt: at, tags: ['origin:user', 'record:speech',
             ...(input.media ? ['media:'+input.media.kind] : []),
+            ...(reminderChange ? ['reminder-revision'] : []),
             ...(workLocal ? ['scope:work'] : []),
             ...(correction?.bound ? ['bound-correction'] : []),
             ...(correction?.bound && correction.bareDate ? ['bound-ellipsis'] : []),
@@ -1329,6 +1356,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           markReplaced(memory, correction, memoryId)
           if (correction.bound) profiles.revokeCorrected(correction.targets)
           afterCommit.push(()=>skills.sourcesChanged(new Set(correction.targets.map(m=>m.id))))
+        }
+        if (reminderChange) {
+          const old=memory.getForSessions(reminderChange.id,[windowId])
+          if (!old || !outreach.withdraw(windowId,old.id)) throw Error('原提醒已失效')
+          markReplaced(memory,{session:windowId,targets:[old]},memoryId)
+          afterCommit.push(()=>{ speech.withdraw(old.id); skills.sourcesChanged(new Set([old.id])) })
         }
         if (memory.affairs.observe({ id:memoryId },afterCommit) && outreach.retireClosed(windowId,memoryId)) {
           // 结案与撤销未发提醒一同提交，提交后才更新内循环。
@@ -1381,7 +1414,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         for (const t of j.wants) loop.desire.want(t, { amount: 0.6, wanting })
         for (const t of j.got) satisfyWant(t)
       }
-      withdrawnReminders = outreach.observe(windowId, memoryId, payload, declined, at,
+      withdrawnReminders = outreach.observe(windowId, memoryId, reminderChange ? reminderChange.text : payload, declined, at,
         speech.handedRequest(windowId))
       const { tone, reason, expression, nuances, lingeringInput } = result
       next = experience.commit({ key, at, windowId, source, memoryId, tone, reason, expression, nuances, lingeringInput, relationSignal }, coreState())
@@ -1991,10 +2024,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (!enabled || !endpoint || !model || !secret || paintOpts.signal?.aborted || (valid && !valid())) return null
     const r=await paintTool({baseUrl:endpoint,model,apiKey:secret,protocol,size:paintOpts.size},prompt,{
       ...(paintFetch?{fetchFn:paintFetch}:{}), ...(paintLookup?{lookup:paintLookup}:{}), ...paintOpts,
-      onError(message,code,noFallback) {
+      onError(message,code,noFallback,issue) {
         if (paintOpts.signal?.aborted || store.isOpen===false) return
         lastToolError.paint={at:now(),message:code==='image-unavailable'?'无法保存服务返回的原图，请先核对服务记录':message}
-        onError(message,code,noFallback)
+        onError(message,code,noFallback,issue)
       },
     })
     if (paintOpts.signal?.aborted || store.isOpen===false || (valid && !valid())) return null

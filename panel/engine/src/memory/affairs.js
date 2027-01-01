@@ -3,7 +3,7 @@ import { iterateRows } from '../core/store.js'
 import { randomUUID } from 'node:crypto'
 import { groupSession } from '../core/experience.js'
 import { containsExpressionCue } from '../core/expression.js'
-import { contactPhrase, reminderWithdrawal } from '../core/outreach.js'
+import { contactPhrase, reminderWithdrawal, revisedReminder } from '../core/outreach.js'
 import { archiveDays } from './archive.js'
 
 const DAY = 86400_000
@@ -100,7 +100,8 @@ function withMeetingTime(key, text) {
 
 function intent(item) {
   if (item.kind === 'work') return { work:true }
-  const text = clean(item.text)
+  const text = item.m.tags.includes('reminder-revision') ? revisedReminder(item.text) : clean(item.text)
+  if (!text) return null
   const afterWhen = text.replace(when,'')
   const reminderLead = item.kind === 'human' ? /^(?:别忘了?|不要忘(?:记|了)?)(?:去)?/u.exec(afterWhen)?.[0] || '' : ''
   const negTarget = reminderLead ? afterWhen.slice(reminderLead.length) : text
@@ -157,11 +158,12 @@ function mention(text) {
     body = body.replace(word,'')
     break
   }
-  if (state === 'mention' && result.test(body)) {
-    body = body.replace(result,'$1')
-    state = 'done'
-  } else if (state === 'mention' && doneComplement.test(body)) {
-    body = body.replace(doneComplement, (_, ...g) => g.slice(0, 6).find(Boolean) || '')
+  const completed = state === 'mention' && (result.exec(body) || doneComplement.exec(body))
+  if (completed) {
+    const verb = completed.slice(1).find(Boolean)
+    const rest = body.slice(completed.index+completed[0].length)
+    // “买好车票了”的末尾语气词属于结果句。保留对象末尾本来就有的字和所有限定词。
+    body = body.slice(0,completed.index)+verb+(completed.index===0 ? rest.replace(/了$/u,'') : rest)
     state = 'done'
   }
   const key = withMeetingTime(topic(body.replace(/(?:这件事|这项任务|的进度|怎么样|进度如何)$/u,''),true),text)
@@ -305,13 +307,15 @@ export function createAffairs(db, { now = Date.now, config = {}, hydrate }) {
     }
     return total
   }
-  function list(windowId,{limit=10, states}={}) {
+  function list(windowId,{limit=10, states, matches}={}) {
     if (!privateWindow(windowId) || !Number.isSafeInteger(limit) || limit < 1) return []
     if (states !== undefined && (!Array.isArray(states) || !states.length ||
         states.some(state => typeof state !== 'string' || !Object.hasOwn(AFFAIR_LABELS,state)))) return []
     const out = []
     for (const row of inWindow.iterate(windowId)) {
-      const item = read(row), entry = resolve(item)
+      const item = read(row)
+      if (!item || (matches && !matches(item.text,item.m.createdAt))) continue
+      const entry = resolve(item)
       if (entry && (!states || states.includes(entry.state))) out.push({ ...entry, content:item.text })
     }
     return out.sort((a,b)=>b.lastMentionAt-a.lastMentionAt).slice(0,limit)

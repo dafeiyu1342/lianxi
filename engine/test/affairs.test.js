@@ -239,6 +239,26 @@ test('唯一完整主题按原窗匹配，绑定私聊、群聊、近义称呼�
   assert.equal(affairs.status(other).state,'done')
 })
 
+test('动词带结果、完整对象后再说“了”，只结同一原窗的唯一明确事项',t=>{
+  const {affairs,add}=fixture(t)
+  const id=add('请提醒我买去杭州的车票。')
+  const state=()=>affairs.status(id).state
+  for (const negative of ['我还没买好去杭州的车票。','我已经买好去杭州的车票了吗？',
+    '她说我已经买好去杭州的车票了。','如果我已经买好去杭州的车票了。','我已经买好车票了。',
+    '已经买好去苏州的车票了。','记得买好去杭州的车票。']) {
+    add(negative)
+    assert.equal(state(),'open',negative)
+  }
+  add('我已经买好去杭州的车票了。',{session:'B'})
+  assert.equal(state(),'open')
+  const proof=add('我已经买好去杭州的车票了。')
+  assert.equal(state(),'done')
+  assert.equal(affairs.status(id).closedBy,proof)
+  const second=add('请提醒我买去杭州的车票。')
+  add('我买好去杭州的车票了。')
+  assert.equal(affairs.status(second).state,'open')
+})
+
 test('成功工作记录独立完成，助手承诺仍待办，助手宣称办好不能替人确认', t => {
   const { affairs, add } = fixture(t)
   const project = add('待办：提交松柏项目周报')

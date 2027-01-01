@@ -9,7 +9,7 @@ import {invokeJson,TEST_OWNER} from '../panel/test/mock-http.mjs'
 
 const endpoint='https://images.example.invalid/v1'
 const imageKey='synthetic-image-key'
-async function fixture(t,respond) {
+async function fixture(t,respond,tools) {
   const dataRoot=mkdtempSync(join(tmpdir(),'lx-image-list-'))
   writeFileSync(join(dataRoot,'config.json'),JSON.stringify({embedMode:'off',modelEnabled:false,sleepEnabled:false,
     backupEnabled:false,speakEnabled:false,chatAutoConnect:false,imageApiEndpoint:endpoint,imageModel:'manual'}))
@@ -23,7 +23,7 @@ async function fixture(t,respond) {
     return respond(url,init)
   })
   await apply({
-    webServer:{register(r){routes.set(r.path,r);return ()=>routes.delete(r.path)}},
+    tools,webServer:{register(r){routes.set(r.path,r);return ()=>routes.delete(r.path)}},
     effect(fn){const off=fn();if(off)effects.push(off)},on(){return ()=>{}},agents:{list:()=>[]},
   },{dataRoot})
   t.after(async()=>{for(const off of effects.reverse())await off();rmSync(dataRoot,{recursive:true,force:true})})
@@ -36,6 +36,70 @@ async function fixture(t,respond) {
   const key=async(name='image',value=imageKey)=>(await call('secret',{name,value})).body.configRevision
   return {call,config,key,calls}
 }
+
+test('目录只有 /v1 可用时提示一并保存。读取不改配置，不在错误路径上盲试付费请求',async t=>{
+  const {config,call,key,calls}=await fixture(t,url=>url.endsWith('/v1/models')
+    ? Response.json({data:[{id:'ink'}]}) : new Response(null,{status:404}))
+  const base='https://images.example.invalid/gateway'
+  await call('config',{patch:{imageApiEndpoint:base}})
+  const configRevision=await key()
+  const list=(await call('image-models',{configRevision})).body
+  assert.equal(list.useV1,true)
+  assert.deepEqual(list.models,[{id:'ink'}])
+  assert.doesNotMatch(JSON.stringify(list),/images\.example|synthetic-image-key/)
+  assert.equal((await config()).config.imageApiEndpoint,base)
+  const patch={imageApiEndpoint:base+'/v1',imageModel:'ink'}
+  const saved=await call('config',{configRevision,patch})
+  assert.equal(saved.status,200)
+  assert.equal(saved.body.config.imageApiEndpoint,patch.imageApiEndpoint)
+  assert.equal(saved.body.config.imageModel,'ink')
+  assert.equal((await call('config',{configRevision,patch})).status,409)
+  const direct=await call('image-models',{configRevision:saved.body.configRevision})
+  assert.equal(direct.body.ok,true)
+  assert.notEqual(direct.body.useV1,true)
+  assert.deepEqual(calls.map(c=>c.url),[base+'/models',base+'/v1/models',base+'/v1/models'])
+})
+
+test('新保存的绘图端点拒绝带参数、锚点和反斜线，保留原有服务及私有配置',async t=>{
+  const {config,call,key,calls}=await fixture(t,()=>assert.fail('不探测'))
+  const configRevision=await key()
+  for (const tail of ['?token=synthetic-key','#fragment','\\path','?','#']) {
+    const r=await call('config',{patch:{imageApiEndpoint:endpoint+tail},configRevision})
+    assert.equal(r.status,400)
+    assert.doesNotMatch(JSON.stringify(r.body),/synthetic-key|images\.example/)
+    assert.equal((await config()).configRevision,configRevision)
+  }
+  assert.equal(calls.length,0)
+})
+
+test('配置齐全但没有注册表时，所有者可区分本地画笔、服务就绪和工具登记',async t=>{
+  const {call,key}=await fixture(t,()=>assert.fail('不做探针'))
+  await key()
+  const image=(await call('status')).body.status.tools.image
+  assert.equal(image.configured,true)
+  assert.equal(image.registered,false)
+  assert.equal(image.localRegistered,false)
+  const guest=(await call('status',undefined,{principal:{kind:'member'}})).body.status.tools.image
+  assert.deepEqual(Object.keys(guest).sort(),['configured','enabled'])
+})
+
+test('凭据保存后即注册，切换来源移除画图工具并保留原本的画笔',async t=>{
+  const names=new Set()
+  const {call,key}=await fixture(t,()=>assert.fail('不做探针'),{register({name}){
+    names.add(name)
+    return ()=>names.delete(name)
+  }})
+  const view=async()=>(await call('status')).body.status.tools.image
+  assert.equal((await view()).registered,false)
+  const configRevision=await key()
+  assert.equal((await view()).registered,true)
+  assert.ok(names.has('lianxi_paint'))
+  assert.equal((await call('config',{configRevision,patch:{imageApiEndpoint:'https://other.invalid/v1'}})).status,200)
+  assert.equal((await view()).registered,false)
+  assert.equal((await view()).localRegistered,true)
+  assert.equal(names.has('lianxi_paint'),false)
+  assert.ok(names.has('lianxi_draw'))
+})
 
 test('画图目录只从当前已保存地址拉取，使用绘图凭据，不改模型、不生图',async t=>{
   const {config,call,key,calls}=await fixture(t,()=>Response.json({data:[{id:'art-one',name:'画笔',extra:'private'},

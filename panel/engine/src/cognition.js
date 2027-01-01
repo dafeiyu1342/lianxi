@@ -186,8 +186,9 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
     const hints = fresh ? clue.ids : []
     const reuse = fresh ? clue.ticket : undefined
     if (clue) delete clue.ticket
-    function accept(seeds) {
+    function accept(seeds,lookup) {
       if (generation !== invalidation || entry.rendered || current(request, windowId) !== entry) return
+      if (lookup?.affairs) entry.affairs=lookup
       const seen = new Set()
       const asked = request.q.replace(/\s+/gu, ' ').toLowerCase()
       entry.seeds = (Array.isArray(seeds) ? seeds : []).filter(s => {
@@ -260,6 +261,7 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
         }
         if (!validSource(m, host.memory, req.sessions)) return false
         // 预取后可能已经办妥或取消。读取当前状态，不能把过时的待办重新交给模型。
+        if (entry.affairs) return m.session===windowId && host.memory.affairs.status(m.id)?.state===s.affair && s
         if (host.memory.affairState) return { ...s, affair:host.memory.affairState(m) }
         if (host.memory.affairs?.status) return { ...s, affair:host.memory.affairs.status(m.id)?.state }
         return s
@@ -304,6 +306,9 @@ export function createCognition({ brain = null, now = Date.now, offerEvidence } 
     const entry = req ? current(req, windowId, true) : null
     const seeds = q ? visibleSeeds(q, windowId, excludeId, limits) : []
     const result = composeBrief({config:{timezone:host.config?.timezone}},q,seeds,limits)
+    if (entry?.affairs?.clarify && entry.version!==undefined && JSON.stringify(host.memory.version())===entry.version) {
+      result.text='Ask which task or date the user means. Do not guess.'
+    }
     if (entry && (result.text || entry.settled || entry.turnSignal)) entry.rendered = true
     if (result.evidence.length && onOffer && offerEvidence) {
       // 面板只有在宿主确认交付时才记来源。保留独立调用的同步取件接口。

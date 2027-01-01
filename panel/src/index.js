@@ -199,7 +199,7 @@ const OWNER_RULES = {
   imageProvider: v => ['openai', 'custom'].includes(v) ? null : '画图服务只能是 openai / custom',
   imageProtocol: v => ['openai', 'dashscope'].includes(v) ? null : '画图协议只能是 openai / dashscope',
   searchProvider: v => ['tavily', 'free'].includes(v) ? null : '搜索服务只能是 tavily / free',
-  imageApiEndpoint: endpointError,
+  imageApiEndpoint: value => endpointError(value) || (/[\\?#]/u.test(value) ? '绘图地址不能带查询参数、锚点或反斜线' : null),
   searchApiEndpoint: endpointError,
   imageModel: textLimit(100),
   embedMode: v => ['local', 'cloud', 'off'].includes(v) ? null : '嵌入方式只能是 local / cloud / off',
@@ -544,6 +544,7 @@ export async function apply(ctx, config) {
 
   // 独立的可选依赖。宿主没有工具注册表时，面板、记忆和身体状态仍可工作。
   const stateTools = new Set()
+  const drawingTools = {imageEnabled:new Set(),localDrawingEnabled:new Set()}
   function attachTool(scope,setting,register) {
     if (!engine.brain) return
     let dispose = null
@@ -552,7 +553,9 @@ export async function apply(ctx, config) {
         if (engine.brain?.config?.engineEnabled && engine.brain.config[setting] &&
             (setting!=='imageEnabled' || engine.brain.imageReady?.()===true)) {
           dispose ??= register(scope,engine.brain)
+          if (typeof dispose==='function') drawingTools[setting]?.add(refresh)
         } else {
+          drawingTools[setting]?.delete(refresh)
           dispose?.()
           dispose = null
         }
@@ -561,7 +564,7 @@ export async function apply(ctx, config) {
     scope.effect(() => {
       stateTools.add(refresh)
       refresh()
-      return () => { stateTools.delete(refresh); dispose?.() }
+      return () => { stateTools.delete(refresh); drawingTools[setting]?.delete(refresh); dispose?.() }
     },'lianxi-panel: '+setting)
   }
   function attachState(scope) {
@@ -657,6 +660,10 @@ export async function apply(ctx, config) {
   const catalogs = new Set()
   function readStatus() {
     const status = engine.status()
+    if (status?.tools?.image) {
+      status.tools.image.registered=drawingTools.imageEnabled.size>0
+      status.tools.image.localRegistered=drawingTools.localDrawingEnabled.size>0
+    }
     return status && { ...status, modelCatalogRevision }
   }
   const watcher = new StatusWatcher({
@@ -1119,7 +1126,8 @@ export async function apply(ctx, config) {
           engine.fetchImageModels({signal:AbortSignal.any([signal,catalog.signal])}),result=>{
           if (engine.configRevision!==configRevision) return sendJson(res,409,{ok:false,reason:'stale'})
           if (!result.ok) return sendJson(res,200,{ok:false,configRevision,reason:'fetch-models-failed',errorCode:modelFailureCode(result)})
-          return sendJson(res,200,{ok:true,configRevision,models:result.models,count:result.models.length})
+          return sendJson(res,200,{ok:true,configRevision,models:result.models,count:result.models.length,
+            ...(result.useV1 ? {useV1:true} : {})})
         })
       } finally { if (imageCatalog===catalog) imageCatalog=null }
     }),
@@ -1591,8 +1599,8 @@ function writeConfigFromBody(engine, body, req, peer, modelOnly = false) {
   const auxiliary = keys.some(key=>Object.hasOwn(AUX_RULES,key))
   if (auxiliary && (!keys.every(key=>Object.hasOwn(AUX_RULES,key)) || modelOnly)) return fail(400,'bad-patch')
   if ((auxiliary || Object.hasOwn(body,'configRevision')) && !modelOnly) {
-    const imageModel=keys.length===1 && keys[0]==='imageModel'
-    if (!auxiliary && !imageModel && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
+    const drawing=keys.every(key=>['imageModel','imageApiEndpoint','imageProtocol'].includes(key))
+    if (!auxiliary && !drawing && !keys.every(key=>Object.hasOwn(BUDGET_RULES,key))) return fail(400,'bad-patch')
     if (body.configRevision!==engine.configRevision) return fail(409,'stale',{configRevision:engine.configRevision})
   }
   const rules = modelOnly ? MODEL_RULES : FIELD_RULES

@@ -7,6 +7,7 @@ import { NOTEBOOK_LIMITS } from '../memory/notebook.js'
 import { MAX_PAINTINGS } from '../memory/paintings.js'
 import { ensureStudioSchema } from './studio-store.js'
 import { imageFormat } from './painting-image.js'
+import { imageServiceBase } from './tools.js'
 import { createArtLedger } from './art-ledger.js'
 import { createCreationSummary } from './creation-summary.js'
 
@@ -72,10 +73,15 @@ function paintingView(row,full=false,legacy=false) {
     favorite:row.favorite===true,version,ext:ext||null,...(full?{prompt:text}:{preview:preview(text)})}
 }
 
+// 沿用原有 reason 列。只持久化固定分类，旧回执和工具仍读取原来的粗粒度状态。
+const paintIssues=new Set(['auth','access','policy','quota','rate_limit','endpoint','model','size',
+  'invalid_request','network','timeout','upstream','bad_response','download','storage'])
 function jobView(row,draftId) {
   if (!row) return null
-  const {request_id:requestId,state,result_id:paintingId,reason,created,updated}=row
-  return {requestId,draftId,state,created,updated,...(paintingId?{paintingId}:{}),...(reason?{reason}:{})}
+  const {request_id:requestId,state,result_id:paintingId,created,updated}=row
+  const issue=paintIssues.has(row.reason) ? row.reason : undefined
+  const reason=!issue || issue==='timeout' || issue==='storage' ? row.reason : issue==='download' ? 'image-unavailable' : state
+  return {requestId,draftId,state,created,updated,...(paintingId?{paintingId}:{}),...(reason?{reason}:{}),...(issue?{issue}:{})}
 }
 
 export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,artistKey,notify=()=>{},onClose,fallback,onPaint,safeDraft}) {
@@ -85,6 +91,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   const seed=randomBytes(32)
   const confirmationRevision='studio:approval-revision'
   let active=null, closed=false, pendingResult=null
+  let lastIssue
   const read=store.prepare('SELECT * FROM studio_requests WHERE request_id=?')
   const uncertainScene=store.prepare("SELECT 1 FROM studio_requests WHERE kind='paint' AND fingerprint=? AND updated>? AND updated<=? AND (state IN ('unknown','cancelled') OR reason='storage') LIMIT 1")
   const imported=store.prepare('SELECT * FROM studio_imports WHERE request_id=?')
@@ -170,11 +177,8 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   // 只将确认所需的域名和模型投影到界面。切换账号、端点、模型或协议后旧确认立即失效。
   function quote(page,direct=false) {
     const {enabled,protocol,model,endpoint,secret}=setup()
-    let target=''
-    try {
-      const u=new URL(endpoint)
-      if (['http:','https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash) target=u.origin
-    } catch { /* 未配置 */ }
+    const base=imageServiceBase(endpoint,protocol)
+    const target=base ? new URL(base).origin : ''
     const ready=!!(enabled && model && secret && target)
     const configToken=(page || direct) && createHmac('sha256',seed)
       .update(JSON.stringify([getMeta(store,confirmationRevision),enabled,protocol,model,endpoint,secret,
@@ -231,6 +235,7 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
   }
   function complete(task,state,paintingId,reason) {
     if (closed || active!==task) return
+    if (!task.stale) lastIssue=paintIssues.has(reason) ? reason : undefined
     pendingResult={request_id:task.id,state,result_id:paintingId||null,reason:reason||null,updated:tick()}
     flush()
     task.lock.close()
@@ -242,11 +247,14 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     signal()
   }
   async function generate(task,page) {
-    let reason='failed', noFallback=false
+    let reason='failed', noFallback=false, issue
     const uncertain=['timeout','image-unavailable','unknown']
-    const onError=(_,code,blocked)=>{
+    const onError=(_,code,blocked,category)=>{
       if (blocked) noFallback=true
       if (uncertain.includes(code) || code==='cancelled' || code==='storage') reason=code
+      if (paintIssues.has(category)) issue=category
+      else if (code==='image-unavailable') issue='download'
+      else if (code==='unknown') issue='bad_response'
     }
     try {
       const image=await paint(page.text,{requestId:task.id,artist:task.artist,valid:task.valid,
@@ -256,11 +264,11 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
         // 不能把本地成功写成服务成功。保留同一把锁，原任务只允许本地补画一次。
         const state=uncertain.includes(reason)?'unknown':'failed'
         if (task.fallback && !noFallback) {
-          task.upstream={state,reason}
+          task.upstream={state,reason:issue || reason}
           const valid=()=>active===task && !closed && task.permit===paintPermit() && (!task.valid || task.valid())
           await task.fallback({reason,valid,signal:task.signal,requestId:task.id,windowId:task.windowId})
         }
-        return complete(task,state,null,reason)
+        return complete(task,state,null,issue || reason)
       }
       if (!ledger.attest(image.id,task.id)) return complete(task,'unknown',null,'image-unavailable')
       if (task.windowId && image.persisted===true) markOrigin(task.windowId,task.id,image)
@@ -517,10 +525,13 @@ export function createStudio({store,notebook,paintings,now=Date.now,setup,paint,
     run(body) { try { return run(body) } catch { return fail('storage') } },
     authoredCounts:creations.authoredCounts, counts:ledger.counts, lastLocal:ledger.lastLocal, saveLocal, paintPermit, paintOwn, canMuse,
     get drawing() { return active!==null },
+    get lastIssue() { return lastIssue },
     originalNotes,
     hasRoom:()=>!closed && ledger.originals().size<MAX_PAINTINGS,
     invalidateQuotes() {
       setMeta(store,confirmationRevision,randomUUID())
+      lastIssue=undefined
+      if (active) active.stale=true
       if (active?.valid) active.controller.abort()
     },
     bindTurn(scope,id,key) {

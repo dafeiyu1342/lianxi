@@ -1,6 +1,6 @@
 {
   "name": "@local/lianxi-panel",
-  "version": "1.6.0-preview.1",
+  "version": "1.6.0-preview.2",
   "private": true,
   "type": "module",
   "description": "Lianxi (鲢汐) for DeepSeek Harness. A private notebook, configurable drawing studio, local gallery, ten interactive scenes and a bundled companion engine.",

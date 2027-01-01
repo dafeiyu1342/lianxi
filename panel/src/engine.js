@@ -857,7 +857,9 @@ export class EngineHost {
     if (!result.ok) return result
     const models=result.models.filter(({id})=>id.length<=100 && id.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(id))
       .map(({id})=>({id}))
-    return models.length ? {ok:true,models} : {ok:false,errorCode:'bad_response'}
+    if (!models.length) return {ok:false,errorCode:'bad_response'}
+    // 只有目录 GET 可以探测 /v1。选择型号时由所有者一起保存路径，不对付费 POST 试错。
+    return result.endpoint===endpoint+'/v1' ? {ok:true,models,useV1:true} : {ok:true,models}
   }
 
   // 模型探测和真实调用使用相同协议。只有自定义渠道才需要读取自定义凭据。

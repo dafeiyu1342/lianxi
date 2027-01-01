@@ -7,6 +7,7 @@ import { ymdIn } from '../core/tz.js'
 import { hashOf } from './embed.js'
 import { archiveRequest, ARCHIVE_LIMIT } from './archive.js'
 import { personalRequest, personalEvidence } from './personal-facts.js'
+import { affairFocus } from './affair-query.js'
 import { groupSession } from '../core/experience.js'
 
 const DAY = 86400_000
@@ -76,7 +77,7 @@ const boilerplate = new Set(['我想','我问','一句','问一','一下','旁�
   '今天','当着','不要','微信','消息','别说','别提','写一','我写','我发','说的','我按','说一','给他','给她'])
 const doubtful = /(?:好像|是不是|想岔|记混|记不清|不确定|记反了|没弄清|大概是)[^。！？\n]{0,80}[?？]/u
 
-// 仅独立的清单请求走事项索引。具体主题、转述或代写仍走相关性检索。
+// 独立清单直接取最新事项。带主题的清单另行核对对象和时间。
 function affairQuestion(query) {
   if (query.length > 100 || isOutward(query) ||
       !/哪些|什么|待办|清单|列表|列出|查一下|查下|查查|看下|看看|已办|已完成|久未确认|还有.+[吗?？]/u.test(query)) return null
@@ -140,16 +141,42 @@ export async function replyRecall({ memory, embedder, now }, q, {
     return text.trim() && clean(text).toLowerCase() !== query && (!allowText || allowText(text)) && validSource(m, memory, sessions)
   }
   const scope = { sessions: [...allowed], filter: accessible, limit: 200 }
-  const states = affairQuestion(query)
+  const listStates = affairQuestion(query)
+  const focus = !listStates && !isOutward(query) && affairFocus(query,at,timezone)
+  const states = listStates || focus?.states
   if (states && memory.affairs) {
-    const seeds = []
-    for (const entry of memory.affairs.list(workSession,{states,limit:Math.min(limit,5)})) {
+    const count=Math.min(limit,5)
+    // 先限原窗、状态和主题，再检查权限。普通联想和绑定私聊的向量不能补足空缺。
+    const items=memory.affairs.list(workSession,{states,limit:focus?64:count,matches:focus?.matches})
+    const eligible=[]
+    for (const entry of items) {
       const m = memory.getForReply(entry.id,[workSession])
       if (!accessible(m) || m.session !== workSession || !states.includes(entry.state)) continue
-      seeds.push({id:m.id,content:sourceText(m),...memoryMetadata(m),score:2,correction:null,affair:entry.state})
+      eligible.push({entry,m})
     }
-    onLiteral?.(seeds)
-    return seeds
+    const direct=focus ? eligible.filter(({entry})=>focus.literal(entry)) : eligible
+    function offer(rows) {
+      const clarify=!!focus && focus.ambiguous(rows.map(r=>r.entry))
+      const seeds=clarify ? [] : rows.slice(0,count).map(({m,entry})=>({
+        id:m.id,content:sourceText(m),...memoryMetadata(m),score:2,correction:null,affair:entry.state,
+      }))
+      onLiteral?.(seeds,{affairs:true,clarify})
+      return seeds
+    }
+    const weaker=focus && !direct.length ? eligible.filter(({entry})=>focus.partial(entry)) : []
+    const local=offer(direct.length ? direct : weaker)
+    if (!focus || !eligible.length || direct.length===1 || !reuse || !embedder || signal?.aborted) return local
+    // 只复用已编码的本轮问题。字面不完整时，还须有原窗、时间、对象和词义的共同依据。
+    const pool=direct.length ? direct : eligible
+    const originals=new Map(pool.map(({m})=>[m.id,m.content]))
+    const scores=await embedder.near(q,{reuse,reuseOnly:true,signal,eligible(id,fingerprint){
+      return originals.has(id) && hashOf(originals.get(id))===fingerprint
+    }})
+    if (!scores?.size || signal?.aborted) return local
+    const score=({m})=>scores.has(m.id) ? scores.get(m.id) : 0
+    const selected=direct.length ? direct : pool.filter(r=>score(r)>0)
+    if (!selected.length) return local
+    return offer(selected.sort((a,b)=>score(b)-score(a)))
   }
   const list = memory.listForReply || memory.list
   const recent = list(scope)

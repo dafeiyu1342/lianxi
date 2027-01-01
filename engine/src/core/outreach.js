@@ -111,6 +111,27 @@ function contactTime(text) {
 
 export function isContactRequest(text) { return !!contactTime(text) }
 
+// 更正只解释完整的新指令。单独解析不授予联系权，必须再匹配同一原窗的旧约定。
+export function revisedReminder(text) {
+  if (typeof text!=='string' || text.length>160) return null
+  const s=normalize(text)
+  const lead=/^(?:我)?(?:刚才说错了|更正(?:一下)?|纠正(?:一下)?|刚才记错了)[,:\s]*/u.exec(s)
+  if (!lead || INDIRECT.test(s) || /["“”‘’「」『』;。\r\n]|也许|可能|好像|或者|顺便|然后|同时/u.test(s)) return null
+  const body=s.slice(lead[0].length)
+  const change=/^(?:把)?(.+?)改到(.+?)再(提醒|通知)我?$/u.exec(body)
+  const next=change ? change[2]+change[3]+'我'+change[1] : body.replace(/^改(?:为|成)/u,'')
+  if (/[,;]|(?:提醒|通知).*(?:提醒|通知)/u.test(next)) return null
+  const rule=contactTime(next)
+  if (!rule?.topic || !['提醒我','通知我'].includes(rule.action) ||
+      !(rule.day || rule.timed || rule.delay || rule.period)) return null
+  return next
+}
+
+function requestText(content,prefix) {
+  const text=content.slice(prefix.length)
+  return revisedReminder(text) || text
+}
+
 // 提醒草稿没有设置闹钟或代办的执行回执。只拦明确的完成宣称，不推断引用、询问或否认。
 export function claimsCompletion(text) {
   const own=text.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"/gu,' ')
@@ -120,6 +141,8 @@ export function claimsCompletion(text) {
     if (!/已|刚|了|啦[~.]*$/u.test(line)) return false
     const action=line.replace(/^.{1,16}(?:那边|这边)(?=我)/u,'')
       .replace(/^(?:我|刚刚?|这边|已经?|帮你|替你|为你|给你|都|把){1,6}/u,'')
+    if (/^(?:购?买|抢|预?[订定])(?:好|到|妥|完|成功)?了?(?:[一二两三四五六七八九十\d]+张)?(?:.{1,18}的)?(?:车票|高铁票|火车票|机票|船票|门票|票)了?[啦哦啊~.]*$/u.test(action) ||
+        /^(?:.{1,18}的)?(?:车票|高铁票|火车票|机票|船票|门票|票)(?:我|已经?|都|帮你|替你|给你){0,4}(?:购?买|抢|预?[订定])(?:好|到|妥|完|成功)?了?[啦哦啊~.]*$/u.test(action)) return true
     if (/^(?:预?[订定]|预约|预留)(?:好|妥)?了?(?:.{1,12}的)?(?:座位|位子|餐位)了?[啦哦啊~.]*$/u.test(action) ||
         /^(?:座位|位子|餐位)(?:我|已经?|都|帮你|替你|给你){0,4}(?:预?[订定]|预约|预留)(?:好|妥)?了?[啦哦啊~.]*$/u.test(action)) return true
     return /^(?:设(?:置)?好|设置|定好|订好|安排好|加上)了?(?:.{1,12}的)?(?:定时任务|定时提醒|提醒|闹钟|日程|票)了?[啦哦啊~.]*$/u.test(action) ||
@@ -179,7 +202,7 @@ export function contactDue(text, created, at, zone = null) {
   return today > target || (today === target && minuteIn(at, tz) >= rule.hour * 60 + rule.minute)
 }
 
-export function createOutreach({ store, config, experience, loop, now, affairStatus, diagnostics }) {
+export function createOutreach({ store, config, experience, loop, now, affairStatus, requestStamp, diagnostics }) {
   const delivery = createDelivery({ store, now, diagnostics })
   store.exec('CREATE TABLE IF NOT EXISTS contact_requests(memory_id TEXT PRIMARY KEY)')
   const read = store.prepare(`SELECT n.id, n.session AS windowId, n.content, n.created_at AS created
@@ -196,6 +219,21 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     AND submitted IS NULL AND phase IN ('generating','generated')`)
   const requests = store.prepare(`SELECT r.memory_id AS id FROM contact_requests r JOIN nodes n ON n.id=r.memory_id
     WHERE ? IS NULL OR n.session=?`)
+
+  // 与原件撤回同一事务，不能等到下一拍才移除约定。已经移交的传输事实仍可入账。
+  const handed=store.prepare('SELECT 1 FROM contact_delivery WHERE scope=? AND request_key=? AND submitted IS NOT NULL LIMIT 1')
+  function withdraw(windowId,id) {
+    if (!contactWindow(windowId)) return false
+    const scope=sessionKey(windowId), key=sessionKey(id)
+    const queued=!!pending.get(id), submitted=!!handed.get(scope,key)
+    if (!queued && !submitted) return false
+    if (queued && remove.run(id).changes!==1) throw Error('无法撤回原件的联系约定')
+    for (const draft of unsent.all(scope,key)) {
+      if (!delivery.move(draft.id,windowId,'cancelled')) throw Error('无法撤回原件的联系草稿')
+    }
+    if (submitted) attribution(null,null,null,key)
+    return true
+  }
 
   // 事项索引已核对原件与同窗结案依据。只按同一原件撤销，绝不按关键词匹配其他承诺。
   function closedBy(id) {
@@ -218,9 +256,10 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       if (id && id !== row.id) continue
       const prefix = '[' + row.windowId + '] '
       if (!row.content.startsWith(prefix) || !contactWindow(row.windowId)) continue
-      const text = row.content.slice(prefix.length)
-      if (experience.quiet(row.windowId) || closedBy(row.id)) continue
-      yield { id: row.id, windowId: row.windowId, text, created:row.created }
+      const text = requestText(row.content,prefix)
+      if (experience.quiet(row.windowId)) continue
+      const stamp=requestStamp(row.id,row.windowId)
+      if (stamp) yield { id: row.id, windowId: row.windowId, text, created:row.created, stamp }
     }
   }
 
@@ -228,7 +267,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     for (const row of requestsFor(id)) {
       if (includeFuture ? !isContactRequest(row.text) : !contactDue(row.text, row.created, now(), config.timezone)) continue
       if (reachable && !reachable(row.windowId)) continue
-      return { id:row.id, windowId:row.windowId, text:row.text }
+      return { id:row.id, windowId:row.windowId, text:row.text, stamp:row.stamp }
     }
     return null
   }
@@ -256,6 +295,27 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     loop.setPromised(after < Infinity || minute < Infinity, due)
   }
 
+  const lastHuman=store.prepare('SELECT memory_id FROM experiences WHERE session_hash=? AND day IS NOT NULL ORDER BY revision DESC LIMIT 1')
+  function revisionOf(windowId,text,at,handedId) {
+    const revised=revisedReminder(text)
+    if (!revised || !contactWindow(windowId) || !config.speakEnabled || experience.quiet(windowId)) return null
+    const change=contactTime(revised)
+    const prefix='['+windowId+'] '
+    const matches=[]
+    for (const row of inWindow.all(windowId,handedId,windowId)) {
+      if (!row.content.startsWith(prefix) || !requestStamp(row.id,windowId)) continue
+      const rule=contactTime(requestText(row.content,prefix))
+      if (rule?.action===change.action && rule.topic) matches.push({row,topic:rule.topic})
+    }
+    const same=matches.filter(m=>m.topic===change.topic)
+    if (same.length===1) return {id:same[0].row.id,text:revised}
+    // 改换对象时要求明确指向“刚才”，且本窗紧邻的原话就是唯一一条同类请求。
+    if (matches.length!==1 || !/^(?:我)?刚才(?:说|记)错了/u.test(normalize(text))) return null
+    const {row}=matches[0]
+    if (row.created>at || at-row.created>30*60e3 || lastHuman.get(sessionKey(windowId))?.memory_id!==row.id) return null
+    return {id:row.id,text:revised}
+  }
+
   // 在接收事务内运行。拒绝后即使重新允许联系，过去排好的提醒也不补发。
   function observe(windowId, memoryId, text, declined, receivedAt, handedId=null) {
     const stop = !declined && contactWindow(windowId) && reminderWithdrawal(text)
@@ -266,7 +326,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       const day = (stop.day || stop.hour !== undefined) ? targetDay(stop,receivedAt,zone) : null
       for (const row of inWindow.all(windowId,handedId,windowId)) {
         if (!row.content.startsWith(prefix)) continue
-        const source = row.content.slice(prefix.length)
+        const source = requestText(row.content,prefix)
         if (ACTION.exec(source)?.[0] !== stop.action) continue
         const rule = contactTime(source)
         if (day !== null && (!rule || targetDay(rule,row.created,zone,!!stop.period) !== day)) continue
@@ -313,7 +373,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
 
   // 归因凭据只随账本中仍可能收到首次成功回执的行保留（至多 256 条）。
   // 只记交接、来源修订号和摘要，不复制原话、窗口或原件号。旧库缺证据时仍可记真实投递。
-  const activeReceipts = store.prepare(`SELECT id,scope FROM contact_delivery WHERE submitted IS NOT NULL
+  const activeReceipts = store.prepare(`SELECT id,scope,request_key FROM contact_delivery WHERE submitted IS NOT NULL
     AND phase IN ('submitting','queued','processing','output','unknown')`)
   const savedProofs = store.prepare('SELECT value FROM meta WHERE key=? AND json_valid(value)')
   const clearProofs = store.prepare('DELETE FROM meta WHERE key=?')
@@ -323,14 +383,14 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
   }
   // 也覆盖停机期间修改配置、以及旧版本在配置提交后异常退出的情况。
   if (config.engineEnabled===false || config.speakEnabled===false || config.workModeEnabled) clearAttribution()
-  function attribution(id, proof, revoked) {
+  function attribution(id, proof, revoked, withdrawn) {
     const row = savedProofs.get(ATTRIBUTION)
     if (!proof && !row) return null
     const before = row ? JSON.parse(row.value) : {}
     const key = sessionKey(id)
     const keep = {}
     for (const receipt of activeReceipts.all()) {
-      if (revoked?.has(receipt.scope)) continue
+      if (revoked?.has(receipt.scope) || receipt.request_key===withdrawn) continue
       const name = sessionKey(receipt.id)
       if (name===key && proof) keep[name]=proof
       else if (before?.[name]) keep[name]=before[name]
@@ -343,8 +403,25 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     return before?.[key]
   }
 
+  // 未决与已发分开限量，失败尝试不能挤掉已确认的问候。键和值都不保存窗口或正文。
+  const waiting='outreach:greeting:waiting:', greeted='outreach:greeting:sent:'
+  const dropGreeting=store.prepare('DELETE FROM meta WHERE key=?')
+  const capGreetings=store.prepare('DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key GLOB ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)')
+  const recentGreetings=store.prepare(`SELECT json_extract(value,'$.digest') AS digest FROM meta
+    WHERE key GLOB ? AND json_valid(value) AND json_extract(value,'$.at')>? AND json_extract(value,'$.at')<=?`)
+  function sentGreetings(windowId) {
+    const at=now()
+    return recentGreetings.all(greeted+sessionKey(windowId)+':*',at-24*3600e3,at)
+  }
+  function rememberGreeting(id,digest) {
+    const key=waiting+sessionKey(id)
+    setMeta(store,key,digest)
+    if (getMeta(store,key)!==digest) throw Error('无法登记待核验的问候')
+    capGreetings.run(waiting+'*',256)
+  }
+
   // 先原子地消耗唯一的移交权，再调宿主。两步间断电可能漏发，不能因此向对方重复发。
-  function begin(intent, proof) {
+  function begin(intent, proof, greeting) {
     if (!contactWindow(intent.windowId) || cooling(false)) return false
     if (intent.requestId && next(intent.requestId)?.windowId !== intent.windowId) return false
     store.exec('SAVEPOINT handoff_outreach')
@@ -353,6 +430,7 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
       if (started) {
         const at = now()
         attribution(intent.id,proof)
+        if (greeting) rememberGreeting(intent.id,greeting)
         setMeta(store, HANDOFF, at)
         if (getMeta(store, HANDOFF) !== String(at)) throw new Error('无法记录移交时间')
         if (intent.requestId && remove.run(intent.requestId).changes !== 1) throw new Error('无法完成约定移交')
@@ -387,11 +465,22 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     try {
       const moved = delivery.move(id, windowId, state)
       const proof = moved && attribution(id)
+      const receiptKey=greeted+sessionKey(windowId)+':'+sessionKey(id)
+      const pendingKey=waiting+sessionKey(id)
       if (moved && firstSend) {
         const at = now()
         setMeta(store, SENT, at)
         if (getMeta(store, SENT) !== String(at)) throw new Error('无法记录发送时间')
+        const digest=getMeta(store,pendingKey)
+        if (digest!==null && /^[a-f0-9]{64}$/u.test(digest)) {
+          const value=JSON.stringify({at,digest})
+          setMeta(store,receiptKey,value)
+          if (getMeta(store,receiptKey)!==value) throw Error('无法登记已发问候')
+          capGreetings.run(greeted+'*',64)
+        }
       }
+      if (moved && state==='failed') dropGreeting.run(receiptKey)
+      if (moved) dropGreeting.run(pendingKey)
       store.exec('RELEASE outreach_receipt')
       return moved ? { firstSend, proof } : null
     } catch (error) {
@@ -400,8 +489,8 @@ export function createOutreach({ store, config, experience, loop, now, affairSta
     }
   }
 
-  return { observe, next, reconcile, refreshSchedule:schedule, retireClosed, delivery, begin, cooling, report,
-    clearAttribution,
+  return { observe, revisionOf, next, reconcile, refreshSchedule:schedule, retireClosed, withdraw, requestStamp, delivery, begin, cooling, report,
+    clearAttribution, sentGreetings, rememberGreeting,
     attempted: () => setMeta(store, ATTEMPT, now()),
     holds: (id) => !!pending.get(id) }
 }

@@ -776,7 +776,7 @@ test('无所有者配置元数据时仅保留普通设置，不加载模型和�
 })
 
 test('英文界面与画图协议、私聊记事开关可用，禁止访问时收回当前内容', async t => {
-  const f = fixture(t,{locale:'en'})
+  const f = fixture(t,{locale:'en',configReply:(req,config)=>Response.json({ok:true,config,secret:{configured:false},configRevision:1})})
   for (const key of Object.keys(f.dict.zh).filter(key => key.startsWith('studio.'))) {
     assert.ok(f.dict.en[key],key)
   }
@@ -1031,6 +1031,41 @@ test('结果未知的重试核对一次风险，取消不发；旧确认不能�
   stale();await f.flush()
   assert.equal(f.requestsFor('paint.start').length,1)
   assert.equal(f.paints.length,1)
+})
+
+test('外部绘图可能已完成而本地存储失败，重新提交前核对费用，取消不重发',async t=>{
+  const f=fixture(t)
+  const draft=f.jot()
+  await f.page('vault');await f.tab('draw');await f.select(draft.id)
+  await f.use('review')
+  f.paints[0].options.onError('', 'storage')
+  f.paints[0].resolve(null)
+  await settle();await f.tick()
+  assert.ok(f.find('studio-job','failed') || f.find('studio-job','unknown'))
+  await f.use('review')
+  assert.equal(f.paints.length,1)
+  assert.match(text(f.find('dialog','confirm')),/重复计费/)
+  await f.confirm(false)
+  assert.equal(f.requestsFor('paint.start').length,1)
+})
+
+test('画室只展示受控失败分类，不回显服务原文，不把上一幅画的建议留给下一幅',async t=>{
+  const f=fixture(t)
+  await f.page('vault')
+  let issue='quota'
+  f.intercept(req=>req.body.action==='drafts.list'&&{ok:true,total:0,items:[],latest:{
+    requestId:'art-receipt',state:'failed',reason:'failed',issue,message:'RAW_PROVIDER',
+  }})
+  await f.tab('draw')
+  for(const [kind,detail] of [['quota',/余额/],['access',/权限/],['auth',/密钥/],['policy',/内容/],['size',/尺寸/],['download',/下载/]]){
+    issue=kind
+    await f.use('refresh')
+    assert.match(text(f.find('studio-job','failed')),detail)
+    assert.doesNotMatch(f.read(),/RAW_PROVIDER/)
+  }
+  issue='RAW_ISSUE'
+  await f.use('refresh')
+  assert.doesNotMatch(f.read(),/RAW_ISSUE|RAW_PROVIDER/)
 })
 
 test('私聊直接出图无需先有画稿，画室可跟进并查看作品，刷新不重发',async t=>{

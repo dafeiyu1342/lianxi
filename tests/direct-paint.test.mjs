@@ -199,6 +199,60 @@ test('服务与本地工具同轮只取一幅，等待期间锁住其他窗口�
   assert.equal(f.calls.length,1)
 })
 
+test('将聊天接口误填成绘图接口时不注册、不发请求，提示核对地址',async t=>{
+  for (const [imageProtocol,tail] of [['openai','/v1/chat/completions'],['openai','/v1/responses'],
+    ['openai','/v1/models'],['dashscope','/compatible-mode/v1/'],['dashscope','/api/v1/services/aigc/multimodal-generation/generation']]) {
+    const f=fixture(t,image,{imageProtocol,imageApiEndpoint:'https://art.example.com'+tail})
+    const info=f.brain.status().tools.image
+    assert.equal(info.configured,false,tail)
+    assert.equal(info.lastIssue,'endpoint')
+    await f.receive()
+    assert.equal(await f.ask(),'Unavailable')
+    assert.equal(f.calls.length,0)
+  }
+})
+
+test('网关超时后保留结果未明，重启和换消息都不能自动重付',async t=>{
+  for (const status of [408,502,504]) {
+    const f=fixture(t,()=>new Response('PRIVATE_UPSTREAM',{status}),{localDrawingEnabled:false})
+    await f.receive()
+    assert.match(await f.ask(),/unknown/i)
+    const job=f.run('drafts.list').latest
+    assert.equal(job.state,'unknown')
+    assert.equal(job.issue,status===502?'upstream':'timeout')
+    f.restart()
+    assert.deepEqual(f.run('paint.status',{requestId:job.requestId}).job,job)
+    await f.receive('那张画怎么样了')
+    assert.equal(await f.brain.paintOwn(sid,idea),'recent')
+    assert.equal(f.calls.length,1)
+  }
+})
+
+test('只存固定错误分类。确认拒绝、鉴权和不支持的参数不会被本地画笔绕过',async t=>{
+  for (const [status,code,issue,local] of [
+    [401,'InvalidApiKey','auth',false], [403,'Forbidden','access',false],
+    [403,'insufficient_quota','quota',true], [429,'rate_limit_exceeded','rate_limit',true],
+    [400,'invalid_size','size',false], [400,'content_policy_violation','policy',false],
+    [422,'InvalidParameter','invalid_request',false], [404,'ModelNotFound','model',true],
+    [200,401,'auth',false], [200,'403','access',false],
+    [404,'NotFound','endpoint',true], [200,'DataInspectionFailed','policy',false],
+  ]) {
+    const f=fixture(t,()=>Response.json({error:{code,message:'PRIVATE_UPSTREAM'}},{status}))
+    await f.receive()
+    const reply=await f.ask()
+    const job=f.run('drafts.list').latest
+    assert.equal(job.issue,issue,code)
+    assert.equal(job.state,'failed')
+    assert.equal(!!job.fallbackPaintingId,local,code)
+    assert.equal(f.brain.status().tools.image.lastIssue,issue)
+    assert.doesNotMatch(JSON.stringify([job,reply,f.brain.status().tools.image]),/PRIVATE_UPSTREAM|synthetic-service-only/)
+    f.brain.saveSecret('image','new-test-credential')
+    assert.equal(f.brain.status().tools.image.lastIssue,undefined)
+    assert.equal(f.run('drafts.list').latest.issue,issue)
+    assert.equal(f.calls.length,1)
+  }
+})
+
 test('失联后保持未知，不能通过同一回合、旧编号和手动画稿入口重发',async t=>{
   const f=fixture(t,async()=>{throw Error('synthetic disconnect')},{localDrawingEnabled:false})
   const eventId=randomUUID()

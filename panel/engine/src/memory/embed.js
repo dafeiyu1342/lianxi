@@ -347,7 +347,7 @@ export function createEmbedder({
     promise.then(result=>{if (!result) invalidate()},invalidate)
     return promise
   }
-  async function inputVector(input, signal, prepare, reuse) {
+  async function inputVector(input, signal, prepare, reuse, reuseOnly) {
     // 请求与指纹使用同一次读取。凭据轮换不能把上一次的向量归入另一份授权。
     const apiKey=activeMode==='cloud'?readKey():null
     const key=(prepare || reuse) && createHash('sha256').update(JSON.stringify([input,apiKey])).digest('hex')
@@ -356,15 +356,17 @@ export function createEmbedder({
       prepared.delete(reuse)
       if (old?.key===key) return old.vectors
     }
+    // 事项筛选只消费已有票据。过期、换源或已用完时不为排序另发一次请求。
+    if (reuseOnly) return null
     const pending=prepared
     const vectors=activeMode==='cloud' ? await encode([input],signal,apiKey) : await localQuery(input,signal)
     if (prepare && vectors && !signal?.aborted) pending.set(prepare,{key,vectors})
     return vectors
   }
-  async function near(text, { limit = MEANING.top, eligible, signal, prepare, reuse } = {}) {
+  async function near(text, { limit = MEANING.top, eligible, signal, prepare, reuse, reuseOnly=false } = {}) {
     const q = String(text || '').trim()
     if (!q || signal?.aborted) return null
-    const got = await inputVector(MEANING.query + q.slice(0, MEANING.chars), signal, prepare, reuse)
+    const got = await inputVector(MEANING.query + q.slice(0, MEANING.chars), signal, prepare, reuse, reuseOnly)
     if (!got || signal?.aborted) return null
     const qv = got[0]  // 查询向量（float，已归一化）
     const scored = []

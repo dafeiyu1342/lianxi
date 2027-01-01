@@ -2212,7 +2212,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.directJob': '直接绘制',
       'studio.fallbackArt': '{companion}已用本地画笔补画，作品在画册中。',
       'studio.fee': '将把下方画稿原文发送到 {target}，绘制一张，可能产生费用。',
-      'studio.approvalInfo': '这份画稿只保存在本机。手动提交后会把画稿发给上方服务，可能收费。',
+      'studio.approvalInfo': '点击「立即绘制」会把画稿发给上方服务，可能收费。',
       'studio.disclaimer': '取消后服务商仍可能计费。',
       'studio.cancelJob': '取消绘制',
       'studio.cancelTitle': '取消这次绘制？',
@@ -2229,7 +2229,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.running': '绘制中…',
       'studio.succeeded': '已画好，作品在画册里。',
       'studio.cancelled': '已取消绘制。',
-      'studio.failed': '绘制失败。',
+      'studio.failed': '外部服务绘制失败。',
       'studio.unknown': '暂时无法确认结果。请先查询进度，避免重复计费。',
       'studio.network': '连接中断，请重试。',
       'studio.invalid': '内容或格式不符合要求，请检查后重试。',
@@ -2286,8 +2286,51 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind}（天）',
 
       'settings.image.title': '本子与画图',
+      'image.issue.auth': '绘图密钥无效或已过期，请核对后重新保存。',
+      'image.issue.access': '没有绘图权限。请核对账号、区域和模型授权。',
+      'image.issue.quota': '绘图额度不足。请查看绘图账号的余额和限额。',
+      'image.issue.rate_limit': '绘图请求过于频繁，请稍后再试。',
+      'image.issue.policy': '内容未通过服务审核。请查看服务商的内容要求。',
+      'image.issue.endpoint': '请核对绘图协议和 API 地址，包括版本路径。',
+      'image.issue.model': '请核对模型 ID，确认它支持当前协议的图片生成。',
+      'image.issue.size': '该模型可能不支持此尺寸，请核对画幅或换用兼容模型。',
+      'image.issue.invalid_request': '绘图参数未被接受。请核对协议、模型和画幅。',
+      'image.issue.network': '无法连接绘图服务。请检查宿主网络和服务地址。',
+      'image.issue.timeout': '绘图服务响应超时，请先核对服务记录。',
+      'image.issue.upstream': '绘图服务异常，请查看服务状态和任务记录。',
+      'image.issue.bad_response': '服务返回的格式不匹配，请核对接口协议和模型。',
+      'image.issue.download': '原图下载失败。请先到服务商查看作品，避免重复计费。',
+      'image.issue.storage': '本地保存失败。请检查磁盘空间和目录权限，重画前核对账单。',
+      'status.tools.imageRegistered': '已注册',
+      'status.tools.imageMissingTool': '未注册',
+      'status.tools.imageWork': '工作模式暂停私聊调用',
+      'settings.image.engine': '引擎已关闭。请先在「功能开关」启用引擎。',
+      'settings.image.off': '外部绘图已关闭，可先填写配置。',
+      'settings.image.work': '工作模式暂停私聊外部绘图。请先切回日常模式，再发绘图请求。',
+      'settings.image.needEndpoint': '请先填写绘图 API 地址。',
+      'settings.image.needKey': '请保存单独的画图密钥，对话密钥不会自动用于绘图。',
+      'settings.image.needModel': '请选择或手填支持出图的模型 ID。',
+      'settings.image.unregistered': '宿主未注册 lianxi_paint。请确认当前 DSH 已加载面板和工具服务。',
+      'settings.image.registered': '宿主已注册 lianxi_paint。当前私聊还需允许工具调用。',
+      'settings.image.configured': '已填写绘图配置，当前宿主未报告工具注册状态。',
+      'settings.image.localMissing': '本地画笔已开启，但宿主未注册 lianxi_draw。',
+      'settings.image.legacy': '此宿主缺少配置版本号。请更新面板及宿主后再修改绘图接口。',
+      'settings.image.unsaved': '尚未保存。当前设置仍为「{value}」。',
+      'settings.image.invalidEndpoint': '端点必须是 http(s):// 开头的服务地址，不含密钥、查询参数或片段。',
+      'settings.image.saveFailed': '绘图设置未确认保存，请重新读取后核对。',
+      'settings.image.keyFailed': '画图密钥未确认保存。请核对地址及保存权限。',
+      'settings.image.latest': '绘图提示',
+      'settings.image.help': '画图前检查',
+      'settings.image.toolHelp': '在 DSH 私聊中检查当前预设和对话模型是否允许工具。lianxi_paint 也可能通过 run_code 调用。群聊不提供绘图。',
+      'settings.image.costHelp': '画图密钥和余额由绘图服务管理。获取目录只查型号，不能证明能出图。手填模型时请核对协议和画幅。',
+      'settings.image.resultHelp': '实际试画可能收费。结果不明时先查画室和服务账单，勿重复提交。开启本地画笔后，部分失败可在本机补画。',
+      'settings.image.openaiHelp': '填服务商的接口前缀，例如 https://…/v1，也可填完整的 /images/generations 地址。',
+      'settings.image.dashHelp': '通义万相使用异步 text2image。留空用百炼默认地址，或填服务根地址、/api/v1、以 /image-synthesis 结尾的完整地址。请勿填聊天地址 /compatible-mode/v1。',
+      'settings.image.dashPlaceholder': '留空使用 dashscope.aliyuncs.com',
+      'settings.image.useV1': '仅补上 /v1 后查到目录。选择型号会同时保存 /v1 地址，手填不改地址。',
+      'settings.image.listed': '已获取 {n} 个模型。请确认所选型号支持出图。',
       'settings.image.enabled': '启用外部绘图服务',
-      'settings.image.hint': '配置好地址、模型和密钥后，她能在私聊中按要求作画，也能在空闲时自己画。直接发送画面描述，不再逐张确认，服务商可能收费。',
+      'settings.image.hint': '配置后，私聊或空闲创作会直接发送画面描述，不逐张确认，可能收费。',
       'settings.image.local': '允许{companion}用本地画笔作画',
       'settings.image.localHint': '她可在本机独立完成作品，无需外部绘图服务。作品收在她的画册里。',
       'settings.image.protocol': '接口协议',
@@ -3852,7 +3895,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.directJob': 'Direct drawing',
       'studio.fallbackArt': '{companion} painted a local version and saved it in the gallery.',
       'studio.fee': 'The draft below will be sent to {target} for one image. Charges may apply.',
-      'studio.approvalInfo': 'This draft stays on this device until you submit it to the service above. Charges may apply.',
+      'studio.approvalInfo': 'Draw now sends this draft to the service above. Charges may apply.',
       'studio.disclaimer': 'The provider may still charge after cancellation.',
       'studio.cancelJob': 'Cancel drawing',
       'studio.cancelTitle': 'Cancel this drawing?',
@@ -3869,7 +3912,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'studio.running': 'Drawing…',
       'studio.succeeded': 'Finished. The image is in your artwork.',
       'studio.cancelled': 'Drawing cancelled.',
-      'studio.failed': 'Drawing failed.',
+      'studio.failed': 'The external image service failed.',
       'studio.unknown': 'Status uncertain. Check progress before trying again to avoid duplicate charges.',
       'studio.network': 'Connection interrupted. Please try again.',
       'studio.invalid': 'Check your entry and try again.',
@@ -3926,6 +3969,49 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'settings.retention.days': '{kind} (days)',
 
       'settings.image.title': 'Journal and drawing',
+      'image.issue.auth': 'The drawing key was rejected. Check it and save it again.',
+      'image.issue.access': 'Drawing access denied. Check the account, region and model permissions.',
+      'image.issue.quota': 'Check the image service balance and quota.',
+      'image.issue.rate_limit': 'The image service is rate limiting requests. Wait before retrying.',
+      'image.issue.policy': 'Content was rejected. Check the service’s content rules.',
+      'image.issue.endpoint': 'Check the drawing protocol and endpoint, including its version path.',
+      'image.issue.model': 'Check the model ID and its image generation support for this protocol.',
+      'image.issue.size': 'Check the image size or choose a model that supports it.',
+      'image.issue.invalid_request': 'The request was rejected. Check the protocol, model and image size.',
+      'image.issue.network': 'Cannot reach the image service. Check the host network and endpoint.',
+      'image.issue.timeout': 'The image service timed out. Check the service history first.',
+      'image.issue.upstream': 'Check the image service status and job history.',
+      'image.issue.bad_response': 'Unexpected response format. Check the protocol and model.',
+      'image.issue.download': 'Download failed. Look for the original at the provider before paying for another request.',
+      'image.issue.storage': 'Local save failed. Check disk space and folder permissions. Review charges before resubmitting.',
+      'status.tools.imageRegistered': 'Registered',
+      'status.tools.imageMissingTool': 'Not registered',
+      'status.tools.imageWork': 'Chat calls paused in work mode',
+      'settings.image.engine': 'The engine is off. Enable it under Feature switches.',
+      'settings.image.off': 'External drawing is off. You can still configure it.',
+      'settings.image.work': 'External drawing in chat is paused. Leave work mode before sending a new request.',
+      'settings.image.needEndpoint': 'Enter the image service endpoint.',
+      'settings.image.needKey': 'Save a separate drawing key. The chat key is not used for artwork.',
+      'settings.image.needModel': 'Select or enter an image generation model ID.',
+      'settings.image.unregistered': 'DSH did not register lianxi_paint. Check that this host loaded the panel and tool service.',
+      'settings.image.registered': 'DSH registered lianxi_paint. The current chat must allow tool calls.',
+      'settings.image.configured': 'Drawing settings are present. This host does not report tool registration.',
+      'settings.image.localMissing': 'Local drawing is on, but DSH has not registered lianxi_draw.',
+      'settings.image.legacy': 'No configuration revision is available. Update the panel and host before changing the drawing connection.',
+      'settings.image.unsaved': 'Not saved. Current setting is “{value}”.',
+      'settings.image.invalidEndpoint': 'Use an HTTP or HTTPS endpoint without credentials, query parameters or fragments.',
+      'settings.image.saveFailed': 'Drawing settings were not confirmed. Reload and verify them.',
+      'settings.image.keyFailed': 'Drawing key not confirmed. Check the endpoint and permissions.',
+      'settings.image.latest': 'Drawing status',
+      'settings.image.help': 'Drawing checklist',
+      'settings.image.toolHelp': 'In a DSH private chat, check tool support in the active preset and chat model. lianxi_paint may run inside run_code. Group chats cannot draw.',
+      'settings.image.costHelp': 'Check your drawing key and balance with the provider. Listing models does not test drawing. Verify the protocol and supported sizes before entering an ID.',
+      'settings.image.resultHelp': 'Test images may cost money. If the result is uncertain, check the studio and provider bill before retrying. The local brush can handle some failures when enabled.',
+      'settings.image.openaiHelp': 'Use the service base, e.g. https://…/v1, or the full /images/generations URL.',
+      'settings.image.dashHelp': 'Wanx uses asynchronous text2image. Leave blank for DashScope or use the regional root, /api/v1 or a full URL ending in /image-synthesis. Avoid the chat endpoint /compatible-mode/v1.',
+      'settings.image.dashPlaceholder': 'Blank uses dashscope.aliyuncs.com',
+      'settings.image.useV1': 'Models were found only under /v1. Selecting one also saves the /v1 endpoint. Manual entry leaves the address unchanged.',
+      'settings.image.listed': 'Found {n} models. Verify image support for the selected model.',
       'settings.image.enabled': 'Enable an external image service',
       'settings.image.hint': 'With a URL, model and key, {companion} can draw in private chats and while idle. Image descriptions go directly to the service without per-image confirmation. Charges may apply.',
       'settings.image.local': 'Let {companion} paint locally',
@@ -4199,7 +4285,22 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-self-intro p{font-size:15px}
 .lx-self-intro p+p{margin-top:-9px}
 .lx-shell .lx-self-intro button:first-of-type{color:var(--lx-white);background:var(--lx-accent)}
-.lx-image-models{display:grid;gap:9px}
+.lx-image-models,.lx-image-check{display:grid;gap:9px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.lx-image-check{padding:11px 13px;border-radius:12px;background:var(--lx-soft);font-size:14px;line-height:1.55}
+.lx-page [data-lianxi-group=image]>.lx-row :is(.lx-select,.lx-text){max-width:32em;flex:1}
+@container lx (max-width:440px){
+  .lx-page [data-lianxi-group=image]>.lx-row:is([data-lianxi-row=text],[data-lianxi-row=select]){display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+  .lx-page [data-lianxi-group=image]>.lx-row :is(.lx-select,.lx-text){width:100%}
+}
+.lx-image-check summary{display:flex;align-items:center;gap:6px;color:var(--lx-accent);min-height:44px;cursor:pointer;list-style:none}
+.lx-image-check details[open] summary .lx-glyph{transform:rotate(90deg)}
+.lx-image-check details p+p{margin-top:6px}
+.lx-image-check [data-lianxi-image-issue]{color:var(--lx-danger)}
+@media(prefers-reduced-motion:no-preference){
+  .lx-image-check summary,.lx-image-check summary .lx-glyph{transition:transform .15s}
+  .lx-image-check summary:active{transform:scale(.98)}
+  .lx-image-check p{animation:lxStatusReveal .16s ease-out}
+}
 .lx-image-models .lx-model-picker-row>.lx-select{min-width:0}
 .lx-shell .lx-image-models .lx-light-act{min-height:44px;padding-inline:12px;font-size:14px;border-radius:11px}
 .lx-image-models .lx-notice,.lx-image-models .lx-sub{margin:0}
@@ -8674,6 +8775,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       'read-only','already-drawn','not-artist','draft-changed','privacy',
       'budget','not-connected','bad_response','duplicate'])
     const studioError = reason => studioReasons.has(reason) ? reason : 'error'
+    // 上游原文、地址和请求内容不能成为错误提示。
+    const imageIssues = new Set(['auth','access','quota','rate_limit','policy','endpoint','model','size','invalid_request',
+      'network','timeout','upstream','bad_response','download','storage'])
+    function imageIssue(t,issue) {
+      return imageIssues.has(issue) ? t('image.issue.'+issue) : null
+    }
+    function imageToolState(config,tool) {
+      if (config?.engineEnabled===false || !tool?.enabled) return 'imageOff'
+      if (!tool.configured) return 'imageMissing'
+      if (config?.workModeEnabled) return 'imageWork'
+      if (tool.registered===false) return 'imageMissingTool'
+      return tool.registered===true?'imageRegistered':'imageReady'
+    }
     const noteFields = ['book','title','text']
     const paperSizes = { '1024x1024':'square', '1024x1536':'portrait', '1536x1024':'landscape' }
     const studioCollections = { notes:'notes', draw:'drafts', gallery:'paintings', materials:'materials' }
@@ -8898,11 +9012,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const tr = key => t('studio.' + key)
       const running = job?.state === 'running'
       const elsewhere = draft && job && job.draftId !== draft.id
-      const status = job?.state === 'failed' ? studioError(job.reason || 'failed') : job?.state
+      const issue = imageIssue(t,job?.issue)
+      const status = job?.state === 'failed' && !issue ? studioError(job.reason || 'failed') : job?.state
       const fallback = ['failed','unknown'].includes(job?.state) && /^p[1-9]\d{0,15}$/u.test(job.fallbackPaintingId)
       const ready = meta?.ready === true && meta.enabled === true && meta.configToken && meta.target && meta.model && meta.protocol
       const long = draft && draft.text.length > (meta.protocol === 'dashscope' ? 800 : 4000)
-      const canDraw = ready && !long && !running && draft && ['pending','failed','cancelled','unknown'].includes(draft.state)
+      const canDraw = ready && !long && !running && draft && (elsewhere || job?.state!=='succeeded') &&
+        ['pending','failed','cancelled','unknown'].includes(draft.state)
       const row = (key,value) => value && h('div',null,h('dt',null,tr(key)),h('dd',{dir:'auto'},value))
       return h('div', { className:'lx-studio-body' },
         draft ? h('article',{className:'lx-studio-body','data-lianxi-studio-draft':draft.id},
@@ -8921,8 +9037,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         job && !elsewhere && busy !== 'paint.start' && h('div', { className:'lx-studio-body', 'data-lianxi-studio-job':job.state },
           h('div', { className:'lx-studio-meta' }, tr('latest'), !job.draftId && h('b',null,tr('directJob'))),
           h('p', { className:'lx-studio-feedback', role:['failed','unknown'].includes(job.state) ? 'alert' : 'status' },
-            job.state === 'unknown' && ['timeout','image-unavailable'].includes(job.reason) && tr(job.reason) + ' ',
+            job.state === 'unknown' && !issue && ['timeout','image-unavailable'].includes(job.reason) && tr(job.reason) + ' ',
             tr(status)),
+          issue && h('p',{className:'lx-sub lx-studio-alert','data-lianxi-image-issue':job.issue},issue),
           job.state === 'succeeded' && job.reason && h('p', { className:'lx-sub lx-studio-alert' },
             tr(job.reason === 'storage' ? 'ephemeral' : studioError(job.reason))),
           fallback && h('p',{className:'lx-sub',role:'status'},tr('fallbackArt')),
@@ -9244,7 +9361,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
 
       function review() {
         const ready=()=>currentView.current===view && !decision.current && !request.current &&
-          !busy && draw && artistDraft(item) && canApprove() && job?.state!=='running'
+          !busy && draw && artistDraft(item) && canApprove() && job?.state!=='running' &&
+          !(job?.draftId===item.id && job.state==='succeeded')
         if (!ready()) return
         // 「立即绘制」只消费当前详情页的一次点击。稿件与凭据始终由引擎核验。
         const submit=()=>{
@@ -9254,7 +9372,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             confirmed:true,configToken:data.configToken})
         }
         const uncertain=state=>state==='unknown' || state==='cancelled'
-        if (!uncertain(item.state) && !(uncertain(job?.state) && job.draftId===item.id)) return submit()
+        const checkBill=receipt=>receipt?.draftId===item.id && (uncertain(receipt.state) ||
+          (receipt.state==='failed' && (receipt.issue==='storage' || receipt.reason==='storage')))
+        if (!uncertain(item.state) && !checkBill(job) && !checkBill(data.latest)) return submit()
         const details = [tr('retryRisk'),item.title,t('studio.fee',{target:data.target}),
           tr('drawingModel') + ' · ' + data.model + ' (' + data.protocol + ')',
           sizeText(item.size,t),'',item.text].join('\n')
@@ -9438,6 +9558,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const notebook = snapshot.notebook || null
       const paintings = snapshot.paintings || null
       const tools = snapshot.tools || null
+      const imageState = imageToolState(snapshot.config,tools?.image)
+      const localTool = snapshot.config?.engineEnabled!==false && snapshot.config?.localDrawingEnabled
+      const localMissing = localTool && tools?.image?.localRegistered===false
+      const lastImageIssue = snapshot.studio===true && imageIssue(t,tools?.image?.lastIssue)
       const embed = snapshot.embed || null
       const studio = snapshot.studio === true && !window.__LIANXI_PREVIEW__
       const audit = studio && snapshot.opsHealth?.audit
@@ -9852,12 +9976,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   h('p', { className: 'lx-sub' }, t('status.tools.title')),
                   h('div', { className: 'lx-stat-line' },
                     h('span', { className: 'lx-stat-label' }, t('status.tools.image')),
-                    h('span', { className: 'lx-stat-value', 'data-lianxi-tool-image': tools.image?.enabled && tools.image.configured ? 'ready' : 'off' },
-                      !tools.image ? '—' : !tools.image.enabled ? t('status.tools.imageOff') : tools.image.configured ? t('status.tools.imageReady') : t('status.tools.imageMissing'))),
+                    h('span', { className:'lx-stat-value', 'data-lianxi-tool-image':['imageReady','imageRegistered'].includes(imageState)?'ready':'off' },
+                      tools.image ? t('status.tools.'+imageState) : '—')),
+                  lastImageIssue && h('p',{className:'lx-sub','data-lianxi-image-issue':tools.image.lastIssue},lastImageIssue),
                   typeof snapshot.config?.localDrawingEnabled==='boolean' && h('div',{className:'lx-stat-line'},
                     h('span',{className:'lx-stat-label'},t('status.tools.localDrawing')),
-                    h('span',{className:'lx-stat-value','data-lianxi-tool-local':snapshot.config.localDrawingEnabled?'on':'off'},
-                      t(snapshot.config.localDrawingEnabled?'status.retention.on':'status.retention.off'))),
+                    h('span',{className:'lx-stat-value','data-lianxi-tool-local':localTool && !localMissing?'on':'off'},
+                      t(localMissing?'status.tools.imageMissingTool':localTool?'status.retention.on':'status.retention.off'))),
                   h('div', { className: 'lx-stat-line' },
                     h('span', { className: 'lx-stat-label' }, t('status.tools.search')),
                     h('span', { className: 'lx-stat-value', 'data-lianxi-tool-search': tools.search && tools.search.configured ? 'ready' : 'free' },
@@ -12090,12 +12215,54 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       return native ? content : h('div', { className:'lx-dialog-backdrop', role:'presentation' }, content)
     }
 
-    function ImageModelRow({ config, t, active, configured, disabled, revision, latest, apply, onStale }) {
+    function ImageCheck({t,config,secret,revision,editing}) {
+      const tr=key=>t('settings.image.'+key)
+      const status=statusHub.latest()
+      const tool=status?.studio===true && status.configRevision===revision ? status.tools?.image : null
+      const issue=imageIssue(t,tool?.lastIssue)
+      let state='configured'
+      if (!Number.isSafeInteger(revision)) state='legacy'
+      else if (editing) state='unsaved'
+      else if (config.engineEnabled===false) state='engine'
+      else if (config.imageEnabled===false) state='off'
+      else if (tool?.lastIssue==='endpoint' && !tool.configured) state='endpoint'
+      else if (config.imageProtocol!=='dashscope' && !config.imageApiEndpoint) state='needEndpoint'
+      else if (secret?.mismatch) state='mismatch'
+      else if (!secret?.configured) state='needKey'
+      else if (!config.imageModel?.trim()) state='needModel'
+      else if (config.workModeEnabled) state='work'
+      else if (tool?.registered===false) state='unregistered'
+      else if (tool?.registered===true) state='registered'
+      return h('div',{className:'lx-image-check','data-lianxi-image-state':state},
+        state!=='endpoint' && h('p',{className:'lx-sub',role:'status'},state==='mismatch'?t('settings.secret.mismatch'):
+          state==='unsaved'?t('settings.image.unsaved',{value:config.imageApiEndpoint ||
+            (config.imageProtocol==='dashscope'?'dashscope.aliyuncs.com':t('prefs.unknown'))}):tr(state)),
+        config.engineEnabled && config.localDrawingEnabled && tool?.localRegistered===false &&
+          h('p',{className:'lx-sub'},tr('localMissing')),
+        issue && h('p',{className:'lx-sub','data-lianxi-image-issue':tool.lastIssue},tr('latest')+' · '+issue),
+        h('details',null,h('summary',null,h(Glyph,{name:'chevron',size:15}),tr('help')),
+          ['toolHelp','costHelp','resultHelp'].map(key=>h('p',{key,className:'lx-sub'},tr(key)))))
+    }
+
+    // 仅使用当前配置的同源路径。目录回执不能指定地址，手填也不改地址。
+    function versionedImageEndpoint(endpoint) {
+      if (typeof endpoint!=='string' || !/^https?:\/\/[^\s\\?#]+$/iu.test(endpoint)) return null
+      let url
+      try { url=new URL(endpoint) } catch { return null }
+      if (url.username || url.password) return null
+      const base=url.pathname.replace(/\/+$/u,'').replace(/\/images\/generations$/u,'')
+      if (/\/v\d+$/iu.test(base)) return null
+      url.pathname=base+'/v1'
+      return url.href
+    }
+
+    function ImageModelRow({ config, t, active, configured, disabled, revision, latest, saveImage, onStale }) {
+      const [editing,setEditing]=useState(false)
       const [loading,setLoading]=useState(false)
       const [result,setResult]=useState(null)
       const catalog=useRef(null)
       const ready=Number.isSafeInteger(revision) && configured && (config.imageProtocol==='dashscope' || !!config.imageApiEndpoint)
-      const idle=active && ready && !disabled
+      const idle=active && ready && !disabled && !editing
       function clear() {
         catalog.current?.abort()
         catalog.current=null
@@ -12120,33 +12287,37 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const ids=!request.signal.aborted && response.ok && response.configRevision===revision && Array.isArray(response.models)
           ? response.models.map(m=>m?.id).filter(id=>typeof id==='string' && id && id.length<=100) : []
         const code=request.signal.aborted?'timeout':response.errorCode
-        const message=code==='auth' || code==='timeout' || code==='rate_limit' || code==='missing_credential'
-          ? t('settings.model.error.'+code) : t('settings.image.listError')
-        setResult({request,ids,message})
+        const message=code==='missing_credential'?t('settings.image.needKey'):
+          imageIssue(t,code==='budget'?'quota':code) || t('settings.image.listError')
+        const useV1=response.useV1===true && config.imageProtocol==='openai'
+        const endpoint=useV1 && versionedImageEndpoint(config.imageApiEndpoint)
+        setResult({request,ids:useV1 && !endpoint?[]:ids,endpoint,message})
       }
-      function save(id) {
-        if (disabled || latest.current!==revision || id===config.imageModel) return
+      function save(id,endpoint) {
+        if (disabled || latest.current!==revision || (!endpoint && id===config.imageModel)) return
         clear()
         setResult(null)
         setLoading(false)
-        return apply({imageModel:id},false,revision)
+        return saveImage({imageModel:id,...(endpoint && {imageApiEndpoint:endpoint})})
       }
       const ids=idle && result?.request===catalog.current ? result.ids : []
       return h('div',{className:'lx-model-panel lx-image-models'},
         h('div',{className:'lx-headers-head lx-model-picker-row'},
           h('select',{className:'lx-select',value:'',disabled:!ids.length,'aria-label':t('settings.model.pick'),
             'data-lianxi-image-model-picker':true,onChange:e=>{
-              if (result?.request===catalog.current && ids.includes(e.target.value)) save(e.target.value)
+              if (result?.request===catalog.current && ids.includes(e.target.value)) save(e.target.value,result.endpoint)
             }},
             h('option',{value:'',disabled:true},t('settings.model.pick')),
             ids.map(id=>h('option',{key:id,value:id},id))),
           h('button',{type:'button',className:'lx-light-act',disabled:!idle||loading,'aria-busy':loading,
             'data-lianxi-image-models':true,onClick:fetchList},t(loading?'settings.model.fetchingModels':'settings.model.fetchModels'))),
         h(TextRow,{label:t('settings.image.model'),value:config.imageModel,placeholder:t('settings.model.namePlaceholder'),
-          disabled,onEditing:changed=>{if (changed) { clear();setResult(null);setLoading(false) }},onCommit:save}),
+          disabled,onEditing:changed=>{setEditing(changed);if (changed) { clear();setResult(null);setLoading(false) }},onCommit:save}),
+        editing && h('p',{className:'lx-sub',role:'status'},t('settings.image.unsaved',{value:config.imageModel || t('prefs.unknown')})),
+        ids.length>0 && result.endpoint && h('p',{className:'lx-sub',role:'status'},t('settings.image.useV1')),
         result && idle && !ids.length
-          ? h('p',{className:'lx-notice',role:'alert'},result.message)
-          : h('p',{className:'lx-sub',role:'status'},ids.length ? t('settings.model.fetchedCount',{n:ids.length})
+          ? h('p',{className:'lx-notice',role:'alert','data-lianxi-notice':'error'},result.message)
+          : !editing && h('p',{className:'lx-sub',role:'status'},ids.length ? t('settings.image.listed',{n:ids.length})
             : t(ready?'settings.image.catalog':'settings.image.noCatalog')))
     }
 
@@ -12229,7 +12400,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           // 保存成功：把新的「已配置 + 掩码」交回上层，徽标立刻跟着变（不用刷新）
           if (typeof onSaved === 'function' && answer.secret !== undefined) onSaved(name,answer.secret,answer.configRevision)
         } else {
-          setResult({ kind: 'error', text: answer.message || answer.reason || 'unknown' })
+          setResult({ kind: 'error', text: name==='image'?t('settings.image.keyFailed'):answer.message || answer.reason || 'unknown' })
         }
       }
 
@@ -13322,7 +13493,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           if (services.some(name => boundKeys.current[name] !== savedTarget(result.config,name))) load()
           if (!inline) setNotice({ kind: 'ok', text: t('settings.saved') })
         } else if (!inline) {
-          setNotice({ kind: 'error', text: result.message || result.reason || 'unknown' })
+          const imageField=['imageApiEndpoint','imageProtocol','imageModel'].some(key=>Object.hasOwn(patch,key))
+          const error=result.reason==='invalid-values' && Object.hasOwn(patch,'imageApiEndpoint')?'invalidEndpoint':'saveFailed'
+          setNotice({kind:'error',text:imageField?t('settings.image.'+error):result.message || result.reason || 'unknown'})
         }
         return result.ok === true
       }, [t,load])
@@ -13361,6 +13534,15 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       },[load])
       const targetPending = pending || (Number.isSafeInteger(checkedRevision) && checkedRevision !== configRevisionRef.current)
+      const imageSaving=useRef(false)
+      const imageLocked=targetPending || !Number.isSafeInteger(checkedRevision)
+      const saveImage=async patch=>{
+        if (imageLocked || imageSaving.current || configRevisionRef.current!==checkedRevision ||
+            lastOwner.current===false || lastOwner.current==='denied') return
+        imageSaving.current=true
+        try { return await apply(patch,false,checkedRevision) }
+        finally { imageSaving.current=false }
+      }
       const editTarget = name => editing => setEditingTargets(previous =>
         !!previous[name] === editing ? previous : { ...previous,[name]:editing })
       const keyFor = name => !editingTargets[name] && boundKeys.current[name] === savedTarget(config,name)
@@ -13863,6 +14045,25 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               disabled: pending,
               onChange: (next) => toggle('imageEnabled', next),
             }),
+            h(ImageCheck,{t,config,secret:keyFor('image'),revision:checkedRevision,editing:!!editingTargets.image}),
+            typeof config.imageProtocol === 'string' ? h(SelectRow, {
+              label:t('settings.image.protocol'),value:config.imageProtocol,disabled:imageLocked || !!editingTargets.image,
+              options:['openai','dashscope'].map(value=>({value,label:t('settings.image.protocol.'+value)})),
+              onCommit:next=>saveImage({imageProtocol:next}),
+            }) : h(SelectRow, {
+              label:t('settings.image.provider'),value:config.imageProvider,options:['openai','custom'],
+              disabled:pending,onCommit:next=>apply({imageProvider:next}),
+            }),
+            h(TextRow, {
+              label:t('settings.image.endpoint'),value:config.imageApiEndpoint,disabled:imageLocked,
+              placeholder:t(config.imageProtocol==='dashscope'?'settings.image.dashPlaceholder':'settings.image.endpointPlaceholder'),
+              onEditing:editTarget('image'),onCommit:next=>saveImage({imageApiEndpoint:next}),
+            }),
+            h('p',{className:'lx-sub'},t(config.imageProtocol==='dashscope'?'settings.image.dashHelp':'settings.image.openaiHelp')),
+            h(SecretBlock,{...secretProps('image'),label:t('settings.image.key')}),
+            h(ImageModelRow,{t,config,saveImage,onStale,active:current.id==='image',
+              configured:keyFor('image')?.configured===true,disabled:imageLocked || !!editingTargets.image,
+              revision:checkedRevision,latest:configRevisionRef}),
             typeof config.localDrawingEnabled === 'boolean' && h(SwitchRow, {
               label: t('settings.image.local'),
               hint: t('settings.image.localHint'),
@@ -13888,38 +14089,6 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h(NumberRow, { label:t('settings.image.essayLimit'), value:config.autoEssayDailyLimit,
                 min:0,max:999,disabled:pending,onCommit:autoEssayDailyLimit=>apply({autoEssayDailyLimit}) }),
               h('p',{className:'lx-sub'},t('settings.image.essayBudget'))),
-            h(SelectRow, {
-              label: t('settings.image.provider'),
-              value: config.imageProvider,
-              options: ['openai', 'custom'],
-              disabled: pending,
-              onCommit: (next) => apply({ imageProvider: next }),
-            }),
-            typeof config.imageProtocol === 'string' && h(SelectRow, {
-              label: t('settings.image.protocol'),
-              value: config.imageProtocol,
-              options: [
-                { value: 'openai', label: t('settings.image.protocol.openai') },
-                { value: 'dashscope', label: t('settings.image.protocol.dashscope') },
-              ],
-              disabled: pending,
-              onCommit: (next) => apply({ imageProtocol: next }),
-            }),
-            h(TextRow, {
-              label: t('settings.image.endpoint'),
-              value: config.imageApiEndpoint,
-              placeholder: t('settings.image.endpointPlaceholder'),
-              disabled: pending,
-              onEditing: editTarget('image'),
-              onCommit: (next) => apply({ imageApiEndpoint: next }),
-            }),
-            h(ImageModelRow, { t,config,apply,onStale,active:current.id==='image',
-              configured:keyFor('image')?.configured===true,disabled:targetPending || !!editingTargets.image,
-              revision:checkedRevision,latest:configRevisionRef }),
-            h(SecretBlock, {
-              ...secretProps('image'),
-              label: t('settings.image.key'),
-            }),
           ),
 
           // 搜索：没配密钥就降级免费（内嵌搜索密钥，避免误把密钥填进 API 地址框）

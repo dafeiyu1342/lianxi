@@ -81,18 +81,19 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const input = inputFor(id,msg)
     return input && !delivered.has(JSON.stringify([id,input.eventId ?? msg.id]))
   }
-  function hasWaitingHuman() {
+  function hasWaitingHuman(windowId) {
     // 一分钟后只信仍在队列或正在预检的原件。旧宿主漏发终态不能永久封笔。
     const cutoff = performance.now() - 60e3
     const agents = ctx.agents?.list?.() ?? []
     for (const [key,item] of waiting) {
+      if (windowId!==undefined && item.id!==windowId) continue
       if (item.at >= cutoff || (item.claim !== undefined && active.get(item.id)?.number === item.claim &&
           agents.some(a => sessionId(a) === item.id && !a.disposed && a.status === 'running'))) return true
       waiting.delete(key)
     }
     return agents.some(agent => {
       const id = sessionId(agent)
-      if (!id || agent.disposed || !agent.inbox) return false
+      if (!id || (windowId!==undefined && id!==windowId) || agent.disposed || !agent.inbox) return false
       const fresh = msg => freshHuman(id,msg)
       return agent.inbox.nextTurn?.some(fresh) || agent.inbox.nextStep?.some(fresh)
     })
@@ -169,7 +170,10 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         })
       }
     }
-    if (interrupt && enabled()) brain.interruptEssay?.()
+    if (interrupt && enabled()) {
+      brain.interruptEssay?.()
+      brain.interruptSpeak?.({source:windowId})
+    }
   }
   // 新宿主退回或重启后可能只剩收件记录。缺少当时的许可时不能用新连接发送旧原话。
   function inboxKnown(windowId,msg,session) {

@@ -316,7 +316,18 @@ check('画图组有 4 项：开关/服务/地址/模型', findNode(group(tree, '
 check('搜索组有 2 项：服务/地址', findNode(group(tree, 'search'), (n) => n.type === 'select') !== null && textInput(group(tree, 'search'), 'API 地址（留空用默认）') !== null)
 check('画图开关反映引擎里的值（关着）', findNode(group(tree, 'image'), (n) => n.props?.role === 'switch').props['aria-checked'] === false)
 check('地址输入框显示引擎里的值', textInput(group(tree, 'image'), 'API 地址').props.value === 'https://api.example.com/v1')
-check('服务下拉显示引擎里的值', findNode(group(tree, 'image'), (n) => n.type === 'select').props.value === 'custom')
+const imageProtocol = findNode(group(tree,'image'),n=>n.type==='select'&&n.props['aria-label']==='接口协议')
+check('图像路由由协议决定，旧版服务标签不再作为新设置',imageProtocol?.props.value==='openai' &&
+  !findNode(group(tree,'image'),n=>n.props?.['aria-label']==='服务'))
+imageProtocol.props.onChange({target:{value:'dashscope'}})
+await settle(40)
+const selectedProtocol=(await call('/api/lianxi/config')).body.config
+check('实际保存异步协议，保留旧版标签值',selectedProtocol.imageProtocol==='dashscope' && selectedProtocol.imageProvider==='custom')
+tree=await settingsTree()
+findNode(group(tree,'image'),n=>n.type==='select'&&n.props['aria-label']==='接口协议').props.onChange({target:{value:'openai'}})
+await settle(40)
+check('切回同步协议后端配置同步', (await call('/api/lianxi/config')).body.config.imageProtocol==='openai')
+tree=await settingsTree()
 
 // 改模型：onChange 改草稿 → onBlur 提交 → Host → 引擎
 const modelInput = textInput(group(tree, 'image'), '模型')

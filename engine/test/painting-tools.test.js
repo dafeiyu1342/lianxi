@@ -61,6 +61,42 @@ test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整�
   assert.deepEqual(result,{b64:png,ext:'png'})
 })
 
+test('网关的显式成功码不会误杀真图片，拒绝与无效结果仍然优先',async()=>{
+  for (const code of ['0','200',200,'OK']) {
+    const {result}=await draw(async()=>json({code,data:[{code,b64_json:png}]}))
+    assert.deepEqual(result,{b64:png,ext:'png'})
+    denied(await draw(async()=>json({code,data:[{code,b64_json:png,error:'rejected'}]})))
+    denied(await draw(async()=>json({code,data:[{code,b64_json:'bad'}]})))
+  }
+  denied(await draw(async()=>json({code:'ERR',data:[{code:200,b64_json:png}]})))
+})
+
+test('万相任务查询遇短时网关错误仅再查一次原任务，绝不再发 POST',async()=>{
+  for (const status of [429,502,504]) {
+    const calls=[]
+    const {result}=await draw(async(url,init)=>{
+      calls.push([url,init.method])
+      if (calls.length===1) return task()
+      if (calls.length===2) return new Response(null,{status})
+      if (calls.length===3) return task('SUCCEEDED',{results:[{url:cdn,code:'0'}]})
+      return pngResponse()
+    },{sleep:async()=>{}},dash)
+    assert.deepEqual(calls.map(c=>c[1]),['POST','GET','GET','GET'])
+    assert.equal(calls[1][0],calls[2][0])
+    assert.equal(result?.b64,png)
+  }
+  for (const [status,body,expected] of [[502,{},3],[429,{code:'insufficient_quota'},2],[502,{code:'DataInspectionFailed'},2],[401,{},2]]) {
+    let calls=0
+    const failure=await draw(async(_,init)=>{
+      if (++calls===1) return task()
+      assert.equal(init.method,'GET')
+      return json(body,{status})
+    },{sleep:async()=>{}},dash)
+    denied(failure,'unknown')
+    assert.equal(calls,expected)
+  }
+})
+
 test('错误尺寸、空提示、错误协议地址和取消在提交前结束',async()=>{
   let calls=0
   const fetchFn=async()=>{calls++}

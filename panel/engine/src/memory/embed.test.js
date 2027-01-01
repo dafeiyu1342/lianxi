@@ -32,6 +32,27 @@ test('联想和回复共用同一句的本地编码，当前筛选、撤回与�
   assert.equal(calls,3)
 })
 
+test('待办只用本轮已成功编码的查询。无票、过期或问题变化不会另做一次编码',async()=>{
+  let calls=0
+  const emb=createEmbedder({load:async()=>async texts=>{
+    calls+=texts.length
+    return {tolist:()=>texts.map(()=>[1,0])}
+  }})
+  await emb.index([{id:'a',content:'整理材料'}])
+  const k={},other={}
+  const q='材料还有什么没整理？'
+  await emb.near(q,{prepare:k})
+  await emb.near(q,{prepare:other})
+  const used=calls
+  assert.equal(await emb.near(q,{reuseOnly:true}),null)
+  assert.equal(await emb.near(q,{reuseOnly:true,reuse:{}}),null)
+  assert.equal(await emb.near('其他问题',{reuseOnly:true,reuse:other}),null)
+  assert.equal(await emb.near(q,{reuseOnly:true,reuse:other}),null)
+  assert.ok((await emb.near(q,{reuseOnly:true,reuse:k})).has('a'))
+  assert.equal(await emb.near(q,{reuseOnly:true,reuse:k}),null)
+  assert.equal(calls,used)
+})
+
 test('embed：int8 量化往返不丢信息', () => {
   const arr = [0.1, -0.5, 0.9, 0.0, -0.3]
   const { q, s } = quantize(arr)

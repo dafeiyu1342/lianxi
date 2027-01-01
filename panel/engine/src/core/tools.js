@@ -17,8 +17,10 @@ const IMAGE_ENDPOINT_SUFFIX = '/images/generations'
 export const DASHSCOPE_BASE = 'https://dashscope.aliyuncs.com'
 export const IMAGE_PROTOCOLS = ['openai', 'dashscope']
 
-/** 默认超时（毫秒）：画图慢一些，搜索快一些。API 挂住不回时放弃，不拖住调用方。 */
-export const TIMEOUT_MS = { paint: 60e3, search: WEB_TIMEOUT.search, dashscopeTotal: 120e3, dashscopeStep: 15e3 }
+// 提交、查询和取图共用总时限。单次查询和下载另有限时，不能借轮询续期。
+const PAINT_MS=5*60_000
+export const TIMEOUT_MS = { paint: PAINT_MS, search: WEB_TIMEOUT.search, dashscopeTotal: PAINT_MS,
+  dashscopeStep: 60_000, imageDownload: 90_000 }
 
 /** 协议名规整：不认识的按 openai（旧配置没有这个字段）。 */
 export function normalizeProtocol(p) {
@@ -58,7 +60,7 @@ export function imageServiceBase(raw,protocol) {
 async function resultImage(value, cfg, opts, signal) {
   const url=resultUrl(value,cfg.apiKey)
   if (!cfg.dash && !opts.download) return {url:url.href}
-  const result=await bounded(signal,WEB_TIMEOUT.image,sub=>downloadPainting(url,cfg.apiKey,opts,sub))
+  const result=await bounded(signal,TIMEOUT_MS.imageDownload,sub=>downloadPainting(url,cfg.apiKey,opts,sub))
   signal.throwIfAborted()
   if (result) return result
   // 仅公网已核验且下载暂时不可用时才保留链接。格式伪造、超限、取消、私网等均直接拒绝。
@@ -110,8 +112,10 @@ function taskStatus(output) {
 
 async function paintDashscope(cfg,prompt,opts,signal) {
   const {fetchFn=fetch}=opts
-  const step=(url,init,label)=>bounded(signal,delay(opts.stepTimeoutMs,TIMEOUT_MS.dashscopeStep),
-    sub=>paintJson(fetchFn,url,init,sub,label))
+  const step=(url,init,label)=>{
+    const limit=init.method==='POST' ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.dashscopeStep
+    return bounded(signal,delay(opts.stepTimeoutMs,limit),sub=>paintJson(fetchFn,url,init,sub,label))
+  }
   const auth={authorization:'Bearer '+cfg.apiKey}
   const submit=cfg.baseUrl+submitPath
   const data=await step(submit,{

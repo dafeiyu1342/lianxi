@@ -3,7 +3,7 @@ export function registerPaint(ctx,brain) {
   if (!ctx?.tools?.register || typeof brain?.paintOwn!=='function') return null
   return ctx.tools.register({
     name:'lianxi_paint',host:'independent',
-    description:'Default drawing tool. Create one original image using the configured service when asked to draw or when inspired. No per-image confirmation. A failed request can fall back locally. Never send private chat text, personal details, secrets, files or URLs. Do not retry an uncertain submission.',
+    description:'Default drawing tool. In run_code, set the outer timeoutMs to 390000 if supported. Create one original image when asked or inspired. No per-image confirmation. Allow 5 min for the service plus local fallback. Never send private chat text, personal details, secrets, files or URLs. Do not retry an uncertain submission.',
     parameters:{type:'object',additionalProperties:false,required:['title','prompt'],properties:{
       title:{type:'string',description:'Short original title, 1-80 characters, one line'},
       prompt:{type:'string',description:'New, self-contained visual description, up to 800 characters'},

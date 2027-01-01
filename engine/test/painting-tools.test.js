@@ -9,6 +9,7 @@ import { crc32 } from 'node:zlib'
 import { paint } from '../src/core/tools.js'
 import { IMAGE_BYTES } from '../src/core/painting-image.js'
 import { downloadPainting } from '../src/core/painting-network.js'
+import { setImmediate as flush } from 'node:timers/promises'
 import { publicLookup } from '../src/core/_fake-web.js'
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -42,6 +43,72 @@ function denied({result,errors},code) {
   if (code) assert.equal(errors[0].code,code)
   assert.doesNotMatch(JSON.stringify(errors),/credential|example\.test|synthetic-private|<html>|Bearer|[?&]signature=/i)
 }
+
+test('同步出图可等近五分钟，仍只提交一次。到时停止，迟到结果不再入册',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const late of [false,true]) {
+    const gate=Promise.withResolvers()
+    let signal,posts=0
+    const pending=draw(async(_,init)=>{signal=init.signal;posts++;return gate.promise})
+    await flush()
+    t.mock.timers.tick(299999)
+    await flush()
+    assert.equal(signal.aborted,false)
+    if (late) t.mock.timers.tick(1)
+    gate.resolve(json({data:[{b64_json:png}]}))
+    const response=await pending
+    if (late) denied(response,'timeout')
+    else assert.equal(response.result.b64,png)
+    assert.equal(posts,1)
+  }
+})
+
+test('万相的长排队、慢查询和原图下载共用五分钟，不重置总时限',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const late of [false,true]) {
+    const requests=[],gates=Array.from({length:3},()=>Promise.withResolvers())
+    const pause=Promise.withResolvers()
+    const pending=draw(async(url,init)=>{
+      requests.push({url,method:init.method,signal:init.signal})
+      if (requests.length===1) return gates[0].promise
+      if (requests.length===2) return task('RUNNING')
+      return gates[requests.length-2].promise
+    },{sleep:()=>pause.promise},dash)
+    await flush()
+    t.mock.timers.tick(70000)
+    assert.equal(requests[0].signal.aborted,false)
+    gates[0].resolve(task())
+    await flush()
+    t.mock.timers.tick(119000)
+    pause.resolve()
+    await flush()
+    t.mock.timers.tick(50000)
+    assert.equal(requests[2].signal.aborted,false)
+    gates[1].resolve(task('SUCCEEDED',{results:[{url:cdn}]}))
+    await flush()
+    t.mock.timers.tick(60999)
+    assert.equal(requests[3].signal.aborted,false)
+    if(late) t.mock.timers.tick(1)
+    gates[2].resolve(pngResponse())
+    const response=await pending
+    if(late) denied(response,'timeout')
+    else assert.equal(response.result.b64,png)
+    assert.deepEqual(requests.map(r=>r.method),['POST','GET','GET','GET'])
+    assert.equal(requests[1].url,requests[2].url)
+  }
+})
+
+test('延长绘图时限不妨碍中途取消和调用者给定的短时限',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  const pending=draw(never,{signal:controller.signal})
+  t.mock.timers.tick(180000)
+  controller.abort()
+  denied(await pending,'cancelled')
+  const short=draw(never,{timeoutMs:22})
+  t.mock.timers.tick(22)
+  denied(await short,'timeout')
+})
 
 test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整，原地址不重复追加',async()=>{
   for (const [ext,b64] of Object.entries(samples)) {

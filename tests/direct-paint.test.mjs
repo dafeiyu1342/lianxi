@@ -214,8 +214,12 @@ test('将聊天接口误填成绘图接口时不注册、不发请求，提示�
 })
 
 test('网关超时后保留结果未明，重启和换消息都不能自动重付',async t=>{
-  for (const status of [408,502,504]) {
-    const f=fixture(t,()=>new Response('PRIVATE_UPSTREAM',{status}),{localDrawingEnabled:false})
+  const nested={error:{code:'504',message:'gateway timeout'}}
+  for (const [status,body,imageProtocol] of [
+    [408],[502],[504],[200,nested],[200,{data:[nested]}],[200,nested,'dashscope'],
+  ]) {
+    const f=fixture(t,()=>body?Response.json(body):new Response('PRIVATE_UPSTREAM',{status}),
+      {localDrawingEnabled:false,...(imageProtocol?{imageProtocol}:{})})
     await f.receive()
     assert.match(await f.ask(),/unknown/i)
     const job=f.run('drafts.list').latest

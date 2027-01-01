@@ -74,7 +74,7 @@ function uncertain(error) {
 }
 
 async function paintOpenAI(cfg,prompt,opts,signal) {
-  const data=await paintJson(opts.fetchFn || fetch,cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
+  const data=await cfg.request(cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
     method:'POST',
     headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
     body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
@@ -111,10 +111,9 @@ function taskStatus(output) {
 }
 
 async function paintDashscope(cfg,prompt,opts,signal) {
-  const {fetchFn=fetch}=opts
   const step=(url,init,label)=>{
     const limit=init.method==='POST' ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.dashscopeStep
-    return bounded(signal,delay(opts.stepTimeoutMs,limit),sub=>paintJson(fetchFn,url,init,sub,label))
+    return bounded(signal,delay(opts.stepTimeoutMs,limit),sub=>cfg.request(url,init,sub,label))
   }
   const auth={authorization:'Bearer '+cfg.apiKey}
   const submit=cfg.baseUrl+submitPath
@@ -163,14 +162,17 @@ export async function paint(cfg,prompt,opts={}) {
   const dash=normalizeProtocol(cfg?.protocol)==='dashscope'
   const baseUrl=imageServiceBase(cfg?.baseUrl ?? '',cfg?.protocol)
   if (![cfg?.model,cfg?.apiKey].every(v=>typeof v==='string' && v.trim()) || (!baseUrl && !cfg.baseUrl)) return null
+  const progress={}
+  const request=(url,init,signal,label,limit)=>paintJson(opts.fetchFn ?? fetch,url,init,signal,label,limit,progress)
   function report(error) {
+    if (error.code==='timeout' && progress.pendingRefusal) error=new PaintError(error.message,'timeout',true,progress.pendingRefusal)
     try { opts.onError?.(error.message,error.code,error.noFallback,error.issue) } catch { /* 诊断失败不能触发重投 */ }
   }
   try {
     if (!baseUrl) throw new PaintError('画图服务地址无效','failed',true,'endpoint')
     if (typeof prompt!=='string' || !prompt.trim() || prompt.includes('\0') ||
         !prompt.isWellFormed()) throw new PaintError('画图提示词无效','failed',true)
-    const options={...cfg,baseUrl,dash,size:sizeOf(opts.size ?? cfg.size,dash)}
+    const options={...cfg,baseUrl,dash,request,size:sizeOf(opts.size ?? cfg.size,dash)}
     const limit=dash ? TIMEOUT_MS.dashscopeTotal : TIMEOUT_MS.paint
     const text=prompt.slice(0,dash?800:4000).replace(/[\ud800-\udbff]$/u,'')
     const result=await bounded(opts.signal,delay(opts.timeoutMs,limit),signal=>

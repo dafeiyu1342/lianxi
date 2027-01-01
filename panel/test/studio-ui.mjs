@@ -646,6 +646,19 @@ test('变更计费配置后要重新确认，通义画幅、取消和失败都�
   assert.equal(f.find('studio-id',draft.id),undefined)
 })
 
+for (const locale of ['zh','en']) test('画室只在当前任务提示等待时限，重开后的画稿仍显示短状态 '+locale, async t=>{
+  const f=fixture(t,{locale})
+  const draft=f.jot('云朵')
+  await f.page('vault'); await f.tab('draw'); await f.select(draft.id)
+  await f.use('review')
+  await f.use('close'); await f.tab('draw')
+  assert.match(text(f.find('studio-job','running')),locale==='zh'?/5 分钟.*请勿重复提交/:/5 minutes.*Do not resubmit/)
+  const card=text(f.find('studio-id',draft.id))
+  assert.match(card,locale==='zh'?/绘制中/:/Drawing/)
+  assert.doesNotMatch(card,/5 分钟|5 minutes/)
+  assert.equal(f.requestsFor('paint.start').length,1)
+})
+
 test('提交后失去响应只查进度，收起时停轮询，完成后不能因重新打开而再绘', async t => {
   const f = fixture(t)
   const draft=f.jot('云朵')

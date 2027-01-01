@@ -83,9 +83,12 @@ async function limitedBytes(res, limit, signal) {
 
 // 只返回已知分类。内容和权限拒绝优先于同时出现的额度说明，原文不进入回执或画笔。
 const blockedIssues=new Set(['policy','auth','access','invalid_request','size'])
-export function paintIssue(data,status) {
+const uncertainStatus=status=>[408,502,504,520,522,524].includes(status)
+function serviceStatus(data) {
   const code=data?.error?.code ?? data?.code
-  if (status===undefined && (typeof code==='string' || typeof code==='number') && /^[45]\d\d$/u.test(code)) status=Number(code)
+  if ((typeof code==='string' || typeof code==='number') && /^[45]\d\d$/u.test(code)) return Number(code)
+}
+export function paintIssue(data,status=serviceStatus(data)) {
   const text=[data,data?.error].flatMap(v=>[v,v?.code,v?.type,v?.message,v?.finish_reason])
     .filter(v=>typeof v==='string').map(v=>v.slice(0,16384)).join('|').replace(/[\s_-]/gu,'').toLowerCase()
   if (status===451 || /contentpolicy|contentfilter|safety(?:violation|block)|moderation(?:block|reject)|datainspectionfailed|inappropriatecontent|内容(?:违规|审核未通过|不合规)/u.test(text)) return 'policy'
@@ -106,11 +109,13 @@ export function paintIssue(data,status) {
 
 export const paintRefused=data=>blockedIssues.has(paintIssue(data))
 export function paintRejection(message,data) {
-  const issue=paintIssue(data)
-  return new PaintError(message,'failed',blockedIssues.has(issue),issue)
+  const status=serviceStatus(data)
+  const issue=paintIssue(data,status)
+  const denied=blockedIssues.has(issue)
+  return new PaintError(message,!denied && uncertainStatus(status)?'unknown':'failed',denied,issue)
 }
 
-export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024) {
+export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024, progress={}) {
   signal.throwIfAborted()
   let res
   try {
@@ -126,15 +131,18 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
     const blocked=res?.redirected || [401,451].includes(res?.status) || (res?.status>=300 && res.status<400)
     let issue=paintIssue(null,res?.status)
     if (!blocked && res?.body?.getReader && res.status>=400) {
+      // 正文可以澄清额度不足。读完前若被总时限或查询时限截断，仍遵守已收到的拒绝状态。
+      if (blockedIssues.has(issue)) progress.pendingRefusal=issue
       try {
         const detail=new TextDecoder().decode(await limitedBytes(res,16384,signal))
         issue=paintIssue(detail,res.status)
       }
       catch { signal.throwIfAborted() }
+      delete progress.pendingRefusal
     } else cancel(res?.body)
     const denied=blocked || blockedIssues.has(issue)
     // 网关超时或丢失后端响应时，无法断言上游没接单。
-    const uncertain=!denied && [408,502,504,520,522,524].includes(res?.status)
+    const uncertain=!denied && uncertainStatus(res?.status)
     const error=new PaintError(label + status,uncertain?'unknown':'failed',denied,issue)
     error.retryPoll=init.method==='GET' && !denied && issue!=='quota' &&
       [429,502,504].includes(res?.status) && !header(res,'retry-after')

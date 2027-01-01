@@ -34,7 +34,7 @@ const task=(task_status='PENDING',extra={})=>json({output:{task_id:'example_1',t
 async function draw(fetchFn,opts={},cfg=service) {
   const errors=[]
   const result=await paint(cfg,'合成场景',{fetchFn,lookup:publicLookup,
-    onError:(message,code)=>errors.push({message,code}),...opts})
+    onError:(message,code,noFallback,issue)=>errors.push({message,code,noFallback,issue}),...opts})
   return {result,errors}
 }
 function denied({result,errors},code) {
@@ -108,6 +108,43 @@ test('延长绘图时限不妨碍中途取消和调用者给定的短时限',asy
   const short=draw(never,{timeoutMs:22})
   t.mock.timers.tick(22)
   denied(await short,'timeout')
+})
+
+test('拒绝状态已返回但正文卡住时不补画，其他并发请求仍可独立处理',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const status of [400,403,422]) {
+    const stalled=()=>new Response(new ReadableStream({start(c){
+      c.enqueue(new TextEncoder().encode('synthetic-private'))
+    }}),{status})
+    const http=draw(stalled)
+    const submit=draw(stalled,{},dash)
+    const poll=draw(async(_,init)=>init.method==='POST'?task():stalled(),{},dash)
+    const noResponse=draw(never)
+    await flush()
+    t.mock.timers.tick(60000)
+    await flush()
+    t.mock.timers.tick(240000)
+    for (const reply of await Promise.all([http,submit,poll])) {
+      denied(reply,'timeout')
+      assert.equal(reply.errors[0].noFallback,true)
+      assert.equal(reply.errors[0].issue,status===403?'access':'invalid_request')
+    }
+    assert.equal((await noResponse).errors[0].noFallback,false)
+    const verified=await draw(()=>json({error:{code:'insufficient_quota'}},{status}))
+    assert.equal(verified.errors[0].issue,'quota')
+    assert.equal(verified.errors[0].noFallback,false)
+  }
+})
+
+test('兼容接口把网关错误嵌套在正常响应中时保留未知状态，明确拒绝优先',async()=>{
+  for (const code of [408,'502',504,'520',522,'524']) {
+    const response=await draw(()=>json({error:{code}}))
+    denied(response,'unknown')
+    assert.equal(response.errors[0].issue,[408,504,524].includes(+code)?'timeout':'upstream')
+    const rejected=await draw(()=>json({error:{code,message:'permission denied'}}))
+    denied(rejected,'failed')
+    assert.equal(rejected.errors[0].noFallback,true)
+  }
 })
 
 test('兼容 data / images、带类型的 base64 和四种图片，尺寸规整，原地址不重复追加',async()=>{

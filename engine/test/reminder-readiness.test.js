@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {setImmediate as next} from 'node:timers/promises'
+import {setImmediate as next,setTimeout as wait} from 'node:timers/promises'
 import {createBrain} from '../src/core/brain.js'
 import * as route from '../src/core/nerve-route.js'
 import {createNerve} from '../../panel/src/nerve.js'
@@ -78,6 +78,64 @@ test('将到期的约定不能被临时问候占用冷却时间',async t=>{
   assert.deepEqual(f.delivered,['a'])
   assert.equal(f.pending(),0)
 })
+
+test('休整中约定刚到期即优先复核，早一分钟不提前，移交后不重投',async t=>{
+  const f=await setup(t,['a'])
+  await f.send('a','今天14:01提醒我给花浇水')
+  f.b.loop.rest(30)
+  await f.step(59_000)
+  assert.equal(f.calls.length,0)
+  await f.step(1000)
+  await f.nerve.drainSpeak()
+  assert.deepEqual(f.delivered,['a'])
+  await f.step(2*minute)
+  await f.nerve.drainSpeak()
+  assert.equal(f.calls.length,1)
+  assert.equal(f.pending(),0)
+})
+
+for (const state of ['ready','cancelled','stopped','working']) {
+  test('新稿就绪主动通知宿主，不等下一分钟，传送前再查许可 '+state,async t=>{
+    const f=await setup(t,['a'])
+    const events=[]
+    f.b.bus.on('speak:ready',data=>events.push(data))
+    await f.send('a','请提醒我浇花')
+    await f.step()
+    assert.equal(f.calls.length,1)
+    assert.deepEqual(events,[{}])
+    if (state==='stopped') f.nerve.stop()
+    if (state==='working') f.b.config.workModeEnabled=true
+    if (state==='cancelled') await f.send('a','不用提醒我了')
+    await wait(350)
+    assert.deepEqual(f.delivered,state==='ready'?['a']:[])
+    if (state==='ready') {
+      await f.nerve.drainSpeak()
+      assert.deepEqual(f.delivered,['a'])
+      assert.equal(f.pending(),0)
+    }
+  })
+}
+
+for (const cancel of [false,true]) {
+  test('到期时普通回复仍在进行，短暂让位后复查'+(cancel?'已撤销的约定':'有效约定'),async t=>{
+    const f=await setup(t,['a'])
+    const turn=new AbortController()
+    await f.b.receive({windowId:'a',eventId:'original',payload:'请提醒我给花浇水',turnSignal:turn.signal,
+      judged:{feelings:{}},meaning:new Map()})
+    await f.step()
+    assert.equal(f.b.readDiagnostics().days[0].speak.busy,1)
+    await f.step(1000)
+    assert.equal(f.calls.length,0)
+    assert.equal(f.pending(),1)
+    await f.b.endTurn('a')
+    if (cancel) await f.send('a','不用提醒我了')
+    await f.step(6000)
+    await f.nerve.drainSpeak()
+    assert.equal(f.calls.length,cancel?0:1)
+    assert.deepEqual(f.delivered,cancel?[]:['a'])
+    assert.equal(f.pending(),0)
+  })
+}
 
 for(const id of ['a','onebot-private-731']){
   test('不可达的首个原窗不抢走在线窗口的生成额度 '+id,async t=>{

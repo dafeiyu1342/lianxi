@@ -13,7 +13,7 @@ import { currentFact, linkedCorrection } from './corrections.js'
 import { validSource } from './reply.js'
 import { randomUUID } from 'node:crypto'
 
-export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, onRestore, retireContact, withdrawContact, audit } = {}) {
+export function createMemory(db, { config = {}, now = Date.now, holds = () => false, onDetach = () => {}, onRestore, onHide, retireContact, withdrawContact, audit } = {}) {
   db.exec(SCHEMA_SQL)
   ensureArchiveSchema(db)
   // 同一问题在新的经历或撤回之后应重新检索。此计数只使内存缓存失效，不承担持久化语义。
@@ -42,7 +42,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
   const rootOf = m => m.tags?.find(t=>t.startsWith('source-id:'))?.slice(10) || m.id
   const affairState = m => affairs.status(rootOf(m))?.state
   const held = id => holds(id) || affairs.holds(id)
-  const cold = createColdStore(db, { now, config, transaction, hydrate, holds:held, audit, detach,
+  const cold = createColdStore(db, { now, config, transaction, hydrate, holds:held, audit, detach, onHide,
     affair: affairs.status,
     metadataOf: vaultMetadata,
     searchable: m => !affairs.obsoleteEvidence(m.id) && canIndexArchive(m, memoryMetadata(m)) })
@@ -379,6 +379,7 @@ export function createMemory(db, { config = {}, now = Date.now, holds = () => fa
       if (typeof id !== 'string' || !id.trim() || typeof value !== 'boolean') return { ok:false, reason:'invalid-input' }
       const result = transaction(() => {
         if (protect.run(Number(value),now(),id).changes !== 1) return {ok:false, reason:'not-found'}
+        if (value) onHide?.(new Set([id]))
         audit?.record('memory_protect', {nodeId:id, payload:{protected:value, actor:'owner'}})
         return {ok:true, id, protected:value}
       })

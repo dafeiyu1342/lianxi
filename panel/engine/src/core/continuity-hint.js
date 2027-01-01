@@ -7,6 +7,7 @@ import {sourceText,validSource} from '../memory/reply.js'
 import {DEFAULT_COMPANION_NAME,companionNameOf,escapeRegExp,normalizeCompanionName} from './companion-name.js'
 
 const HOUR=3600e3
+export const REUNION_MS=72*HOUR
 const welcome='Welcome them back warmly. No time estimates, guesses, reminders or follow-up questions.'
 const update='Acknowledge their update gently. No guesses, probing, reminders or revisiting older details.'
 
@@ -94,7 +95,7 @@ export function createContinuity({store,config,experience,memory,now}) {
     const previous=current && receipt.get(revision,scope)
     const gap=previous && current.at-previous.at
     const who=companionNameOf(config)
-    if (previous && Number.isSafeInteger(gap) && (hint===welcome ? gap>=72*HOUR : gap>=2*HOUR && gap<=7*24*HOUR) &&
+    if (previous && Number.isSafeInteger(gap) && (hint===welcome ? gap>=REUNION_MS : gap>=2*HOUR && gap<=7*24*HOUR) &&
         current.id===currentId && current.at>=at && current.at<=live && intent(original(id,current),who)===hint) {
       const prior=original(id,previous)
       if (prior && prior.length<=96 && [...prior].length<=48 && (daily.test(prior) || (hint===welcome && intent(prior,who)))) {

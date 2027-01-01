@@ -171,7 +171,7 @@ test('旧版、非主人、撤权与无效数据不显示缓存读数',async()=>
 
 test('诊断仅主人按需拉取，七天和当日不重计，清理需要确认，撤权立即消失',async()=>{
   const days=Array.from({length:7},(_,i)=>({date:'2026-12-'+(28-i),judge:{},speak:{},delivery:{},essay:{}}))
-  days[0].judge={model:2,budget:1}
+  days[0].judge={model:1,budget:1,neutral:1}
   days[1].judge={budget:2}
   days[1].speak={work:1,drafted:2}
   days[1].delivery={sent:1}
@@ -195,6 +195,7 @@ test('诊断仅主人按需拉取，七天和当日不重计，清理需要确�
   await click('setting-link','diagnostics')
   assert.equal(requests().length,1)
   assert.match(text(f.find('metric','judge.budget')),/3 .*60%/)
+  assert.match(text(f.find('metric','judge.neutral')),/未给出情绪.*1 .*20%/)
   assert.ok(f.find('metric','speak.work'))
   assert.ok(f.find('metric','delivery.sent'))
   assert.equal(f.find('metric','delivery.delivered'),undefined)

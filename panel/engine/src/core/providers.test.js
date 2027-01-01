@@ -46,6 +46,29 @@ test('协议转换保留原消息、采样和用量，不串用宿主及 HTTP �
   assert.equal(network,0)
 })
 
+test('宿主多轮消息保留必要的助手来源，缺少来源不猜测渠道，不发送私有重放数据',async()=>{
+  const calls=[]
+  const adapter={async *stream(request) {
+    calls.push(request)
+    yield {type:'text-delta',text:'收到'}
+    yield {type:'finish',reason:{kind:'stop'}}
+  }}
+  const prior={kind:'model',provider:'original',model:'first'}
+  const run=source=>generateText({...host(adapter),messages:[
+    {role:'user',content:'第一句'},
+    {role:'assistant',content:'上一轮答复',source},
+    {role:'user',content:'第二句'},
+  ]})
+  for (const source of [undefined,{}, {...prior,kind:'user'},{...prior,model:' '},{...prior,provider:null}]) {
+    assert.equal((await run(source)).errorCode,'invalid_request')
+  }
+  assert.equal(calls.length,0)
+  assert.ok((await run({...prior,replayState:{secret:credential}})).ok)
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].messages[1],{role:'assistant',content:[{type:'text',text:'上一轮答复'}],source:prior})
+  noSecrets(calls[0])
+})
+
 test('HTTP 错误、网关原文、拒绝和坏 JSON 均只产生短码，一次请求不重试',async()=>{
   for (const [status,code] of [[401,'auth'],[403,'auth'],[429,'rate_limit'],[404,'network'],[503,'network'],[200,'bad_response']]) {
     let calls=0

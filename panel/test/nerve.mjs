@@ -71,6 +71,33 @@ test('同轮追加真人消息共用作用域，结束时撤销，下一轮重�
   assert.equal(brain.received[2].turnSignal.aborted,true)
 })
 
+test('档案只认宿主身份和已核验的 QQ 信封，旧窗核对只列主人输入编号',async t=>{
+  const brain=mockBrain(),nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const events=[]
+  const session={id:'web:fixture',snapshotEvents:()=>events}
+  for (const [id,extra,expected] of [
+    ['unknown',{},undefined],['mine',{rpcId:'rpc'},'owner'],['remote',{rpcId:'rpc',principal:{kind:'member'}},'guest'],
+    ['owner',{principal:{kind:'owner'}},'owner'],['empty',{rpcId:'  '},undefined],
+  ]) {
+    const event=userMsg('以后叫我青蓝')
+    event.data.id=id
+    Object.assign(event.data.source,extra)
+    events.push(event)
+    await nerve.handleEvent(session,event)
+    assert.equal(brain.received.at(-1).profileSpeaker,expected)
+  }
+  assert.deepEqual(brain.received.at(-1).ownerHistory(),['mine','owner'])
+  const event=userMsg('以后叫我青蓝')
+  event.data.id='typed'
+  event.data.source.rpcId='real-window'
+  await nerve.handleEvent('onebot-private-123',event)
+  assert.equal(brain.received.at(-1).profileSpeaker,'guest')
+  await nerve.handleEvent('onebot-private-123',{type:'user/message',data:{role:'user',id:'qq',
+    source:{kind:'plugin:dsh-onebot'},content:'[08:35] <user_message qq="123" nickname="样本" mid="84">\n以后叫我青蓝\n</user_message>'}})
+  assert.equal(brain.received.at(-1).profileSpeaker,'qq')
+})
+
 test('G5 传入：user 消息 → brain.receive', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()
@@ -960,7 +987,7 @@ for (const mode of ['工作', '静默', '拒绝', '关闭', '睡眠', '过期', 
   })
 }
 
-for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'duplicate']) {
+for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'max-tokens', 'duplicate']) {
   test('宿主回合结束边界 ' + mode, async t => {
     const { brain, agent, ctx, inbox, nerve, state, emit, admit } = await deliveryFixture(t)
     await nerve.drainSpeak()
@@ -970,12 +997,13 @@ for (const mode of ['discarded', 'blocked', 'error', 'interrupted', 'duplicate']
       await emit('turn/start', { turn: 1 })
       await admit()
       await emit('user/message', inbox[0])
-      if (mode === 'interrupted') await emit('assistant/message', { turn: 1, interrupted: true,
+      if (mode === 'interrupted' || mode==='max-tokens') await emit('assistant/message', { turn: 1, interrupted: mode==='interrupted',
         message: { source: { kind: 'model' }, content: [{ type: 'text', text: '半句话' }] } })
       if (mode === 'duplicate') assert.deepEqual((await admit()).messages, [])
-      await emit('turn/end', { turn: 1, reason: { kind: mode === 'interrupted' ? 'aborted' : 'error' } })
+      await emit('turn/end', { turn: 1, reason: { kind: mode === 'interrupted' ? 'aborted' : mode==='max-tokens' ? mode : 'error' } })
     }
-    assert.equal(state().state, mode === 'interrupted' ? 'unknown' : 'failed')
+    assert.equal(state().state, mode === 'interrupted' || mode==='max-tokens' ? 'unknown' : 'failed')
+    assert.equal(state().sentAt, null)
     assert.equal(state().deliveredAt, null)
     assert.equal(brain.self.snapshot().pending, 0)
     await nerve.drainSpeak()

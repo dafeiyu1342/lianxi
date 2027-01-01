@@ -23,10 +23,17 @@ else {
   assert.equal(days.length,summary.days)
   const daily=days.map(d=>({day:d.day,nodes:d.nodes,tunnels:d.tunnels,contacts:d.contacts,tickMs:d.tickMs,
     rssMiB:d.rssMB,dbAndWalMiB:d.dbMB,dataMiB:d.dataMB,snapshotsMiB:d.snapshotsMB}))
+  // 旧报告只有末态。重启或再次载入会改变基数，不能把进程内累计值当作完整历史。
+  const transitions=days.at(-1)?.graph
+  if (transitions) {
+    assert.equal(transitions.scars,graph.scars)
+    assert.equal(transitions.ones,graph.detourOnes)
+    assert.equal(transitions.twos,graph.detourTwos)
+  }
   const peak=daily.reduce((m,d)=>Math.max(m,d.rssMiB),0)
   const {seed,inputHash,received,realSeconds,errors,emotion,sleeps,restore}=summary
   const db=join(dataRoot,'state.db')
   console.log(JSON.stringify({complete:true,seed,inputHash,received,realSeconds,errors:errors.count,emotion,sleeps,restore,
-    graph,dbBytes:statSync(db).size,walBytes:existsSync(db+'-wal')?statSync(db+'-wal').size:0,
+    graph,transitions,dbBytes:statSync(db).size,walBytes:existsSync(db+'-wal')?statSync(db+'-wal').size:0,
     peakDayEndRssMiB:peak,days:summary.days,first:daily[0],last:daily.at(-1)},null,2))
 }

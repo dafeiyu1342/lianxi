@@ -156,6 +156,14 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   let contactIndex = null                  // 追加只更新两端，删除或整批替换时重建
   let scars = []                           // 疤：隧道褪断的地方留下的记录 {a,b,length,width,uses,at}；再连上时照着疤找回一部分原来的强度
   const detours = {}                       // pairKey → 从一头绕道读到另一头的次数；绕够了两头之间直接长出捷径（对齐原版 detours）
+  // 只计当前实例的转变；快照仅恢复图本身。清理端点和第三次消耗都不能算作新建捷径。
+  const flow = { restored:0, scarCreated:0, scarReused:0, scarEvicted:0, scarRemoved:0,
+    first:0, second:0, threshold:0, removedOnes:0, removedTwos:0,
+    shortcutAdded:0, shortcutRevived:0, shortcutBlocked:0 }
+  function graphMetrics() {
+    const counts = Object.values(detours)
+    return { ...flow, scars:scars.length, ones:counts.filter(n=>n===1).length, twos:counts.filter(n=>n===2).length }
+  }
   let usedTunnels = new Set()
   let firing = []                          // 最近兴奋过的（先后：隧道带方向）
   const development = { regions: {} }      // 脑区发育：{ key: { order, from, at, innate? } }，大脑的形状是长出来的
@@ -212,11 +220,17 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     nodes = nodes.filter(n => !removed.has(n.id))
     for (const id of removed) nodesById.delete(id)
     tunnels = tunnels.filter(t => keep(t.a,t.b))
+    const before = scars.length
     scars = scars.filter(s => keep(s.a,s.b))
+    flow.scarRemoved += before - scars.length
     contacts = contacts.filter(([a,b]) => keep(a,b))
     contactIndex = null
     firing = firing.filter(f => !removed.has(f.id))
-    for (const key of Object.keys(detours)) if (!keep(...key.split('|'))) delete detours[key]
+    for (const key of Object.keys(detours)) if (!keep(...key.split('|'))) {
+      if (detours[key] === 1) flow.removedOnes++
+      else flow.removedTwos++
+      delete detours[key]
+    }
     for (const key of usedTunnels) if (!keep(...key.split('|'))) usedTunnels.delete(key)
     for (const id of removed) reuseHook?.(id)
     return removed.size
@@ -606,6 +620,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (si >= 0) {
       const scar = scars[si]
       scars.splice(si, 1)
+      flow.scarReused++
       const t = {
         a, b, length: scar.length, width: RULES.minScale, uses: scar.uses || 0,
         dormant: true, best: scar.length, peak: scar.width, born: scar.at, lastUsed: scar.at,
@@ -786,10 +801,19 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     if (!from || !to || from === to || !getNode(from) || !getNode(to)) return null
     const key = pairKey(from, to)
     detours[key] = (detours[key] || 0) + 1
-    if (detours[key] < SHORTCUT_AFTER) return null
+    if (detours[key] < SHORTCUT_AFTER) {
+      if (detours[key] === 1) flow.first++
+      else flow.second++
+      return null
+    }
+    flow.threshold++
     delete detours[key]
     const width = Number.isFinite(narrowest) ? narrowest : RULES.minScale
-    return _grow(from, to, Math.max(RULES.minScale, distance * 0.7), width, 'shortcut')
+    const route = _grow(from, to, Math.max(RULES.minScale, distance * 0.7), width, 'shortcut')
+    if (!route) flow.shortcutBlocked++
+    else if (route.settled) flow.shortcutRevived++
+    else flow.shortcutAdded++
+    return route
   }
 
   // 仍让外部持有同一个隧道数组。按对象计数，等价于逐次移除首个匹配，保留幸存顺序。
@@ -892,7 +916,8 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
       // 以后再连上时照着疤找回一部分原来的强度（_grow），不是从零长一条全新的。
       if (t.settled && !t.tentative) {
         scars.push({ a: t.a, b: t.b, length: t.best || t.length, width: t.peak || t.width, uses: t.uses || 0, at })
-        if (scars.length > SCAR_KEEP) scars.shift()
+        flow.scarCreated++
+        if (scars.length > SCAR_KEEP) { scars.shift(); flow.scarEvicted++ }
       }
     }
     bond()
@@ -1081,6 +1106,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
   /** 恢复。坏数据不崩：缺字段的节点/隧道丢掉，天生的脑区补回来。 */
   function loadState(s) {
     if (!s || !Array.isArray(s.nodes) || !Array.isArray(s.tunnels)) return false
+    flow.restored++
     nodes = []
     nodesById.clear()
     for (const n of s.nodes) {
@@ -1169,6 +1195,7 @@ export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 }
     get contacts() { return contacts },
     get nodes() { return nodes },
     get usedTunnels() { return usedTunnels },
+    graphMetrics,
     get scars() { return scars },
     get detours() { return detours },
   }

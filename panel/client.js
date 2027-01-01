@@ -973,7 +973,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'guide.modelSetup': '还没接通后台模型。可选宿主渠道或自填接口，测试和连接可能收费。',
       'guide.budgetHelp': '分别设置日常和睡眠整理的上限。聊天、绘图和连接测试另计。',
       'guide.image': '隐私与绘图',
-      'guide.imageHelp': '私聊档案默认隔离。启用并配置绘图服务后，画面描述会直接发送给服务商，可能收费。',
+      'guide.imageHelp': '档案引用需单独授权。启用并配置绘图服务后，画面描述会直接发送给服务商，可能收费。',
       'guide.studioHelp': '从「此刻」打开随笔、画稿和画册。作品不参与自动回忆。',
       'guide.skillsHelp': '授权后从候选起草，回测通过再采纳。全局技能写入 DSH 用户级 SKILL.md，支持技能的项目和 Agent 都能发现。原话和例子留在来源会话。',
       'prefs.model': '对话模型',
@@ -1148,6 +1148,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.disabled': '功能未开启',
       'ops.archive': '查档指令走规则',
       'ops.context': '转述或反馈走规则',
+      'ops.neutral': '模型未给出情绪，已用规则',
       'ops.unavailable': '模型不可用',
       'ops.budget': '调用额度不足或不可读',
       'ops.timeout': '等待超时',
@@ -1294,6 +1295,36 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.editSelf': '编辑档案',
       'profiles.kinds': '档案类型',
       'profiles.scope': '资料范围',
+      'profiles.mine': '我的档案',
+      'profiles.others': '其他人',
+      'profiles.unassigned': '待归属',
+      'profiles.sources': '管理来源',
+      'profiles.backProfiles': '返回档案',
+      'profiles.noSources': '还没有可整理的私聊来源。',
+      'profiles.sourceHelp': '私聊是档案的来源。只把同一个人的私聊归到一起。',
+      'profiles.sourceSearch': '搜索渠道、代号或日期',
+      'profiles.sourceOwner': '{source} 的归属',
+      'profiles.chats': '{n} 个窗口',
+      'profiles.noWindow': '已无可见窗口',
+      'profiles.fixed': '固定归属',
+      'profiles.mixed': '访客或混合来源',
+      'profiles.cannotMerge': '不合并',
+      'profiles.newPerson': '新建单独档案',
+      'profiles.assignTitle': '确认私聊归属？',
+      'profiles.assign': '确认归属',
+      'profiles.assignHelp': '相关条目的跨窗引用会暂停。原件仍保留在原私聊。',
+      'profiles.unassignedHelp': '先在「管理来源」核对私聊归属。待归属资料不能新建条目或开启引用。',
+      'profiles.userHelp': '每人一份全局档案。引用需授权。',
+      'profiles.sourceCount': '{n} 个私聊来源',
+      'profiles.projectHelp': '新建项目条目归入我的档案。',
+      'profiles.eventAll': '集中查看个人复盘和 {name} 的反思。',
+      'profiles.globalMethods': '全局技能',
+      'profiles.localCite': '仅原私聊可引用',
+      'profiles.sharedCite': '同一人可引用',
+      'profiles.sharedTitle': '允许同一人的私聊查档时引用？',
+      'profiles.sharedHelp': '只有归属同一人的私聊明确查档时，才可能发送这项内容给模型。其他人和群聊不可用。',
+      'profiles.fieldConflict': '同一字段有冲突，已暂停引用。请先归档不再使用的内容。',
+      'profiles.err.unresolved': '仍有多条冲突记录。请先归档旧项，再确认新内容。',
       'profiles.private': '私聊 {code}',
       'profiles.local': '仅本机',
       'profiles.scopeHelp': '各私聊分开保存。确认后再开启引用，查档时才能在原私聊使用。',
@@ -2657,7 +2688,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'guide.modelSetup': 'No background model connected. Choose a host channel or your own endpoint. Tests and connections may incur charges.',
       'guide.budgetHelp': 'Set daily and sleep limits separately. Chat, artwork and connection tests are counted separately.',
       'guide.image': 'Privacy and art costs',
-      'guide.imageHelp': 'Private profiles are separate by default. Once enabled and configured, an art service receives descriptions directly and may charge you.',
+      'guide.imageHelp': 'Profile citation requires separate approval. Once enabled and configured, an art service receives descriptions directly and may charge you.',
       'guide.studioHelp': 'Open Now for notes, sketches and artwork. These stay out of automatic recall.',
       'guide.skillsHelp': 'Allow learning, draft a candidate and test before adopting. A global skill creates a DSH user SKILL.md that projects and agents with skill support can discover. Messages and examples stay in the original chat.',
       'prefs.model': 'Chat model',
@@ -2832,6 +2863,7 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'ops.disabled': 'Feature off',
       'ops.archive': 'Archive command handled locally',
       'ops.context': 'Reported speech or local feedback',
+      'ops.neutral': 'No emotion reported, used rules',
       'ops.unavailable': 'Model unavailable',
       'ops.budget': 'Budget exhausted or unreadable',
       'ops.timeout': 'Timed out',
@@ -2994,6 +3026,36 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
       'profiles.editSelf': 'Edit self profile',
       'profiles.kinds': 'Profile type',
       'profiles.scope': 'Scope',
+      'profiles.mine': 'My profile',
+      'profiles.others': 'Others',
+      'profiles.unassigned': 'Unassigned',
+      'profiles.sources': 'Manage sources',
+      'profiles.backProfiles': 'Back',
+      'profiles.noSources': 'No private chats to organize yet.',
+      'profiles.sourceHelp': 'Private chats are profile sources. Keep different people in separate profiles.',
+      'profiles.sourceSearch': 'Channel, code or date',
+      'profiles.sourceOwner': 'Profile for {source}',
+      'profiles.chats': '{n} chats',
+      'profiles.noWindow': 'No visible chats',
+      'profiles.fixed': 'Fixed',
+      'profiles.mixed': 'Guest or mixed',
+      'profiles.cannotMerge': 'Kept separate',
+      'profiles.newPerson': 'Create separate profile',
+      'profiles.assignTitle': 'Confirm profile assignment?',
+      'profiles.assign': 'Confirm',
+      'profiles.assignHelp': 'Cross-chat use of affected entries will pause. Original messages stay in their source chats.',
+      'profiles.unassignedHelp': 'Open Manage sources to assign a private chat before adding entries or enabling citation.',
+      'profiles.userHelp': 'One global profile per person. Citation requires approval.',
+      'profiles.sourceCount': 'Chat sources · {n}',
+      'profiles.projectHelp': 'View all projects here. New entries belong to your profile.',
+      'profiles.eventAll': 'Review personal accounts and {name}’s reflections together.',
+      'profiles.globalMethods': 'Global skills',
+      'profiles.localCite': 'Original chat only',
+      'profiles.sharedCite': 'Same person only',
+      'profiles.sharedTitle': 'Allow lookup in this person’s private chats?',
+      'profiles.sharedHelp': 'The model may receive this entry on an explicit lookup in this person’s private chats. Other people and group chats cannot use it.',
+      'profiles.fieldConflict': 'Conflicting values paused citation. Archive the entries you no longer use.',
+      'profiles.err.unresolved': 'Several entries conflict. Archive the old entries before confirming the new one.',
       'profiles.private': 'Private chat {code}',
       'profiles.local': 'Local only',
       'profiles.scopeHelp': 'Private chats are separate. Only confirmed entries with citation enabled can be used when requested in the original chat.',
@@ -4870,6 +4932,16 @@ function createFace(canvas, wordEl, whyEl, motion = true) {
 .lx-profile-form,.lx-profile-list,.lx-profile-entry-row,.lx-profile-group,.lx-profile-about{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .lx-profile-field{display:grid;gap:4px;font-size:13px;font-weight:550;color:var(--lx-muted)}
 .lx-profile-field>span{display:flex;justify-content:space-between;gap:6px}
+.lx-profile-people{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px}
+.lx-profile-people button:last-child{grid-column:3}
+.lx-page .lx-profiles .lx-profile-people button{padding-inline:9px}
+.lx-profile-sources label{display:grid;grid-template-columns:minmax(0,1fr) minmax(44%,130px);align-items:center;gap:6px;padding-top:9px;border-top:1px solid var(--lx-line)}
+.lx-profile-sources small{display:block;color:var(--lx-muted);font-size:12px}
+@container profiles (max-width:304px){
+  .lx-profile-sources label{grid-template-columns:minmax(0,1fr)}
+  .lx-page .lx-profiles .lx-profile-people button:last-child{max-width:80px;line-height:1.2;padding-block:5px}
+  .lx-page .lx-profiles .lx-profile-people select{padding-inline:6px 2px}
+}
 .lx-profiles :is(input,textarea,select){width:100%;max-width:100%;padding:8px 10px;font:400 16px/1.5 var(--lx-sans);border-radius:12px;border:1px solid var(--lx-line);color:var(--lx-ink);background:var(--lx-surface);text-overflow:ellipsis}
 .lx-profiles textarea{resize:vertical;min-height:116px;white-space:pre-wrap}
 .lx-profiles textarea:focus-visible{outline:2px solid var(--lx-accent);outline-offset:2px}
@@ -7617,7 +7689,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const PROFILE_KINDS = ['user','project','self','event']
-    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled','insufficient-evidence'])
+    const PROFILE_ERRORS = new Set(['stale','not-found','invalid-input','unsafe','unchanged','unresolved','forbidden','unsupported','audit','limit','storage-error','not-connected','unavailable','disabled','busy','budget','timeout','bad-response','cancelled','insufficient-evidence'])
     const profileTab = state => state === 'ignored' || state === 'archived' ? 'history' : state
     const profileText = value => typeof value === 'string' && !!value.trim()
     const profileOrigins = ['user','reflection','owner','edited']
@@ -7848,8 +7920,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const PROFILE_PAGE_SIZE = 6
-    function validProfile(data, scope, kind, browse) {
+    const personId=id=>typeof id==='string' && /^person:[a-f0-9]{64}$/u.test(id)
+    const profileCode=id=>typeof id==='string' && /^[a-z0-9]{6}$/iu.test(id)
+    const personScope=(kind,person)=>kind==='user'?person:kind==='self'?'local':'global'
+    function validDirectory(dir) {
+      if (!profileText(dir?.version) || !Array.isArray(dir.people) || dir.people[0]?.id!=='mine' || !Array.isArray(dir.sources)) return false
+      const people=new Set(dir.people.map(p=>p?.id))
+      return people.size===dir.people.length && dir.people.every(p=>p && (p.id==='mine' || p.id==='unassigned' ||
+        (personId(p.id) && profileCode(p.label))) && (p.alias===undefined || profileText(p.alias)) && Number.isSafeInteger(p.count) && p.count>=0) &&
+        new Set(dir.sources.map(s=>s?.id)).size===dir.sources.length && dir.sources.every(s=>s && /^[a-f0-9]{64}$/u.test(s.id) &&
+          profileCode(s.label) && ['DSH','QQ'].includes(s.channel) && (s.lastAt===null || Number.isSafeInteger(s.lastAt)) &&
+          people.has(s.person) && typeof s.fixed==='boolean' && Number.isSafeInteger(s.count) && s.count>=0)
+    }
+    function validProfile(data, scope, kind, browse, directory) {
       if (data.scope!==scope || data.kind!==kind || !profileText(data.version) || !Array.isArray(data.items)) return false
+      if (directory && data.items.some(row=>!row || (row.originLabel!==undefined && !profileCode(row.originLabel)) ||
+          (row.person!==undefined && (kind==='user'?row.person!==scope:!directory.people.some(p=>p.id===row.person))) ||
+          ['shared','conflict','local'].some(k=>row[k]!==undefined && typeof row[k]!=='boolean'))) return false
       const id=browse?.id
       const validPage=(meta,rows)=>meta && Number.isSafeInteger(meta.total) && meta.total>=0 &&
         meta.pages===Math.max(1,Math.ceil(meta.total/PROFILE_PAGE_SIZE)) &&
@@ -7860,7 +7947,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         if (!browse || data.earlier!==browse.earlier || !validPage(data.pagination,data.items) || data.legacy!==undefined) return false
         return data.items.every(row=>{
           if (!profileText(row?.id) || !Number.isSafeInteger(row.at)) return false
-          if (row.origin==='legacy') return scope==='local' && (browse.earlier || !!browse.q) &&
+          if (row.origin==='legacy') return (scope==='local' || (directory && scope==='global')) && (browse.earlier || !!browse.q) &&
             row.subject===undefined && (row.id===id ? profileText(row.text) : row.text===undefined)
           if (browse.earlier || row.text!==undefined || !profileText(row.subject) || (row.origin!=='lianxi' && (scope==='local' || row.origin!=='user'))) return false
           return [row.expectation,row.outcome,row.next].every(value=>row.id===id ? profileText(value) : value===undefined)
@@ -7887,8 +7974,8 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       if (data?.kind!=='event' && !data?.history) return data
       const items=data.items.map(row=>{
         if (data.kind==='event') {
-          const {id,origin,at,subject}=row
-          return {id,origin,at,subject}
+          const {id,origin,at,subject,originLabel,person}=row
+          return {id,origin,at,subject,originLabel,person}
         }
         if (profileTab(row.state)!=='history') return row
         const {value,...summary}=row
@@ -7921,6 +8008,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       }
       const changed = (reason='stale') => {
         cancel()
+        if (live.current?.directory && !live.current.draft) return show({error:reason})
         patch({busy:null, data:null, source:null, confirm:null, notice:null, error:reason})
       }
       function fail(reason) {
@@ -7950,9 +8038,22 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             if (!result.ok) return fail(result.reason)
             if (!Array.isArray(result.scopes) || !result.scopes.length ||
                 !result.scopes.every(s=>profileText(s?.id) && profileText(s.label))) return fail('storage-error')
-            const scope = next.scope === undefined ? result.scopes[0].id : next.scope
-            if (!result.scopes.some(s=>s.id===scope)) return show({error:'not-found'})
-            patch({scopes:result.scopes,scope})
+            const {directory}=result
+            if (directory!==undefined || next.directory) {
+              if (!validDirectory(directory)) return show({error:'storage-error'})
+              let person=next.person ?? 'mine'
+              if (next.assignedSource) {
+                const actual=directory.sources.find(s=>s.id===next.assignedSource)?.person
+                if (person==='new' ? !personId(actual) : person!==actual) return show({error:'stale'})
+                person=actual
+              }
+              if (next.kind==='user' && !directory.people.some(p=>p.id===person)) return show({error:'not-found'})
+              patch({scopes:result.scopes,directory,person,assignedSource:null,scope:personScope(next.kind,person)})
+            } else {
+              const scope = next.scope === undefined ? result.scopes[0].id : next.scope
+              if (!result.scopes.some(s=>s.id===scope)) return show({error:'not-found'})
+              patch({scopes:result.scopes,scope})
+            }
           }
           const {scope,kind} = live.current
           const read=paged ? {action:'browse',scope,kind,page:next.page,q:next.query,
@@ -7977,10 +8078,23 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             if (!profileText(source?.text) || !['user','reflection'].includes(source.origin)) return fail('not-found')
             return patch({busy:null,source:{id:body.id,origin:source.origin,at:source.at,text:source.text}})
           }
-          if (!validProfile(result,scope,kind,read)) return changed('storage-error')
+          if (body?.action==='assign') {
+            if (result.person!==undefined && (body.person==='new' ? !personId(result.person) : result.person!==body.person)) return changed('storage-error')
+            patch({busy:null})
+            return opening('user',null,null,result.person ?? body.person,body.source)
+          }
+          if (!validProfile(result,scope,kind,read,live.current.directory)) return changed('storage-error')
           const updates={busy:null,data:result,opened:open}
           if (read) updates.page=(kind==='event'?result.pagination:result.history).page
           if (busy==='write') {
+            // 目录版本包含每份用户档案的修订，切页后分配来源也要使用最新版本。
+            if (next.directory && kind==='user') {
+              const list=await profileCall(null,null,controller.signal)
+              if (!current()) return
+              if (!list.ok || !validDirectory(list.directory)) return show({error:list.reason || 'storage-error'})
+              if (!list.directory.people.some(p=>p.id===scope)) return show({error:'not-found'})
+              updates.directory=list.directory
+            }
             const moved={add:'active',edit:'active',accept:'active',restore:'active',archive:'history',ignore:'history'}
             Object.assign(updates,{draft:null,notice:'saved'})
             if (moved[body.action]) Object.assign(updates,{tab:moved[body.action],query:'',search:'',page:1,project:body.project ?? next.project})
@@ -7998,7 +8112,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         }
       }
 
-      const opening = (kind,scope,scopes) => run({scope,scopes,kind,tab:'active',query:'',project:'',page:1,search:'',earlier:false},null,!scopes)
+      function opening(kind,scope,scopes,person=live.current?.person,assignedSource) {
+        const directory=live.current?.directory
+        run({scope:directory?personScope(kind,person):scope,scopes,kind,directory,person,assignedSource,tab:'active',query:'',project:'',
+          page:1,search:'',earlier:false},null,!scopes)
+      }
       const shelf=useRef(null)
       useEffect(()=>{
         mounted.current=active
@@ -8058,7 +8176,19 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
       const projects = kind==='project'
       const self = kind==='self'
       const events = kind==='event'
-      const selected = scopes?.find(s=>s.id===scope)
+      const {directory,organizing}=book
+      const unassigned=scope==='unassigned'
+      const selected = (directory ? directory.people : scopes)?.find(s=>s.id===scope)
+      function personName(person) {
+        if (person.id==='mine' || person.id==='unassigned') return tr(person.id)
+        return [person.alias,person.label].filter(Boolean).join(' · ')
+      }
+      function originInfo(row) {
+        if (!directory) return null
+        const person=kind!=='user' && row.person && directory.people.find(p=>p.id===row.person)
+        const source=row.local ? tr('local') : row.originLabel
+        return [person && personName(person),source!==person?.label && source].filter(Boolean).join(' · ')
+      }
       function label(s) {
         if (s.id==='local') return tr('local')
         const code=tr('private',{code:s.label})
@@ -8080,10 +8210,11 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         cancel()
         patch({busy:null,manage:null,confirm:null,source:null,error:null,notice:null,...fields})
       }
+      const canGrant=row=>row.canCite===true && !row.local && !row.needsReview && !row.conflict && !unassigned && row.person!=='unassigned'
       function request(action, row, extra={}) {
         if (live.current!==book || !data || writing || loading) return
         if (action==='source' && busy==='source') return
-        if (action==='cite' && (local || self || row.state!=='active' || (extra.enabled && (!row.canCite || row.needsReview)))) return
+        if (action==='cite' && (local || self || row.state!=='active' || (extra.enabled && !canGrant(row)))) return
         const body={action,scope,kind,version:data.version,...(row && {id:row.id}),...extra}
         if (action==='remove' || (action==='cite' && extra.enabled)) {
           select({manage:book.manage,confirm:{action,proposed:row,body:{...body,confirmed:true}}})
@@ -8117,7 +8248,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           projects && input('project','projectName',36),
           input('field','field',24,tr(kind+'Hint')),
           input('value','value',240),
-          h('p',{className:'lx-sub'},draft.id && !self && !local && tr('editHelp')+' ',tr('draftHelp')),
+          h('p',{className:'lx-sub'},draft.id && !self && !local && !prior?.local && tr('editHelp')+' ',tr('draftHelp')),
           h('div',{className:'lx-profile-actions'},
             button('cancel',()=>data ? select({draft:null}) : run({...book,draft:null},null,true),{disabled:loading}),
             h('button',{type:'submit',className:'lx-primary',disabled:!!disabled,'data-lianxi-profile-action':'save'},tr('save'))))
@@ -8127,13 +8258,13 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
         const isActive=state==='active'
         const linked=source?.id===id
         const managed=book.manage===id
-        const privateEntry=isActive && !local && !self
-        const compact=local && isActive && !row.hasSource
+        const privateEntry=isActive && !local && !row.local && !self
+        const compact=(local || row.local) && isActive && !row.hasSource
         const manage=state!=='pending' && button('manage',()=>select({manage:managed?null:id}),
           {caption:managed?'fold':'manage',icon:'sliders',expanded:managed})
         const paged=tab==='history' && !!data.history
         const attrs={key:id,className:'lx-profile-entry-row','data-paged':paged,'data-lianxi-profile-item':id,'data-lianxi-profile-state':state}
-        const toggle=paged && disclosure(row,row.field,[tr(state),date(row.updatedAt)].filter(Boolean).join(' · '))
+        const toggle=paged && disclosure(row,row.field,[tr(state),originInfo(row),date(row.updatedAt)].filter(Boolean).join(' · '))
         if (paged && book.opened!==id) return h('li',attrs,toggle)
         return h('li',attrs,toggle || h('div',{className:'lx-profile-line'},
             h('strong',{dir:'auto'},row.field),
@@ -8142,14 +8273,16 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('div',{className:'lx-profile-meta'},
             h('b',null,tr('origin.'+row.origin)),
             row.pinned && h('b',null,tr('pinned')),
-            privateEntry && row.cite && !row.needsReview && h('b',null,tr('citable')),
+            !paged && originInfo(row) && h('span',null,originInfo(row)),
+            privateEntry && row.cite && !row.needsReview && !row.conflict && !row.paused &&
+              h('b',null,tr(directory ? row.shared?'sharedCite':'localCite' : 'citable')),
             !isActive && !paged && h('span',null,tr(state)),
             compact && manage),
           linked && h('div',{ref:reveal,className:'lx-profile-source','data-lianxi-profile-original':true},
             h('strong',null,[tr('origin.'+source.origin),date(source.at)].filter(Boolean).join(' · ')),
             h('p',{dir:'auto'},source.text)),
-          isActive && (row.needsReview || row.paused) && h('p',{role:'status',className:'lx-profile-note','data-lianxi-profile-review':true},
-            tr(row.needsReview?'needsReview':'paused')),
+          isActive && (row.conflict || row.needsReview || row.paused) && h('p',{role:'status',className:'lx-profile-note','data-lianxi-profile-review':true},
+            tr(row.conflict?'fieldConflict':row.needsReview?'needsReview':'paused')),
           !compact && h('div',{className:'lx-profile-actions'},
             row.hasSource && button('source',()=>linked ? select({}) : request('source',row),
               {caption:linked?'hide':'source',expanded:linked,disabled:busy==='source'}),
@@ -8158,10 +8291,10 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
             state==='archived' && button('restore',()=>request('restore',row),{primary:true}),
             manage),
           managed && h('div',{ref:reveal,className:'lx-profile-manage',role:'group','aria-label':tr('manage')+' · '+name(row)},
-            privateEntry && (row.canCite===true || row.cite===true) && h('div',{className:'lx-profile-line'},
+            privateEntry && ((row.canCite===true && !unassigned && row.person!=='unassigned') || row.cite===true) && h('div',{className:'lx-profile-line'},
               h('span',null,tr('cite')),
               h('button',{type:'button',className:'lx-switch',role:'switch','aria-checked':row.cite===true,
-                'aria-label':tr('cite')+' · '+name(row),disabled:writing || (row.needsReview===true && !row.cite),'data-lianxi-profile-action':'cite',
+                'aria-label':tr('cite')+' · '+name(row),disabled:writing || (!row.cite && !canGrant(row)),'data-lianxi-profile-action':'cite',
                 onClick:()=>request('cite',row,{enabled:!row.cite})},h('span',{className:'lx-switch-thumb'}))),
             h('div',{className:'lx-profile-actions'},
               isActive && button('pin',()=>request('pin',row,{enabled:!row.pinned}),{caption:row.pinned?'unpin':'pin',pressed:row.pinned}),
@@ -8201,7 +8334,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               }}),
             h('button',{type:'submit',className:'lx-primary',disabled:writing},t('vault.search'))),
           h('div',{className:'lx-profile-line'},
-            local && events && button('earlier',()=>browse({...resetPage,earlier:!book.earlier}),
+            (local || directory) && events && button('earlier',()=>browse({...resetPage,earlier:!book.earlier}),
               {caption:book.earlier?'backEvents':'earlier',expanded:book.earlier}),
             query && h('button',{type:'button',className:'lx-light-act',disabled:writing,onClick:()=>search('')},t('vault.reset'))),
           meta.total>0 && h('nav',{className:'lx-profile-pager','aria-label':hint},
@@ -8228,7 +8361,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           items.map((row,i)=>{
             const old=row.origin==='legacy'
             const title=old ? tr('earlierEntry',{n:(pagination.page-1)*PROFILE_PAGE_SIZE+i+1}) : row.subject
-            const info=old ? date(row.at) : tr('eventOrigin.'+row.origin)+' · '+date(row.at)
+            const info=old ? date(row.at) : [tr('eventOrigin.'+row.origin),originInfo(row),date(row.at)].filter(Boolean).join(' · ')
             return h('article',{key:row.id,className:'lx-profile-event','data-lianxi-profile-event':row.id},
               disclosure(row,title,info),
               book.opened===row.id && (old
@@ -8262,19 +8395,76 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               h('option',{value:''},tr('all')),
               projectsInView.map(n=>h('option',{key:n,value:n},n)))),
           tabs(['active','pending','history'],tab,'tab',key=>filter({tab:key}),'status',count),
-          history ? pageControls(history) : h('div',{className:'lx-profile-search'},
+          history ? pageControls(history) : h('div',{className:unassigned?'lx-profile-field':'lx-profile-search'},
             h('input',{type:'search',value:query,placeholder:tr('search'),'aria-label':tr('search'),autoComplete:'off',
               spellCheck:false,maxLength:120,disabled:writing,'data-lianxi-profile-input':'search',
               onChange:e=>select({query:e.target.value})}),
-            button('add',()=>start(),{primary:true,icon:'feather'})),
+            !unassigned && button('add',()=>start(),{primary:true,icon:'feather'})),
           tab!=='active' && h('p',{className:'lx-sub'},tr(tab+'Help')),
           !busy && !groups.size && h('p',{className:'lx-profile-note','data-lianxi-profile-empty':true},
             tr(needle ? 'noMatch' : tab==='pending' ? 'noPending' : tab==='history' ? 'noHistory' : 'empty')),
           Array.from(groups,([group,items])=>h('div',{key:group,className:'lx-profile-group'},
             projects && h('h4',{dir:'auto'},group), h('ul',{className:'lx-profile-list'},items.map(entry)))))
       }
+      function peopleBar() {
+        const mine=scope==='mine', others=directory.people.slice(1)
+        const choose=id=>opening('user',id,scopes,id)
+        return h('div',{className:'lx-profile-people'},
+          button('mine',()=>{ if (!mine || organizing) choose('mine') },{pressed:mine && !organizing,primary:mine && !organizing,disabled:!!draft}),
+          others.length>0 && h('select',{'aria-label':tr('others'),value:mine?'':scope,disabled:writing || !!draft,
+            'data-lianxi-profile-person':true,onChange:e=>{ if (live.current===book) choose(e.target.value) }},
+            h('option',{value:'',disabled:true},tr('others')),
+            others.map(p=>h('option',{key:p.id,value:p.id},personName(p)))),
+          button('sources',()=>select({organizing:!organizing,sourceQuery:'',sourcePage:1,opened:null,data:closeProfileDetail(data)}),
+            {expanded:!!organizing,caption:organizing?'backProfiles':'sources',disabled:!data || !!draft}))
+      }
+      function sourcesList() {
+        if (!directory.sources.length) return h('p',{className:'lx-profile-note'},tr('noSources'))
+        const {sourcePage,sourceQuery}=book
+        const sourceName=s=>[s.channel,s.label].join(' · ')
+        const windows=s=>s.count===0 ? tr('noWindow') : s.count>1 && tr('chats',{n:s.count})
+        const people=new Map(directory.people.map(p=>[p.id,personName(p)]))
+        const term=sourceQuery.trim().toLowerCase()
+        const rows=directory.sources.filter(s=>[sourceName(s),date(s.lastAt),people.get(s.person)].some(v=>v && v.toLowerCase().includes(term)))
+        const pages=Math.max(1,Math.ceil(rows.length/PROFILE_PAGE_SIZE)), page=Math.min(sourcePage,pages)
+        const offset=(page-1)*PROFILE_PAGE_SIZE
+        const link=(key,delta,disabled)=>h('button',{type:'button',className:'lx-light-act',disabled:disabled || writing,
+          'data-lianxi-profile-action':key+'-source',onClick:()=>{
+            select({sourcePage:page+delta})
+            shelf.current?.scrollIntoView?.({block:'start'})
+          }},t('vault.'+key))
+        const assign=(s,person)=>{
+          if (s.fixed || person===s.person || (!people.has(person) && !['new','unassigned'].includes(person))) return
+          const target=person==='new'?tr('newPerson'):person==='unassigned'?tr('unassigned'):people.get(person)
+          select({confirm:{action:'assign',title:[sourceName(s),windows(s)].filter(Boolean).join(' · '),prior:people.get(s.person),target,
+            body:{action:'assign',source:s.id,person,version:directory.version,confirmed:true}}})
+        }
+        return h('div',{className:'lx-profile-list lx-profile-sources'},
+          h('p',{className:'lx-sub'},tr('sourceHelp')),
+          h('input',{type:'search',value:sourceQuery,'aria-label':tr('sourceSearch'),placeholder:tr('sourceSearch'),maxLength:100,
+            autoComplete:'off',spellCheck:false,disabled:writing,'data-lianxi-profile-input':'source-search',
+            onChange:e=>select({sourceQuery:e.target.value,sourcePage:1})}),
+          !rows.length && h('p',{className:'lx-profile-note'},tr('noMatch')),
+          rows.slice(offset,offset+PROFILE_PAGE_SIZE).map(s=>h('label',{key:s.id},
+            h('span',null,h('strong',null,sourceName(s)),h('small',null,
+              [date(s.lastAt),windows(s)].filter(Boolean).join(' · '))),
+            s.fixed ? h('span',null,s.person==='unassigned' ? tr('mixed') : people.get(s.person),
+              h('small',null,tr(s.person==='unassigned'?'cannotMerge':'fixed'))) :
+              h('select',{'data-lianxi-profile-assign':s.label,'aria-label':tr('sourceOwner',{source:sourceName(s)}),
+                value:s.person,disabled:writing,onChange:e=>assign(s,e.target.value)},
+                directory.people.filter(p=>p.id!=='unassigned').map(p=>h('option',{key:p.id,value:p.id},people.get(p.id))),
+                h('option',{value:'new'},tr('newPerson')),h('option',{value:'unassigned'},tr('unassigned'))))),
+          pages>1 && h('nav',{className:'lx-profile-pager','aria-label':tr('sources')},
+            link('prev',-1,page===1),h('span',{role:'status'},tr('pageInfo',{page,pages,total:rows.length})),link('next',1,page===pages)))
+      }
       function confirmation() {
         const {action,body,old,proposed}=confirm
+        if (action==='assign') return h(ConfirmDialog,{title:tr('assignTitle'),
+          body:h('span',{className:'lx-profile-confirm'},h('strong',null,confirm.title),
+            h('span',null,confirm.prior+' → '+confirm.target),tr('assignHelp')),
+          confirmLabel:tr('assign'),cancelLabel:tr('cancel'),
+          onCancel:()=>{ if (live.current===book) patch({confirm:null}) },
+          onConfirm:()=>{ if (live.current===book && directory.version===body.version) run(book,body) }})
         if (action==='self-write') {
           const who=data?.companionName || companionNameFrom(statusHub.latest?.())
           return h(ConfirmDialog,{title:tr('selfWriteTitle',{name:who}),
@@ -8285,12 +8475,14 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
               if (live.current===book && data?.version===body.version && confirm===live.current.confirm) run(book,body)
             }})
         }
-        return h(ConfirmDialog,{title:tr(action+'Title'),
+        const prefix=directory && action==='cite' ? 'shared' : action
+        const owner=directory ? kind==='user' ? personName(selected) : originInfo(proposed) : label(selected)
+        return h(ConfirmDialog,{title:tr(prefix+'Title'),
           body:h('span',{className:'lx-profile-confirm'},
-            h('strong',{dir:'auto'},label(selected)+' · '+name(proposed)),
+            h('strong',{dir:'auto'},[owner,name(proposed)].filter(Boolean).join(' · ')),
             old && h('span',null,tr('prior'),h('b',{dir:'auto'},old.value)),
             h('span',null,old && tr('next'),h('b',{dir:'auto'},proposed.value)),
-            tr(action+'Help')),
+            tr(prefix+'Help')),
           confirmLabel:tr(action==='cite'?'accept':action),cancelLabel:tr('cancel'),
           onCancel:()=>{ if (live.current===book) patch({confirm:null}) },
           onConfirm:()=>{
@@ -8304,12 +8496,17 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           h('button',{type:'button',className:'lx-icon-button','aria-label':tr('close'),'data-lianxi-profile-action':'close',
             onClick:()=>{close();if (launch) dismiss()}},h(Glyph,{name:'close'}))),
         scopes && tabs(PROFILE_KINDS,kind,'kind',key=>opening(key,scope,scopes),'kinds'),
-        selected && h('label',{className:'lx-profile-field'},tr('scope'),
+        directory && kind==='user' && peopleBar(),
+        directory && !self && !organizing && h('p',{className:'lx-sub'},
+          kind==='user' && selected && personId(scope)
+            ? h('span',{'data-lianxi-profile-selected':true},personName(selected),' · ',tr('sourceCount',{n:selected.count}))
+            : tr(events?'eventAll':projects?'projectHelp':unassigned?'unassignedHelp':'userHelp')),
+        !directory && selected && h('label',{className:'lx-profile-field'},tr('scope'),
           h('select',{value:scope,'data-lianxi-profile-scope':true,disabled:writing,
             onChange:e=>{ if (live.current===book) opening(kind,e.target.value,scopes) }},
             scopes.map(s=>h('option',{key:s.id,value:s.id},label(s))))),
-        selected && !self && h('p',{className:'lx-sub'},tr(events?(local?'eventLocal':'eventHelp'):local?'localHelp':'scopeHelp')),
-        selected && self && (()=>{
+        !directory && selected && !self && h('p',{className:'lx-sub'},tr(events?(local?'eventLocal':'eventHelp'):local?'localHelp':'scopeHelp')),
+        (directory || selected) && self && (()=>{
           const who=whoLabel
           const blankList=Array.isArray(data?.setup?.blankFields) ? data.setup.blankFields : []
           const readyList=Array.isArray(data?.setup?.readyFields)
@@ -8357,9 +8554,9 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
                   'data-lianxi-profile-action':'self-write',
                   onClick:()=>select({confirm:{action:'self-write',body:{action:'self-write',scope:'local',kind:'self',version:data.version,confirmed:true}}})},
                   h(Glyph,{name:'spark',size:15}),' ',tr(readyList.length>0?'selfWrite':'selfWriteWaiting',{name:who})))),
-            !local && data && h('strong',null,tr('methods')),
+            (directory ? data?.methods.length>0 : !local && data) && h('strong',null,tr(directory?'globalMethods':'methods')),
             !local && data?.methods.length===0 && h('p',{className:'lx-sub'},tr('noMethods')),
-            !local && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
+            (directory || !local) && data?.methods.map((m,i)=>h('div',{key:i,'data-lianxi-profile-method':true},
               h('b',null,m.category==='authored'?m.title:t('settings.skills.'+m.category),Number.isSafeInteger(m.version) && ' · '+tr('version',{n:m.version})),
               h('p',null,m.method))))
         })(),
@@ -8368,7 +8565,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
           tr(book.error==='eventUnavailable'?'eventUnavailable':'err.'+book.error)),
         book.notice && h('p',{className:'lx-profile-note',role:'status'},tr(book.notice)),
         self && data && !draft && h('h4',null,tr('selfNotes')),
-        events ? data && reflectionList() : draft ? editor() : data && listings(),
+        organizing ? data && sourcesList() : events ? data && reflectionList() : draft ? editor() : data && listings(),
         confirm && confirmation())
     }
 
@@ -13034,7 +13231,7 @@ dialog.lx-dialog::backdrop{background:var(--lx-scrim);backdrop-filter:blur(3px)}
     }
 
     const opsKeys={
-      judge:['model','cached','supplied','disabled','archive','context','unavailable','budget','timeout','truncated','invalid','cancelled','failed'],
+      judge:['model','cached','supplied','disabled','archive','context','neutral','unavailable','budget','timeout','truncated','invalid','cancelled','failed'],
       speak:['drafted','pending','work','window','quiet','asleep','cooling','offline','recipient','busy','disabled',
         'unavailable','budget','bucket','timeout','truncated','tooLong','invalid','repeated','cancelled','failed'],
       delivery:['submitting','output','sent','delivered','unknown','failed','cancelled'],

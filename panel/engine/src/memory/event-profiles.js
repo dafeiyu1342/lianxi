@@ -90,13 +90,19 @@ export function createEventProfiles({store,book,config,sources,self,feedbackHist
         next:policySummary({category,level:1}).method,origin:'lianxi'}
     }
   }
-  function* timeline(scope,session,earlier,searching) {
+  function* attributed(items,m) {
+    for (const row of items) yield {...row,person:m.person,originLabel:m.source.slice(0,6).toUpperCase()}
+  }
+  function* timeline(scope,session,earlier,searching,tree) {
     const sourcesInView=[]
     if (!earlier) {
       sourcesInView.push(entries('local',null,true))
       if (session) sourcesInView.push(entries(scope,session,true),corrections(scope,session,true))
+      if (tree) for (const m of tree.members.values()) if (m.session) {
+        sourcesInView.push(attributed(entries(m.scope,m.session,true),m),attributed(corrections(m.scope,m.session,true),m))
+      }
     }
-    if (scope==='local' && (earlier || searching)) sourcesInView.push(sources.earlier(true))
+    if ((scope==='local' || tree) && (earlier || searching)) sourcesInView.push(sources.earlier(true))
     try {
       const heads=sourcesInView.map(it=>it.next().value)
       while (heads.some(Boolean)) {
@@ -109,14 +115,14 @@ export function createEventProfiles({store,book,config,sources,self,feedbackHist
     } finally { for (const it of sourcesInView) it.return() }
   }
 
-  function page(scope,session,request) {
+  function page(scope,session,request,tree) {
     const {q,earlier,id}=request
-    if (earlier && scope!=='local') return {ok:false,reason:'invalid-input'}
+    if (earlier && scope!=='local' && !tree) return {ok:false,reason:'invalid-input'}
     const lower=text=>text.normalize('NFKC').toLowerCase()
     const needle=lower(q.trim())
     const limit=6
     let total=0,items=[],last=[]
-    for (const row of timeline(scope,session,earlier,!!needle)) {
+    for (const row of timeline(scope,session,earlier,!!needle,tree)) {
       const fields=row.origin==='legacy' ? [row.text] : [row.subject,row.expectation,row.outcome,row.next]
       if (needle && !fields.some(value=>lower(value).includes(needle))) continue
       if (total%limit===0) {
@@ -124,19 +130,21 @@ export function createEventProfiles({store,book,config,sources,self,feedbackHist
         if (total/limit+1===request.page) items=last
       }
       const summary={id:row.id,at:row.at,origin:row.origin}
+      if (row.person) Object.assign(summary,{person:row.person,originLabel:row.originLabel})
       if (row.origin!=='legacy') summary.subject=row.subject
       last.push(row.id===id ? row : summary)
       total++
     }
     if (!items.length) items=last
     const pages=Math.max(1,Math.ceil(total/limit)), page=Math.min(request.page,pages)
-    const version=book.sign(['event-page',scope,earlier,needle,page,total,items.map(row=>row.id)])
+    const version=book.sign(['event-page',scope,tree?.version,earlier,needle,page,total,items.map(row=>row.id)])
     if (id && version!==request.version) return {ok:false,reason:'stale'}
     if (id && !items.some(row=>row.id===id)) return {ok:false,reason:'not-found'}
     return {ok:true,scope,kind:'event',earlier,version,items,pagination:{page,pages,total}}
   }
 
-  function view(scope,session,request) {
+  function view(scope,session,request,tree) {
+    if (tree) return page(scope,session,request || {page:1,q:'',earlier:false},tree)
     if (request) return page(scope,session,request)
     const items=[...entries('local',null,false)]
     if (session) items.push(...corrections(scope,session,false),...entries(scope,session,false))

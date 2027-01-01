@@ -161,6 +161,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   const memory = createMemory(store, {
     now, config, audit, holds:id => outreach.holds(id),
     onRestore:id=>skills.sourcesChanged(new Set([id])),
+    onHide:ids=>profiles.revokeSources(ids),
     retireContact: (session, proof) => outreach.retireClosed(session, proof) ? outreach.reconcile : null,
     withdrawContact: (session,id) => outreach.withdraw(session,id) ? ()=>{
       speech.withdraw(id)
@@ -621,7 +622,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const current=studio.creationSummary(windowId,text,config,artistKey)
     return current && current.version===grant.version ? current.text : ''
   }
-  function referencePermit(windowId,text,at) {
+  function referencePermit(windowId,text,at,speaker) {
     if (!config.engineEnabled || !config.stateInjectEnabled) return null
     if (creationQuery(text)) {
       const current=studio.creationSummary(windowId,text,config,artistKey)
@@ -634,7 +635,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       return ticket ? {epoch:referenceEpoch,continuity:ticket} : {epoch:referenceEpoch}
     }
     if (!config.auditEnabled || !contactWindow(windowId) || (config.workModeEnabled && query.kind!=='project')) return null
-    return {epoch:referenceEpoch,kind:query.kind,version:profiles.versionOf(windowId,query.kind)}
+    return {epoch:referenceEpoch,kind:query.kind,speaker,version:profiles.versionOf(windowId,query.kind,speaker)}
   }
   function revokeReferences() {
     referenceEpoch=Symbol()
@@ -658,8 +659,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     const turn=activeTurns.get(windowId)
     if (!signal || signal.aborted || turn?.profileSignal!==signal || turn.turnSignal?.aborted || turn.profileText!==text) return ''
     const grant=turn.reference
-    if (!canReference(windowId) || !grant?.kind || !grant.version || profiles.versionOf(windowId,grant.kind)!==grant.version) return ''
-    return profiles.reference(windowId,text)
+    if (!canReference(windowId) || !grant?.kind || !grant.version || profiles.versionOf(windowId,grant.kind,grant.speaker)!==grant.version) return ''
+    return profiles.reference(windowId,text,grant.speaker)
   }
 
   const privateFieldNames=/(?:名字|姓名|昵称|称呼|生日|生辰|(?:家庭)?(?:地址|住址)|病历|病史|病情|邮箱|(?:手机|电话)(?:号码?|(?=\s*(?:是|为|:)?\s*\+?\d{3,}))|收入)/u.source
@@ -1145,7 +1146,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       ? (Object.hasOwn(opts,'paintAtEnqueue') ? opts.paintAtEnqueue : paintInputPermit(input.windowId)) : null
     input.recallKey=mediaRecallKey(input.mediaReceipt)
     if (input.recallKey && recallMark.get(input.recallKey)) return Promise.resolve({ok:true,ignored:true,recalled:true})
-    input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload,receivedAt)
+    input.reference=input.mediaOnly ? null : Object.hasOwn(opts,'referenceAtEnqueue') ? opts.referenceAtEnqueue : referencePermit(input.windowId,input.payload,receivedAt,input.profileSpeaker)
+    if (input.reference?.kind && input.reference.speaker!==input.profileSpeaker) input.reference=null
     const embedding=mediaOnly ? null : embedInputPermit()
     input.embedPermit=!Object.hasOwn(opts,'embedAtEnqueue') || opts.embedAtEnqueue===embedding ? embedding : null
     reader.admit(input,opts)
@@ -1454,7 +1456,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
           !workLocal && !sameFrame && !correction && !input.media && !lookingBack) {
         continuity.commit(input.reference.continuity,windowId,at,next.head.revision)
       }
-      if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key)
+      if (key && memoryId) profiles.observe(windowId,payload,memoryId,next.head.revision,work || workLocal,correction?.key,
+        input.profileSpeaker,input.ownerHistory)
       expressionStyle.receive(windowId, payload, at, next.head.revision, work || workLocal)
       skillApplies=!!key && !!memoryId && !sameTurn && !lookingBack && !declined && !input.media &&
         contactWindow(windowId) && input.skillEpoch===skills.epoch
@@ -1642,9 +1645,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
         // 答应过的事 / 被欲望牵着走：先试主动开口（模型接通 + 可说话窗口 + 冷却到了才真说）；
         // 说不出（没接模型/不在窗口/冷却中）就退回去走神想想，这股 urge 不白来。
         const took = maybeSpeak(r.action)
-        const mused = !took && museOn ? (novelty ? muse(null, { novelty: true }) : muse(r.action.label || null)) : null
-        if (took || mused) loop.boredom.relief()   // 真做了件事（说了/想了）：无聊退一截
-        loop.rest(took || mused || !novelty ? 30 * (5 / 30) ** loop.status().restless : 5)
+        if (took==='defer') loop.rest(5/60)   // 真人还在对话，五秒后重新核对原件和全部许可。
+        else {
+          const mused = !took && museOn ? (novelty ? muse(null, { novelty: true }) : muse(r.action.label || null)) : null
+          if (took || mused) loop.boredom.relief()
+          loop.rest(took || mused || !novelty ? 30 * (5 / 30) ** loop.status().restless : 5)
+        }
       } else if (r.action.type === 'muse' && museOn) {
         // 内循环开关（设置 museEnabled）：关着不再自主走神，只被动响应用户
         artist.muse()

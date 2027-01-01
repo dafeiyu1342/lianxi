@@ -90,6 +90,19 @@ export async function verifyOneBot(root, { ctx, brain, nerve, dataRoot, fixture,
     assert.equal(brain.speakStatus(rewritten.id,windowId).state, 'failed')
     assert.equal(bridge.outbound.pendingSends.size, 0)
     assert.equal(frames.length, 0)
+    const partial = await requestDraft('partial')
+    fixture.truncated=true
+    fixture.output='已经到约定的时间，记得'
+    await nerve.drainSpeak()
+    await idle()
+    delete fixture.truncated
+    delete fixture.output
+    const interrupted=brain.speakStatus(partial.id,windowId)
+    assert.equal(interrupted.state,'unknown')
+    assert.equal(interrupted.sentAt,null)
+    assert.equal(interrupted.deliveredAt,null)
+    assert.equal(bridge.outbound.pendingSends.size,0)
+    assert.equal(frames.length,0)
     const expected = { ok:'sent', negative:'sent', tooLarge:'unknown', rejected:'failed', timeout:'unknown', disconnect:'unknown',
       conflict:'unknown', noId:'unknown', intercepted:'unknown', wrongEcho:'unknown', sameTool:'sent', otherTool:'sent' }
     for (const [name, state] of Object.entries(expected)) {

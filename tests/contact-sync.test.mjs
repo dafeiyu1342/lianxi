@@ -233,6 +233,37 @@ test('宿主最终改写的问候也要核对已答问题，明确约定仍然�
   assert.equal(g.b.pendingSpeak(),1)
 })
 
+test('刚聊过的日常问候不虚构久别，也不为改写再占一次模型额度',async t=>{
+  const f=fixture(t,{reply:()=>'嘿，好久没冒泡了，来打个招呼。'})
+  await f.say('傍晚在河边散步。')
+  await f.tick(true,16*minute)
+  assert.equal(f.calls.length,1)
+  assert.equal(f.b.pendingSpeak(),0)
+  assert.equal(f.b.speakStatus(null,home).state,'failed')
+  assert.equal(f.b.readDiagnostics().days[0].speak.invalid,1)
+  assert.match(f.calls[0].text,/不猜.*间隔/u)
+  assert.doesNotMatch(f.calls[0].text,/河边|散步|16|web:/u)
+})
+
+test('发送前核对久别说法，保留日常话题、已约定事项和真正的久别问候',async t=>{
+  const f=fixture(t,{reply:()=>'想跟你打声招呼。'})
+  const {id,revision}=await f.stage('output',true,16*minute)
+  for (const text of ['好久不见呀。','我好久没找你聊天了。','咱们好几天没说话啦。','很久没和你聊了。','嘿， 好 久 没 冒 泡 了！']) {
+    assert.equal(f.b.canTransmitSpeak(id,home,revision,text),false,text)
+  }
+  for (const text of ['我好久没画过荷花了。','好久没聊这本小说了。','今天的好心情多留一会儿吧。']) {
+    assert.equal(f.b.canTransmitSpeak(id,home,revision,text),true,text)
+  }
+  const g=fixture(t,{reply:()=>'好久不见，最近好吗？'})
+  await g.say('在呢。')
+  await g.tick(true,72*hour)
+  assert.equal(g.b.pendingSpeak(),1)
+  const h=fixture(t,{reply:()=>'记得读《好久不见》哦。'})
+  await h.say('请提醒我读《好久不见》。')
+  await h.tick()
+  assert.equal(h.b.pendingSpeak(),1)
+})
+
 for (const state of ['sent','delivered','unknown','failed']) test('问候记账使用最终发送文字，跨重启只按实发去重 '+state,async t=>{
   let draft='第一份合成问候。'
   const f=fixture(t,{reply:()=>draft})

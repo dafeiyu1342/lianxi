@@ -37,6 +37,272 @@ function fixture(t) {
 }
 const note=(field,value,project=null)=>({field,value,project})
 const confirmed=id=>({id,confirmed:true})
+
+function directoryFixture(t) {
+  const f=fixture(t)
+  const say=async(windowId,payload,profileSpeaker)=>{
+    f.advance(1000)
+    const result=await f.brain.receive({windowId,payload,profileSpeaker,eventId:randomUUID()})
+    f.brain.endTurn(windowId)
+    return result
+  }
+  const directory=()=>f.brain.profiles.scopes(owner).directory
+  const assign=(source,person,version=directory().version)=>f.brain.profiles.act({action:'assign',source,person,version,confirmed:true},owner)
+  const cite=(data,id)=>f.act(data,'cite',{...confirmed(id),enabled:true})
+  const read=(session,speaker,text='查我的档案：称呼')=>f.brain.profiles.reference(session,text,speaker)
+  return Object.assign(f,{say,directory,assign,cite,read,mine:()=>f.view('mine')})
+}
+
+test('新装自带我的档案，主人换网页仍是本人，其他人、共享访客和群聊不继承',async t=>{
+  const f=directoryFixture(t)
+  assert.deepEqual(f.directory().people.map(p=>p.id),['mine'])
+  const data=f.act(f.mine(),'add',note('称呼','小帆'))
+  assert.equal(f.read(b,'owner'),'')
+  assert.ok(f.cite(data,data.items[0].id).ok)
+  await f.say(a,'在吗','owner')
+  await f.say(b,'今天有点冷','owner')
+  await f.say('shared','以后叫我小叶','guest')
+  await f.say('unknown','以后叫我小叶')
+  await f.say('onebot-group-123','我喜欢海边','qq')
+  assert.equal(f.directory().people[0].count,1)
+  assert.equal(f.directory().sources.find(s=>s.person==='mine').count,2)
+  assert.equal(f.mine().items.length,1)
+  assert.match(f.read(b,'owner'),/小帆/)
+  for (const pair of [[b,'guest'],['shared','guest'],['unknown'],['onebot-private-123','qq'],['onebot-group-123','owner']]) {
+    assert.equal(f.read(...pair),'')
+  }
+  assert.equal(f.read(b,'owner','今天天气如何'),'')
+  assert.doesNotMatch(JSON.stringify(f.brain.status()),/小帆|synthetic-profile-window/)
+  f.restart()
+  assert.match(f.read('web:new','owner'),/小帆/)
+  assert.ok(f.brain.audit.verify().ok)
+})
+
+test('同一 QQ 多个后缀合为一人，可手动关联和解绑，变更归属后重新授权',async t=>{
+  const f=directoryFixture(t), qq='onebot-private-123', other='onebot-private-456'
+  await f.say(qq,'以后叫我星河','qq')
+  await f.say(qq+'-again','我喜欢海浪','qq')
+  await f.say(other,'以后叫我星河','qq')
+  const d=f.directory()
+  assert.equal(d.people.length,3)
+  const account=d.sources.find(s=>s.count===2)
+  assert.equal(account.channel,'QQ')
+  assert.doesNotMatch(JSON.stringify(d),/onebot|星河|海浪/)
+  const old=f.view(account.person)
+  assert.equal(old.items.length,2)
+  const take=f.act(old,'accept',{id:old.items.find(e=>e.field==='称呼').id})
+  const id=take.items.find(e=>e.state==='active').id
+  assert.ok(f.cite(take,id).ok)
+  assert.match(f.read(qq+'-new','qq'),/星河/)
+  assert.equal(f.read(other,'qq'),'')
+  assert.equal(f.read(a,'owner'),'')
+  assert.ok(f.assign(account.id,'mine').ok)
+  assert.equal(f.assign(account.id,'unassigned',d.version).reason,'stale')
+  assert.equal(f.mine().items.find(e=>e.id===id).cite,false)
+  assert.equal(f.read(a,'owner'),'')
+  assert.ok(f.cite(f.mine(),id).ok)
+  assert.match(f.read(a,'owner'),/星河/)
+  assert.equal(f.read(other,'qq'),'')
+  assert.ok(f.assign(account.id,'unassigned').ok)
+  f.restart()
+  assert.equal(f.read(a,'owner'),'')
+  assert.equal(f.read(qq,'qq'),'')
+  assert.equal(f.view('unassigned').items.find(e=>e.id===id).cite,false)
+})
+
+test('旧私聊保留来源与历史，同字段冲突不静默覆盖，目录和取证均校验旧版',t=>{
+  const f=directoryFixture(t)
+  f.input(a,'以后叫我小秋')
+  f.input(b,'以前的称呼')
+  const window=f.scopes().find(s=>s.id!=='local'&&f.view(s.id).items.length)
+  const old=f.view(window.id)
+  const taken=f.act(old,'accept',{id:old.items[0].id})
+  const oldId=taken.items[0].id
+  const existing=f.act(f.mine(),'add',note('称呼','小晴'))
+  assert.ok(f.assign(window.id,'mine').ok)
+  const mine=f.mine()
+  assert.equal(mine.items.length,2)
+  assert.ok(mine.items.every(i=>i.conflict && !i.canCite))
+  assert.equal(f.act(mine,'source',{id:oldId}).source.text,'以后叫我小秋')
+  assert.equal(f.cite(mine,oldId).reason,'forbidden')
+  assert.equal(f.act(mine,'add',note('称呼','小鱼')).reason,'unresolved')
+  assert.equal(f.act(existing,'add',note('称呼','小鱼')).reason,'stale')
+  const single=f.act(mine,'archive',{id:oldId})
+  assert.equal(single.items.find(i=>i.id===oldId).state,'archived')
+  const unowned=f.directory().sources.find(s=>s.person==='unassigned')
+  const created=f.assign(unowned.id,'new')
+  assert.match(created.person,/^person:[a-f0-9]{64}$/)
+  assert.ok(f.act(f.view(created.person),'add',note('称呼','小禾')).ok)
+  assert.equal(f.mine().items.length,2)
+  assert.equal(f.view(created.person).items[0].value,'小禾')
+  assert.ok(f.brain.audit.verify().ok)
+})
+
+test('同人跨窗更正立即暂停引用，重启不恢复',async t=>{
+  const f=directoryFixture(t)
+  await f.say(a,'以后叫我阿梨','owner')
+  const p=f.mine()
+  const accepted=f.act(p,'accept',{id:p.items[0].id})
+  const cited=f.cite(accepted,accepted.items[0].id)
+  const before=f.brain.profiles.versionOf(a,'user','owner')
+  assert.match(f.read(a,'owner'),/阿梨/)
+  await f.say(b,'以后叫我小鱼','owner')
+  assert.notEqual(f.brain.profiles.versionOf(a,'user','owner'),before)
+  assert.equal(f.act(cited,'pin',{id:cited.items[0].id,enabled:true}).reason,'stale')
+  assert.equal(f.read(a,'owner'),'')
+  f.restart()
+  assert.equal(f.read(a,'owner'),'')
+  assert.equal(f.mine().items.find(i=>i.state==='active').paused,true)
+  assert.equal(f.mine().items.find(i=>i.state==='pending').value,'小鱼')
+})
+
+test('目录按人优先显示称呼，单边暂停的称呼冲突不能误选另一边',async t=>{
+  const f=directoryFixture(t)
+  for (const [i,text] of ['以后叫我白帆','我叫小齐','以后叫我听风'].entries()) {
+    await f.say('onebot-private-123'+i,text,'qq')
+    const account=f.directory().sources.find(s=>s.person!=='mine')
+    const item=f.view(account.person)
+    const ready=f.act(item,'accept',{id:item.items[0].id})
+    if (i===2) assert.ok(f.cite(ready,ready.items[0].id).ok)
+    assert.ok(f.assign(account.id,'mine').ok)
+    assert.equal(f.directory().people[0].alias,i===2 ? undefined : '白帆')
+  }
+})
+
+test('撤回或保护原件同步撤销引用，恢复可见不恢复许可',async t=>{
+  const f=directoryFixture(t)
+  for (const hidden of ['protect','withdraw']) {
+    const rec=await f.say(a,'以后叫我'+(hidden==='protect'?'秋水':'江雨'),'owner')
+    const pending=f.mine()
+    const choice=pending.items.find(i=>i.state==='pending')
+    const active=f.act(pending,'accept',{id:choice.id})
+    assert.ok(f.cite(active,active.items[0].id).ok)
+    assert.ok(f.read(b,'owner'))
+    const {memory}=f.brain
+    if (hidden==='protect') {
+      assert.ok(memory.vault.setProtected(rec.memoryId,true).ok)
+      assert.equal(f.read(b,'owner'),'')
+      assert.ok(memory.vault.setProtected(rec.memoryId,false).ok)
+    } else {
+      assert.ok(memory.vault.withdraw(rec.memoryId).ok)
+      assert.equal(f.read(b,'owner'),'')
+      assert.ok(memory.reactivate(rec.memoryId))
+    }
+    f.restart()
+    assert.equal(f.read(b,'owner'),'')
+    const data=f.mine()
+    assert.equal(data.items.find(i=>i.state==='active').paused,true)
+    assert.ok(f.act(data,'archive',{id:active.items[0].id}).ok)
+  }
+})
+
+test('旧 QQ 收件撤空后仍能解除关联，原件和手填条目各自保留边界',t=>{
+  const f=directoryFixture(t)
+  const qq='onebot-private-789'
+  const first=f.input(qq,'有微风')
+  const account=f.directory().sources[0]
+  assert.ok(f.assign(account.id,'mine').ok)
+  const data=f.act(f.mine(),'add',note('称呼','小池'))
+  assert.ok(f.cite(data,data.items[0].id).ok)
+  assert.ok(f.brain.memory.vault.withdraw(first).ok)
+  f.restart()
+  const [saved]=f.directory().sources
+  assert.equal(saved.id,account.id)
+  assert.equal(saved.channel,'QQ')
+  assert.equal(saved.count,0)
+  assert.ok(f.assign(saved.id,'unassigned').ok)
+  assert.equal(f.read(qq+'-next','qq'),'')
+})
+
+test('旧 QQ 手填和同人同值不冲突，撤空聊天也不改档案归属',t=>{
+  const f=directoryFixture(t), qq='onebot-private-123'
+  const first=f.input(qq,'纸船')
+  const old=f.view(f.scopes()[0].id)
+  assert.ok(f.act(old,'add',note('称呼','小池')).ok)
+  const before=f.act(f.mine(),'add',note('称呼','小池'))
+  const account=f.directory().sources[0]
+  assert.ok(f.assign(account.id,'mine').ok)
+  assert.ok(f.brain.memory.vault.withdraw(first).ok)
+  f.restart()
+  assert.equal(f.directory().sources[0].id,account.id)
+  assert.equal(f.directory().sources[0].channel,'QQ')
+  assert.equal(f.mine().items.some(i=>i.conflict),false)
+  assert.ok(f.cite(f.mine(),before.items[0].id).ok)
+  assert.match(f.read(b,'owner'),/小池/)
+})
+
+test('无身份的来信不继承关联后的授权，不得在已核实主人窗伪造新称呼',async t=>{
+  const f=directoryFixture(t)
+  f.input(a,'之前的消息')
+  assert.ok(f.assign(f.directory().sources[0].id,'mine').ok)
+  const data=f.act(f.mine(),'add',note('称呼','曲水'))
+  assert.ok(f.cite(data,data.items[0].id).ok)
+  assert.equal(f.read(a,undefined),'')
+  assert.match(f.read(a,'owner'),/曲水/)
+  await f.say(b,'在吗','owner')
+  await f.say(b,'以后叫我春雨')
+  assert.equal(f.mine().items.some(i=>i.value==='春雨'),false)
+  assert.equal(f.read(b,'guest'),'')
+})
+
+test('旧网页只有每个真人编号都能核实才自动归给主人，缺项、手动归属优先保留',async t=>{
+  const f=directoryFixture(t)
+  const post=async(windowId,eventId,payload,extra={})=>{
+    f.advance(1000)
+    await f.brain.receive({windowId,eventId,payload,...extra})
+    f.brain.endTurn(windowId)
+  }
+  for (const id of [a,b,'separate']) {
+    await post(id,'prior-a','我喜欢栀子花')
+    await post(id,'prior-b','一件小事')
+  }
+  const [separate]=f.scopes()
+  const assigned=f.assign(separate.id,'new')
+  assert.ok(assigned.ok)
+  await post(a,'new-1','聊聊天',{profileSpeaker:'owner',ownerHistory:()=>['prior-a','prior-b']})
+  await post(b,'new-2','聊聊天',{profileSpeaker:'owner',ownerHistory:()=>['prior-b']})
+  await post('separate','new-3','聊聊天',{profileSpeaker:'owner',ownerHistory:()=>['prior-a','prior-b']})
+  assert.equal(f.directory().people[0].count,1)
+  assert.equal(f.view('unassigned').items.length,1)
+  assert.equal(f.view(assigned.person).items.length,1)
+  assert.equal(f.mine().items[0].value,'栀子花')
+})
+
+test('不可在另一个人名下取出资料，换机清单只收本人独立手填且未经授权的条目',async t=>{
+  const f=directoryFixture(t)
+  f.input(a,'原有窗口')
+  const assigned=f.assign(f.directory().sources[0].id,'new')
+  const theirs=f.act(f.view(assigned.person),'add',note('称呼','夏天'))
+  assert.ok(f.cite(theirs,theirs.items[0].id).ok)
+  assert.equal(f.read(a,'owner'),'')
+  assert.equal(f.read(a,'guest'),'')
+  assert.ok(f.act(f.view('local'),'add',note('喜欢','桂花')).ok)
+  const mine=f.act(f.mine(),'add',note('喜欢','荷花'))
+  const list=()=>f.brain.profiles.localCards(owner).items.map(row=>row.value).sort()
+  assert.deepEqual(list(),['桂花','荷花'].sort())
+  assert.ok(f.cite(mine,mine.items.find(row=>row.value==='荷花').id).ok)
+  assert.deepEqual(list(),['桂花'])
+})
+
+test('项目按项目列出，事件从全部来源分页，不给他人查同名项目',async t=>{
+  const f=directoryFixture(t), qq='onebot-private-123'
+  await f.say(a,'我原以为会下雨，结果天晴了，下次我会先看预报。','owner')
+  await f.say(qq,'我原以为会晚到，结果赶上了，下次早点出门。','qq')
+  const global=f.view('global','project')
+  const data=f.act(global,'add',note('目标','先搭船舱','星港'))
+  assert.ok(f.cite(data,data.items[0].id).ok)
+  assert.match(f.read(b,'owner','查项目档案：星港 目标'),/先搭船舱/)
+  assert.equal(f.read(qq,'qq','查项目档案：星港 目标'),'')
+  const opt={page:1,q:'',earlier:false}
+  const events=args=>f.brain.profiles.view('global','event',owner,{...opt,...args})
+  const page=events()
+  assert.equal(page.pagination.total,2)
+  assert.equal(new Set(page.items.map(x=>x.person)).size,2)
+  assert.ok(page.items.every(row=>!row.outcome))
+  const full=events({id:page.items[0].id,version:page.version})
+  assert.equal(full.items.filter(row=>row.outcome).length,1)
+  assert.equal(events({earlier:true}).pagination.total,0)
+})
 const active=v=>v.items.filter(i=>i.state==='active')
 
 test('无界面首装已带默认形象，跳过只记一次，旧弹窗不能覆盖',t=>{

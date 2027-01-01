@@ -1,10 +1,10 @@
 # 安装说明
 
-版本 <!--v-->1.6.0-preview.2<!--/v-->
+版本 <!--v-->1.6.0-preview.3<!--/v-->
 
 > **升级前先停机并备份整个数据目录。** 本预览使用数据库格式 9，首次启动会迁移旧库。同一份数据只允许一个引擎运行。需要回退时，请恢复旧代码及配套的旧数据。
 >
-> 可以从[插件市场索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)选择 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)，也可使用 `local-lianxi-panel-1.6.0-preview.2.tgz` 或对应的 `panel/` 目录。原 [1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-2.md)和[历史版本](design/BRANCH-STATUS.md)。
+> 可以从[插件市场索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)，也可使用 `local-lianxi-panel-1.6.0-preview.3.tgz` 或对应的 `panel/` 目录。原 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011)、[1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84) 与 [1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9) 仍可取回。详见[验收与限制](design/PREVIEW-1.6.0-3.md)和[历史版本](design/BRANCH-STATUS.md)。
 
 > **绘图可直接计费。** 升级前核对「本子与画图」。只用本地画笔时请先关掉外部绘图。已启用并配有模型、有效端点和凭据的实例，无需逐张确认就能在私聊或空闲时请求服务。模型的对话预算不限制绘图费用。
 
@@ -36,7 +36,7 @@ pnpm --version
 将预览包下载到准备长期保留的目录，在该目录中运行下列命令。这里使用网页配置。已有数据时，暂停对应实例并保存旧版与数据后再操作。
 
 ```bash
-dsh plugin --profile web add --offline --ignore-scripts "$PWD/local-lianxi-panel-1.6.0-preview.2.tgz"
+dsh plugin --profile web add --offline --ignore-scripts "$PWD/local-lianxi-panel-1.6.0-preview.3.tgz"
 dsh --profile web
 ```
 
@@ -61,7 +61,7 @@ dsh --profile web
 可直接解压本版源码 ZIP。使用配套 Git 归档时，在归档所在目录执行以下命令。
 
 ```bash
-git clone lianxi-1.6.0-preview.2.bundle lianxi
+git clone lianxi-1.6.0-preview.3.bundle lianxi
 ```
 
 进入解压或克隆得到的项目根目录，先运行离线回放，再运行测试。
@@ -132,8 +132,8 @@ LIANXI_DATA_ROOT="$trial_dir" node engine/src/index.js
 先在项目根目录运行 `dsh --version` 和 `node --version`。Linux 或 macOS 上用 npm 安装了 DSH 和 pnpm 后，建议先试原版宿主。以下两个命令任选其一。只核对安装用 `--check`，想打开页面用 `--web`。
 
 ```bash
-bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.6.0-preview.2.tgz
-bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-preview.2.tgz
+bash integrations/dsh/preview.sh --stock --check ./local-lianxi-panel-1.6.0-preview.3.tgz
+bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-preview.3.tgz
 ```
 
 脚本优先查找当前终端的 DSH，也可以在命令末尾指定 DSH 包目录。先校验宿主版本、运行时、请求入口和压缩器。用新的临时目录保存配置、工作区和鲢汐数据库。没有复制真实账户、聊天、模型配置或密钥。每次执行都使用新目录，不会自动删除。可将 `TMPDIR` 设为数据盘上的可写目录。
@@ -172,9 +172,28 @@ bash integrations/dsh/preview.sh --stock --web ./local-lianxi-panel-1.6.0-previe
 https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json
 ```
 
-打开「鲢汐」版本列表，手选 `1.6.0-preview.2`，安装后核对插件的 `package.json`。在 DSH 0.4.0-rc.1 的市场模块中，默认仍选中稳定版 1.3.0。
+打开「鲢汐」版本列表，手选 `1.6.0-preview.3`，安装后核对插件的 `package.json`。在 DSH 0.4.0-rc.1 的市场模块中，默认仍选中稳定版 1.3.0。
 
-本版索引固定到 [`df0eedba` 的 panel 目录](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)。旧版 `1.5.0-preview.9`、`1.3.0`、`1.2.0` 继续使用原固定提交。若已试装过同版本的早期候选，请用新包重装并重新加载插件。
+本版索引固定到 [`4c74c8e9` 的 panel 目录](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)。旧版 `1.6.0-preview.2`、`1.5.0-preview.9`、`1.3.0`、`1.2.0` 继续使用原固定提交。若已试装过同版本的早期候选，请用新包重装并重新加载插件。
+
+### AI 安装与核对
+
+`plugin_manager` 的 `install_bundle` 接受安装目标，可以用固定提交的 Git 子目录，也可以用安装机器上的本地包绝对路径。先 `list_bundles`，再确认操作对应的是正确的配置。安装会影响共享该配置的会话。
+
+```json
+{
+  "action": "install_bundle",
+  "target": "git+https://github.com/dafeiyu1342/lianxi.git#4c74c8e9d29c57f3792d4bd35974fd87230a0a28&path:/panel"
+}
+```
+
+- 网页中的仓库浏览链接、包名、市场索引和可安装的软件包用途不同。不要把 `index.json`、仓库根目录、`tree/提交号/panel` 网页或整个源码 ZIP 传给安装器。不要把预览版号直接当作 Git 提交。
+- 无法解析 Git 提交时，核对地址里是否保留 `#` 后的完整提交和 `&path:/panel`。在终端使用时要给整个地址加引号。再核对安装环境的 Git、pnpm 及 GitHub 网络访问。安装器可能需要下载几十 MB。
+- 离线使用面板包时，把 `target` 换成安装机实际可见的 `.tgz` 绝对路径。其他机器看不到聊天里的附件路径。如果拿到组合包，先解压，选择文件名以 `local-lianxi-panel-` 开头的包。
+- 返回 `application: applied` 后再调用 `list_bundles`，核对包名、版本和启用状态。其他结果按返回的 `nextStep` 处理。等待超时先查安装清单，避免重复提交。无需修改版本限制或添加无关权限。
+
+在两个空白 web 配置分别调用 DSH 0.4.0-rc.1 的安装服务，完整 Git 地址和本地面板包都返回 `applied`。前者在受测网络上约 132 秒，后者约 2.4 秒。两种方式都用 `list_bundles` 核实了版本、目录和内嵌引擎，随后分别通过 13 步隔离自检。安装耗时随网络、缓存和机器变化。
+
 
 ### 装完后怎么确认
 
@@ -233,7 +252,9 @@ https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json
 
 ### 档案册
 
-在「此刻 → 记忆 → 档案册」切换用户、项目、自我和事件。也可从「此刻 → 档案册」直达。打开档案、核对原件和编辑都无需配置模型。需要在原私聊明确查问时使用的字段，须在[支持单次参考的宿主](../integrations/dsh/README.md)中逐条授权。新环境默认仅本机，详见[档案册](design/PROFILES.md)。
+在「此刻 → 档案册」默认打开「我的档案」。如果你还用 QQ，点「管理来源」，把自己的 QQ 归到「我的档案」。核对身份后再开启所需字段的引用。普通聊天记忆仍按原有范围处理。未绑定的人不会得到你的资料。旧授权仅限原窗。详细步骤见[档案册](design/PROFILES.md)。
+
+仅更新面板不会升级 QQ 桥。已经使用主动联系的用户请按[配套说明](../integrations/onebot/README.md)核对适配器。旧副本未传最终正文时，面板会拦下发送。备份两包、配置和锁文件后，再按同一版本成套切换。
 
 ### 换位提示与技能进化
 

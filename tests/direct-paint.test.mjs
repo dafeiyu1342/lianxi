@@ -220,6 +220,7 @@ test('网关超时后保留结果未明，重启和换消息都不能自动重�
   for (const [status,body,imageProtocol] of [
     [408],[502],[504],[200,nested],[200,{data:[nested]}],[200,nested,'dashscope'],
     [200,{error:{code:'gateway_timeout'}}],[500,nested],[500,nested,'dashscope'],
+    [200,{error:{type:'gateway_timeout'}}],[200,{data:[{error:{type:'upstream_timeout'}}]}],
   ]) {
     const f=fixture(t,()=>body?Response.json(body,{status}):new Response('PRIVATE_UPSTREAM',{status}),
       {localDrawingEnabled:false,...(imageProtocol?{imageProtocol}:{})})
@@ -820,4 +821,26 @@ for (const target of ['config','secret']) test('配置切换提交失败不误�
   late.resolve(image())
   assert.match(await drawing,/Original artwork saved/)
   assert.equal(f.calls.length,1)
+})
+
+test('兼容服务返回平铺的余额不足只补一幅，审核与原图冲突时不保存也不重付',async t=>{
+  for (const blocked of [false,true]) {
+    const payload=blocked ? {finish_reason:'content_filter',data:[{b64_json:png.toString('base64')}]}
+      : {code:403,message:'insufficient_quota'}
+    const f=fixture(t,()=>Response.json(payload))
+    await f.receive()
+    const response=await f.ask()
+    assert.match(response,blocked?/unknown/i:/Local fallback artwork saved/)
+    const job=f.run('drafts.list').latest
+    assert.equal(job.issue,blocked?'policy':'quota')
+    assert.equal(job.state,blocked?'unknown':'failed')
+    f.restart()
+    assert.deepEqual(f.run('paint.status',{requestId:job.requestId}).job,job)
+    assert.deepEqual(f.run('paintings.list').items.map(row=>row.medium),blocked?[]:['local'])
+    if (blocked) {
+      await f.receive()
+      assert.equal(await f.brain.paintOwn(sid,idea),'recent')
+    }
+    assert.equal(f.calls.length,1)
+  }
 })

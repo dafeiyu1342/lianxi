@@ -149,11 +149,12 @@ test('诊断按真实判读路径归因，不把查档、无效回复、截断�
   b.saveSecret('main','fixture-model-key')
   assert.equal(await b.model.connect(),true)
   const replies=[{ok:true,truncated:true,text:'partial'}, {ok:true,text:'invalid'}, {ok:false,errorCode:'budget'},
+    {ok:true,text:'  { "feelings": {} } '}, {ok:true,text:'{"feelings":{"未知":1}}'},
     {ok:false,errorCode:'timeout'}, {ok:true,text:'{"feelings":{"喜":0.4},"wants":[],"got":[]}'}]
   b.llm.call=async()=>replies.shift()
   await f.send('查看我的档案','profile')
-  for(let i=0;i<5;i++) await f.send('我有点开心'+i,'j'+i)
-  assert.deepEqual(f.stats().judge,{archive:1,truncated:1,invalid:1,budget:1,timeout:1,model:1})
+  for(let i=0;i<7;i++) await f.send('我有点开心'+i,'j'+i)
+  assert.deepEqual(f.stats().judge,{archive:1,truncated:1,invalid:2,neutral:1,budget:1,timeout:1,model:1})
 })
 
 test('只在产生意图时记一次机会。首个拦截原因优先，预算拦截不占用额度',async t=>{

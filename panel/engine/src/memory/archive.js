@@ -102,7 +102,7 @@ function reviewPeriods(m,task) {
   return detail || m.importance>=.75 ? 2 : 1
 }
 
-export function createColdStore(db, { now, config, transaction, hydrate, holds, affair, searchable, detach, audit, metadataOf }) {
+export function createColdStore(db, { now, config, transaction, hydrate, holds, affair, searchable, detach, onHide, audit, metadataOf }) {
   const edge = db.prepare('INSERT OR IGNORE INTO memory_sources(child,parent) VALUES (?,?)')
   const insertTerm = db.prepare('INSERT OR IGNORE INTO archive_terms(session,term,node_id) VALUES (?,?,?)')
   const rowById = db.prepare('SELECT * FROM nodes WHERE id = ?')
@@ -147,6 +147,7 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
       dropTerms.run(key)
       dropVector.run(key)
     }
+    if (ids.size) onHide?.(ids)
     return ids
   }
 
@@ -245,7 +246,10 @@ export function createColdStore(db, { now, config, transaction, hydrate, holds, 
           }
         }
       }
-      if (moved.size) audit?.record('archive', { payload: { at, count:moved.size } })
+      if (moved.size) {
+        onHide?.(moved)
+        audit?.record('archive', { payload: { at, count:moved.size } })
+      }
     })
     if (moved.size) detach(moved)
     return { moved:moved.size }

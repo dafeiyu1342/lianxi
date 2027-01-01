@@ -2,7 +2,7 @@
 import { dateIn } from './tz.js'
 
 const labels = {
-  judge: ['model','cached','supplied','disabled','archive','context','unavailable','budget','timeout','truncated','invalid','cancelled','failed'],
+  judge: ['model','cached','supplied','disabled','archive','context','neutral','unavailable','budget','timeout','truncated','invalid','cancelled','failed'],
   speak: ['pending','drafted','busy','disabled','work','asleep','window','quiet','cooling','offline','recipient',
     'unavailable','budget','bucket','timeout','truncated','tooLong','invalid','cancelled','repeated','failed'],
   delivery: ['submitting','output','sent','delivered','failed','unknown','cancelled'],

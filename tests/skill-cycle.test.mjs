@@ -741,7 +741,7 @@ test('消息先入队后授权：等待判读不能追认先前的对话，重�
   }
 })
 
-test('自我档案按原窗显示正在使用的方法，技能改版、撤回、暂停后同步变化',async t=>{
+test('自我档案展示全局方法，原窗和全局页随技能改版、撤回、暂停同步变化',async t=>{
   const f=fixture(t)
   await f.train('listen')
   const profile=()=>f.brain.profiles
@@ -751,7 +751,8 @@ test('自我档案按原窗显示正在使用的方法，技能改版、撤回�
   assert.ok(current)
   const methods=scope=>profile().view(scope,'self',owner).methods
   assert.deepEqual(methods(current.id),[{category:first.category,version:1,method:first.method}])
-  assert.deepEqual(methods('local'),[])
+  assert.equal(first.audience,'global')
+  assert.deepEqual(methods('local'),methods(current.id))
   await f.send('你好',b)
   f.brain.endTurn(b)
   const other=list().find(s=>s.id!==current.id && s.id!=='local')
@@ -761,10 +762,13 @@ test('自我档案按原窗显示正在使用的方法，技能改版、撤回�
   const second=f.state().items[0]
   assert.equal(methods(current.id)[0].version,2)
   assert.equal(methods(current.id)[0].method,second.method)
+  assert.equal(methods('local')[0].version,2)
   assert.equal(f.act('rollback',second).ok,true)
   assert.equal(methods(current.id)[0].version,1)
+  assert.equal(methods('local')[0].version,1)
   f.brain.config.skillAutoAdoptEnabled=false
   assert.deepEqual(methods(current.id),[])
+  assert.deepEqual(methods('local'),[])
   assert.equal(profile().view(current.id,'self',{principal:{kind:'member'}}).reason,'forbidden')
 })
 

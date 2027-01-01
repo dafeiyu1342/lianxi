@@ -126,6 +126,7 @@ for (const [i,row] of rows.entries()) {
 }
 const inputMs=ms(performance.now()-then)
 const before=graph(brain)
+const transitions=brain.tunnel.graphMetrics?.()
 assert.ok(before.nodes>=2000 && before.dbNodes>=2000)
 const initial=await measure(brain)
 brain.watchdog.snapshot()
@@ -152,7 +153,7 @@ const report={
   embedding:'off',feelEnabled:mode!=='--no-feel',fetches,count,controls,total,inputMs,writeMs:latency(writes),before,initial,after,repeat,
   restore:{ok:restored.ok,skipped:restored.skipped,ms:restartMs,quickCheck,audit:audit.ok},
   bytes:{snapshotBytes,beforeTruncate,afterTruncate,afterRestart},
-  passiveMs:latency(checkpoints.map(c=>c.ms)),truncate,trace,
+  transitions,passiveMs:latency(checkpoints.map(c=>c.ms)),truncate,trace,
 }
 writeFileSync(join(root,'metrics.json'),JSON.stringify(report,null,2)+'\n')
 console.log(JSON.stringify({...report,trace:undefined},null,2))

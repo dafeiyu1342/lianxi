@@ -4,14 +4,14 @@
 
 <h1 align="center">鲢汐 · Lianxi</h1>
 
-<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.6.0-preview.2<!--/v--> · 整合预览</p>
+<p align="center">DeepSeek Harness 的陪伴插件 · v<!--v-->1.6.0-preview.3<!--/v--> · 整合预览</p>
 <p align="center">
   <a href="docs/INSTALL.md">安装与升级</a> ·
   <a href="panel/docs/DETAIL.md">面板导览</a> ·
   <a href="docs/design/PROFILES.md">档案册</a> ·
   <a href="docs/design/MEMORY-TIERS.md">五层记忆与隐私</a> ·
   <a href="docs/design/PROMPT-CACHE.md">缓存与用量</a> ·
-  <a href="docs/design/PREVIEW-1.6.0-2.md">本版验收</a> ·
+  <a href="docs/design/PREVIEW-1.6.0-3.md">本版验收</a> ·
   <a href="docs/design/PREVIEW9-REVIEW.md">十轮复核</a> ·
   <a href="CHANGELOG.md">更新记录</a>
 </p>
@@ -20,13 +20,32 @@
 
 ![鲢汐的此刻页。左侧是立绘和摸头、戳脸、投喂、哄睡四个动作，右侧显示精力、困意、脑疲劳和情绪变化。](panel/docs/images/now.jpg)
 
+## 让 DSH 的 AI 安装
+
+先让 AI 用 `plugin_manager` 的 `list_bundles` 核对是否已经装过。确认安装范围后，将下面的 JSON 作为工具参数。复制时保留完整提交号和 `&path:/panel`。
+
+```json
+{
+  "action": "install_bundle",
+  "target": "git+https://github.com/dafeiyu1342/lianxi.git#4c74c8e9d29c57f3792d4bd35974fd87230a0a28&path:/panel"
+}
+```
+
+这是 Git 仓库的子目录安装地址。`@local/lianxi-panel` 是安装后的包名，在 npm 按名字搜索可能返回 404。`index.json` 供市场读取，不能作为安装包。已安装的服务升级前请[停机备份](docs/INSTALL.md#6-升级备份回滚)。[查看安装结果和排查方法](docs/INSTALL.md#ai-安装与核对)
+
 ## 这次更新了什么
+
+**每人一份全局档案。** 打开「此刻 → 档案册」，最先看到的是「我的档案」。同一个 QQ 换窗口仍归在一起。如果这个 QQ 也是你的，在「管理来源」里把它归到「我的档案」。项目按名称查看，单件反思按时间集中展示。普通聊天记忆仍遵守原有可见范围。
+
+**提醒就绪后直接通知宿主。** 到期时如果鲢汐还在回答你，她会等一会儿再核对。你在这期间说不用提醒，撤销仍然有效。QQ 主动联系需要[配套的桥接副本](integrations/onebot/README.md)。
+
+## 此前的改进
 
 **画不出来时能查原因。** 打开「设置 → 工具与服务 → 本子与画图」，先看本地画笔和外部绘图工具是否已注册。切换服务后检查绘图密钥。画室会提示额度、权限、地址或保存失败等原因。[第一次安装与绘图准备](docs/INSTALL.md#在另一台设备上准备绘图)
 
 **提醒跟着最新对话走。** 例如先请鲢汐提醒买车票，接着告诉她“我已经买好去杭州的车票了”。原私聊只有一件相符事项时，鲢汐会更新状态，拦住失效提醒。遇到两条不同日期的同名事项，查待办时会提示先确认日期。
 
-## 上一版带来的功能
+## 形象与技能
 
 **一种做法，可以带到其他项目。** 在私聊里说“以后修复问题，先复现，再定位原因，改完后跑回归测试”。到「技能 → 待审核 → 候选」查看依据，起草并做同题回测。新稿默认全局，采纳后支持技能的 DSH 项目和 Agent 可以加载通用方法。原有私聊记录、回测题和凭据不会写进技能文件。
 
@@ -42,7 +61,7 @@
   <img src="panel/docs/images/profile-16.png" width="31%" alt="自我档案与导入媒体入口">
 </p>
 
-在「事件档案」查看单件事情的判断、结果和下次做法。首次告知和「设置」首页都可以打开新手指导。详见[本版验收与限制](docs/design/PREVIEW-1.6.0-2.md)。
+在「事件档案」查看单件事情的判断、结果和下次做法。首次告知和「设置」首页都可以打开新手指导。详见[本版验收与限制](docs/design/PREVIEW-1.6.0-3.md)。
 
 **一次没学好，还能再试吗？** 同时授权自主采纳和模型复盘后，符合条件的暂缓稿会显示「有效新纠正」。原私聊再积累 3 条有效依据，鲢汐可以另起一稿。新稿必须通过独立回测，旧稿与成绩可在「历史」中查看。[暂缓稿回测说明](docs/design/PREVIEW-1.5.0-8.md)
 
@@ -137,11 +156,12 @@
 </p>
 
 <p align="center">
-  <img src="panel/docs/images/profile-user-390.png" width="30%" alt="用户档案中的称呼、习惯与待核对的更新">
-  <img src="panel/docs/images/profile-projects-390.png" width="30%" alt="两个画展的进度分别存放">
+  <img src="panel/docs/images/profile-390-mine-preview3.png" width="30%" alt="置顶的我的档案">
+  <img src="panel/docs/images/profile-390-sources-preview3.png" width="30%" alt="管理来源和归属">
+  <img src="panel/docs/images/profile-global-projects-preview3.png" width="30%" alt="按项目查看不同来源的记录">
 </p>
 
-新建议先等你确认。你可以展开原件，点「管理」更正、置顶或归档。新旧有冲突时先暂停引用，确认替换后仍能找到旧版。整份档案留在本机。只有单条授权、原私聊明确查问、宿主支持单次参考时，才会提供最多两条。
+新建议先等你确认。你可以展开原件，点「管理」更正、置顶或归档。新旧有冲突时先暂停引用，确认替换后仍能找到旧版。整份档案留在本机。仅在本人明确查档且宿主支持单次参考时提供最多两项获准字段。旧授权仍限原窗口，新授权可在同一人已核实的私聊使用。
 
 [档案册使用说明](docs/design/PROFILES.md) · [查看替换前的对照](panel/docs/images/profile-compare-390.png)
 
@@ -203,7 +223,7 @@
 
 在「此刻」打开相册，选「03 侧耳倾听」看她轻轻眨眼，或在「10 花庭鲸影」轻点尾鳍看水纹。选择「随心情变化」后，开心时显示「02 花冠轻语」，入睡后显示「09 枕边好梦」。十段短片随插件安装，静音循环播放。睡着时临时切到 09，醒来恢复原先选择。静态模式和加载期间使用同一段成片的首帧，面板不绘制眼皮或改动五官。手机拦截播放时可点「重试视频」。
 
-在 DSH 插件市场添加[鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后展开版本列表，手动选择 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel)。受测宿主默认选中的是稳定版 1.3.0。
+在 DSH 插件市场添加[鲢汐索引](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json)，刷新后展开版本列表，手动选择 [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel)。受测宿主默认选中的是稳定版 1.3.0。
 
 ## 一起过一天
 
@@ -235,7 +255,7 @@
 
 使用面板时，请先核对 `dsh --version` 和 `node --version`。受测的 [DSH 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2) 等版本要求 Node.js 24.22.3 及以后的 24.x，或 26.13.1 及以上。只运行鲢汐引擎时最低为 Node.js 22.13。面板已内嵌引擎。
 
-1. 在安装 DSH 的账号下核对 `pnpm --version`，再使用 `local-lianxi-panel-1.6.0-preview.2.tgz` 或解压本版源码包。需要回退时可选择 [1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84)、[1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9)、[1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip)、[1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
+1. 在安装 DSH 的账号下核对 `pnpm --version`，再使用 `local-lianxi-panel-1.6.0-preview.3.tgz` 或解压本版源码包。需要回退时可选择 [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011)、[1.6.0-preview.1](https://github.com/dafeiyu1342/lianxi/tree/edcda76199630a1c7e78bcbf01c74a86a9a3ca87)、[1.5.0-preview.10](https://github.com/dafeiyu1342/lianxi/tree/67b61e45128caffc97b9d083e553b8012e0a8b84)、[1.5.0-preview.9](https://github.com/dafeiyu1342/lianxi/tree/a396145f550b90a5aec4e76caba67bc08e2516c9)、[1.5.0-preview.8 源码](https://github.com/dafeiyu1342/lianxi/archive/804d1fd2f83620940f48efdcaf2d7bc0bfa7e742.zip)、[1.5.0-preview.7 源码](https://github.com/dafeiyu1342/lianxi/archive/8520bcc05a9f1c12381b78de1a0e610d081c5c14.zip) 或 [1.5.0-preview.6 源码](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.6.zip)。更早版本可选 [1.5.0-preview.5](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.5.zip)、[1.5.0-preview.4](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.4.zip)、[1.5.0-preview.3](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.3.zip)、[1.5.0-preview.2](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.2.zip)、[1.5.0-preview.1](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.5.0-preview.1.zip)、[1.4.0-preview.9](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.9.zip) 或 [1.4.0-preview.8](https://github.com/dafeiyu1342/lianxi/archive/refs/tags/v1.4.0-preview.8.zip)。
 2. 在 DSH 插件管理器中安装解压后的 `panel/` 目录。也可以按[安装说明](docs/INSTALL.md)打包后在独立配置中试用。
 3. 从侧栏唯一的「鲢汐 · 状态」入口进入，再在顶部切换「此刻」「工作」「技能」「设置」。
 
@@ -252,9 +272,11 @@
 
 Lianxi is a companion plugin for DeepSeek Harness. This preview includes ten locally stored, silent video loops. Mood, energy and sleep stay in the local engine. In a private chat, the model can check how Lianxi feels by calling `lianxi_state`. Work mode pauses proactive messages. Ordinary memories stay in their original session unless an administrator links private conversations belonging to the same person. Archive searches require the original private chat and a [verified request boundary](integrations/dsh/README.md).
 
+Open Profiles from Now to find your own profile first. Link a verified QQ account in Manage sources. Each person keeps a separate profile across their chats. A field needs explicit permission before it can be returned on request.
+
 Open Notebook & Gallery from Now. The owner can set up Lianxi’s profile on first use. In a private chat, `lianxi_jot` saves a note or draft, `lianxi_paint` uses the configured service and `lianxi_draw` uses local brushes. An enabled and configured service can be charged without a separate approval, including for idle paintings. Local brushes can create a new interpretation if the service runs out of quota or fails. Disable the external service to keep drawing offline.
 
-Select [1.6.0-preview.2](https://github.com/dafeiyu1342/lianxi/tree/df0eedba376e2c497dc4a6914c287d622f6a0011/panel) explicitly in the [DSH market index](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json), or install the matching package. The tested host defaults to stable 1.3.0. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
+Select [1.6.0-preview.3](https://github.com/dafeiyu1342/lianxi/tree/4c74c8e9d29c57f3792d4bd35974fd87230a0a28/panel) explicitly in the [DSH market index](https://raw.githubusercontent.com/dafeiyu1342/lianxi/main/index.json), or install the matching package. The tested host defaults to stable 1.3.0. New global skills install under the DSH user skills directory after adoption. Other projects and agents with skill support may load them. Private chat records and test cases stay out of the file. Existing chat-specific permissions stay local. See the [installation guide](docs/INSTALL.md) and [license](LICENSE).
 
 </details>
 

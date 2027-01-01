@@ -160,7 +160,7 @@ function isNegatedApology(text, start, end) {
     .replace(/[\s“”‘’「」『』"':：]/gu, '')
   if (/(?:不是|没有|没)(?:在|想|要)?(?:向你|跟你|给你)?$/u.test(before)) return true
   const after = text.slice(end,end+14)
-  if (/^[，,、\s]*(?:行了吧|还不行吗|满意了吧|总行了吧)/u.test(after)) return true
+  if (/^了?[，,、\s]*(?:行了吧|还不行吗|满意了吧|总行了吧)/u.test(after)) return true
   return /(?:没(?:有)?|不(?:想|用)?|并不|未)[^，。！？!?；;\n]{0,12}(?:说|讲|表达|承认|道歉)$/u.test(before)
 }
 
@@ -183,7 +183,7 @@ const RULES = [
     re: /(?<![特分告离区辞])别(?:太|再|那么)?(?:难过|伤心|哭|怕|担心|生气|着急|焦虑|自责)|不要(?:难过|伤心|担心|怕)|没事的|会好的|有我在/g,
     her: { 感激: 0.1, 喜: 0.05 }, user: {} },
   { id: 'apology', label: '收到道歉',
-    re: /对不起|抱歉|不好意思|向你道歉|道个歉|我错了|(?:刚才|刚刚)?我?(?:说话|话)(?:太)?重了|是我不对|怪我/g,
+    re: /对不起|抱歉|不好意思|(?:向|跟|给)你道个?歉|道个歉|我错了|(?:刚才|刚刚)?我?(?:说话|话)(?:太)?重了|是我不对|怪我/g,
     her: { 感激: 0.1, 喜: 0.08 }, user: { 内疚: 0.4 } },
   { id: 'wrong', corrected: true, label: '被指出弄错',
     re: /你(?:真的|好像|的确|确实|刚才|又)?(?:把(?<target>[^，。！？!?\n]{1,12}))?(?:弄错|搞错|说错|记错|写错|听错|想错|理解错|算错)了?|你错了|不是这样|不对(?:啊|吧|呀)?[，。！!]|搞错了/g,
@@ -490,6 +490,13 @@ export function presentSpeech(text) {
 function mention(id,word,left,right) {
   const pre=left.split(/[，,。！？!?；;\n]/u).at(-1)
   const post=right.split(/[，,。！？!?；;\n]/u)[0]
+  if (id==='apology' && word.includes('道')) {
+    if (word==='道个歉' && /(?:向|跟|给)[\p{L}]{1,8}$/u.test(pre)) return true
+    if (/^(?:了?[吗呢？?]|就|才|的(?:话|人))/u.test(right) || /(?:叫|让|要|劝|请)我$/u.test(pre)) return true
+    if (/(?:代替|替|代表)(?:他|她|朋友|同事|同学)们?$/u.test(pre)) return true
+    if (/(?:你|他|她|朋友|同事|同学)(?:想|要|打算|准备|应该|愿意|会|先|认真|也|再){1,3}$/u.test(pre)) return true
+  }
+  if (id==='sad' && word==='委屈' && /(?:你|您|他|她|朋友|同事|同学)(?:也|真是|又)?受了?(?:点|些|不少|很多)?$/u.test(pre)) return true
   if (id==='worry' && word==='担心' && /(?:不用|不必|无需|不需要|别|不要)(?:你|再|太|一直|总是|为我|替我){0,3}$/u.test(pre)) return true
   if (id==='praise' && (/(?:没(?:有)?在|并非|不是在|到时|然后|以后|再|我就|我才|才会|就会)$/u.test(pre) || /^(?:才怪|不太可能)/u.test(post))) return true
   if (['jealous','possessive','affection','appeal','insult','praise','thanks','comfort','apology'].includes(id) &&

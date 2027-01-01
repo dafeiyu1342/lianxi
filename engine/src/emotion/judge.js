@@ -205,7 +205,7 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
   const scopeEpochs = new Map()
   const inFlightScopes = new Map()
 
-  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true, deferCache, onFailure } = {}) {
+  async function judge(text, { context = [], closeness = 0, lingering = null, scope, signal, timeoutMs, valid = () => true, deferCache, onFailure, onNeutral } = {}) {
     const t = typeof text === 'string' ? text.trim() : ''
     if (!t) return null
     if (typeof ask !== 'function' || signal?.aborted || !valid()) return null
@@ -244,7 +244,11 @@ export function createJudge({ ask = null, now = Date.now, throttleMs = THROTTLE_
     }
     if (!epochOk || signal?.aborted || !valid()) return null
     const judged = parseJudgeReply(reply, cleanInput(t))
-    if (judged === null) return null
+    if (judged === null) {
+      // 严格对应提示词允许的空答，仍交给本地规则，不给空答写缓存。
+      if (typeof reply==='string' && /^\s*\{\s*"feelings"\s*:\s*\{\s*\}\s*\}\s*$/u.test(reply)) onNeutral?.()
+      return null
+    }
     if (!key) key = cacheKey(sKey, prompt)
     // 主脑先等本轮成功提交，取消的回执不能供下轮复用。独立调用仍即时缓存。
     const entry = { scope, at, judged:structuredClone(judged) }

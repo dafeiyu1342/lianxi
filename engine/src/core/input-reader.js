@@ -210,6 +210,7 @@ export function createInputReader({
       let publish, eligible, failure
       const result = await judge(text, { context, closeness, lingering, scope: windowId, signal, timeoutMs: Math.max(1, expires - Date.now()),
         onFailure:code=>{failure=diagnosticFailure(code)},
+        onNeutral:()=>{failure='neutral'},
         deferCache: (save,valid) => { publish=save; eligible=valid },
         valid: () => {
           if (signal.aborted || Date.now()>=expires || !permitted()) return false

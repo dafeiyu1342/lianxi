@@ -501,11 +501,11 @@ export function createSkillEvolution({store,config,audit,dataRoot,hostSkillRoot,
 
   // 自我档案和回复使用同一适用范围。只展示方法，不复制草案、纠正记录或会话号。
   function methods(windowId) {
-    if (!usable() || !contactWindow(windowId) || !audit.verify().ok) return []
-    const scope=sessionKey(windowId)
+    if (!usable() || (windowId!==null && !contactWindow(windowId)) || !audit.verify().ok) return []
+    const scope=windowId===null ? 'global' : sessionKey(windowId)
     return eligibleRules(scope,config.workModeEnabled).map(row=>({
       category:row.category,method:method(planOf(row)),version:generation(row),
-    })).concat(privateScopes?writing.methods(config.workModeEnabled?'global':scopeOf(scope)):[])
+    })).concat(privateScopes?writing.methods(config.workModeEnabled || windowId===null?'global':scopeOf(scope)):[])
   }
 
   function prune() {

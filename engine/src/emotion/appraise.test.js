@@ -15,6 +15,22 @@ import { createBrain } from '../core/brain.js'
 const feel = (t) => appraiseText(t).feelings
 const none = (t) => assert.deepEqual(feel(t), {}, `「${t}」不该带来感受，实际：${JSON.stringify(feel(t))}`)
 
+test('道歉的方向与受委屈的人分别核对',()=>{
+  for (const line of ['刚才我太冲了，让你受委屈了。认真跟你道个歉。','我想给你道个歉。','向你道歉。','刚才让你受了委屈，我跟你道歉。']) {
+    const reading=appraiseText(line)
+    assert.ok(reading.soothing,line)
+    assert.ok(reading.feelings.喜>0 && reading.userFeels.内疚>0,line)
+    assert.equal(reading.userFeels.悲,undefined,line)
+  }
+  for (const line of ['你该向我道个歉','先给我道个歉','你想让我跟你道歉吗？','我没跟你道个歉',
+    '她跟你道个歉','他想给你道歉','如果我跟你道个歉呢','我向朋友道个歉','我给你道个歉，行了吧',
+    '那要我跟你道个歉？','我不想给你道歉','他说“跟你道个歉”。','我替她跟你道个歉','我给你道歉了还不行吗？']) {
+    assert.ok(!appraiseText(line).soothing,line)
+  }
+  assert.ok(appraiseText('这次我受委屈了。').userFeels.悲>0)
+  assert.equal(appraiseText('你受委屈了。').userFeels.悲,undefined)
+})
+
 test('规则版：该有感受的有（喜 / 感激 / 恐 / 悲 / 惊 / 思 / 无聊 / 自豪）', () => {
   assert.deepEqual(feel('我爱你呀，抱抱'), { 喜: 0.2, 感激: 0.1 })
   assert.equal(feel('我怕炉子烫').恐, 0.2)

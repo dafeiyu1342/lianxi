@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Lianxi panel",
-    "description": "Lianxi is a DeepSeek Harness companion with custom portraits, chat-specific memories, a notebook and a gallery. This preview can install approved methods as DSH user skills. A configured and enabled image service may incur charges.",
+    "description": "Lianxi is a companion for DeepSeek Harness. Each person has one profile across chats. Sharing a field requires approval. Includes private chat memories, custom portraits, notes, artwork and evolving skills. Enabled image services may incur charges.",
     "detail": "docs/DETAIL.md"
   }
 }

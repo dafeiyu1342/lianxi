@@ -112,11 +112,14 @@ export function createProactiveContact({
   }
   /**
    * 试主动开口。同步过闸（开关/工作模式/睡着/模型/冷却/窗口/预算），过了才异步生成。
-   * @returns {boolean} 是否接下了这次 urge（接下了就不必再退回去走神）
+   * @returns {boolean|'defer'} 正在回复真人时暂缓到期约定，未发出模型调用。
    */
   function maybeSpeak(action) {
     if (lifetime.signal.aborted) return false
-    const stop=reason=>{ diagnostics.count('speak',reason); return false }
+    const stop=reason=>{
+      diagnostics.count('speak',reason)
+      return reason==='busy' && action?.type==='promised' && !generating && !speakQueue.length ? 'defer' : false
+    }
     if (generating) return stop('busy')
     if (model.autoPaused || !model.connected()) return stop('unavailable')
     const blocked=speakBlock()
@@ -186,6 +189,7 @@ export function createProactiveContact({
         }
         const queued = enqueueSpeak(text, { kind: 'spontaneous', reason, windowId: targetWindow, requestId: request?.id, revision }, id)
         finish(queued ? 'drafted' : 'cancelled')
+        if (queued) bus.emit('speak:ready',{})
       } catch {
         if (lifetime.signal.aborted || store.isOpen === false) return
         try { outreach.delivery.move(id, targetWindow, 'failed') } catch {}

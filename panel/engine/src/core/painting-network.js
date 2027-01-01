@@ -86,8 +86,8 @@ const blockedIssues=new Set(['policy','auth','access','invalid_request','size'])
 const uncertainStatus=status=>[408,502,504,520,522,524].includes(status)
 function serviceStatus(data) {
   const code=data?.error?.code ?? data?.code
-  if (typeof code==='string' && /^(?:gateway|upstream)[ _-]?timeout$/iu.test(code)) return 504
   if ((typeof code==='string' || typeof code==='number') && /^[45]\d\d$/u.test(code)) return Number(code)
+  if ([code,data?.error?.type,data?.type].some(value=>typeof value==='string' && /^(?:gateway|upstream)[ _-]?timeout$/iu.test(value))) return 504
 }
 export function paintIssue(data,status=serviceStatus(data),detail) {
   const text=[data,data?.error,detail].flatMap(v=>[v,v?.code,v?.type,v?.message,v?.finish_reason])

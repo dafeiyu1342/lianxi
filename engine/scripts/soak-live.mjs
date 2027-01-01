@@ -217,6 +217,7 @@ function metric() {
     rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576),
     // monitorEventLoopDelay 的值含 20ms 的采样分辨率底值：减掉才是真正多出来的延迟
     loopLagMs: { mean: lag(loopDelay.mean), p99: lag(loopDelay.percentile(99)), max: lag(loopDelay.max) },
+    graph: brain.tunnel.graphMetrics(),
     nodes: sum.nodes, tunnels: sum.tunnels, contacts: sum.contacts, shells: sum.shells,
     cares: brain.psyche.caresView(99).length, notes: status.notebook.count,
     dbMB: mb(sizeOf(join(DATA, 'state.db')) + sizeOf(join(DATA, 'state.db-wal'))),

@@ -272,6 +272,7 @@ for (let d = 0; d < DAYS; d++) {
     tickMs: { avg: Math.round(tickMs.reduce((s, x) => s + x, 0) / (tickMs.length || 1) * 100) / 100, p99: Math.round(q(tickMs, 0.99) * 100) / 100, max: Math.round(Math.max(0, ...tickMs) * 100) / 100 },
     recvMsAvg: Math.round(recvMs.reduce((s, x) => s + x, 0) / (recvMs.length || 1) * 100) / 100,
     rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576),
+    graph: brain.tunnel.graphMetrics(),
     nodes: sum.nodes, silent: sum.silent, shells: sum.shells, tunnels: sum.tunnels, dormant: sum.dormant, contacts: sum.contacts,
     cares: brain.psyche.caresView(99).length, desires: brain.status().loop.desires.length,
     habits: brain.consequence.habits().length, lessons: brain.consequence.lessons().length, notes: brain.notebook.list().length,
@@ -299,6 +300,8 @@ try {
   const nodes=brain.tunnel.nodes.map(n=>n.id)
   const contacts=JSON.stringify(brain.tunnel.contacts)
   const habits=JSON.stringify(brain.consequence.state())
+  const scars=JSON.stringify(brain.tunnel.scars)
+  const detours=JSON.stringify(brain.tunnel.detours)
   brain.studio.close()
   brain.store.close()
   const t = hr()
@@ -309,10 +312,12 @@ try {
     sameNodes: fresh.tunnel.nodes.length===nodes.length && fresh.tunnel.nodes.every((n,i)=>n.id===nodes[i]),
     sameContacts: JSON.stringify(fresh.tunnel.contacts) === contacts,
     sameHabits: JSON.stringify(fresh.consequence.state()) === habits,
+    sameScars: JSON.stringify(fresh.tunnel.scars) === scars,
+    sameDetours: JSON.stringify(fresh.tunnel.detours) === detours,
   }
   fresh.studio.close()
   fresh.store.close()
-  if (!r.ok || r.skipped || !restore.sameNodes || !restore.sameContacts || !restore.sameHabits) {
+  if (!r.ok || r.skipped || !restore.sameNodes || !restore.sameContacts || !restore.sameHabits || !restore.sameScars || !restore.sameDetours) {
     noteError('restore',Error('最后一份快照未通过恢复核对'))
   }
 } catch (err) { noteError('restore', err); restore = { ok: false, error: String(err).slice(0, 200) } }

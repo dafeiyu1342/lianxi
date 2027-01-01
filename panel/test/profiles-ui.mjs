@@ -84,7 +84,7 @@ function fixture(t,{owner=true,locale='zh',preview=false,dispatchEvent=noop}={})
     await flush()
   }
   const change=async (key,value)=>{
-    const input=['scope','project'].includes(key) ? pick(key,true) : pick('input',key)
+    const input=['scope','project','person'].includes(key) ? pick(key,true) : pick('input',key)
     assert.ok(input && !input.props.disabled,key)
     input.props.onChange({target:{value}})
     await flush()
@@ -632,4 +632,263 @@ for (const blank of [true,false]) test('从自我档案直达自定义图片和�
   assert.equal(f.find('custom-file',true),undefined)
   assert.equal(f.action('importPortrait'),undefined)
   assert.doesNotMatch(f.html(),/手写外貌|不提交的档案草稿/)
+})
+
+const personId='person:'+'a'.repeat(64)
+function directory() {
+  return {version:'d1',people:[
+    {id:'mine',label:'owner',count:1},
+    {id:personId,label:'A1B2C3',alias:'禾',count:1},
+    {id:'unassigned',label:'pending',count:6},
+  ],sources:Array.from({length:8},(_,i)=>({
+    id:String(i).padStart(64,'0'),label:'FC00A'+i,channel:i===1?'QQ':'DSH',lastAt:i===7?null:at,
+    person:i===0?'mine':i===1?personId:'unassigned',fixed:i===0,count:i===1?2:1,
+  }))}
+}
+function withDirectory(f,dir,reply) {
+  f.handler(async req=>{
+    const result=await reply?.(req)
+    if (result) return result
+    if (req.method==='GET' && !req.params.scope) return Response.json({ok:true,scopes,directory:dir})
+    if (req.body?.action==='browse') {
+      const {scope,kind,earlier}=req.body
+      return Response.json(packet(scope,kind,earlier?[{id:'old',origin:'legacy',at}]:[],{earlier,pagination:{page:1,pages:1,total:earlier?1:0}}))
+    }
+    const {scope,kind}=req.params
+    if (kind==='self') return Response.json(packet(scope,kind,[],{methods:[{category:'authored',title:'整理文稿',method:'读一遍再排版'}]}))
+    if (kind==='project') return Response.json(packet(scope,kind,[row('work',{project:'档案练习',person:personId,originLabel:'FC00A1'})]))
+    if (kind==='user') return Response.json(packet(scope,kind,[row('profile',{person:scope,value:scope==='mine'?'清晨散步':'下午散步'})]))
+  })
+}
+
+for (const locale of ['zh','en']) test('以我的档案为首页，其他人次要，项目与事件全局，自我显示全局方法 · '+locale,async t=>{
+  const f=fixture(t,{locale}),dir=directory()
+  withDirectory(f,dir)
+  await f.page('vault');await f.click('open')
+  assert.deepEqual(f.calls.map(r=>r.params),[{}, {scope:'mine',kind:'user'}])
+  assert.equal(f.pick('scope',true),undefined)
+  assert.equal(f.action('mine').props['aria-pressed'],true)
+  assert.match(text(f.action('mine')),locale==='zh'?/我的档案/:/My profile/)
+  assert.equal(text(f.action('sources')),locale==='zh'?'管理来源':'Manage sources')
+  assert.match(f.html(),locale==='zh'?/每人一份全局档案。引用需授权。/:/One global profile per person/)
+  await f.click('sources')
+  assert.match(f.html(),locale==='zh'?/私聊是档案的来源/:/Private chats are profile sources/)
+  await f.click('sources')
+  assert.match(text(f.pick('person',true)),/禾.*A1B2C3/)
+  assert.doesNotMatch(f.html(),/FC00A1|合成甲|下午散步/)
+  await f.change('person',personId)
+  assert.deepEqual(f.calls.at(-1).params,{scope:personId,kind:'user'})
+  assert.match(text(f.pick('selected',true)),/禾.*A1B2C3/)
+  assert.doesNotMatch(f.html(),/清晨散步/)
+  await f.kind('project')
+  assert.deepEqual(f.calls.at(-1).params,{scope:'global',kind:'project'})
+  assert.match(text(f.entry('work')),/禾.*A1B2C3/)
+  await f.kind('event')
+  assert.deepEqual(f.calls.at(-1).body,{action:'browse',scope:'global',kind:'event',page:1,q:'',earlier:false})
+  await f.click('earlier')
+  assert.ok(f.pick('event','old'))
+  await f.kind('self')
+  assert.deepEqual(f.calls.at(-1).params,{scope:'local',kind:'self'})
+  assert.match(text(f.pick('method',true)),/读一遍再排版/)
+  assert.match(f.html(),locale==='zh'?/全局技能/:/Global skills/)
+  await f.kind('user')
+  assert.equal(f.pick('person',true).props.value,personId)
+  await f.click('mine')
+  assert.match(text(f.entry('profile')),/清晨散步/)
+  await f.change('person','unassigned')
+  assert.equal(f.action('add'),undefined)
+  assert.match(f.html(),locale==='zh'?/先在「管理来源」/:/Manage sources to assign/)
+  await f.click('manage','profile')
+  assert.ok(!f.action('cite') || f.action('cite').props.disabled)
+})
+
+test('管理来源按需查看，来源分页与搜索不调接口，确认后仅提交一次并重新核对目录',async t=>{
+  const f=fixture(t),dir=directory(),id='person:'+'b'.repeat(64)
+  withDirectory(f,dir,req=>{
+    if (req.body?.action!=='assign') return
+    dir.version='d2'
+    dir.people.push({id,label:'AB1234',count:1})
+    dir.sources[7].person=id
+    return Response.json({ok:true,person:id})
+  })
+  await f.page('vault');await f.click('open');await f.click('sources')
+  assert.doesNotMatch(f.html(),/清晨散步|FC00A7/)
+  assert.match(f.html(),/FC00A0/)
+  assert.ok(!f.pick('assign','FC00A0'))
+  await f.click('next-source')
+  assert.match(f.html(),/FC00A7/)
+  await f.change('source-search','QQ')
+  assert.ok(f.pick('assign','FC00A1'))
+  assert.doesNotMatch(f.html(),/FC00A7/)
+  await f.change('source-search','FC00A7')
+  const choose=()=>f.pick('assign','FC00A7').props.onChange({target:{value:'new'}})
+  choose();await f.flush()
+  assert.match(text(f.find('dialog','confirm')),/FC00A7/)
+  await f.confirm('cancel')
+  assert.equal(f.calls.length,2)
+  choose();await f.flush()
+  const commit=f.find('confirm','accept').props.onClick
+  commit();commit();await f.flush();await f.flush()
+  assert.deepEqual(f.calls.slice(2).map(r=>r.body || r.params),[
+    {action:'assign',source:dir.sources[7].id,person:'new',version:'d1',confirmed:true},{},{scope:id,kind:'user'},
+  ])
+  assert.equal(f.pick('person',true).props.value,id)
+  assert.ok(!f.pick('assign','FC00A7'))
+  assert.ok(f.calls.every(r=>!r.url.includes('FC00A7') && !r.url.includes(dir.sources[7].id)))
+})
+
+test('归属页面失效时旧确认不能重发，目录错误与错人回包都不可显示',async t=>{
+  const f=fixture(t),dir=directory()
+  withDirectory(f,dir)
+  await f.page('vault');await f.click('open');await f.click('sources')
+  f.pick('assign','FC00A1').props.onChange({target:{value:'mine'}});await f.flush()
+  assert.match(text(f.find('dialog','confirm')),/QQ.*2 个窗口.*禾.*我的档案/)
+  const before=f.find('confirm','accept')
+  f.status(true,'profiles');await f.flush()
+  before.props.onClick();await f.flush()
+  assert.equal(f.calls.length,2)
+  assert.ok(!f.pick('assign','FC00A1'))
+  assert.ok(!f.find('dialog','confirm'))
+  await f.click('refresh');await f.click('sources')
+  f.status(false);await f.flush()
+  assert.doesNotMatch(f.html(),/A1B2C3|FC00A1|清晨散步/)
+  f.status(true);await f.flush()
+  withDirectory(f,dir,req=>req.params.kind==='user' && Response.json(packet('mine','user',[row('A',{person:personId,value:'OTHER_PRIVATE'})])))
+  await f.click('open')
+  assert.doesNotMatch(f.html(),/OTHER_PRIVATE/)
+  assert.ok(f.pick('error','storage-error'))
+  dir.sources[0].label='raw-session-id'
+  await f.click('refresh')
+  assert.doesNotMatch(f.html(),/raw-session-id/)
+  assert.ok(f.pick('error','storage-error'))
+})
+
+test('同人可用和旧原窗授权分开显示，冲突不能重授，未解决的多项冲突不覆盖',async t=>{
+  const f=fixture(t),dir=directory()
+  withDirectory(f,dir,req=>{
+    if(req.body?.action==='accept')return Response.json({ok:false,reason:'unresolved'},{status:409})
+    if(req.params.kind==='user')return Response.json(packet('mine','user',[
+      row('A',{cite:true,originLabel:'FC00A0'}),row('B',{shared:true,cite:true}),
+      row('C',{conflict:true}),row('D',{state:'pending',hasSource:true}),
+    ]))
+  })
+  await f.page('vault');await f.click('open')
+  assert.match(text(f.entry('A')),/原私聊/)
+  assert.match(text(f.entry('B')),/同一人/)
+  assert.match(text(f.entry('C')),/冲突/)
+  await f.click('manage','C')
+  assert.ok(!f.action('cite','C') || f.action('cite','C').props.disabled)
+  await f.tab('pending');await f.click('accept','D')
+  assert.ok(f.pick('error','unresolved'))
+  assert.equal(f.find('dialog','confirm'),undefined)
+})
+
+test('删除他人称呼后立即重读目录，原件、旧称呼不残留',async t=>{
+  const f=fixture(t),dir=directory()
+  withDirectory(f,dir,req=>{
+    if (req.body?.action==='remove') {
+      delete dir.people[1].alias
+      return Response.json(packet(personId,'user',[],{version:'v2'}))
+    }
+    if (req.params.scope===personId) return Response.json(packet(personId,'user',[row('A',{person:personId,field:'称呼',value:'禾'})]))
+  })
+  await f.page('vault');await f.click('open');await f.change('person',personId)
+  await f.click('manage','A');await f.click('remove','A');await f.confirm()
+  assert.equal(f.calls.at(-2).body.action,'remove')
+  assert.deepEqual(f.calls.at(-1).params,{})
+  assert.doesNotMatch(f.html(),/禾/)
+  assert.match(text(f.pick('selected',true)),/A1B2C3/)
+})
+
+test('新档案以重读目录为准，解除后只切到待归属，撤回和重复确认不能误开其他人',async t=>{
+  const f=fixture(t),dir=directory(),id='person:'+'b'.repeat(64)
+  let updates=0
+  withDirectory(f,dir,req=>{
+    if(req.body?.action!=='assign')return
+    updates++
+    if (updates===1) {
+      assert.equal(req.body.person,'new')
+      dir.people.push({id,label:'C22459',count:1})
+      dir.sources[1].person=id
+    } else if (updates===2) {
+      assert.equal(req.body.person,'unassigned')
+      dir.sources[1].person='unassigned'
+    }
+    dir.version='d'+(updates+1)
+    return Response.json({ok:true})
+  })
+  await f.page('vault');await f.click('open')
+  for (const person of ['new','unassigned','mine']) {
+    await f.click('sources')
+    f.pick('assign','FC00A1').props.onChange({target:{value:person}})
+    await f.flush();await f.confirm();await f.flush()
+    if (person==='mine') {
+      assert.ok(f.pick('error','stale'))
+      assert.doesNotMatch(f.html(),/清晨散步|下午散步/)
+    } else assert.equal(f.pick('person',true).props.value,person==='new'?id:person)
+  }
+  assert.equal(updates,3)
+})
+
+test('空目录也可维护我的档案，旧本机手填项保留仅本机标记，不授予跨窗引用',async t=>{
+  const f=fixture(t)
+  withDirectory(f,{version:'d1',people:[{id:'mine',label:'mine',count:0}],sources:[]},req=>{
+    if(req.params.kind==='user')return Response.json(packet('mine','user',[row('old',{local:true,person:'mine'})]))
+  })
+  await f.page('vault');await f.click('open')
+  assert.ok(f.action('mine') && f.action('add'))
+  assert.equal(f.pick('person',true),undefined)
+  assert.match(text(f.entry('old')),/仅本机/)
+  await f.click('manage','old')
+  assert.equal(f.action('cite','old'),undefined)
+  await f.click('sources')
+  assert.match(f.html(),/还没有可整理的私聊来源/)
+  assert.equal(f.pick('input','source-search'),undefined)
+  await f.click('sources');await f.click('add')
+  assert.ok(f.action('sources').props.disabled)
+})
+
+test('暂停中的姓名重新授权后更新下拉名单，原件变更时撤回旧称呼',async t=>{
+  const f=fixture(t),dir=directory()
+  delete dir.people[1].alias
+  const paused=()=>packet(personId,'user',[row('A',{person:personId,field:'称呼',value:'晚星',paused:true})])
+  withDirectory(f,dir,req=>{
+    if (req.body?.action==='cite') {
+      dir.people[1].alias='晚星'
+      return Response.json(packet(personId,'user',[row('A',{person:personId,field:'称呼',value:'晚星',shared:true,cite:true})]))
+    }
+    if (req.params.scope===personId) return Response.json(paused())
+  })
+  await f.page('vault');await f.click('open');await f.change('person',personId)
+  assert.doesNotMatch(text(f.pick('selected',true)),/晚星/)
+  await f.click('manage','A');await f.click('cite','A');await f.confirm();await f.flush()
+  assert.match(text(f.pick('selected',true)),/晚星.*A1B2C3/)
+  delete dir.people[1].alias
+  f.status(true,'memory');await f.flush()
+  assert.doesNotMatch(text(f.pick('selected',true)),/晚星/)
+})
+
+test('本人置顶后刷新目录版本，切换档案和来源分页后以最新版本确认归属',async t=>{
+  const f=fixture(t),dir=directory()
+  withDirectory(f,dir,req=>{
+    if (req.body?.action==='pin') {
+      dir.version='d2'
+      return Response.json(packet('mine','user',[row('profile',{person:'mine',pinned:true})],{version:'v2'}))
+    }
+    if(req.body?.action==='assign'){
+      dir.version='d3'
+      dir.sources[7].person='mine'
+      return Response.json({ok:true,person:'mine'})
+    }
+  })
+  await f.page('vault');await f.click('open')
+  await f.click('manage','profile');await f.click('pin','profile')
+  await f.kind('project');await f.kind('user')
+  await f.click('sources');await f.click('next-source')
+  f.pick('assign','FC00A7').props.onChange({target:{value:'mine'}})
+  await f.flush();await f.confirm();await f.flush()
+  const actions=f.calls.filter(r=>r.body?.action==='assign')
+  assert.equal(actions.length,1)
+  assert.deepEqual(actions[0].body,{action:'assign',source:dir.sources[7].id,person:'mine',version:'d2',confirmed:true})
+  assert.equal(f.action('mine').props['aria-pressed'],true)
 })

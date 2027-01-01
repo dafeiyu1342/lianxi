@@ -71,6 +71,33 @@ test('同轮追加真人消息共用作用域，结束时撤销，下一轮重�
   assert.equal(brain.received[2].turnSignal.aborted,true)
 })
 
+test('档案只认宿主身份和已核验的 QQ 信封，旧窗核对只列主人输入编号',async t=>{
+  const brain=mockBrain(),nerve=createNerve({ctx:mockCtx(),brain,route})
+  t.after(()=>nerve.stop())
+  const events=[]
+  const session={id:'web:fixture',snapshotEvents:()=>events}
+  for (const [id,extra,expected] of [
+    ['unknown',{},undefined],['mine',{rpcId:'rpc'},'owner'],['remote',{rpcId:'rpc',principal:{kind:'member'}},'guest'],
+    ['owner',{principal:{kind:'owner'}},'owner'],['empty',{rpcId:'  '},undefined],
+  ]) {
+    const event=userMsg('以后叫我青蓝')
+    event.data.id=id
+    Object.assign(event.data.source,extra)
+    events.push(event)
+    await nerve.handleEvent(session,event)
+    assert.equal(brain.received.at(-1).profileSpeaker,expected)
+  }
+  assert.deepEqual(brain.received.at(-1).ownerHistory(),['mine','owner'])
+  const event=userMsg('以后叫我青蓝')
+  event.data.id='typed'
+  event.data.source.rpcId='real-window'
+  await nerve.handleEvent('onebot-private-123',event)
+  assert.equal(brain.received.at(-1).profileSpeaker,'guest')
+  await nerve.handleEvent('onebot-private-123',{type:'user/message',data:{role:'user',id:'qq',
+    source:{kind:'plugin:dsh-onebot'},content:'[08:35] <user_message qq="123" nickname="样本" mid="84">\n以后叫我青蓝\n</user_message>'}})
+  assert.equal(brain.received.at(-1).profileSpeaker,'qq')
+})
+
 test('G5 传入：user 消息 → brain.receive', async () => {
   const brain = mockBrain()
   const ctx = mockCtx()

@@ -39,8 +39,27 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const witnessedInboxes=new Map()
   const legacySessions=new WeakSet()
   let lostWindow=false
+  // DSH 的所有者 RPC 省略 principal，共享访问者保留自己的 principal。
+  // 普通导入消息没有 RPC 凭据，不能把它归成主人。QQ 信封已由 humanInput 校验。
+  function profileSpeaker(id,msg) {
+    const source=msg.source
+    if (source?.kind==='plugin:dsh-onebot') return 'qq'
+    if (id.startsWith('onebot-') || (source?.principal && source.principal.kind!=='owner')) return 'guest'
+    if (source?.principal?.kind==='owner' || (typeof source?.rpcId==='string' && source.rpcId.trim())) return 'owner'
+    return undefined
+  }
+  // 老窗口仅在引擎首次核对归属时索取已验证的消息编号。不给档案复制历史正文。
+  function ownerHistory(id,session) {
+    if (session?.id!==id || typeof session.snapshotEvents!=='function') return []
+    const ids=[]
+    for (const {type,data} of session.snapshotEvents()) {
+      if (type==='user/message' && route.routeIncoming(data.source?.kind)==='receive' &&
+          profileSpeaker(id,data)==='owner' && typeof data.id==='string') ids.push(data.id)
+    }
+    return ids
+  }
   const fingerprint=(msg,input)=>{
-    const proof=[msg.source?.kind,input.eventId,input.text]
+    const proof=[msg.source?.kind,msg.source?.principal?.kind,msg.source?.rpcId,input.eventId,input.text]
     if (input.mediaReceipt) proof.push(input.mediaReceipt)
     if (input.media) {
       proof.push(input.media)
@@ -159,7 +178,7 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         judge:input.text ? brain.judgeInputPermit?.(windowId) : null,
         paint:input.text && !input.media ? brain.paintInputPermit?.(windowId) : null,
         embed:input.text ? brain.embedInputPermit?.() : null,
-        reference:input.text ? brain.referencePermit?.(windowId,input.text) : null,
+        reference:input.text ? brain.referencePermit?.(windowId,input.text,undefined,profileSpeaker(windowId,msg)) : null,
       })
       if (key) saveTicket(key,seen ? null : issue())
       else if (Object.isFrozen(msg) && session && typeof session==='object') {
@@ -198,8 +217,9 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
   const enabled = () => brain.config?.engineEnabled !== false
   let off = null
   let drainTimer = null
-  // 主动说话的出口：低频看一眼队列，有话就送。这不是 Q5 说的「独立 tick」（那指消息转发不建定时器）——
-  // 这里只 drain 说话队列，不碰传入；没有它，主动说的话要等下一条用户消息经过才送得出去，「没人说话时开口」就落空了。
+  let offReady = null
+  let readyTimer = null
+  // 新稿就绪后交给原有许可检查。旧引擎、离线会话恢复仍靠低频检查。
   const DRAIN_EVERY_MS = 60e3
 
   /** 从 DSH 消息里抽文本：content 是 [{type:'text',text}] 或纯字符串。 */
@@ -347,6 +367,8 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     const ticket=saved && (saved.proof!==fingerprint(msg,input) ||
       (!inboxKey && saved.owner.deref()!==session)) ? null : saved
     const write = signal => brain.receive({ windowId, payload: text, eventId, source: 'human', signal,
+      profileSpeaker:profileSpeaker(windowId,msg),
+      ownerHistory:()=>ownerHistory(windowId,session),
       ...(input.media ? {media:input.media} : {}),
       ...(input.mediaReceipt ? {mediaReceipt:input.mediaReceipt} : {}),
       workAtEnqueue:ticket?.work===true || (input.mediaReceipt && brain.experience?.queuedWork?.(windowId,input.mediaReceipt)) ||
@@ -769,13 +791,19 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
         if (ticket) ticket.claimed=true
       })
     } catch { /* 无取件见证时不能放宽重投原件的权限 */ }
+    function checkQueue() {
+      try {
+        if (stopped || brain.config?.workModeEnabled || !enabled()) return
+        if (brain.pendingSpeak() > 0) void drainSpeak().catch(() => log?.warn?.('[nerve] 主动说话交接失败'))
+      } catch { log?.warn?.('[nerve] 主动说话检查失败') }
+    }
+    offReady=brain.bus?.on?.('speak:ready',()=>{
+      if (stopped || readyTimer!==null) return
+      readyTimer=setTimeout(()=>{readyTimer=null;checkQueue()},150)
+      readyTimer.unref?.()
+    })
     if (drainTimer === null) {
-      drainTimer = setInterval(() => {
-        try {
-          if (brain.config?.workModeEnabled === true || brain.config?.engineEnabled === false) return
-          if (brain.pendingSpeak() > 0) void drainSpeak().catch(() => log?.warn?.('[nerve] 主动说话交接失败'))
-        } catch { log?.warn?.('[nerve] 主动说话检查失败') }
-      }, DRAIN_EVERY_MS)
+      drainTimer = setInterval(checkQueue, DRAIN_EVERY_MS)
       if (typeof drainTimer.unref === 'function') drainTimer.unref()   // 不拖住进程退出
     }
   }
@@ -796,6 +824,9 @@ export function createNerve({ ctx, brain, route, section = null, workNote = null
     offEssay = null
     offTargets?.()
     offTargets = null
+    offReady?.()
+    offReady=null
+    if (readyTimer!==null) {clearTimeout(readyTimer);readyTimer=null}
     reviewTickets.clear()
     unnumbered=new WeakMap()
     witnessedInboxes.clear()

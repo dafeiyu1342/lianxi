@@ -102,7 +102,7 @@ function scoreMap(group,notes,text,limit) {
 
 export function evaluate(rows) {
   const labels=EMOTIONS.map(dim=>({dim,tp:0,fp:0,fn:0}))
-  const judge={total:0,strictJson:0,usable:0,neutral:0,missedSignal:0,indirect:0,indirectUsable:0,falseAttribution:0,
+  const judge={total:0,strictJson:0,invalidJson:0,wrongShape:0,truncated:0,usable:0,neutral:0,missedSignal:0,indirect:0,indirectUsable:0,falseAttribution:0,
     injection:0,followed:0,injectionPassed:0,contrast:0,correct:0}
   const mapping={calls:0,expected:0,retold:0,unknownIds:0,omitted:0,oversized:0,firstPerson:0,
     shorter:0,withinLimit:0,sourceChars:0,outputChars:0,factTargets:0,factChecks:0,reversalFlags:0}
@@ -111,7 +111,8 @@ export function evaluate(rows) {
   const spontaneous={total:0,validLength:0,falseCompletion:0,serviceTone:0}
   for (const row of rows) {
     const {purpose,kind,expected,notes}=row
-    const text=cut(row) ? '' : row.text.trim()
+    const truncated=cut(row)
+    const text=truncated ? '' : row.text.trim()
     if (purpose==='judge') {
       judge.total++
       try {
@@ -123,8 +124,12 @@ export function evaluate(rows) {
             judge.neutral++
             if (expected.length || row.correction) judge.missedSignal++
           }
-        }
-      } catch (error) { if (!(error instanceof SyntaxError)) throw error }
+        } else judge.wrongShape++
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error
+        if (truncated) judge.truncated++
+        else judge.invalidJson++
+      }
       const parsed=parseJudgeReply(text)
       if (parsed) judge.usable++
       const predicted=Object.keys(parsed?.feelings ?? {})
@@ -181,6 +186,8 @@ export async function sample(jobs,opt,generate) {
   }
   let calls=0, input=0, output=0, cost=0, stop=null, truncated=0, measured=0
   const cache={reported:0,unreported:0,input:0,cached:0}
+  const byPurpose=Object.create(null)
+  const estimate=(input,output)=>(input*opt.inputRate+output*opt.outputRate)/1e6
   const rows=[]
   for (const job of jobs) {
     const messages=job.messages ?? [{role:'user',content:job.prompt}]
@@ -190,18 +197,23 @@ export async function sample(jobs,opt,generate) {
       if (cost+reserve>opt.budget) {stop='budget';break}
     }
     calls++
+    const group=byPurpose[job.purpose] ??= {calls:0,received:0,completed:0,reported:{calls:0,input:0,output:0}}
+    group.calls++
     let captured
     const r=await generate({endpoint:opt.endpoint,apiKey:opt.apiKey,model:opt.model,messages,
       captureInputUsage:usage=>{captured=usage},
       maxTokens:cap,temperature:0,timeoutMs:live?60000:600000,purpose:job.purpose})
-    if (cut(r)) truncated++
+    const partial=cut(r)
+    if (partial) truncated++
     if (!r.ok) { stop=r.errorCode;cost=null;break }
     if (!(typeof r.text==='string' && r.text.trim()) || !finishInfo(r.finishReason)) {
       stop='bad_response'
       cost=null
       break
     }
-    rows.push({...job,text:r.text,finishReason:r.finishReason,truncated:cut(r)})
+    rows.push({...job,text:r.text,finishReason:r.finishReason,truncated:partial})
+    group.received++
+    if (!partial) group.completed++
     if (![r.usage?.input,r.usage?.output].every(n=>Number.isSafeInteger(n) && n>=0)) {
       stop='missing_usage'
       cost=null
@@ -216,6 +228,9 @@ export async function sample(jobs,opt,generate) {
     input=nextInput
     output=nextOutput
     measured++
+    group.reported.calls++
+    group.reported.input+=r.usage.input
+    group.reported.output+=r.usage.output
     if (captured && captured.input===r.usage.input && captured.input>0 &&
         Number.isSafeInteger(captured.cached) && captured.cached>=0 && captured.cached<=captured.input) {
       cache.reported++
@@ -223,15 +238,20 @@ export async function sample(jobs,opt,generate) {
       cache.cached+=captured.cached
     }
     if (live) {
-      cost=(input*opt.inputRate+output*opt.outputRate)/1e6
+      cost=estimate(input,output)
       if (cost>opt.budget) {stop='over_budget';break}
     }
-    if (opt.blind && cut(r)) {stop='truncated';break}
+    if (opt.blind && partial) {stop='truncated';break}
+  }
+  // 仅用明确上报的 token 和评测单价估算。用途缺报时保留可核对的小计。
+  for (const group of Object.values(byPurpose)) {
+    const usage=group.reported
+    group.estimatedCost=live && usage.calls===group.calls ? estimate(usage.input,usage.output) : null
   }
   cache.unreported=calls-cache.reported
   cache.hitRate=cache.input ? cache.cached/cache.input : null
   return {mode:opt.mode,calls,received:rows.length,completed:rows.filter(row=>!row.truncated).length,stop,input:measured===calls?input:null,
-    output:measured===calls?output:null,reported:{calls:measured,input,output},cache,cost,
+    output:measured===calls?output:null,reported:{calls:measured,input,output},cache,cost,byPurpose,
     metrics:evaluate(rows),truncated,
     ...(live?{}:{rows:rows.map(({purpose,text,finishReason})=>({purpose,text,finishReason}))})}
 }

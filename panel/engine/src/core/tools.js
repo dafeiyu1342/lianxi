@@ -73,24 +73,31 @@ function uncertain(error) {
   throw new PaintError(error instanceof PaintError ? error.message : '无法核实绘图结果','unknown',error?.noFallback,error?.issue)
 }
 
+// 成功响应可附政策说明。仅提及政策不算拒绝，明确错误、审核终态和拒绝文案仍优先。
+function imageRefused(row) {
+  if (typeof row?.message!=='string' || row.error || unsuccessful(row.code)) return paintRefused(row)
+  const notice=/^(?:(?:please )?(?:check|see|read) (?:our |the )?content policy|content policy (?:check )?(?:passed|approved))[.!]?$/iu
+  return notice.test(row.message.trim()) ? paintRefused({type:row.type,finish_reason:row.finish_reason}) : paintRefused(row)
+}
+
 async function paintOpenAI(cfg,prompt,opts,signal) {
   const data=await cfg.request(cfg.baseUrl+IMAGE_ENDPOINT_SUFFIX,{
     method:'POST',
     headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
     body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
   },signal,'画图 API 返回',Math.ceil(IMAGE_BYTES/3)*4+128*1024)
-  if (data.error) throw paintRejection('画图服务返回异常',data)
-  if (unsuccessful(data.code)) {
-    const status=Number(data.code)
-    throw badImage(paintRefused(data) || [401,403,451].includes(status),paintIssue(data))
-  }
   const items=data.data ?? data.images
   const item=Array.isArray(items) && items[0]
-  if (item?.error) throw paintRejection('画图服务返回异常',item)
-  if (!item || typeof item!=='object' || unsuccessful(item.code) || paintRefused(item)) {
-    throw badImage(paintRefused(data) || paintRefused(data.output) || paintRefused(item),paintIssue(item) || paintIssue(data.output))
+  const raw=item?.b64_json ?? item?.b64 ?? item?.base64 ?? (typeof item?.url==='string' && item.url.startsWith('data:') ? item.url : null)
+  // 明确拒绝与成品同时出现时不取图、不补画，保留计费未明的保护。
+  const hasImage=raw!=null || item?.url!=null
+  const refused=[data,data.output,item].find(hasImage ? imageRefused : paintRefused)
+  if (refused && hasImage) throw badImage(true,paintIssue(refused))
+  const failure=refused || (data.error || unsuccessful(data.code) || !item ? data : item)
+  if (refused || failure.error || (!hasImage && paintIssue(failure))) {
+    throw paintRejection('画图服务返回异常',failure)
   }
-  const raw=item.b64_json ?? item.b64 ?? item.base64 ?? (typeof item.url==='string' && item.url.startsWith('data:') ? item.url : null)
+  if (!item || typeof item!=='object' || unsuccessful(data.code) || unsuccessful(item.code)) throw badImage(false,paintIssue(failure))
   if (raw!=null) {
     if (typeof raw!=='string') throw badImage()
     const prefix=/^data:(image\/(?:png|jpe?g|gif|webp));base64,/iu.exec(raw)
@@ -114,6 +121,10 @@ function taskStatus(data,id) {
   if (status==='FAILED') {
     const reason=paintRefused(data) || !paintIssue(output) ? data : output
     throw paintRejection('通义万相任务 FAILED',reason)
+  }
+  if (status==='SUCCEEDED') {
+    const refused=[data,output].find(imageRefused)
+    if (refused) throw badImage(true,paintIssue(refused))
   }
   if (data.error || unsuccessful(data.code) || output?.error) {
     const error=paintRejection(id?'通义万相查询失败':'通义万相提交失败',output?.error && !paintRefused(data) ? output : data)
@@ -159,10 +170,13 @@ async function paintDashscope(cfg,prompt,opts,signal) {
     const status=taskStatus(body,id)
     if (status==='SUCCEEDED') {
       const output=body.output
-      const first=Array.isArray(output.results) && output.results.find(item=>item && !unsuccessful(item.code) && !item.error && !paintRefused(item) &&
+      const first=Array.isArray(output.results) && output.results.find(item=>item && !unsuccessful(item.code) && !item.error && !imageRefused(item) &&
         typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
-      if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable',
-        Array.isArray(output.results) && output.results.some(paintRefused))
+      if (!first) {
+        const refused=Array.isArray(output.results) && output.results.find(imageRefused)
+        if (refused) throw badImage(true,paintIssue(refused))
+        throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable')
+      }
       return resultImage(first.url,cfg,opts,signal).catch(uncertain)
     }
     await sleep()

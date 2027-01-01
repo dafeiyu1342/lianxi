@@ -24,6 +24,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
   let promised = 0
   let due
   let resting = false
+  let dueAtRest = false
   let nextWake = 0
   let lastMuseDay = ''
   let museCalls = 0
@@ -46,6 +47,7 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
 
   function rest(minutes) {
     resting = true
+    dueAtRest = !!ready()
     nextWake = now() + minutes * 60e3
     return { resting, nextWake }
   }
@@ -95,7 +97,8 @@ export function createLoop({ now = Date.now, random = Math.random, timezone = nu
     const priority = ready()
     const drive = urge(frame, desire.level(frame), priority)
 
-    // 休息中：到点了吗？
+    // 只让休整期间刚到期的约定提前唤醒，已检查过的约定仍遵守下一次复查时间。
+    if (resting && !pauseActions && priority && !dueAtRest) resting = false
     if (resting) {
       if (now() >= nextWake) {
         resting = false

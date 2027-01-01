@@ -436,3 +436,61 @@ test('取消等待中、轮询中和读取中都停止，迟到的成功不能�
     assert.equal(getEventListeners(controller.signal,'abort').length,0)
   }
 })
+
+test('扁平错误与图片项内的已知拒绝按服务结果分类，网关未明仍须核对',async()=>{
+  for (const [record,issue,blocked] of [
+    [{code:403,message:'insufficient_quota'},'quota',false],
+    [{code:401},'auth',true],
+    [{code:'DataInspectionFailed'},'policy',true],
+    [{type:'invalid_request_error',param:'size'},'size',true],
+    [{code:'gateway_timeout'},'timeout',false],
+    [{type:'upstream_timeout'},'timeout',false],
+    [{error:{type:'gateway_timeout'}},'timeout',false],
+  ]) for (const data of [record,{data:[record]}]) {
+    const response=await draw(()=>json(data))
+    denied(response,issue==='timeout'?'unknown':'failed')
+    assert.equal(response.errors[0].issue,issue)
+    assert.equal(response.errors[0].noFallback,blocked)
+  }
+})
+
+test('原图和明确拒绝同时出现时不采纳、不取图、不补画',async()=>{
+  const result={b64_json:png}
+  for (const refusal of [{finish_reason:'content_filter'},{code:403},{error:{code:'permission_denied'}}]) {
+    for (const payload of [{...refusal,data:[result]},{output:refusal,data:[result]},{data:[{...result,...refusal}]}]) {
+      const response=await draw(()=>json(payload))
+      denied(response,'image-unavailable')
+      assert.equal(response.errors[0].noFallback,true)
+    }
+    const done={task_id:'example_1',task_status:'SUCCEEDED',results:[{url:cdn}]}
+    for (const payload of [{...refusal,output:done},{output:{...done,...refusal}},
+      {output:{...done,results:[{url:cdn,...refusal}]}}]) {
+      const calls=[]
+      const response=await draw((_,init)=>{
+        calls.push(init.method)
+        return calls.length===1 ? task() : calls.length===2 ? json(payload) : pngResponse()
+      },{},dash)
+      denied(response)
+      assert.equal(response.errors[0].noFallback,true)
+      assert.deepEqual(calls,['POST','GET'])
+    }
+  }
+})
+
+test('说明提到政策不丢弃正常原图，明确拒绝文案和结构化错误仍阻断',async()=>{
+  const data=[{b64_json:png}]
+  for (const message of ['Check content policy.', 'Content policy check passed.']) {
+    const ok=await draw(()=>json({code:200,message,data}))
+    assert.deepEqual(ok.result,{b64:png,ext:'png'})
+    const deniedWithNote=await draw(()=>json({message,finish_reason:'content_filter',data}))
+    denied(deniedWithNote,'image-unavailable')
+    assert.equal(deniedWithNote.errors[0].noFallback,true)
+    const failed=await draw(()=>json({message},{status:400}))
+    assert.equal(failed.errors[0].noFallback,true)
+  }
+  for (const message of ['Permission denied','Content policy violation','Request rejected due to content policy.','Refused by content policy.']) {
+    const conflict=await draw(()=>json({message,data}))
+    denied(conflict,'image-unavailable')
+    assert.equal(conflict.errors[0].noFallback,true)
+  }
+})

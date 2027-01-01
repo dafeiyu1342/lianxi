@@ -29,11 +29,15 @@ export function createProfileStore(db,audit) {
   const secret=getOrCreateAuditSecret(db)
   const sign=parts=>digest(secret,parts)
   const selected=db.prepare('SELECT * FROM profile_entries WHERE scope=? AND kind=? ORDER BY id')
-  const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND kind!='event' AND json_extract(payload,'$.state')!='removed'")
+  const scopes=db.prepare("SELECT DISTINCT scope FROM profile_entries WHERE scope!=? AND kind IN ('user','project','self') AND json_extract(payload,'$.state')!='removed'")
   const recent=db.prepare("SELECT * FROM profile_entries WHERE scope=? AND kind='event' ORDER BY rowid DESC LIMIT 128")
   const watched=db.prepare(`SELECT * FROM profile_entries WHERE scope=? AND kind=?
     AND json_extract(payload,'$.state')='active' AND json_extract(payload,'$.slot')=?`)
   const versionKey=(scope,kind)=>'profiles:version:'+scope+':'+kind
+  const exists=db.prepare("SELECT 1 FROM profile_entries WHERE kind=? AND json_extract(payload,'$.state')='active' "+
+    "AND json_extract(payload,'$.slot')=? LIMIT 1")
+  const cited=db.prepare("SELECT * FROM profile_entries WHERE kind IN ('user','project') "+
+    "AND json_extract(payload,'$.cite')=1 AND json_extract(payload,'$.proof.id') IS NOT NULL")
   const put=db.prepare(`INSERT INTO profile_entries(id,scope,kind,payload,seal) VALUES (?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,seal=excluded.seal
     WHERE scope=excluded.scope AND kind=excluded.kind`)
@@ -44,6 +48,13 @@ export function createProfileStore(db,audit) {
     return {...JSON.parse(payload),id}
   }
   const read=(scope,kind)=>selected.all(scope,kind).map(verify)
+  function revoke(ids,at) {
+    for (const entry of cited.all()) {
+      const row=verify(entry)
+      if (ids.has(row.proof.id)) write(entry.scope,entry.kind,'pause',
+        {...row,cite:false,paused:true,updatedAt:at,revision:row.revision+1})
+    }
+  }
   function current(scope,kind,key) {
     const found=watched.get(scope,kind,key)
     return found && verify(found)
@@ -56,7 +67,7 @@ export function createProfileStore(db,audit) {
     const seal=stamp(secret,id,scope,kind,payload)
     const result=remove ? erase.run(scope,kind,id) : put.run(id,scope,kind,payload,seal)
     if (result.changes!==1) throw Error('profile-integrity')
-    const actor=['pause','reflect','self_write'].includes(action)?'engine':'owner'
+    const actor=['pause','reflect','self_write','identify'].includes(action)?'engine':'owner'
     const receipt=audit.record('profile_'+action,{force:true,payload:{actor,id,seal}})
     if (!receipt.recordHash || receipt.recordHash!==audit.lastHash()) throw Error('profile-audit')
     // 即使新增后又删空，旧页的提交许可也不能复用。
@@ -68,6 +79,6 @@ export function createProfileStore(db,audit) {
       "ORDER BY json_extract(payload,'$.at') DESC,id") : recent
     for (const row of iterateRows(rows,scope)) yield verify(row)
   }
-  return {read,write,current,sign,events,
+  return {read,write,current,sign,events,revoke,hasCurrent:(kind,slot)=>!!exists.get(kind,slot),
     version:(scope,kind)=>getMeta(db,versionKey(scope,kind)),scopes:()=>scopes.all('local').map(row=>row.scope)}
 }

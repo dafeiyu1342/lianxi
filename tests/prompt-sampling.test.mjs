@@ -269,3 +269,40 @@ test('有长度不等于有泛化结论，原始回复、合格完成和用量�
   assert.equal(report.completed,0)
   assert.equal(report.reported.calls,1)
 })
+
+test('判读格式单列截断、非法 JSON 与缺少 feelings 对象，保留原来的解析和漏判分母',()=>{
+  const rows=['{"feelings":{}}','{','[]','{"feelings":[]}','{"feelings":{"喜":0.3}}'].map(text=>({...requests[0],text}))
+  rows.push({...rows[4],finishReason:'length'})
+  const {judge}=evaluate(rows)
+  assert.equal(judge.invalidJson,1)
+  assert.equal(judge.wrongShape,2)
+  assert.equal(judge.truncated,1)
+  assert.equal(judge.strictJson,2)
+  assert.equal(judge.invalidJson+judge.wrongShape+judge.truncated+judge.strictJson,judge.total)
+  assert.equal(judge.usable,1)
+  assert.equal(judge.neutral,1)
+  assert.equal(judge.missedSignal,1)
+})
+
+test('费用按用途估算，缺报只展示已知用量，不输出答卷',async()=>{
+  const jobs=[requests[0],{purpose:'spontaneous',prompt:'合成输入'},requests[0]]
+  const opt={mode:'live',inputRate:1,outputRate:2,budget:1}
+  let calls=0
+  const report=await sample(jobs,opt,async()=>{
+    const row=await model()
+    if (++calls===1) row.finishReason='length'
+    if (calls===3) row.usage=null
+    return row
+  })
+  assert.deepEqual(report.byPurpose.judge,{calls:2,received:2,completed:1,reported:{calls:1,input:12,output:9},estimatedCost:null})
+  assert.deepEqual(report.byPurpose.spontaneous,{calls:1,received:1,completed:1,reported:{calls:1,input:12,output:9},estimatedCost:0.00003})
+  assert.equal(report.cost,null)
+  assert.equal(report.stop,'missing_usage')
+  assert.ok(!JSON.stringify(report).includes('合成输入'))
+  assert.ok(!Object.hasOwn(report,'rows'))
+  const local=await sample(jobs,{mode:'local'},model)
+  assert.equal(local.byPurpose.judge.estimatedCost,null)
+  const complete=await sample(jobs,opt,model)
+  assert.equal(complete.byPurpose.judge.estimatedCost,0.00006)
+  assert.equal(complete.cost,0.00009)
+})

@@ -36,7 +36,7 @@ const trip=/(?:出行|旅行|出差|旅程|旅游|行程)/u
 const transport=/出行|旅行|出差|旅程|旅游|行程|机票|车票|船票|航班|酒店|行李|签证/u
 const canonical=s=>s.normalize('NFKC').toLowerCase()
   .replace(/[零一二两三四五六七八九十]{1,3}(?=[月号日点])/gu,n=>String(dateNumber(n)))
-  .replace(/高铁票|火车票|动车票|列车票/gu,'车票').replace(/碰头|碰面|会面/gu,'见面')
+  .replace(/高铁票|火车票|动车票|列车票/gu,'车票').replace(/飞机票/gu,'机票').replace(/碰头|碰面|会面/gu,'见面')
   .replace(/住宿|旅馆|宾馆/gu,'酒店').replace(/送还|还回/gu,'归还')
 const pending=/待办(?:事项)?|待处理|未办|(?:还?没(?:有)?|尚?未)(?:办|做|处理|完成|安排|落实|搞定|结清|缴纳|提交|交|归还|备齐|付|准备|寄|买)(?:好|完毕|完|妥)?/u
 const closed=/已(?:经)?(?:办(?:好|完|妥)?|做完|完成)|已办/u
@@ -57,18 +57,23 @@ export function affairFocus(q,at,zone) {
   const subject=text.slice(0,hit.index).replace(stamp,' ').replace(clock,' ')
     .replace(/请问|帮我|请帮忙|查一下|列出|列一下|查看|看看|关于|我们|之前|说过|上次|刚才|目前|现在|最近|分别|还有没有|有没有|还有|有些|剩下|还剩|哪几[件项个]?|哪一[件项个]?|哪些|哪笔|什么|事情|事项|任务|清单|列表|这件事|[这那][个件次趟份项块边些]|相关/gu,' ')
   const travel=trip.test(subject)
+  const bookings=subject.match(/车票|机票|船票|门票|酒店/gu)
   const terms=subject.replace(trip,' ').split(/[\s,、:我你都有的了和去在那这吗呢呀啥]+/u).filter(t=>t && t!=='还')
   if (!terms.length && !travel && !days.size && !times) return null
   const multiple=/分别|所有|各自|逐项/u.test(text)
   const recipient=/(?:寄给|送给|给)([\p{L}]{1,12}?)的/u.exec(text)?.[1]
-  const place=/(?:去|到|往)([\p{L}]{2,12}?)(?:的?(?:车票|机票|船票|票|酒店)|[还各分有])/u.exec(text)?.[1]
-    || /(?:^|\s)([\p{L}]{2,10})的(?:车票|机票|船票|票|酒店)/u.exec(subject)?.[1]
+  const place=/(?:去|到|往)([\p{L}]{2,12}?)的?(?:车票|机票|船票|门票|票|酒店|[还各分有])/u.exec(text.replace(trip,''))?.[1]
+    || /(?:^|\s)([\p{L}]{2,10})的(?:车票|机票|船票|门票|票|酒店)/u.exec(subject)?.[1]
   const ids=subject.match(/[a-z0-9]+(?:[_-][a-z0-9]+)*/gu)
   const words=[...cutWords(terms.join(' '))].filter(t=>t.length>=2 && !/^(?:任务|东西|安排|处理|帮忙|寄给|交给|提交|完成|记得|买好|开会|车票|见面)$/u.test(t))
-  const literal=body=>terms.every(t=>t==='票' ? /车票|机票|船票|门票/u.test(body) : body.includes(t))
+  const ticket=/车票|机票|船票|门票/u
+  const literal=body=>terms.every(t=>t==='票' ? ticket.test(body) : body.includes(t))
   function matches(content,createdAt) {
     const body=canonical(content)
     if (travel && !transport.test(body)) return false
+    // 共同的日期或地名不足以把机票、车票、住宿互相替代。
+    if (bookings && !bookings.some(kind=>body.includes(kind))) return false
+    if (terms.includes('票') && !ticket.test(body)) return false
     if ((recipient && !body.includes(recipient)) || (place && !body.includes(place))) return false
     if (ids) {
       const codes=new Set(body.match(/[a-z0-9]+(?:[_-][a-z0-9]+)*/gu))

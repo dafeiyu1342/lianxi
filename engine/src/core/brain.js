@@ -179,6 +179,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       for (const [windowId,turn] of activeTurns) {
         if (turn.wrote.some(id=>ids.has(id)) || invalid.has(windowId) || turn.priorRead.some(row=>ids.has(row.id))) {
           turn.blocked = true
+          turn.drawing?.abort()
           affectedWindows.add(windowId)
           for (const id of turn.wrote) if (ids.has(id)) mappedIds.add(id)
         }
@@ -339,6 +340,15 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
 
   const queuedInputs = new Set()
   const activeTurns = new Map()
+  function retireTurn(windowId) {
+    const turn=activeTurns.get(windowId)
+    activeTurns.delete(windowId)
+    turn?.drawing?.abort()
+  }
+  function drawingSignal(turn,signal) {
+    turn.drawing ??= new AbortController()
+    return AbortSignal.any([turn.drawing.signal,turn.turnSignal,signal].filter(Boolean))
+  }
   let processingWindow = null
   const reader = createInputReader({
     store, config, now, model, judgeModel, llm, experience, memory, clock, bounded, activeTurns, queuedInputs,
@@ -595,6 +605,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   }
   let referenceEpoch=Symbol()
   let creationEpoch=Symbol()
+  // 时区与本子设置会使旧摘要失效，但不撤销本地画的归属。
+  let localDrawingEpoch=Symbol()
+  function interruptDrawing() {
+    if (!config.engineEnabled || !config.localDrawingEnabled || config.workModeEnabled) localDrawingEpoch=Symbol()
+    artist.interrupt()
+  }
   function revokeCreationReferences() { creationEpoch=Symbol() }
   function creationHint(windowId,text,signal) {
     const turn=activeTurns.get(windowId)
@@ -625,7 +641,10 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     continuity.revoke()
     for (const [windowId,turn] of activeTurns) {
       // 已经递交过的引文不能因清掉候选而变成无来源的独立摘记。
-      if (turn.priorRead.length || cognition.citedIds(windowId).length) turn.blocked=true
+      if (turn.priorRead.length || cognition.citedIds(windowId).length) {
+        turn.blocked=true
+        turn.drawing?.abort()
+      }
       cognition.forgetEvidence(windowId)
     }
   }
@@ -723,7 +742,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function endTurn(windowId, completed, expectedSignal) {
     const turn = activeTurns.get(windowId)
     if (expectedSignal && turn?.turnSignal !== expectedSignal) return
-    activeTurns.delete(windowId)
+    retireTurn(windowId)
     cognition.forgetEvidence(windowId)
     if (turn?.mediaOnly) return
     if (completed && turn?.receipt) turnMemory.finish(windowId,completed,turn.receipt)
@@ -735,7 +754,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     if (accepted && completed && turn.painting && !turn.blocked) {
       const {id,permit,origin}=turn.painting
       try {
-        if (permit ? permit===paintInputPermit(windowId) : origin===creationEpoch) {
+        if (permit ? permit===paintInputPermit(windowId) : origin===localDrawingEpoch) {
           studio.bindTurn({session:windowId,turnId:completed.turnId,turn:completed.turn,seq:completed.seq},id,artistKey)
         }
       } catch { console.warn('[studio] 作品已保存，无法关联本轮答复') }
@@ -749,12 +768,13 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   // 每次落笔前和写盘前都核对同一轮，切窗、撤销或查档不能借用旧轮的权限。
   async function drawOwn(windowId,plan,signal) {
     const turn=activeTurns.get(windowId)
-    const valid=()=>store.isOpen!==false && activeTurns.get(windowId)===turn && !turn.blocked && !turn.turnSignal?.aborted
+    const valid=()=>store.isOpen!==false && activeTurns.get(windowId)===turn && !turn.blocked && !turn.media &&
+      !turn.turnSignal?.aborted && (!turn.localOrigin || turn.localOrigin===localDrawingEpoch)
     if (!config.engineEnabled || !config.localDrawingEnabled || signal?.aborted ||
         !contactWindow(windowId) || !turn?.id || !valid()) return 'unavailable'
     if (turn.drawn) return 'limit'
-    const result=await artist.paint(plan,valid,signal,()=>turn.creationOrigin===creationEpoch ? windowId : undefined,
-      id=>{ turn.painting={id,origin:turn.creationOrigin} })
+    const result=await artist.paint(plan,valid,drawingSignal(turn,signal),()=>turn.localOrigin===localDrawingEpoch ? windowId : undefined,
+      id=>{ turn.painting={id,origin:turn.localOrigin} })
     if (result==='drawn' || result==='temporary') turn.drawn=true
     return result
   }
@@ -805,14 +825,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 私聊同一条真实来信的服务任务始终使用同一回执，断线或迟到的工具重放不重发。
     turn.drawn=true
     const result=await studio.paintOwn({requestId:turn.paintKey,title:title.trim(),prompt:prompt.trim(),size,
-      windowId,permit:turn.paintPermit,valid,signal:AbortSignal.any([signal,turn.turnSignal].filter(Boolean))},artistKey)
+      windowId,permit:turn.paintPermit,valid,signal:drawingSignal(turn,signal)},artistKey)
     if (!result.ok) {
       if (['invalid','busy','capacity','unavailable'].includes(result.reason)) turn.drawn=false
       return result.reason
     }
     if (!valid()) return 'unavailable'
     // 补画取得的是当次本地落笔的权限，不能借此恢复这轮早先失效的创作引用。
-    turn.painting=result.fallback ? {id:result.id,origin:creationEpoch} : {id:result.id,permit:turn.paintPermit}
+    turn.painting=result.fallback ? {id:result.id,origin:turn.localOrigin} : {id:result.id,permit:turn.paintPermit}
     if (result.fallback) return result.persisted ? 'fallback-'+result.fallback : 'fallback-temporary'
     return result.persisted ? 'drawn' : 'temporary'
   }
@@ -820,7 +840,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
   function jotIdea(windowId,idea) {
     const turn=activeTurns.get(windowId)
     if (!config.engineEnabled || !config.creativeNotesEnabled || !contactWindow(windowId) ||
-        !turn?.id || turn.blocked || turn.turnSignal?.aborted || store.isOpen===false) return 'unavailable'
+        !turn?.id || turn.blocked || turn.media || turn.turnSignal?.aborted || store.isOpen===false) return 'unavailable'
     if (!idea || typeof idea!=='object' || Array.isArray(idea)
       || Object.keys(idea).some(key=>!['kind','title','text','size'].includes(key))
       || (idea.size!==undefined && (idea.kind!=='draft' || !['1024x1024','1024x1536','1536x1024'].includes(idea.size)))
@@ -1306,12 +1326,14 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     experience.loadState(next)
     acceptContact(windowId)
     const previous=activeTurns.get(windowId)
-    if (turnSignal && previous?.turnSignal===turnSignal) previous.media=true
-    else {
+    if (turnSignal && previous?.turnSignal===turnSignal) {
+      previous.media=true
+      previous.drawing?.abort()
+    } else {
       cognition.forgetEvidence(windowId)
-      activeTurns.delete(windowId)
+      retireTurn(windowId)
       activeTurns.set(windowId,{turnSignal,media:true,mediaOnly:true,blocked:true,priorRead:[],wrote:[]})
-      if (activeTurns.size>100) activeTurns.delete(activeTurns.keys().next().value)
+      if (activeTurns.size>100) retireTurn(activeTurns.keys().next().value)
     }
     const revision=next.head.revision
     bus.emit('window:message',{windowId,payload:'',media})
@@ -1459,11 +1481,12 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     // 工具续步中追加真人消息只替换问题，之前已交付的引文仍约束最终回写。
     const priorRead=sameTurn ? [...previous.priorRead,...cognition.takeReplyEvidence(windowId,previous.id)] : []
     cognition.forgetEvidence(windowId)
-    activeTurns.delete(windowId)
+    retireTurn(windowId)
     const wrote = sameTurn ? previous.wrote : []
     if (memoryId) wrote.push(memoryId)
     if (retained) wrote.push(retained.id)
-    activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,priorRead,
+    const canAttribute=key && memoryId && !sameFrame && !work && !workLocal && !input.media && contactWindow(windowId)
+    activeTurns.set(windowId,{...(sameTurn ? previous : {searches:0}),turnSignal:input.turnSignal,priorRead,drawing:undefined,
       embedPermit:sameTurn && previous.embedPermit!==input.embedPermit ? null : input.embedPermit,
       id:memoryId,identified:!!key,skillRevision:skillApplies ? next.head.revision : null,
       skillQuestion:skillApplies ? payload.slice(0,2001) : '',
@@ -1472,7 +1495,8 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       continuity:personal && key && !sameFrame && !correction && !input.media ? input.reference?.continuity : null,
       profileText:profile && key && !sameTurn && input.reference?.kind===profile.kind && (!work || profile.kind==='project') ? payload.trim() : null,
       profileSignal:profile ? input.signal : null,
-      creationOrigin:key && memoryId && !sameFrame && !work && !workLocal && !input.media && contactWindow(windowId) ? creationEpoch : null,
+      creationOrigin:canAttribute ? creationEpoch : null,
+      localOrigin:canAttribute ? localDrawingEpoch : null,
       paintPermit:input.paintPermit,paintKey:input.paintPermit ? eventKey(windowId,input.eventId,'paint') : null,
       creationText:creation ? payload.trim() : null,
       creationSignal:creation && key && !sameFrame && !work && !workLocal && !input.media ? input.signal : null,
@@ -1480,7 +1504,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
       mood:personal && !lookingBack ? {at,revision:next.head.revision,nuances:next.head.nuances,
         dims:{...result.gains},companion:result.companion} : null,
       media:!!input.media || !!(sameFrame && previous.media),blocked:lookingBack || !!(sameTurn && previous.blocked),localReply:work || workLocal,wrote,receipt:null})
-    if (activeTurns.size > 100) activeTurns.delete(activeTurns.keys().next().value)
+    if (activeTurns.size > 100) retireTurn(activeTurns.keys().next().value)
     reader.bindTurn(input,activeTurns.get(windowId),sameTurn ? previous : null)
     if (!lookingBack) rememberTurn(windowId, '对方', payload, memoryId, workLocal, input, undefined, result.companion)
     acceptContact(windowId,withdrawnReminders,declined)
@@ -2122,7 +2146,7 @@ export function createBrain({ dataRoot, chatFetch = undefined, chatSleep = undef
     auxAvailable:auxiliary.available, auxModelId:modelId, interruptAux, auxCatalogChanged,
     get embedRevision() { return embedRevision },
     embedInputPermit, interruptEmbedding, interruptSleep, readDiagnostics:diagnostics.read, clearDiagnostics:diagnostics.clear,
-    withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit, interruptDrawing:artist.interrupt,
+    withdrawMedia, hasMediaRecall, imageReady, paintOwn, paintInputPermit, interruptDrawing,
     studio, jotIdea, writeEssay:writer.write, watchEssayInbox, interruptEssay:writer.interrupt, interruptSpeak, interruptJudge, interruptParallelJudge, judgeInputPermit, drawOwn, ops, skillEvolution:skills.api, skillHint, skillInputPermit, resetSkillReview:skills.reset,
     revokeSpeak:speech.revokeSpeak,beginSpeak, admitSpeak, canTransmitSpeak, reportSpeak, speakStatus: outreach.delivery.status, watchSpeakTargets, evolution, senseState, claimSearch, endTurn, noteDialogueUsage,
     config, store, bus, experience, recoverExperiences, memory, tunnel, notebook, paintings, audit, review, emotion, neurochem, loop, clock, llm, model, watchdog,

@@ -19,9 +19,48 @@ function fixture(dataRoot,next) {
   const files=createPublication({dataRoot,root,store,
     sign:parts=>createHmac('sha256','only-in-fixture').update(JSON.stringify(parts)).digest('hex'),
     saveMeta:(key,value)=>setMeta(store,key,value),
-    documents:()=>new Map(next?[[slug,next]]:[])})
+    documents:()=>next instanceof Map ? next : new Map(next?[[slug,next]]:[])})
   return {files,store}
 }
+
+test('暂停的技能被同名文件占用时，仍能撤回其他技能和清理失效来源',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'lx-resume-'))
+  const desired=new Map()
+  const {files,store}=fixture(dir,desired)
+  t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true})})
+  const path=id=>join(dir,'skills',id,'SKILL.md')
+  const manual='lianxi-manual', observed='lianxi-observed'
+  for (const id of [slug,manual,observed]) {
+    desired.set(id,first.replace(slug,id))
+    files.sync(id).commit()
+  }
+  desired.delete(slug)
+  files.sync().commit()
+  const other=join(dir,'skills',slug+'.md')
+  writeFileSync(other,'手工维护')
+  assert.equal(files.status().conflicts,0)
+  desired.set(slug,first)
+  desired.delete(observed)
+  files.sync().commit()
+  assert.equal(existsSync(path(observed)),false)
+  assert.deepEqual(files.status(),{target:'user-dsh',count:1,conflicts:1})
+  desired.delete(manual)
+  store.exec("CREATE TRIGGER break_manifest BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT,'storage fixture'); END")
+  assert.throws(()=>files.sync(manual),/skill-storage/)
+  assert.equal(readFileSync(path(manual),'utf8'),first.replace(slug,manual))
+  assert.equal(readFileSync(other,'utf8'),'手工维护')
+  assert.equal(existsSync(join(dir,'.skill-publication.pending')),false)
+  store.exec('DROP TRIGGER break_manifest')
+  files.sync(manual).commit()
+  assert.equal(existsSync(path(manual)),false)
+  assert.throws(()=>files.sync(slug),/skill-conflict/)
+  assert.equal(readFileSync(other,'utf8'),'手工维护')
+  assert.equal(existsSync(path(slug)),false)
+  rmSync(other)
+  files.sync().commit()
+  assert.equal(readFileSync(path(slug),'utf8'),first)
+  assert.deepEqual(files.status(),{target:'user-dsh',count:1,conflicts:0})
+})
 
 // 子进程直接退出，不执行 finally。检查跨越 SQLite 最终提交的两个不同断点。
 function interrupt(dir,next,commit) {

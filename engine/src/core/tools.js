@@ -79,9 +79,10 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
     headers:{'content-type':'application/json',authorization:'Bearer '+cfg.apiKey},
     body:JSON.stringify({model:cfg.model,prompt,n:1,size:cfg.size}),
   },signal,'画图 API 返回',Math.ceil(IMAGE_BYTES/3)*4+128*1024)
+  if (data.error) throw paintRejection('画图服务返回异常',data)
   if (unsuccessful(data.code)) {
     const status=Number(data.code)
-    throw badImage(paintRefused(data) || [401,403,451].includes(status),paintIssue(data,status))
+    throw badImage(paintRefused(data) || [401,403,451].includes(status),paintIssue(data))
   }
   const items=data.data ?? data.images
   const item=Array.isArray(items) && items[0]
@@ -102,10 +103,24 @@ async function paintOpenAI(cfg,prompt,opts,signal) {
   return resultImage(item.url,cfg,opts,signal).catch(uncertain)
 }
 
-function taskStatus(output) {
-  const status=output.task_status
-  if (status==='FAILED') throw paintRejection('通义万相任务 FAILED',output)
+function taskStatus(data,id) {
+  const {output}=data
+  if (id && output?.task_id!=null && output.task_id!==id) {
+    throw new PaintError('通义万相任务信息无效','unknown',paintRefused(data),paintIssue(data))
+  }
+  const status=output?.task_status
+  // 有些服务同时返回顶层错误码和任务终态，取消和明确拒绝不能变成允许补画的普通失败。
   if (status==='CANCELED' || status==='CANCELLED') throw new PaintError('通义万相任务 CANCELED','cancelled')
+  if (status==='FAILED') {
+    const reason=paintRefused(data) || !paintIssue(output) ? data : output
+    throw paintRejection('通义万相任务 FAILED',reason)
+  }
+  if (data.error || unsuccessful(data.code) || output?.error) {
+    const error=paintRejection(id?'通义万相查询失败':'通义万相提交失败',output?.error && !paintRefused(data) ? output : data)
+    if (id) uncertain(error)
+    throw error
+  }
+  if (!id && status==null) return
   if (!['SUCCEEDED','RUNNING','PENDING'].includes(status)) throw new PaintError('通义万相任务 UNKNOWN','unknown')
   return status
 }
@@ -122,8 +137,7 @@ async function paintDashscope(cfg,prompt,opts,signal) {
     body:JSON.stringify({model:cfg.model,input:{prompt},parameters:{size:cfg.size,n:1}}),
   },'通义万相提交失败')
   const id=data.output?.task_id
-  if (unsuccessful(data.code) || data.output?.error) throw paintRejection('通义万相提交失败',data.output?.error ? data.output : data)
-  if (data.output?.task_status!=null) taskStatus(data.output)
+  taskStatus(data)
   if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id)) throw new PaintError('通义万相没有返回 task_id','unknown')
   const poll=new URL(submit)
   poll.pathname=poll.pathname.slice(0,-submitPath.length)+'/api/v1/tasks/'+id
@@ -142,10 +156,9 @@ async function paintDashscope(cfg,prompt,opts,signal) {
       await sleep()
       continue
     }
-    const output=body.output
-    if (unsuccessful(body.code) || !output || (output.task_id!=null && output.task_id!==id)) throw new PaintError('通义万相任务信息无效','unknown',paintRefused(body),paintIssue(body))
-    const status=taskStatus(output)
+    const status=taskStatus(body,id)
     if (status==='SUCCEEDED') {
+      const output=body.output
       const first=Array.isArray(output.results) && output.results.find(item=>item && !unsuccessful(item.code) && !item.error && !paintRefused(item) &&
         typeof item.url==='string' && /^https?:\/\//iu.test(item.url))
       if (!first) throw new PaintError('通义万相任务成功了但没有图片链接','image-unavailable',

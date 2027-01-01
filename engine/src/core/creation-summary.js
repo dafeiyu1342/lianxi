@@ -53,6 +53,11 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
     let originals
     const notes=[],images=[]
     let draftCount=0
+    function countImage(image,signature) {
+      if (!image?.persisted || !visible(image.at)) return
+      originals ??= ledger.originals()
+      if (originals.has(image.id)) images.push([image.id,signature])
+    }
     for (const {key,value} of select.all(scope+'*')) {
       const marker=/^creation:1:[a-f0-9]{64}:(note|draft|local|service):([np][1-9]\d*)$/u.exec(key)
       if (!marker) continue
@@ -81,22 +86,16 @@ export function createCreationSummary({store,notebook,paintings,ledger,now}) {
         const draft=ledger.draft(id)
         if (!draft) continue
         if (visible(page.at)) draftCount++
-        if (config.imageEnabled!==true) continue
-        if (draft.completed && draft.state==='succeeded') {
-          const result=success.get(draft.lastRequest,'paint')
-          if (!result?.result_id) continue
-          image=paintings.get(result.result_id)
-          if (image?.artist?.medium!=='service' || image.artist.draftId!==id || image.requestId!==draft.lastRequest) continue
-        } else {
-          if (config.localDrawingEnabled!==true || !['failed','unknown'].includes(draft.state)) continue
-          const local=ledger.fallback(draft.lastRequest)
-          if (!local) continue
-          image=paintings.get(local.id)
+        if (config.localDrawingEnabled===true) {
+          for (const localId of ledger.draftFallbacks(draft)) countImage(paintings.get(localId),signature)
         }
+        if (config.imageEnabled!==true || !draft.completed || draft.state!=='succeeded') continue
+        const result=success.get(draft.lastRequest,'paint')
+        if (!result?.result_id) continue
+        image=paintings.get(result.result_id)
+        if (image?.artist?.medium!=='service' || image.artist.draftId!==id || image.requestId!==draft.lastRequest) continue
       }
-      if (image.persisted!==true || !visible(image.at)) continue
-      originals ??= ledger.originals()
-      if (originals.has(image.id)) images.push([image.id,signature])
+      countImage(image,signature)
     }
     return {notes,images,draftCount}
   }

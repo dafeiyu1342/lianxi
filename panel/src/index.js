@@ -538,6 +538,13 @@ export async function apply(ctx, config) {
 
   // 引擎加载失败不是致命错误：面板照常打开，只是每块都显示「引擎未加载」。
   await engine.start(ctx.get?.('appReady'))
+  // 后续路由或工具登记可能中断，须先把写锁和心跳的清理交给宿主。
+  try {
+    ctx.effect(() => () => engine.stop(), 'lianxi-panel: 引擎生命周期')
+  } catch (error) {
+    engine.stop()
+    throw error
+  }
   if (engine.error !== null) {
     ctx.logger?.warn?.(`[lianxi-panel] 引擎未加载：${engine.error.message}`)
   }
@@ -671,6 +678,14 @@ export async function apply(ctx, config) {
     intervalMs: 1000,
     coalesce: true,
   })
+  const streams = new Set()
+  let catalogTimer
+  ctx.effect(() => () => {
+    clearTimeout(catalogTimer)
+    for (const finish of catalogs) finish('cancelled')
+    for (const finish of streams) finish()
+    watcher.stop()
+  }, 'lianxi-panel: 状态观察者')
   watcher.start(engine.brain?.bus)
   let imageCatalog
   // 写入已成功，推送故障不能让浏览器误以为写失败并重试。
@@ -681,27 +696,19 @@ export async function apply(ctx, config) {
     catch { ctx.logger?.warn?.('[lianxi-panel] 即时状态读取失败，等待下次采样') }
   }
   // 目录变化只通知版本，禁止在宿主事件里发起模型发现。
-  if (typeof ctx.on === 'function') ctx.effect(() => {
-    let timer
+  if (typeof ctx.on === 'function') {
     const changed = provider => {
       modelCatalogRevision++
       engine.brain?.auxCatalogChanged?.(provider)
       for (const finish of catalogs) finish('stale')
-      clearTimeout(timer)
-      timer = setTimeout(() => publishChange('models'), 80)
-      timer.unref?.()
+      clearTimeout(catalogTimer)
+      catalogTimer = setTimeout(() => publishChange('models'), 80)
+      catalogTimer.unref?.()
     }
-    const routes = ctx.on('llm/adapters-updated', changed)
-    const models = ctx.on('llm/models-updated', changed)
-    return () => { clearTimeout(timer); routes?.(); models?.() }
-  }, 'lianxi-panel: 宿主模型目录')
-  // 插件卸载时停掉采样器。
-  const streams = new Set()
-  ctx.effect(() => () => {
-    for (const finish of catalogs) finish('cancelled')
-    for (const finish of streams) finish()
-    watcher.stop()
-  }, 'lianxi-panel: 状态观察者')
+    for (const event of ['llm/adapters-updated','llm/models-updated']) {
+      ctx.effect(() => ctx.on(event,changed), 'lianxi-panel: 宿主模型目录')
+    }
+  }
 
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:API_BASE+'/studio',auth:'required',
@@ -1578,9 +1585,6 @@ export async function apply(ctx, config) {
       }
     },
   }), 'lianxi-panel: 立绘图片路由')
-
-  // 引擎跟着插件一起活：插件卸载时停掉它自己那颗心跳。
-  ctx.effect(() => () => engine.stop(), 'lianxi-panel: 引擎生命周期')
 }
 
 // 配置和保存模型共用唯一写入口。只有字段、取值和宿主身份全部通过后才触碰磁盘。

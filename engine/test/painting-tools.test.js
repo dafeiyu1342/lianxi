@@ -136,6 +136,45 @@ test('拒绝状态已返回但正文卡住时不补画，其他并发请求仍�
   }
 })
 
+test('网关、参数和额度的双层错误分类只信明确的错误字段，不泄漏原文',async()=>{
+  for (const [status,error,kind,issue,blocked] of [
+    [200,{type:'invalid_request_error',param:'size'},'failed','size',true],
+    [400,{type:'invalid_request_error',param:'size'},'failed','size',true],
+    [200,{type:'invalid_request_error',param:'prompt'},'failed','invalid_request',true],
+    [200,{type:'invalid_request_error',code:'insufficient_quota',param:'size'},'failed','quota',false],
+    [500,{code:'gateway_timeout'},'unknown','timeout',false],
+    [500,{code:504},'unknown','timeout',false],
+    [500,{code:401},'failed','auth',true],
+    [500,{code:504,message:'permission denied'},'failed','access',true],
+    [500,{code:'model_not_found'},'failed','model',false],
+    [500,{message:'job 504'},'failed','upstream',false],
+  ]) {
+    const response=await draw(()=>json({error,request_id:'synthetic-private'},{status}))
+    denied(response,kind)
+    assert.equal(response.errors[0].issue,issue)
+    assert.equal(response.errors[0].noFallback,blocked)
+  }
+})
+
+test('万相只采用匹配任务的终态，保留拒绝和额度分类',async()=>{
+  for (const [task_id,task_status,code,kind,issue,blocked] of [
+    ['unrelated','CANCELED','TaskCanceled','unknown',undefined,false],
+    ['example_1','CANCELLED','TaskCanceled','cancelled',undefined,false],
+    ['example_1','FAILED','DataInspectionFailed','failed','policy',true],
+    ['example_1','FAILED','InsufficientQuota','failed','quota',false],
+  ]) {
+    const calls=[]
+    const response=await draw((url,init)=>{
+      calls.push(init.method)
+      return init.method==='POST' ? task() : json({code:'TaskError',output:{task_id,task_status,code}})
+    },{},dash)
+    denied(response,kind)
+    assert.equal(response.errors[0].issue,issue)
+    assert.equal(response.errors[0].noFallback,blocked)
+    assert.deepEqual(calls,['POST','GET'])
+  }
+})
+
 test('兼容接口把网关错误嵌套在正常响应中时保留未知状态，明确拒绝优先',async()=>{
   for (const code of [408,'502',504,'520',522,'524']) {
     const response=await draw(()=>json({error:{code}}))
@@ -189,7 +228,10 @@ test('万相任务查询遇短时网关错误仅再查一次原任务，绝不�
     assert.equal(calls[1][0],calls[2][0])
     assert.equal(result?.b64,png)
   }
-  for (const [status,body,expected] of [[502,{},3],[429,{code:'insufficient_quota'},2],[502,{code:'DataInspectionFailed'},2],[401,{},2]]) {
+  for (const [status,body,expected] of [
+    [502,{},3],[500,{error:{code:'504'}},3],[500,{error:{code:'gateway_timeout',message:'permission denied'}},2],
+    [429,{code:'insufficient_quota'},2],[502,{code:'DataInspectionFailed'},2],[401,{},2],
+  ]) {
     let calls=0
     const failure=await draw(async(_,init)=>{
       if (++calls===1) return task()

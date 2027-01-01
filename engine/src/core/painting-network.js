@@ -86,10 +86,11 @@ const blockedIssues=new Set(['policy','auth','access','invalid_request','size'])
 const uncertainStatus=status=>[408,502,504,520,522,524].includes(status)
 function serviceStatus(data) {
   const code=data?.error?.code ?? data?.code
+  if (typeof code==='string' && /^(?:gateway|upstream)[ _-]?timeout$/iu.test(code)) return 504
   if ((typeof code==='string' || typeof code==='number') && /^[45]\d\d$/u.test(code)) return Number(code)
 }
-export function paintIssue(data,status=serviceStatus(data)) {
-  const text=[data,data?.error].flatMap(v=>[v,v?.code,v?.type,v?.message,v?.finish_reason])
+export function paintIssue(data,status=serviceStatus(data),detail) {
+  const text=[data,data?.error,detail].flatMap(v=>[v,v?.code,v?.type,v?.message,v?.finish_reason])
     .filter(v=>typeof v==='string').map(v=>v.slice(0,16384)).join('|').replace(/[\s_-]/gu,'').toLowerCase()
   if (status===451 || /contentpolicy|contentfilter|safety(?:violation|block)|moderation(?:block|reject)|datainspectionfailed|inappropriatecontent|内容(?:违规|审核未通过|不合规)/u.test(text)) return 'policy'
   if (status===401 || /unauthorized|invalidapikey|authenticationerror|incorrectapikey|invalidaccesskey/u.test(text)) return 'auth'
@@ -100,6 +101,9 @@ export function paintIssue(data,status=serviceStatus(data)) {
   if (status===403) return 'access'
   if (/modelnotfound|modelnotexist|invalidmodel|unsupportedmodel|模型不存在/u.test(text)) return 'model'
   if (status===402) return 'quota'
+  if ([data,data?.error].some(v=>v?.type==='invalid_request_error' || v?.code==='invalid_request_error')) {
+    return (data?.error?.param ?? data?.param)==='size' ? 'size' : 'invalid_request'
+  }
   if (status===429 || /ratelimit|throttling/u.test(text)) return 'rate_limit'
   if (status===404 || status===405 || (status>=300 && status<400)) return 'endpoint'
   if (status===408 || status===504 || status===524) return 'timeout'
@@ -108,11 +112,14 @@ export function paintIssue(data,status=serviceStatus(data)) {
 }
 
 export const paintRefused=data=>blockedIssues.has(paintIssue(data))
-export function paintRejection(message,data) {
+export function paintRejection(message,data,httpStatus,detail,blocked=false) {
   const status=serviceStatus(data)
-  const issue=paintIssue(data,status)
-  const denied=blockedIssues.has(issue)
-  return new PaintError(message,!denied && uncertainStatus(status)?'unknown':'failed',denied,issue)
+  let issue=paintIssue(data,httpStatus,detail)
+  if (httpStatus && status && !blockedIssues.has(issue) && issue!=='quota') issue=paintIssue(data,status,detail)
+  const denied=blocked || blockedIssues.has(issue)
+  // 网关有时用普通 500 包住下游的 504。明确拒绝和额度不足仍按各自的规则处理。
+  const uncertain=!denied && issue!=='quota' && (uncertainStatus(status) || uncertainStatus(httpStatus))
+  return new PaintError(message,uncertain?'unknown':'failed',denied,issue)
 }
 
 export async function paintJson(fetchFn, url, init, signal, label, limit=512*1024, progress={}) {
@@ -129,23 +136,21 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
   if (!res?.ok || res.redirected || res.status>=300) {
     const status=Number.isInteger(res?.status) && res.status>=100 && res.status<=599 ? ' '+res.status : ''
     const blocked=res?.redirected || [401,451].includes(res?.status) || (res?.status>=300 && res.status<400)
-    let issue=paintIssue(null,res?.status)
+    let detail,data
     if (!blocked && res?.body?.getReader && res.status>=400) {
       // 正文可以澄清额度不足。读完前若被总时限或查询时限截断，仍遵守已收到的拒绝状态。
+      const issue=paintIssue(null,res.status)
       if (blockedIssues.has(issue)) progress.pendingRefusal=issue
       try {
-        const detail=new TextDecoder().decode(await limitedBytes(res,16384,signal))
-        issue=paintIssue(detail,res.status)
+        detail=new TextDecoder().decode(await limitedBytes(res,16384,signal))
+        if (detail.trimStart().startsWith('{')) data=JSON.parse(detail)
       }
       catch { signal.throwIfAborted() }
       delete progress.pendingRefusal
     } else cancel(res?.body)
-    const denied=blocked || blockedIssues.has(issue)
-    // 网关超时或丢失后端响应时，无法断言上游没接单。
-    const uncertain=!denied && uncertainStatus(res?.status)
-    const error=new PaintError(label + status,uncertain?'unknown':'failed',denied,issue)
-    error.retryPoll=init.method==='GET' && !denied && issue!=='quota' &&
-      [429,502,504].includes(res?.status) && !header(res,'retry-after')
+    const error=paintRejection(label+status,data,res?.status,detail,blocked)
+    error.retryPoll=init.method==='GET' && !error.noFallback && error.issue!=='quota' &&
+      ([429,502,504].includes(res?.status) || [502,504].includes(serviceStatus(data))) && !header(res,'retry-after')
     throw error
   }
   if (Number(header(res,'content-length'))>limit) {
@@ -169,7 +174,6 @@ export async function paintJson(fetchFn, url, init, signal, label, limit=512*102
   }
   signal.throwIfAborted()
   if (!data || typeof data!=='object' || Array.isArray(data)) throw new PaintError('画图服务返回异常','unknown')
-  if (data.error) throw paintRejection('画图服务返回异常',data)
   return data
 }
 

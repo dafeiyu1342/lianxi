@@ -1,6 +1,7 @@
 // 画稿签明作者和原始内容，作品再核对实际图片。星标和置顶不改变来处。
 import {createHash,createHmac,randomBytes} from 'node:crypto'
 import {ensureArtistSchema} from './studio-store.js'
+import {iterateRows} from './store.js'
 
 const fields=a=>[a.medium,a.title,a.description,a.draftId||null,a.draftVersion||null]
 export function createArtLedger(db,notebook,paintings) {
@@ -16,6 +17,9 @@ export function createArtLedger(db,notebook,paintings) {
   const posted=db.prepare('UPDATE art_intents SET painting_id=?,receipt=? WHERE request_id=? AND receipt IS NULL')
   const history=db.prepare(`SELECT r.* FROM art_intents a JOIN studio_requests r ON r.request_id=a.request_id
     WHERE a.note_id=? ORDER BY r.rowid DESC LIMIT 1`)
+  const attempts=db.prepare(`SELECT a.request_id,a.created,a.note_version,a.ticket FROM art_intents a
+    JOIN studio_requests r ON r.request_id=a.request_id
+    WHERE a.note_id=? AND a.medium='service' AND r.kind='paint' AND r.state IN ('failed','unknown') ORDER BY r.rowid`)
   const waiting=db.prepare(`SELECT d.note_id FROM art_drafts d
     WHERE NOT EXISTS(SELECT 1 FROM art_intents a JOIN studio_requests r ON a.request_id=r.request_id
       WHERE a.note_id=d.note_id AND (a.receipt IS NOT NULL OR r.state='succeeded')) ORDER BY d.rowid DESC`)
@@ -103,6 +107,15 @@ export function createArtLedger(db,notebook,paintings) {
     const signed=match(image)
     return signed && signed.mac===intent.receipt ? image : null
   }
+  // 画稿卡片只显示最近的任务，但重绘不应抹掉此前已签收的本地作品。
+  function* draftFallbacks(page) {
+    for (const row of iterateRows(attempts,page.id)) {
+      const local=fallback(row.request_id)
+      if (!local) continue
+      const artist={medium:'service',title:page.title,description:page.text,draftId:page.id,draftVersion:row.note_version}
+      if (row.ticket===account(row.request_id,artist,row.created)) yield local.id
+    }
+  }
   const changes=db.prepare('SELECT total_changes() AS n')
   const revision=db.prepare('PRAGMA data_version')
   let draftCount, lastChange, lastRevision
@@ -116,7 +129,7 @@ export function createArtLedger(db,notebook,paintings) {
     }
     return {count,legacy:paintings.count()-count,drafts:draftCount}
   }
-  return {mark,draft,drafts,plan,attest,originals,counts,fallbackKey,fallback,
+  return {mark,draft,drafts,plan,attest,originals,counts,fallbackKey,fallback,draftFallbacks,
     sceneKey:(windowId,prompt)=>sign(['scene',windowId,prompt.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'')]),
     forget:id=>detach.run(id),lastLocal:()=>issued.get().at,lastDrawing:()=>last.get().at,
     draftId:id=>ticket.get(id)?.note_id,

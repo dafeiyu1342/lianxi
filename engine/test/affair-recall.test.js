@@ -78,6 +78,23 @@ test('相对日按发言日和当前时区比较，日期或主题不相同不�
   assert.equal(d.memory.affairs.status('report').state,'open')
 })
 
+test('明确指定票种时同日同城也不能用别的票或住宿补位',async t=>{
+  const d=diary(t)
+  d.add('rail','明天要买去杭州的高铁票')
+  d.add('air','明天要买去杭州的机票')
+  d.add('room','明天要预订杭州的酒店')
+  const ask=type=>d.ask('明天去杭州的'+type+'还有哪些待办？')
+  assert.equal(d.memory.affairs.setState('air','done').entry.state,'done')
+  assert.deepEqual((await ask('机票')).ids,[])
+  assert.deepEqual((await ask('船票')).ids,[])
+  assert.deepEqual((await ask('火车票')).ids,['rail'])
+  assert.deepEqual((await ask('宾馆')).ids,['room'])
+  assert.deepEqual((await ask('车票')).ids,['rail'])
+  assert.deepEqual((await ask('出行')).ids.sort(),['rail','room'])
+  assert.equal(d.memory.affairs.setState('rail','done').entry.state,'done')
+  assert.equal((await ask('票')).text,'')
+})
+
 test('预取后撤回、已办、取消不能留在待办引文，普通回忆仍按原绑定共享',async t=>{
   for(const change of ['done','cancelled','withdrawn']) {
     const d=diary(t)

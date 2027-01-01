@@ -65,9 +65,12 @@ export function createPublication({root,dataRoot,store,sign,saveMeta,documents})
     return new Map(entries)
   }
   function status() {
-    let count=0,conflicts=marker()?1:0
+    let count=0,conflicts=marker()?1:0,wanted
     for (const [slug,text] of manifest()) {
-      if (text===null) continue
+      if (text===null) {
+        if (files.inspect(slug,null)!=='missing' && (wanted ??= documents()).has(slug)) conflicts++
+        continue
+      }
       if (files.inspect(slug,text)==='ready') count++
       else conflicts++
     }
@@ -139,16 +142,15 @@ export function createPublication({root,dataRoot,store,sign,saveMeta,documents})
         const previous=before.get(slug) ?? null
         const text=wanted.get(slug) ?? null
         if (previous===text) continue
-        if (previous!==null) {
-          const state=files.inspect(slug,previous)
-          if (state!=='ready') {
-            if (slug===explicit && text!==null) throw Error('skill-conflict')
-            if (state==='missing' && text===null) {
-              next.delete(slug)
-              dirty=true
-            }
-            continue
+        // 暂停项恢复时也要先确认目标为空，避免一个重名阻塞其他技能撤回。
+        const state=files.inspect(slug,previous)
+        if (state!==(previous===null?'missing':'ready')) {
+          if (slug===explicit && text!==null) throw Error('skill-conflict')
+          if (state==='missing' && text===null) {
+            next.delete(slug)
+            dirty=true
           }
+          continue
         }
         ops.push([slug,previous,text])
         if (slug===explicit && text===null) next.delete(slug)

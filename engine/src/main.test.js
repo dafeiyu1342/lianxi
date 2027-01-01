@@ -25,21 +25,38 @@ function launch(dir) {
   return { child, exited, output: () => out }
 }
 
-test('直接运行：启动后一直跑（不会立刻退出），数据目录被建出来', async () => {
+function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
-  const p = launch(dir)
+  const processes = []
+  t.after(async () => {
+    // 启动超时或中途断言失败时，仍要收回本用例启动的常驻进程。
+    for (const { child, exited } of processes) {
+      if (child.exitCode === null && child.signalCode === null && child.kill('SIGKILL')) await exited
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+  function start() {
+    const app = launch(dir)
+    processes.push(app)
+    return app
+  }
+  return { dir, start }
+}
+
+test('直接运行：启动后一直跑（不会立刻退出），数据目录被建出来', async t => {
+  const { dir, start } = fixture(t)
+  const p = start()
   await waitFor(() => p.output().includes('已启动'))
   await waitFor(() => existsSync(join(dir, 'state.db')))
   await new Promise((r) => setTimeout(r, 1500))
   assert.equal(p.child.exitCode, null, '1.5 秒后还在跑')
   p.child.kill('SIGTERM')
   await p.exited
-  rmSync(dir, { recursive: true, force: true })
 })
 
-test('SIGTERM：存最后一份快照后正常退出（退出码 0）；下次启动从快照恢复', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
-  const a = launch(dir)
+test('SIGTERM：存最后一份快照后正常退出（退出码 0）；下次启动从快照恢复', async t => {
+  const { dir, start } = fixture(t)
+  const a = start()
   await waitFor(() => a.output().includes('已启动'))
   assert.match(a.output(), /没有可恢复的快照/)
   a.child.kill('SIGTERM')
@@ -48,16 +65,15 @@ test('SIGTERM：存最后一份快照后正常退出（退出码 0）；下次�
   assert.match(a.output(), /已存快照并停止/)
   assert.ok(readdirSync(join(dir, 'snapshots')).some((f) => f.endsWith('.json')), '停机落了快照')
 
-  const b = launch(dir)
+  const b = start()
   await waitFor(() => b.output().includes('已启动'))
   assert.match(b.output(), /已从快照恢复/)
   b.child.kill('SIGINT')
   assert.equal((await b.exited).code, 0, 'SIGINT 同样正常退出')
-  rmSync(dir, { recursive: true, force: true })
 })
 
-test('被 import 时不会自动启动（面板和测试都靠这点）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
+test('被 import 时不会自动启动（面板和测试都靠这点）', t => {
+  const { dir } = fixture(t)
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify('file://' + ENTRY)}); console.log('imported')`], {
     env: { ...process.env, LIANXI_DATA_ROOT: dir }, encoding: 'utf8', timeout: 8000,
   })
@@ -65,5 +81,4 @@ test('被 import 时不会自动启动（面板和测试都靠这点）', () => 
   assert.match(r.stdout, /imported/)
   assert.doesNotMatch(r.stdout, /已启动/)
   assert.equal(existsSync(join(dir, 'state.db')), false, '没有建数据库：没有启动')
-  rmSync(dir, { recursive: true, force: true })
 })
